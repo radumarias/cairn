@@ -70,6 +70,9 @@ impl Default for AskOptions {
 pub enum CannotTell {
     /// Nothing in the graph matched the question; no agent was asked.
     NothingRetrieved,
+    /// Nodes matched, but none has source that could be read (external
+    /// names, or files gone since the graph was built); no agent was asked.
+    NoSource,
     /// The agent read the retrieved code and said it does not hold the
     /// answer.
     NotInGraph {
@@ -118,6 +121,11 @@ impl Outcome {
 
 /// The `Answer` body of `askQuestion`: the answer, `null` without one, and
 /// the retrieved subgraph.
+///
+/// The body as the contract has it today cannot say why `answer` is `null`:
+/// no agent, the graph does not tell, or a failed call all look the same.
+/// [`Outcome`] says which; carrying it to the client needs a field in the
+/// `Answer` schema, which is a contract change.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AnswerBody {
     /// The answer, citing only code inside `subgraph`.
@@ -177,8 +185,11 @@ impl Asker {
         let Some(provider) = self.provider.clone() else {
             return Outcome::NoAgent;
         };
-        if retrieval.slices.is_empty() {
+        if retrieval.is_empty() {
             return Outcome::CannotTell(CannotTell::NothingRetrieved);
+        }
+        if retrieval.slices.is_empty() {
+            return Outcome::CannotTell(CannotTell::NoSource);
         }
         let o = &self.options;
         let mut req = Request::new(user_prompt(retrieval), schema())

@@ -31,9 +31,9 @@ pub const BYTES_PER_TOKEN: usize = 4;
 /// and the ` | ` after it.
 const LINE_OVERHEAD: usize = 9;
 
-/// Bytes each slice costs in the prompt besides its lines: the lines that
-/// open and close its block.
-const SLICE_OVERHEAD: usize = 64;
+/// Bytes each slice costs in the prompt besides its lines and its file name:
+/// the lines that open and close its block, with room for the line numbers.
+const SLICE_OVERHEAD: usize = 48;
 
 /// A slice is not started with less than this many bytes of budget left.
 const MIN_SLICE_BYTES: usize = 160;
@@ -137,7 +137,7 @@ impl Retrieval {
     pub fn source_tokens(&self) -> usize {
         self.slices
             .iter()
-            .map(|s| slice_cost(&s.slice.text))
+            .map(|s| slice_cost(&s.slice.file, &s.slice.text))
             .sum::<usize>()
             .div_ceil(BYTES_PER_TOKEN)
     }
@@ -147,10 +147,9 @@ impl Retrieval {
 /// `budget`. Never calls an agent. A question with no term that names
 /// anything in the graph gives an empty retrieval.
 pub fn retrieve(cx: &Context, question: &str, budget: &Budget) -> Retrieval {
-    let question: String = clean_text(question)
-        .chars()
-        .take(MAX_QUESTION_CHARS)
-        .collect();
+    // Cut before cleaning too, so a pasted essay costs no more than a question.
+    let raw: String = question.chars().take(MAX_QUESTION_CHARS * 4).collect();
+    let question: String = clean_text(&raw).chars().take(MAX_QUESTION_CHARS).collect();
     let seeds = seeds(cx, &question, budget.max_seeds);
     let nodes: Vec<Node> = walk(cx, &seeds, budget)
         .iter()
@@ -173,6 +172,30 @@ fn enriched(cx: &Context, id: &NodeId) -> Option<Node> {
 
 /// Question words that name no code. Compared in lower case.
 const STOPWORDS: &[&str] = &[
+    "am",
+    "an",
+    "as",
+    "at",
+    "be",
+    "by",
+    "do",
+    "go",
+    "he",
+    "if",
+    "in",
+    "is",
+    "it",
+    "me",
+    "my",
+    "no",
+    "of",
+    "on",
+    "or",
+    "so",
+    "to",
+    "up",
+    "us",
+    "we",
     "about",
     "after",
     "all",
@@ -276,38 +299,109 @@ const STOPWORDS: &[&str] = &[
     "your",
 ];
 
-/// The search terms in `question`, each with a weight: identifier-like words
-/// (`NoteService::create` gives `NoteService` and `create`) not in
-/// [`STOPWORDS`], a shorter form of an English inflection (`notes`, `saved`),
-/// and two neighbouring words joined with `_` (`create note`).
-pub(crate) fn terms(question: &str) -> Vec<(String, f64)> {
-    let words: Vec<String> = question
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+/// Most distinct words of a question that are searched for.
+const MAX_WORDS: usize = 16;
+
+/// One thing to look up in the search index.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Term {
+    /// The term, in lower case.
+    pub text: String,
+    /// How much a match counts.
+    pub weight: f64,
+    /// Whether only a node whose name is exactly the term matches: a short
+    /// word such as `db` would otherwise be inside half the names.
+    pub exact: bool,
+}
+
+/// Which kind of character `c` is for cutting a question into words: an
+/// ASCII identifier character, another letter or digit, or a separator.
+/// A change of kind ends a word, so `create_noteは` gives `create_note`
+/// even in a script written without spaces.
+fn char_class(c: char) -> u8 {
+    if c.is_ascii_alphanumeric() || c == '_' {
+        1
+    } else if c.is_alphanumeric() {
+        2
+    } else {
+        0
+    }
+}
+
+/// The words of `question`, in lower case, in order.
+fn words(question: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut class = 0;
+    for c in question.chars() {
+        let k = char_class(c);
+        if k != class && !word.is_empty() {
+            out.push(std::mem::take(&mut word));
+        }
+        class = k;
+        if k != 0 {
+            word.push(c);
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out.into_iter()
         .map(|w| w.trim_matches('_').to_lowercase())
         .filter(|w| !w.is_empty())
-        .collect();
-    let keep = |w: &str| w.chars().count() >= 3 && !STOPWORDS.contains(&w);
-    let mut out: Vec<(String, f64)> = Vec::new();
-    let mut add = |t: String, weight: f64| {
-        if let Some(e) = out.iter_mut().find(|(s, _)| *s == t) {
-            e.1 = e.1.max(weight);
+        .collect()
+}
+
+/// The search terms in `question`: identifier-like words
+/// (`NoteService::create` gives `NoteService` and `create`) not in
+/// [`STOPWORDS`], at most [`MAX_WORDS`] of them; a shorter form of an
+/// English inflection (`notes`, `saved`); and two neighbouring words joined
+/// with `_` (`create note`). Two-letter words match exact names only. A
+/// word written like a file name or path (`store.rs`, `src/app.rs`) is also
+/// looked up whole.
+pub(crate) fn terms(question: &str) -> Vec<Term> {
+    let words = words(question);
+    let paths = question
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '_')))
+        .filter(|w| w.contains(['.', '/']) && !w.contains(['(', ':']))
+        .map(str::to_lowercase)
+        .take(MAX_WORDS)
+        .collect::<Vec<_>>();
+    let len = |w: &str| w.chars().count();
+    let keep = |w: &str| len(w) >= 2 && !STOPWORDS.contains(&w);
+    let mut out: Vec<Term> = Vec::new();
+    let mut add = |text: String, weight: f64| {
+        if let Some(e) = out.iter_mut().find(|t| t.text == text) {
+            e.weight = e.weight.max(weight);
         } else {
-            out.push((t, weight));
+            let exact = len(&text) < 3;
+            out.push(Term {
+                text,
+                weight,
+                exact,
+            });
         }
     };
+    let mut kept: Vec<&String> = Vec::new();
     for w in &words {
-        if !keep(w) {
-            continue;
+        if keep(w) && !kept.contains(&w) && kept.len() < MAX_WORDS {
+            kept.push(w);
         }
-        add(w.clone(), 1.0);
-        if let Some(stem) = stem(w).filter(|s| keep(s)) {
+    }
+    for w in &kept {
+        add((*w).clone(), 1.0);
+        if let Some(stem) = stem(w).filter(|s| len(s) >= 3 && keep(s)) {
             add(stem, 0.7);
         }
     }
     for pair in words.windows(2) {
-        if keep(&pair[0]) && keep(&pair[1]) {
+        if kept.contains(&&pair[0]) && kept.contains(&&pair[1]) {
             add(format!("{}_{}", pair[0], pair[1]), 1.2);
         }
+    }
+    for p in paths {
+        add(p, 1.5);
     }
     out
 }
@@ -345,6 +439,13 @@ fn match_quality(term: &str, node: &Node) -> f64 {
     let Some(file) = node.file.as_deref().map(str::to_lowercase) else {
         return 0.0;
     };
+    if file == term || file.ends_with(&format!("/{term}")) {
+        return if node.kind == NodeKind::File {
+            1.0
+        } else {
+            0.5
+        };
+    }
     match file.rsplit('/').next() {
         Some(base) if base.contains(term) => 0.5,
         _ if file.contains(term) => 0.35,
@@ -358,38 +459,46 @@ fn outside(node: &Node) -> bool {
     node.kind == NodeKind::External || node.file.is_none()
 }
 
-/// Hits read for each term from the search index.
+/// Matches of one term that count as seeds.
 const HITS_PER_TERM: usize = 16;
+
+/// Matches of one term read from the search index to judge how rare it is.
+const HITS_COUNTED: usize = 256;
 
 /// The seeds of `question`, best first, with their scores.
 fn seeds(cx: &Context, question: &str, max: usize) -> Vec<(NodeId, f64)> {
     let mut score: HashMap<NodeId, f64> = HashMap::new();
-    for (term, weight) in terms(question) {
-        let hits: Vec<(Node, f64)> = search(cx.graph, &term, None, HITS_PER_TERM)
+    for term in terms(question) {
+        let hits: Vec<(Node, f64)> = search(cx.graph, &term.text, None, HITS_COUNTED)
             .nodes
             .into_iter()
             .map(|n| {
-                let q = match_quality(&term, &n);
+                let q = match_quality(&term.text, &n);
                 (n, q)
             })
-            .filter(|(_, q)| *q > 0.0)
+            .filter(|(_, q)| if term.exact { *q >= 1.0 } else { *q > 0.0 })
             .collect();
         if hits.is_empty() {
             continue;
         }
         // A term that names many nodes says less about each of them.
         let rarity = 1.0 / (hits.len() as f64).sqrt();
-        for (n, q) in hits {
-            let reach = if outside(&n) { 0.3 } else { 1.0 };
-            *score.entry(n.id).or_default() += weight * q * rarity * reach;
+        for (n, q) in hits.into_iter().take(HITS_PER_TERM) {
+            *score.entry(n.id.clone()).or_default() += term.weight * q * rarity * reach(&n);
         }
     }
     let mut ranked: Vec<(NodeId, f64)> = score.into_iter().collect();
     sort_ranked(&mut ranked);
     let best = ranked.first().map_or(0.0, |(_, s)| *s);
-    ranked.retain(|(_, s)| *s >= best * 0.25);
+    ranked.retain(|(_, s)| *s > best * 0.25 || *s >= best);
     ranked.truncate(max);
     ranked
+}
+
+/// How much a node is worth keeping: one with no source in the repository
+/// can be neither shown nor cited.
+fn reach(node: &Node) -> f64 {
+    if outside(node) { 0.3 } else { 1.0 }
 }
 
 /// Best score first, then id, so equal inputs give equal order.
@@ -459,7 +568,8 @@ fn walk(cx: &Context, seeds: &[(NodeId, f64)], budget: &Budget) -> Vec<NodeId> {
             if *other == id {
                 continue;
             }
-            let s = here.score * DECAY * edge_weight(e);
+            let discount = cx.graph.node(other).map_or(1.0, reach);
+            let s = here.score * DECAY * edge_weight(e) * discount;
             let best = next.entry(other.clone()).or_default();
             *best = best.max(s);
         }
@@ -482,10 +592,12 @@ fn walk(cx: &Context, seeds: &[(NodeId, f64)], budget: &Budget) -> Vec<NodeId> {
             }
         }
     }
+    // Seeds first: a node the question named is never cut for a neighbour.
     let mut ranked: Vec<(NodeId, Reached)> = reached.into_iter().collect();
     ranked.sort_by(|(a, ra), (b, rb)| {
-        rb.score
-            .total_cmp(&ra.score)
+        (ra.depth > 0)
+            .cmp(&(rb.depth > 0))
+            .then_with(|| rb.score.total_cmp(&ra.score))
             .then_with(|| ra.depth.cmp(&rb.depth))
             .then_with(|| a.as_str().cmp(b.as_str()))
     });
@@ -517,19 +629,20 @@ fn edges_between(cx: &Context, ranked: &[NodeId], max: usize) -> Vec<Edge> {
     out
 }
 
-/// Bytes a slice of `text` costs in the prompt.
-fn slice_cost(text: &str) -> usize {
+/// Bytes a slice of `text` from `file` costs in the prompt.
+fn slice_cost(file: &str, text: &str) -> usize {
     SLICE_OVERHEAD
+        + file.len()
         + text
             .split('\n')
             .map(|l| l.len() + LINE_OVERHEAD)
             .sum::<usize>()
 }
 
-/// The first lines of `text` whose cost fits in `max` bytes; `None` when not
-/// even one does.
-fn fit(text: &str, max: usize) -> Option<String> {
-    let mut used = SLICE_OVERHEAD;
+/// The first lines of `text` from `file` whose cost fits in `max` bytes;
+/// `None` when not even one does.
+fn fit(file: &str, text: &str, max: usize) -> Option<String> {
+    let mut used = SLICE_OVERHEAD + file.len();
     let mut lines = Vec::new();
     for line in text.split('\n') {
         used += line.len() + LINE_OVERHEAD;
@@ -552,15 +665,35 @@ fn span_to_show(node: &Node, max_lines: u32) -> Option<Span> {
         (_, Some(s)) => s.start.max(1),
     };
     // A node enrichment did not reach has only its first line; it is shown
-    // from there.
+    // from there. An enriched node that is one line long (a variant, a
+    // constant) is shown as that line.
     let end = match node.span {
-        Some(s) if node.kind != NodeKind::File && s.end > s.start => s.end,
+        Some(s)
+            if node.kind != NodeKind::File && (s.end > s.start || node.content_hash.is_some()) =>
+        {
+            s.end.max(s.start)
+        }
         _ => u32::MAX,
     };
     Some(Span {
         start,
         end: end.min(start.saturating_add(max_lines.max(1) - 1)),
     })
+}
+
+/// The part of `span` of `file` from its start up to the first slice already
+/// taken, or `None` when a slice already holds its first line. A file's top
+/// lines stop where a symbol's slice begins.
+fn free_part(taken: &[RetrievedSlice], file: &str, mut span: Span) -> Option<Span> {
+    for s in taken.iter().map(|s| &s.slice).filter(|s| s.file == file) {
+        if s.covers(span.start) {
+            return None;
+        }
+        if span.start < s.span.start && s.span.start <= span.end {
+            span.end = s.span.start - 1;
+        }
+    }
+    Some(span)
 }
 
 /// Source slices for `nodes` in rank order, within the budget. Symbols come
@@ -591,23 +724,20 @@ fn pack(
         let (Some(file), Some(span)) = (node.file.as_deref(), span_to_show(node, lines)) else {
             continue;
         };
-        if file.chars().any(char::is_control)
-            || out.iter().any(|s| {
-                s.slice.file == file
-                    && s.slice.span.start <= span.end
-                    && span.start <= s.slice.span.end
-            })
-        {
+        let Some(span) = free_part(&out, file, span) else {
+            continue;
+        };
+        if file.chars().any(char::is_control) {
             continue;
         }
         let Some(text) = cx.source.lines(file, span) else {
             continue;
         };
-        let Some(text) = fit(&text, left) else {
+        let Some(text) = fit(file, &text, left) else {
             continue;
         };
         if let Some(slice) = SourceSlice::new(file, span.start, text) {
-            left = left.saturating_sub(slice_cost(&slice.text));
+            left = left.saturating_sub(slice_cost(file, &slice.text));
             out.push(RetrievedSlice {
                 node: node.id.clone(),
                 slice,
@@ -624,7 +754,7 @@ mod tests {
     #[test]
     fn terms_drop_question_words_and_join_neighbours() {
         let t = terms("How does NoteService::create save notes?");
-        let names: Vec<&str> = t.iter().map(|(s, _)| s.as_str()).collect();
+        let names: Vec<&str> = t.iter().map(|t| t.text.as_str()).collect();
         assert!(names.contains(&"noteservice"));
         assert!(names.contains(&"create"));
         assert!(names.contains(&"save"));
@@ -633,7 +763,48 @@ mod tests {
         assert!(names.contains(&"create_save"));
         assert!(!names.iter().any(|n| *n == "how" || *n == "does"));
         assert!(terms("how does it work?").is_empty());
+        let t = terms("What is in src/store.rs? And in .save()?");
+        assert!(t.iter().any(|t| t.text == "src/store.rs" && t.weight > 1.0));
+        assert!(!t.iter().any(|t| t.text.contains('(')));
         assert!(terms("").is_empty());
+    }
+
+    #[test]
+    fn words_split_where_code_meets_text_without_spaces() {
+        assert_eq!(
+            words("create_noteはどうやって保存しますか"),
+            ["create_note", "はどうやって保存しますか"]
+        );
+        assert_eq!(words("`NoteService::create()`"), ["noteservice", "create"]);
+        assert_eq!(words("__init__ é"), ["init", "é"]);
+    }
+
+    #[test]
+    fn short_words_match_exact_names_only_and_words_are_capped() {
+        let t = terms("how does the db module work?");
+        let db = t.iter().find(|t| t.text == "db").unwrap();
+        assert!(db.exact);
+        assert!(!t.iter().find(|t| t.text == "module").unwrap().exact);
+        assert!(!t.iter().any(|t| t.text == "is" || t.text == "it"));
+        let many: String = (0..100).map(|i| format!("word{i} ")).collect();
+        let t = terms(&many);
+        assert_eq!(
+            t.iter().filter(|t| !t.text.contains('_')).count(),
+            MAX_WORDS
+        );
+    }
+
+    #[test]
+    fn free_part_stops_before_a_slice_already_taken() {
+        let taken = vec![RetrievedSlice {
+            node: NodeId::new("n"),
+            slice: SourceSlice::new("a.rs", 10, "x\ny\nz").unwrap(),
+        }];
+        let span = |start, end| Span { start, end };
+        assert_eq!(free_part(&taken, "a.rs", span(1, 40)), Some(span(1, 9)));
+        assert_eq!(free_part(&taken, "a.rs", span(11, 40)), None);
+        assert_eq!(free_part(&taken, "a.rs", span(13, 40)), Some(span(13, 40)));
+        assert_eq!(free_part(&taken, "b.rs", span(1, 40)), Some(span(1, 40)));
     }
 
     #[test]
@@ -649,11 +820,14 @@ mod tests {
     #[test]
     fn fit_keeps_whole_lines_within_the_bytes() {
         let text = "aaaa\nbbbb\ncccc";
-        let one = SLICE_OVERHEAD + 4 + LINE_OVERHEAD;
-        assert_eq!(fit(text, one).as_deref(), Some("aaaa"));
-        assert_eq!(fit(text, one - 1), None);
-        assert_eq!(fit(text, usize::MAX).as_deref(), Some(text));
-        assert_eq!(slice_cost(text), SLICE_OVERHEAD + 3 * (4 + LINE_OVERHEAD));
+        let one = SLICE_OVERHEAD + 5 + 4 + LINE_OVERHEAD;
+        assert_eq!(fit("src/a", text, one).as_deref(), Some("aaaa"));
+        assert_eq!(fit("src/a", text, one - 1), None);
+        assert_eq!(fit("src/a", text, usize::MAX).as_deref(), Some(text));
+        assert_eq!(
+            slice_cost("src/a", text),
+            SLICE_OVERHEAD + 5 + 3 * (4 + LINE_OVERHEAD)
+        );
     }
 
     #[test]
@@ -680,6 +854,12 @@ mod tests {
         assert_eq!(span_to_show(&n, 40), Some(Span { start: 10, end: 12 }));
         n.span = Some(Span { start: 10, end: 10 });
         assert_eq!(span_to_show(&n, 40), Some(Span { start: 10, end: 49 }));
+        n.content_hash = Some("h".into());
+        assert_eq!(
+            span_to_show(&n, 40),
+            Some(Span { start: 10, end: 10 }),
+            "an enriched one-line node is that line"
+        );
         n.kind = NodeKind::File;
         assert_eq!(span_to_show(&n, 40), Some(Span { start: 1, end: 40 }));
         n.kind = NodeKind::External;

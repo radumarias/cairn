@@ -20,6 +20,10 @@ const MAX_FACT_NODES: usize = 40;
 /// Most edges listed in the facts.
 const MAX_FACT_EDGES: usize = 60;
 
+/// Most characters of a signature or doc comment in the facts. The source
+/// budget does not count the facts, so each is kept short.
+const MAX_FACT_CHARS: usize = 240;
+
 /// The model says it answered.
 pub const ANSWERED: &str = "answered";
 
@@ -79,6 +83,15 @@ fn one_line(text: &str) -> String {
         .collect()
 }
 
+/// `text` cut to [`MAX_FACT_CHARS`] characters, with `...` when cut.
+fn short(text: &str) -> String {
+    let mut out: String = text.chars().take(MAX_FACT_CHARS).collect();
+    if text.chars().nth(MAX_FACT_CHARS).is_some() {
+        out.push_str("...");
+    }
+    out
+}
+
 /// The wire name of a node kind, such as `function`.
 fn kind_word(kind: NodeKind) -> String {
     serde_json::to_value(kind)
@@ -114,10 +127,14 @@ pub fn user_prompt(r: &Retrieval) -> String {
     for n in r.subgraph.nodes.iter().take(MAX_FACT_NODES) {
         let mut line = format!("node: {}", describe(n));
         if let Some(sig) = &n.signature {
-            line.push_str(&format!("; signature: {sig}"));
+            line.push_str(&format!("; signature: {}", short(sig)));
         }
-        if let Some(doc) = &n.doc {
-            line.push_str(&format!("; doc comment: {doc}"));
+        if let Some(doc) = n
+            .doc
+            .as_deref()
+            .and_then(|d| d.lines().find(|l| !l.trim().is_empty()))
+        {
+            line.push_str(&format!("; doc comment: {}", short(doc)));
         }
         out.push_str("- ");
         out.push_str(&one_line(&line));
