@@ -21,7 +21,7 @@ Milestone 1, the read-only explorer, is built: open a repository, start from its
 - The local graphify CLI, version 0.9.128 or newer in the 0.9 line. It is required: Cairn refuses to start without it and never uses hosted Graphify.
 
   ```bash
-  uv tool install graphifyy
+  uv tool install 'graphifyy>=0.9.128,<0.10'
   ```
 
   (The package is `graphifyy`, the command is `graphify`. To use a graphify that is not on `PATH`, set `CAIRN_GRAPHIFY_BIN` to its path.)
@@ -34,7 +34,7 @@ No API key, account or agent CLI is needed for milestone 1.
 git clone https://github.com/radumarias/cairn.git
 cd cairn
 (cd ui && npm ci && npm run build)    # the UI is embedded at compile time
-cargo install --path crates/cairn-cli # installs the `cairn` binary
+cargo install --locked --path crates/cairn-cli # installs `cairn`
 ```
 
 Build the UI before the binary. If you build it later, run `touch crates/cairn-server/build.rs` and build the binary again, otherwise it serves a page that says the UI is not built.

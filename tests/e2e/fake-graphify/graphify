@@ -1,8 +1,10 @@
 #!/bin/sh
 # A stand-in for graphify, for running the e2e test where graphify is not
-# installed: `CAIRN_GRAPHIFY_BIN=tests/e2e/fake-graphify/graphify`. CI uses the
-# real graphify. `extract` and `update` copy graph.json (next to this script)
-# into graphify-out/ of the current directory, which cairn sets to the repo.
+# installed: from tests/e2e, `CAIRN_GRAPHIFY_BIN=$PWD/fake-graphify/graphify`.
+# CI uses the real graphify. graph.json is real graphify 0.9.128 output for
+# fixtures/repos/rust-notes (`extract --code-only --cargo`). `extract` and
+# `update` copy it into graphify-out/ of the current directory, which cairn
+# sets to the repo.
 here=$(cd "$(dirname "$0")" && pwd)
 case "$1" in
   --version) echo "graphify 0.9.128" ;;

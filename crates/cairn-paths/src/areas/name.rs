@@ -147,12 +147,13 @@ fn stem(file: &str) -> &str {
     }
 }
 
-/// The member's path from the root, labels joined by `/`, the root left out.
+/// The member's path from the root, labels joined by `/`, the root and the
+/// root package (labelled like the repository) left out.
 fn full_path(tree: &Hierarchy, item: &HierarchyItem) -> String {
     let chain = tree.ancestors(&item.id);
     let labels: Vec<&str> = chain
         .iter()
-        .filter(|i| i.level != HierarchyLevel::Repo)
+        .filter(|i| i.level != HierarchyLevel::Repo && i.id.as_str() != ROOT_PACKAGE_ID)
         .map(|i| i.label.as_str())
         .collect();
     if labels.is_empty() {

@@ -32,9 +32,23 @@ async function search(page: Page, q: string): Promise<string> {
   return currentNodeId(page);
 }
 
+// No request may leave the machine: the UI is embedded and offline. Any
+// request to another host is blocked and fails the test.
+let offHost: string[] = [];
+
 test.beforeEach(async ({ page }) => {
-  // No request may leave the machine: the UI is embedded and offline.
-  await page.route(/^https?:\/\/(?!127\.0\.0\.1[:/])/, (route) => route.abort());
+  offHost = [];
+  await page.route(
+    (u) => u.hostname !== "127.0.0.1",
+    (route) => {
+      offHost.push(route.request().url());
+      return route.abort();
+    },
+  );
+});
+
+test.afterEach(() => {
+  expect(offHost, "requests that left 127.0.0.1").toEqual([]);
 });
 
 test("Start here shows the repository, its areas and entry points", async ({ page }) => {

@@ -223,10 +223,8 @@ fn names_come_from_paths_never_say_community_and_stay_unique() {
     let mut j = GraphJson::new();
     for path in [
         "Community/f.rs",
-        "a/util/f.rs",
-        "a/g.rs",
-        "b/util/f.rs",
-        "b/g.rs",
+        "c/part0.rs",
+        "d/part0.rs",
         "w/mod.rs",
         "src/lib.rs",
         "big/x.rs",
@@ -289,17 +287,30 @@ fn a_root_package_is_left_out_of_names() {
     // A Cargo.toml at the root makes a root package labelled like the repo;
     // `src/lib.rs` is still named `src/lib.rs`, not `notes/src/lib.rs`.
     let mut j = GraphJson::new();
-    for path in ["src/lib.rs", "src/validate.rs", "w/mod.rs"] {
+    for path in [
+        "src/lib.rs",
+        "src/validate.rs",
+        "w/mod.rs",
+        "a/util/f.rs",
+        "b/util/f.rs",
+    ] {
         j.file(path, None);
     }
     let g = j.graph();
     let packages: BTreeSet<String> = [String::new()].into();
     let tree = Hierarchy::build_with_packages(&g, "notes", &packages);
+    let draft = |m: &str| Draft::new(&tree, vec![HierarchyId::new(m)]);
     let drafts = [
-        Draft::new(&tree, vec![HierarchyId::new("file:src/lib.rs")]),
-        Draft::new(&tree, vec![HierarchyId::new("file:w/mod.rs")]),
+        draft("file:src/lib.rs"),
+        draft("file:w/mod.rs"),
+        // Same short name: named by the whole path, still without `notes/`.
+        draft("file:a/util/f.rs"),
+        draft("file:b/util/f.rs"),
     ];
-    assert_eq!(name::names(&tree, &drafts), ["src/lib.rs", "w/mod.rs"]);
+    assert_eq!(
+        name::names(&tree, &drafts),
+        ["src/lib.rs", "w/mod.rs", "a/util/f.rs", "b/util/f.rs"]
+    );
 }
 
 #[test]

@@ -104,7 +104,8 @@ jobs:
           set -e
           cat r1.out r1.err
           echo "exit code: $code"
-          test "$code" -ne 0 && test "$code" -ne 124
+          # 3 is the documented exit code for a missing graphify.
+          test "$code" -eq 3
           grep -F "uv tool install graphifyy" r1.err
           test ! -e "$repo/graphify-out"
       - name: Install Playwright
