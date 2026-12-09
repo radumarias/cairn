@@ -19,5 +19,6 @@ tree-sitter = "0.26"
 tree-sitter-rust = "0.24"
 
 [dev-dependencies]
+cairn-graph = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3"

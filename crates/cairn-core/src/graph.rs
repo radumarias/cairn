@@ -27,6 +27,8 @@ pub enum NodeKind {
     Struct,
     /// An enum.
     Enum,
+    /// One variant of an enum.
+    Variant,
     /// A trait or interface.
     Trait,
     /// An implementation block.
@@ -103,8 +105,14 @@ impl Relation {
     pub const IMPLEMENTS: &'static str = "implements";
     /// A type inherits from another.
     pub const INHERITS: &'static str = "inherits";
-    /// A variant belongs to an enum.
+    /// An enum has a variant (the edge leaves the enum).
     pub const CASE_OF: &'static str = "case_of";
+
+    /// Whether the edge places its target inside its source (`contains`,
+    /// `method`, `case_of`), as opposed to linking two separate things.
+    pub fn is_containment(&self) -> bool {
+        matches!(self.as_str(), Self::CONTAINS | Self::METHOD | Self::CASE_OF)
+    }
 }
 
 /// How graphify came by an edge, in graphify's spelling.

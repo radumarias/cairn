@@ -1,8 +1,8 @@
-//! Building the tree from file paths and `contains` / `method` edges.
+//! Building the tree from file paths and `contains` / `method` / `case_of` edges.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cairn_core::{HierarchyId, HierarchyItem, HierarchyLevel, Node, NodeId, NodeKind, Relation};
+use cairn_core::{HierarchyId, HierarchyItem, HierarchyLevel, Node, NodeId, NodeKind};
 use cairn_graph::load::Graph;
 
 use super::{Hierarchy, ROOT_ID, ROOT_PACKAGE_ID, Rollup};
@@ -51,7 +51,8 @@ struct Builder<'g> {
     packages: &'g BTreeSet<String>,
     /// Code nodes by file path key, each list sorted by id.
     files: BTreeMap<&'g str, Vec<&'g Node>>,
-    /// Target node to the sources of its incoming `contains` / `method` edges.
+    /// Target node to the sources of its incoming `contains` / `method` /
+    /// `case_of` edges.
     containers: HashMap<&'g NodeId, Vec<&'g NodeId>>,
     items: Vec<HierarchyItem>,
     parent: Vec<Option<usize>>,
@@ -66,8 +67,7 @@ pub(super) fn build(graph: &Graph, root_label: &str, packages: &BTreeSet<String>
     }
     let mut containers: HashMap<&NodeId, Vec<&NodeId>> = HashMap::new();
     for e in graph.edges() {
-        let r = e.relation.as_str();
-        if r == Relation::CONTAINS || r == Relation::METHOD {
+        if e.relation.is_containment() {
             containers.entry(&e.target).or_default().push(&e.source);
         }
     }
@@ -315,7 +315,7 @@ impl<'g> Builder<'g> {
     }
 
     /// The parent of each symbol of one file: the source of an incoming
-    /// `contains` or `method` edge from another symbol of the same file (the
+    /// `contains`, `method` or `case_of` edge from another symbol of the same file (the
     /// earliest line, then the smallest id), else `None` for the file itself.
     /// Cycles are cut where they are found, walking the symbols in id order.
     fn symbol_parents(&self, symbols: &[&'g Node]) -> HashMap<&'g NodeId, Option<&'g NodeId>> {

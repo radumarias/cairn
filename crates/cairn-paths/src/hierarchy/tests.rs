@@ -471,3 +471,17 @@ fn names_the_root_after_a_fixture_repo() {
     let tree = Hierarchy::build(&g, None);
     assert_eq!(tree.root().label, DEFAULT_ROOT_LABEL);
 }
+
+/// On real graphify output, enum variants (`case_of` edges) sit under their enum.
+#[test]
+fn real_graph_nests_enum_variants_under_their_enum() {
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/graphs/rust-notes/0.9.128");
+    let g = cairn_graph::load::load_graph(&dir).unwrap();
+    let tree = tree_of(&g);
+    assert_well_formed(&tree, &g);
+    let item = tree
+        .get(&id("sym:src_error_noteserror_badid"))
+        .expect("BadId item");
+    assert_eq!(item.parent, Some(id("sym:src_error_noteserror")));
+}

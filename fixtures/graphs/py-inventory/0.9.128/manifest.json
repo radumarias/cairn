@@ -1,0 +1,34 @@
+{
+ "conftest.py": {
+  "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+  "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+ },
+ "inventory/__init__.py": {
+  "ast_hash": "cb1d2132f68a06a555cedcd733f999d2",
+  "semantic_hash": "cb1d2132f68a06a555cedcd733f999d2"
+ },
+ "inventory/__main__.py": {
+  "ast_hash": "746aff14c3a098a28fe9d01d54f174a9",
+  "semantic_hash": "746aff14c3a098a28fe9d01d54f174a9"
+ },
+ "inventory/cli.py": {
+  "ast_hash": "1afe494dd981733843d8701b1ae5b97a",
+  "semantic_hash": "1afe494dd981733843d8701b1ae5b97a"
+ },
+ "inventory/models.py": {
+  "ast_hash": "d8f5fde17dda3b8f6f6339b90f0119d4",
+  "semantic_hash": "d8f5fde17dda3b8f6f6339b90f0119d4"
+ },
+ "inventory/pricing.py": {
+  "ast_hash": "40397558c8a5ce714225db1fc7132e0d",
+  "semantic_hash": "40397558c8a5ce714225db1fc7132e0d"
+ },
+ "inventory/warehouse.py": {
+  "ast_hash": "583c59c9ce1a944b3fcd391256336d43",
+  "semantic_hash": "583c59c9ce1a944b3fcd391256336d43"
+ },
+ "tests/test_warehouse.py": {
+  "ast_hash": "545842323d6b7c7586bd4c6a3d35b6ff",
+  "semantic_hash": "545842323d6b7c7586bd4c6a3d35b6ff"
+ }
+}

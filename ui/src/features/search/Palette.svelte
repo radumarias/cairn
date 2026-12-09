@@ -7,7 +7,7 @@
   type Kind = Schemas["NodeKind"];
 
   const kinds: Record<Kind, true> = {
-    file: true, module: true, struct: true, enum: true, trait: true, impl: true, function: true,
+    file: true, module: true, struct: true, enum: true, variant: true, trait: true, impl: true, function: true,
     method: true, const: true, type: true, macro: true, test: true, external: true, unknown: true,
   };
 

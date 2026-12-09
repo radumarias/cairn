@@ -85,6 +85,7 @@ fn symbol(
         "struct_item",
         "union_item",
         "enum_item",
+        "enum_variant",
         "trait_item",
         "impl_item",
         "function_item",
@@ -103,6 +104,7 @@ fn symbol(
     let kind = match node.kind() {
         "struct_item" | "union_item" => NodeKind::Struct,
         "enum_item" => NodeKind::Enum,
+        "enum_variant" => NodeKind::Variant,
         "trait_item" => NodeKind::Trait,
         "impl_item" => NodeKind::Impl,
         "function_item" | "function_signature_item" => {
@@ -488,6 +490,7 @@ fn not_a_test() {}
         assert_eq!(k("S"), NodeKind::Struct);
         assert_eq!(k("U"), NodeKind::Struct);
         assert_eq!(k("E"), NodeKind::Enum);
+        assert_eq!(k("A"), NodeKind::Variant);
         assert_eq!(k("T"), NodeKind::Trait);
         assert_eq!(k("T for S"), NodeKind::Impl);
         assert_eq!(k("req"), NodeKind::Method);

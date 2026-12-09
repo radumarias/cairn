@@ -1,0 +1,30 @@
+{
+ "package.json": {
+  "ast_hash": "028c7b15e5eed4906589efa33e59df0e",
+  "semantic_hash": "028c7b15e5eed4906589efa33e59df0e"
+ },
+ "src/circle.ts": {
+  "ast_hash": "d4ce2884f89e79f63656b9aecd5f4e13",
+  "semantic_hash": "d4ce2884f89e79f63656b9aecd5f4e13"
+ },
+ "src/index.ts": {
+  "ast_hash": "1dde269825c2fb91fb70e7660b48897d",
+  "semantic_hash": "1dde269825c2fb91fb70e7660b48897d"
+ },
+ "src/rect.ts": {
+  "ast_hash": "10b766e33083fbb2f5c443bb70ca38fb",
+  "semantic_hash": "10b766e33083fbb2f5c443bb70ca38fb"
+ },
+ "src/shape.ts": {
+  "ast_hash": "edc868ca566eb38ffc351bef8522fd3d",
+  "semantic_hash": "edc868ca566eb38ffc351bef8522fd3d"
+ },
+ "src/total.ts": {
+  "ast_hash": "bac5335b874b7d3dc273f6dbcf7b6771",
+  "semantic_hash": "bac5335b874b7d3dc273f6dbcf7b6771"
+ },
+ "test/total.test.ts": {
+  "ast_hash": "6075ee06cf9517f695cfb2ae00cb3544",
+  "semantic_hash": "6075ee06cf9517f695cfb2ae00cb3544"
+ }
+}

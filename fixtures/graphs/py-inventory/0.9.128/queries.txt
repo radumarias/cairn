@@ -1,0 +1,50 @@
+# $ graphify path build_demo apply_tax --undirected
+# Shortest path (2 hops):
+#   build_demo() <--imports [EXTRACTED]-- test_warehouse.py --imports [EXTRACTED]--> apply_tax()
+# Path confidence: EXTRACTED (weakest hop 1: imports)
+path inventory_cli_build_demo inventory_pricing_apply_tax 2
+
+# $ graphify explain apply_tax --all
+# Node: apply_tax()
+#   ID:        inventory_pricing_apply_tax
+#   Source:    inventory/pricing.py L1
+#   Type:      code
+#   Community: 2
+#   Degree:    5
+#
+# Connections (5):
+#   <-- warehouse.py [imports] [EXTRACTED] inventory/warehouse.py:L2
+#   <-- test_warehouse.py [imports] [EXTRACTED] tests/test_warehouse.py:L2
+#   <-- .total_with_tax() [calls] [EXTRACTED] inventory/warehouse.py:L16
+#   <-- pricing.py [contains] [EXTRACTED] inventory/pricing.py:L1
+#   <-- test_apply_tax_default_rate() [calls] [EXTRACTED] tests/test_warehouse.py:L10
+callers inventory_pricing_apply_tax inventory_warehouse_warehouse_total_with_tax,tests_test_warehouse_test_apply_tax_default_rate
+
+# $ graphify explain Warehouse
+# Node: Warehouse
+#   ID:        inventory_warehouse_warehouse
+#   Source:    inventory/warehouse.py L5
+#   Type:      code
+#   Community: 1
+#   Degree:    8
+#
+# Connections (8):
+#   --> Stock [uses] [INFERRED 0.95] inventory/warehouse.py:L7
+#   <-- cli.py [imports] [EXTRACTED] inventory/cli.py:L2
+#   <-- build_demo() [calls] [EXTRACTED] inventory/cli.py:L6
+#   <-- warehouse.py [contains] [EXTRACTED] inventory/warehouse.py:L5
+#   --> .total_with_tax() [method] [EXTRACTED] inventory/warehouse.py:L15
+#   --> .add() [method] [EXTRACTED] inventory/warehouse.py:L9
+#   --> .total_value() [method] [EXTRACTED] inventory/warehouse.py:L12
+#   --> .__init__() [method] [EXTRACTED] inventory/warehouse.py:L6
+
+# $ graphify affected apply_tax
+# Affected nodes for apply_tax()
+# Relations: calls, indirect_call, references, imports, imports_from, dynamic_import, re_exports, inherits, extends, implements, uses, mixes_in, embeds, defines, requires
+# Depth: 2
+# - .total_with_tax() [calls] inventory/warehouse.py:L16
+# - test_apply_tax_default_rate() [calls] tests/test_warehouse.py:L10
+# - warehouse.py [imports] inventory/warehouse.py:L2
+# - test_warehouse.py [imports] tests/test_warehouse.py:L2
+# - cli.py [imports_from] inventory/cli.py:L2
+

@@ -34,7 +34,7 @@ mod tests;
 
 use std::collections::{BTreeMap, HashMap};
 
-use cairn_core::{Area, AreaId, HierarchyId, Link, NodeId, Relation};
+use cairn_core::{Area, AreaId, HierarchyId, Link, NodeId};
 use cairn_graph::load::Graph;
 
 use crate::hierarchy::{Hierarchy, Rollup};
@@ -233,8 +233,7 @@ impl Stats {
         let mut touching = vec![0u64; areas];
         let mut degree: BTreeMap<&NodeId, u64> = BTreeMap::new();
         for e in graph.edges() {
-            let r = e.relation.as_str();
-            if r == Relation::CONTAINS || r == Relation::METHOD {
+            if e.relation.is_containment() {
                 continue; // a file is never split, so these always stay inside
             }
             let (a, b) = (by_node.get(&e.source), by_node.get(&e.target));

@@ -465,12 +465,12 @@ recorded in ARCHITECTURE.md under "Server and UI".
   before T21 and T22 start.
 - [#69](https://github.com/radumarias/cairn/issues/69): calls through a method on
   a value, and import stubs. A design decision; it is tied to #71.
-- [#70](https://github.com/radumarias/cairn/issues/70): `fixtures/graphs/` was
-  never committed, so three crate tests that should read real graphify output
-  check nothing.
-- Smaller, no issue yet: enum variants have no `NodeKind` (5 of 47 code nodes stay
-  `unknown`; needs a contract change), and the Cargo package node is listed at
-  symbol level though graphify gives it no edge.
+- [#70](https://github.com/radumarias/cairn/issues/70) (done): `fixtures/graphs/`
+  now holds real graphify 0.9.128 output, which the loader, query and enrichment
+  tests read. It also added `NodeKind::Variant`, so enum variants are enriched
+  and nest under their enum.
+- Smaller, no issue yet: the Cargo package node is listed at symbol level though
+  graphify gives it no edge.
 - Dependency licences are compatible with Apache-2.0. `lightningcss` (MPL-2.0)
   is a build tool of the UI and is not shipped.
 

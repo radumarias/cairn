@@ -1,0 +1,57 @@
+# $ graphify path main check_title --undirected
+# Shortest path (4 hops):
+#   main() --calls [INFERRED 0.85]--> handle_request() --calls [INFERRED 0.85]--> dispatch() --references [EXTRACTED]--> NotesError <--references [EXTRACTED]-- check_title()
+# Path confidence: INFERRED (weakest hop 1: calls, score 0.85) (weakest of 7 equal-length routes)
+path src_main_main src_validate_check_title 4
+
+# $ graphify path dispatch check_title --undirected
+# Shortest path (2 hops):
+#   dispatch() --references [EXTRACTED]--> NotesError <--references [EXTRACTED]-- check_title()
+# Path confidence: EXTRACTED (weakest hop 1: references)
+path src_router_dispatch src_validate_check_title 2
+
+# $ graphify explain check_title --all
+# Node: check_title()
+#   ID:        src_validate_check_title
+#   Source:    src/validate.rs L6
+#   Type:      code
+#   Community: 4
+#   Degree:    7
+#
+# Connections (7):
+#   --> NotesError [references] [EXTRACTED] src/validate.rs:L6
+#   <-- flow.rs [imports_from] [EXTRACTED] tests/flow.rs:L3
+#   <-- store.rs [imports_from] [EXTRACTED] src/store.rs:L5
+#   <-- validate.rs [contains] [EXTRACTED] src/validate.rs:L6
+#   <-- .save() [calls] [INFERRED 0.85] src/store.rs:L27
+#   <-- check_title_accepts_short_titles() [calls] [INFERRED 0.85] tests/flow.rs:L20
+#   <-- rejects_empty_title() [calls] [INFERRED 0.85] src/validate.rs:L23
+callers src_validate_check_title src_store_memorystore_save,src_validate_rejects_empty_title,tests_flow_check_title_accepts_short_titles
+
+# $ graphify explain NoteService
+# Node: NoteService
+#   ID:        src_service_noteservice
+#   Source:    src/service.rs L6
+#   Type:      code
+#   Community: 2
+#   Degree:    7
+#
+# Connections (7):
+#   <-- dispatch() [references] [EXTRACTED] src/router.rs:L7
+#   <-- router.rs [imports_from] [EXTRACTED] src/router.rs:L4
+#   <-- handler.rs [imports_from] [EXTRACTED] src/handler.rs:L3
+#   <-- create_note() [references] [EXTRACTED] src/handler.rs:L6
+#   <-- app.rs [imports_from] [EXTRACTED] src/app.rs:L3
+#   <-- show_note() [references] [EXTRACTED] src/handler.rs:L17
+#   <-- service.rs [contains] [EXTRACTED] src/service.rs:L6
+
+# $ graphify affected check_title
+# Affected nodes for check_title()
+# Relations: calls, indirect_call, references, imports, imports_from, dynamic_import, re_exports, inherits, extends, implements, uses, mixes_in, embeds, defines, requires
+# Depth: 2
+# - store.rs [imports_from] src/store.rs:L5
+# - flow.rs [imports_from] tests/flow.rs:L3
+# - .save() [calls] src/store.rs:L27
+# - check_title_accepts_short_titles() [calls] tests/flow.rs:L20
+# - rejects_empty_title() [calls] src/validate.rs:L23
+

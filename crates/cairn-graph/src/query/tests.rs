@@ -1,12 +1,11 @@
 use std::fs;
-use std::path::Path;
 
 use cairn_core::api::Direction;
 use cairn_core::{Confidence, NodeId, NodeKind, Relation};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::load::{Graph, parse_graph};
+use crate::load::{Graph, load_graph_file, parse_graph};
 
 fn node(id: &str, label: &str, file: &str, line: u32) -> Value {
     json!({"id": id, "label": label, "source_file": file, "source_location": format!("L{line}")})
@@ -341,34 +340,23 @@ fn queries_do_not_mutate() {
     assert_eq!((g.node_count(), g.edge_count()), (n, e));
 }
 
-/// Cross-check against graphify's own answers when T04 has recorded them.
+/// Cross-check against graphify's own answers, recorded by
+/// `scripts/make-fixtures.sh`.
 ///
-/// Each `fixtures/graphs/<name>/` holds `graph.json` and `queries.txt`. The
-/// format read here, one per line (`#` comments and blank lines skipped):
+/// Each `fixtures/graphs/<tree>/<graphify version>/` holds `graph.json` and
+/// `queries.txt`. The format read here, one per line (`#` comments, which hold
+/// graphify's raw answers, and blank lines skipped):
 /// `path <from> <to> <hops>` (undirected hop count, `-` for no path) and
 /// `callers <id> <id,id,...>` (`-` for none). Any other line fails the test.
 #[test]
 fn matches_recorded_graphify_queries() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/graphs");
-    let Ok(entries) = fs::read_dir(&dir) else {
-        eprintln!(
-            "skipped: {} not present (T04 graph recordings missing)",
-            dir.display()
-        );
-        return;
-    };
     let mut checked = 0;
-    let mut seen_queries = false;
-    for entry in entries.flatten() {
-        let (graph_json, queries) = (
-            entry.path().join("graph.json"),
-            entry.path().join("queries.txt"),
-        );
-        let (Ok(bytes), Ok(text)) = (fs::read(&graph_json), fs::read_to_string(&queries)) else {
-            continue;
-        };
-        seen_queries = true;
-        let g = parse_graph(&bytes).unwrap();
+    for graph_json in crate::load::tests::fixture_graphs() {
+        let queries = graph_json.with_file_name("queries.txt");
+        let g = load_graph_file(&graph_json).unwrap();
+        let text =
+            fs::read_to_string(&queries).unwrap_or_else(|e| panic!("{}: {e}", queries.display()));
+        let before = checked;
         for line in text
             .lines()
             .map(str::trim)
@@ -404,11 +392,8 @@ fn matches_recorded_graphify_queries() {
                 _ => panic!("unrecognised line in {}: {line}", queries.display()),
             }
         }
+        // Each recording must be used; zero means the format drifted.
+        assert!(checked > before, "{}: no query checked", queries.display());
     }
     eprintln!("checked {checked} recorded queries");
-    // A queries.txt that is found must be used; zero means the format drifted.
-    assert!(
-        checked > 0 || !seen_queries,
-        "queries.txt present but no query checked"
-    );
 }
