@@ -32,9 +32,20 @@ impl Areas {
                 .iter()
                 .filter(|n| !is_file_node(n) && n.kind != NodeKind::External)
                 .count();
-            let mut files: Vec<&str> = members.iter().filter_map(|n| n.file.as_deref()).collect();
+            let mut files: Vec<&str> = members
+                .iter()
+                .filter(|n| n.kind != NodeKind::External)
+                .filter_map(|n| n.file.as_deref())
+                .collect();
             files.sort_unstable();
             files.dedup();
+            let agent = area
+                .summary
+                .as_ref()
+                .is_some_and(|s| s.source == SummarySource::Agent);
+            if agent {
+                continue; // an agent's line stays; the grade was refreshed above
+            }
             if count == 0 && files.is_empty() {
                 area.summary = None;
                 continue;
