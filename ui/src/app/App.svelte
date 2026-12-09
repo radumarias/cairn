@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import PathPanel from "../features/trace/PathPanel.svelte";
   import Palette from "../features/search/Palette.svelte";
   import Overlay from "../features/shortcuts/Overlay.svelte";
   import { commandFor } from "../features/shortcuts/shortcuts";
@@ -182,6 +183,9 @@
           <View workspace={ws} />
         {/key}
       {/key}
+      {#if ws.tool === "path" && view.id === "explore"}
+        <PathPanel workspace={ws} />
+      {/if}
     </main>
     <SidePanel {data} />
   </div>

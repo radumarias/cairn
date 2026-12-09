@@ -1,0 +1,23 @@
+// PNG and SVG of the canvas as it is on screen: the cards, edges and level header
+// the reader sees. The minimap and the zoom buttons are tools, not part of the picture.
+import { toPng, toSvg } from "html-to-image";
+
+export type ImageFormat = "png" | "svg";
+
+/** The element the picture is taken of: the card canvas. */
+export function canvasElement(root: ParentNode = document): HTMLElement | null {
+  return root.querySelector<HTMLElement>('[data-testid="card-canvas"]');
+}
+
+/** Leave out the minimap and the zoom controls. */
+export function keep(node: Node): boolean {
+  if (!(node instanceof Element)) return true;
+  return !node.matches(".svelte-flow__minimap, .svelte-flow__controls, .svelte-flow__attribution");
+}
+
+/** The canvas as a data URL, in the colours of the current theme. */
+export async function canvasImage(el: HTMLElement, format: ImageFormat): Promise<string> {
+  const backgroundColor = getComputedStyle(el).backgroundColor || undefined;
+  const options = { backgroundColor, filter: keep, skipFonts: true, pixelRatio: format === "png" ? 2 : 1, cacheBust: false };
+  return format === "png" ? toPng(el, options) : toSvg(el, options);
+}

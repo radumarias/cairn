@@ -57,6 +57,8 @@ The minimap appears once the reader zooms or pans away from the fitted view.
   or nothing. Marks are redrawn when the overlay list or the overlay's own reactive
   state changes; the layout is kept. Cards carry `node` (graph node id) and `id`
   (hierarchy or area id) to match on.
+- **Tools that take clicks** (Path): `setCanvasPicker(card => boolean)` from `hooks.svelte.ts`;
+  return true when the click was used, and the canvas does not open the card.
 - **Tour focus**: `focusCanvas(ids)` rings the cards (by card id or node id) and fits
   the view to them; `focusCanvas(null)` clears it. To move the canvas to another
   level first, change the breadcrumb (`workspace.drill` / `jump`), or link to

@@ -271,6 +271,8 @@
 
   /** Open a card: unfold a `+N more`, else go down into it (a leaf is selected). */
   function open(card: Card, container: Card | null) {
+    // A tool (the Path tool) may take the click.
+    if (canvasHooks.picker?.(card)) return;
     if (isMore(card)) {
       const key = level?.key;
       if (!key) return;
