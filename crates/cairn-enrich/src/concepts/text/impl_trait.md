@@ -1,0 +1,1 @@
+`impl Trait` as a type means some single concrete type that implements the trait, chosen by the caller in an argument and by the function in a return value. It avoids naming the type and is resolved at compile time.

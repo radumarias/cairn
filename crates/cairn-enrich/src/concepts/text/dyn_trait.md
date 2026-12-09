@@ -1,0 +1,1 @@
+`dyn Trait` is a trait object: a value whose concrete type is only known at run time, called through a pointer such as `Box` or `&`. It allows a mix of types behind one trait at the cost of an indirect call.

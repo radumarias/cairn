@@ -1,0 +1,1 @@
+A plain `impl Type` block attaches methods and associated functions directly to a type, which is how Rust code gets what other languages call a class's methods. `self`, `&self` and `&mut self` say whether a method consumes, reads or changes the value.
