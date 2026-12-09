@@ -227,6 +227,8 @@ fn names_come_from_paths_never_say_community_and_stay_unique() {
         "big/x.rs",
         "big/y.rs",
         "big/z.rs",
+        "c/part0.rs",
+        "d/part0.rs",
     ] {
         j.file(path, None);
     }
@@ -264,6 +266,8 @@ fn names_come_from_paths_never_say_community_and_stay_unique() {
             "w/mod.rs and src/lib.rs",
             // Largest first, then in tree order.
             "x, g and 2 more",
+            // Members with the same short name: every member by its path.
+            "c/part0.rs, d/part0.rs and 1 more",
         ]
     );
     // The largest member gives the id.
@@ -303,4 +307,37 @@ fn islands_become_areas_with_cohesion_and_hubs() {
     // A file node with only `contains` edges is no hub.
     assert!(left.hubs.iter().all(|h| !h.as_str().contains("_rs")));
     assert!(areas.links.is_empty());
+}
+
+#[test]
+fn a_huge_directory_or_many_packages_stay_fast_and_bounded() {
+    // One directory of 3000 files: the cut buckets the files, so merging works
+    // on at most MAX_UNITS units.
+    let mut j = GraphJson::new();
+    for f in 0..3000u32 {
+        let path = format!("src/f{f:04}.rs");
+        let file = j.file(&path, Some(f / 40));
+        if f > 0 {
+            let prev = format!("src_f{:04}_rs", f - 1);
+            j.edge(&file, &prev, "imports_from", "EXTRACTED");
+        }
+    }
+    let g = j.graph();
+    let (tree, areas) = build(&g, &BTreeSet::new());
+    assert_sound(&g, &tree, &areas);
+    assert!((MIN_AREAS..=MAX_AREAS).contains(&areas.areas.len()));
+    assert!(group::cut(&g, &tree).len() <= group::MAX_UNITS);
+
+    // 600 packages straight under the repo.
+    let mut j = GraphJson::new();
+    let mut packages = BTreeSet::new();
+    for p in 0..600u32 {
+        j.file(&format!("packages/p{p:03}/index.ts"), Some(p / 10));
+        packages.insert(format!("packages/p{p:03}"));
+    }
+    let g = j.graph();
+    let (tree, areas) = build(&g, &packages);
+    assert_sound(&g, &tree, &areas);
+    assert!((MIN_AREAS..=MAX_AREAS).contains(&areas.areas.len()));
+    assert!(group::cut(&g, &tree).len() <= group::MAX_UNITS);
 }

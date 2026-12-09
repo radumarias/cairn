@@ -386,7 +386,6 @@ fn detects_packages_from_graph_paths_and_disk() {
     touch("py/pyproject.toml");
     touch("py/pkg/x.py");
     touch("other/y.rs");
-    // A manifest that only a directory above the root would reveal.
     let mut j = GraphJson::new();
     j.file("crates/a/src/lib.rs", None);
     j.file("py/pkg/x.py", None);
@@ -401,6 +400,18 @@ fn detects_packages_from_graph_paths_and_disk() {
         .map(String::from)
         .into();
     assert_eq!(found, expected);
+
+    // Nothing above the root is looked up on disk, even when a path climbs out.
+    let parent = tempfile::tempdir().unwrap();
+    let repo = parent.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(parent.path().join("m")).unwrap();
+    fs::write(parent.path().join("m/Cargo.toml"), "").unwrap();
+    fs::write(parent.path().join("Cargo.toml"), "").unwrap();
+    let mut j = GraphJson::new();
+    j.file("../m/x.rs", None);
+    j.file("/abs/y.rs", None);
+    assert!(detect_packages(&j.graph(), Some(&repo)).is_empty());
     // Without a root, only manifests the graph names.
     let expected: BTreeSet<String> = ["web", "../outside"].map(String::from).into();
     assert_eq!(detect_packages(&g, None), expected);

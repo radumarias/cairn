@@ -9,7 +9,7 @@ use cairn_graph::load::Graph;
 use super::{MAX_AREAS, MIN_AREAS};
 use crate::hierarchy::Hierarchy;
 
-/// The most units the cut may hold. Merging is quadratic in it, at worst.
+/// The most units the cut may hold. Merging is cubic in it, at worst.
 pub(crate) const MAX_UNITS: usize = 64;
 
 /// A unit is impure enough to open when at least this share of its nodes (as
@@ -50,38 +50,90 @@ fn opens(tree: &Hierarchy, item: usize) -> bool {
     ) && !tree.item_at(item).children.is_empty()
 }
 
-/// Cuts the tree into units: whole subtrees that together hold every code node.
-/// Units are item indices in pre-order.
+/// A unit of the cut: one item, or a bucket of sibling items when an item has
+/// more children than the cut has room for. Item indices, ascending.
+pub(crate) type Unit = Vec<usize>;
+
+/// The item a unit can open into its children, if any: a bucket never opens.
+fn openable(tree: &Hierarchy, unit: &Unit) -> Option<usize> {
+    match unit.as_slice() {
+        [item] if opens(tree, *item) => Some(*item),
+        _ => None,
+    }
+}
+
+fn unit_size(tree: &Hierarchy, unit: &Unit) -> u64 {
+    unit.iter().map(|&i| u64::from(tree.size_at(i))).sum()
+}
+
+fn unit_histogram(graph: &Graph, tree: &Hierarchy, unit: &Unit) -> BTreeMap<u32, u64> {
+    let mut h = BTreeMap::new();
+    for &i in unit {
+        for (c, x) in histogram(graph, tree, i) {
+            *h.entry(c).or_insert(0) += x;
+        }
+    }
+    h
+}
+
+/// Replaces the unit at `at` with its item's children, each a unit of its own
+/// when they fit within [`MAX_UNITS`], else in buckets of siblings that share
+/// their dominant community as far as possible.
+fn open(graph: &Graph, tree: &Hierarchy, units: &mut Vec<Unit>, at: usize) {
+    let kids = tree.child_indices(units[at][0]);
+    let room = MAX_UNITS - (units.len() - 1);
+    let new: Vec<Unit> = if kids.len() <= room {
+        kids.into_iter().map(|k| vec![k]).collect()
+    } else {
+        let mut keyed: Vec<(u32, usize)> = kids
+            .into_iter()
+            .map(|k| {
+                let h = histogram(graph, tree, k);
+                let dominant = h
+                    .iter()
+                    .max_by(|x, y| x.1.cmp(y.1).then(y.0.cmp(x.0)))
+                    .map_or(u32::MAX, |(&c, _)| c);
+                (dominant, k)
+            })
+            .collect();
+        keyed.sort_unstable();
+        let per = keyed.len().div_ceil(room);
+        keyed
+            .chunks(per)
+            .map(|chunk| {
+                let mut unit: Unit = chunk.iter().map(|&(_, k)| k).collect();
+                unit.sort_unstable();
+                unit
+            })
+            .collect()
+    };
+    units.splice(at..=at, new);
+}
+
+/// Cuts the tree into units that together hold every code node, at most
+/// [`MAX_UNITS`] of them.
 ///
 /// The largest openable unit is opened until there are [`MAX_AREAS`] units;
 /// then the most impure one (by graphify's communities) while it is impure
-/// enough and the cut stays within [`MAX_UNITS`]. Files are never opened.
-pub(crate) fn cut(graph: &Graph, tree: &Hierarchy) -> Vec<usize> {
-    let mut units = vec![0];
-    let open = |units: &mut Vec<usize>, at: usize| {
-        let kids = tree.child_indices(units[at]);
-        units.splice(at..=at, kids);
-    };
+/// enough and its children fit. Files are never opened.
+pub(crate) fn cut(graph: &Graph, tree: &Hierarchy) -> Vec<Unit> {
+    let mut units: Vec<Unit> = vec![vec![0]];
     while units.len() < MAX_AREAS {
         let best = (0..units.len())
-            .filter(|&k| opens(tree, units[k]))
-            .max_by(|&a, &b| {
-                tree.size_at(units[a])
-                    .cmp(&tree.size_at(units[b]))
-                    .then(units[b].cmp(&units[a]))
-            });
-        let Some(at) = best else { break };
-        open(&mut units, at);
+            .filter_map(|k| openable(tree, &units[k]).map(|i| (k, i)))
+            .max_by(|&(_, a), &(_, b)| tree.size_at(a).cmp(&tree.size_at(b)).then(b.cmp(&a)));
+        let Some((at, _)) = best else { break };
+        open(graph, tree, &mut units, at);
     }
     loop {
         let best = (0..units.len())
-            .filter(|&k| opens(tree, units[k]))
-            .filter(|&k| units.len() + tree.child_indices(units[k]).len() - 1 <= MAX_UNITS)
-            .map(|k| (k, impurity(&histogram(graph, tree, units[k]))))
-            .filter(|&(k, imp)| imp >= 2 && imp * IMPURE_SHARE >= u64::from(tree.size_at(units[k])))
-            .max_by(|&(a, ia), &(b, ib)| ia.cmp(&ib).then(units[b].cmp(&units[a])));
-        let Some((at, _)) = best else { break };
-        open(&mut units, at);
+            .filter_map(|k| openable(tree, &units[k]).map(|i| (k, i)))
+            .filter(|&(_, i)| units.len() - 1 + tree.child_indices(i).len() <= MAX_UNITS)
+            .map(|(k, i)| (k, i, impurity(&histogram(graph, tree, i))))
+            .filter(|&(_, i, imp)| imp >= 2 && imp * IMPURE_SHARE >= u64::from(tree.size_at(i)))
+            .max_by(|&(_, a, ia), &(_, b, ib)| ia.cmp(&ib).then(b.cmp(&a)));
+        let Some((at, _, _)) = best else { break };
+        open(graph, tree, &mut units, at);
     }
     units
 }
@@ -103,10 +155,12 @@ struct Group {
 /// nearest to it in the module tree. Merging runs to [`MAX_AREAS`] groups, then
 /// on to [`MIN_AREAS`] while the best-coupled pair's affinity covers at least
 /// half of its smaller group.
-pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[usize]) -> Vec<Vec<usize>> {
+pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<usize>> {
     let mut unit_of = vec![usize::MAX; tree.len()];
-    for (k, &u) in units.iter().enumerate() {
-        unit_of[u..tree.subtree_end(u)].fill(k);
+    for (k, unit) in units.iter().enumerate() {
+        for &i in unit {
+            unit_of[i..tree.subtree_end(i)].fill(k);
+        }
     }
     let n = units.len();
     let mut edges = vec![vec![0u64; n]; n];
@@ -127,10 +181,10 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[usize]) -> Vec<Vec
     let mut groups: Vec<Group> = units
         .iter()
         .enumerate()
-        .map(|(k, &u)| Group {
+        .map(|(k, u)| Group {
             units: vec![k],
-            size: u64::from(tree.size_at(u)),
-            hist: histogram(graph, tree, u),
+            size: unit_size(tree, u),
+            hist: unit_histogram(graph, tree, u),
         })
         .collect();
 
@@ -201,7 +255,8 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[usize]) -> Vec<Vec
 /// The smallest group (then the earliest) and the group nearest to it in the
 /// module tree: the deepest common ancestor of any two of their units, then the
 /// smallest, then the earliest.
-fn nearest_pair(tree: &Hierarchy, units: &[usize], groups: &[Group]) -> (usize, usize) {
+/// A bucket's items are siblings, so its first item stands for it.
+fn nearest_pair(tree: &Hierarchy, units: &[Unit], groups: &[Group]) -> (usize, usize) {
     let small = (0..groups.len())
         .min_by_key(|&g| (groups[g].size, g))
         .expect("more than one group");
@@ -229,7 +284,7 @@ fn nearest_pair(tree: &Hierarchy, units: &[usize], groups: &[Group]) -> (usize, 
                         groups[small]
                             .units
                             .iter()
-                            .map(move |&s| depth_of_lca(units[u], units[s]))
+                            .map(move |&s| depth_of_lca(units[u][0], units[s][0]))
                     })
                     .max()
                     .unwrap_or(0)

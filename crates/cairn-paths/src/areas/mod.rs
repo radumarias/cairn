@@ -56,7 +56,7 @@ pub struct Areas {
     /// The graph edges between areas, rolled up: one link per source area,
     /// target area and relation, sorted in the order of `areas`, then by relation.
     pub links: Vec<Link<AreaId>>,
-    by_node: HashMap<NodeId, usize>,
+    by_node: HashMap<NodeId, AreaId>,
 }
 
 impl Areas {
@@ -76,8 +76,9 @@ impl Areas {
         let mut group_of_item = vec![None; tree.len()];
         for (g, list) in groups.iter().enumerate() {
             for &k in list {
-                let u = units[k];
-                group_of_item[u..tree.subtree_end(u)].fill(Some(g));
+                for &u in &units[k] {
+                    group_of_item[u..tree.subtree_end(u)].fill(Some(g));
+                }
             }
         }
         let members = topmost(tree, &group_of_item, groups.len());
@@ -104,14 +105,18 @@ impl Areas {
         let stats = Stats::compute(graph, &by_node, drafts.len());
         let mut rollup = Rollup::new();
         for e in graph.edges() {
-            if let (Some(&a), Some(&b)) = (by_node.get(&e.source), by_node.get(&e.target))
-                && a != b
-            {
-                rollup.add(a, b, &e.relation, e.confidence);
+            if let (Some(&a), Some(&b)) = (by_node.get(&e.source), by_node.get(&e.target)) {
+                if a != b {
+                    rollup.add(a, b, &e.relation, e.confidence);
+                }
             }
         }
         let ids: Vec<AreaId> = drafts.iter().map(|d| d.id.clone()).collect();
         let links = rollup.into_links(|a| ids[a].clone());
+        let by_node = by_node
+            .into_iter()
+            .map(|(n, a)| (n, ids[a].clone()))
+            .collect();
 
         let areas = drafts
             .into_iter()
@@ -135,7 +140,7 @@ impl Areas {
 
     /// The area that holds a node. `None` for a node outside the hierarchy.
     pub fn area_of(&self, node: &NodeId) -> Option<&Area> {
-        self.by_node.get(node).map(|&a| &self.areas[a])
+        self.get(self.by_node.get(node)?)
     }
 
     /// The area with this id.
@@ -213,7 +218,9 @@ fn topmost(
     out
 }
 
-/// Cohesion and hubs per area.
+/// Cohesion and hubs per area. Both leave out `contains` and `method` edges:
+/// they join a file to its own symbols, never split across areas, and would
+/// make every area look cohesive and every file node a hub.
 struct Stats {
     inside: Vec<u64>,
     touching: Vec<u64>,
@@ -226,6 +233,10 @@ impl Stats {
         let mut touching = vec![0u64; areas];
         let mut degree: BTreeMap<&NodeId, u64> = BTreeMap::new();
         for e in graph.edges() {
+            let r = e.relation.as_str();
+            if r == Relation::CONTAINS || r == Relation::METHOD {
+                continue; // a file is never split, so these always stay inside
+            }
             let (a, b) = (by_node.get(&e.source), by_node.get(&e.target));
             match (a, b) {
                 (Some(&x), Some(&y)) if x == y => {
@@ -238,8 +249,7 @@ impl Stats {
                     }
                 }
             }
-            let r = e.relation.as_str();
-            if e.source != e.target && r != Relation::CONTAINS && r != Relation::METHOD {
+            if e.source != e.target {
                 for n in [&e.source, &e.target] {
                     if by_node.contains_key(n) {
                         *degree.entry(n).or_insert(0) += 1;

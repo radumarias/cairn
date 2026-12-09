@@ -14,6 +14,9 @@ const GENERIC_STEMS: [&str; 5] = ["mod", "lib", "index", "__init__", "__main__"]
 const GENERIC_DIRS: [&str; 2] = ["src", "lib"];
 
 /// A word graphify uses for its unnamed groups; never part of an area name.
+/// Names come from paths, so it can only appear through a directory or file
+/// spelled with it; that one letter is lower-cased (`communityEdition`) so a
+/// name can never be mistaken for one of graphify's.
 const BANNED: &str = "Community";
 
 /// One name per draft, in the same order, all different.
@@ -47,16 +50,14 @@ fn name(tree: &Hierarchy, draft: &Draft, qualified: bool) -> String {
         draft.members.iter().filter_map(|m| tree.get(m)).collect();
     // Stable: equal sizes keep pre-order.
     members.sort_by_key(|m| std::cmp::Reverse(tree.size(&m.id)));
-    let mut pieces: Vec<String> = Vec::new();
-    for m in members {
-        let p = if qualified {
-            full_path(tree, m)
-        } else {
-            piece(tree, m)
-        };
-        if !pieces.contains(&p) {
-            pieces.push(p);
-        }
+    let mut pieces: Vec<String> = members.iter().map(|m| piece(tree, m)).collect();
+    // Two members with the same short name are told apart by their paths.
+    let mut distinct = pieces.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    let full = qualified || distinct.len() < pieces.len();
+    if full {
+        pieces = members.iter().map(|m| full_path(tree, m)).collect();
     }
     let list = match pieces.as_slice() {
         [] => String::from("code"),
@@ -65,7 +66,7 @@ fn name(tree: &Hierarchy, draft: &Draft, qualified: bool) -> String {
         [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
     };
     let name = match shared_package(tree, draft) {
-        Some(package) if !qualified => format!("{package}: {list}"),
+        Some(package) if !full => format!("{package}: {list}"),
         _ => list,
     };
     name.replace(BANNED, &BANNED.to_lowercase())
