@@ -9,3 +9,9 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+cairn-core.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
