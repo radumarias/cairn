@@ -27,9 +27,9 @@ pub fn run(engine: &Engine, path: &Path) -> Result<()> {
     prepare(engine, path).map(|_| ())
 }
 
-/// Loads the config, ensures the graph (an existing graph is only updated),
-/// loads it, enriches it, builds the hierarchy and areas, and prints counts.
-pub fn prepare(engine: &Engine, path: &Path) -> Result<Prepared> {
+/// Loads the config, ensures the graph (an existing graph is only updated) and
+/// loads it. No enrichment: `serve` leaves that to the server's snapshot.
+pub fn load(engine: &Engine, path: &Path) -> Result<Prepared> {
     let repo = path
         .canonicalize()
         .with_context(|| format!("cannot open repository {}", path.display()))?;
@@ -46,6 +46,21 @@ pub fn prepare(engine: &Engine, path: &Path) -> Result<Prepared> {
         }
     );
     let graph = load_graph(&out_dir(&repo))?;
+    Ok(Prepared {
+        repo,
+        graph,
+        config,
+    })
+}
+
+/// [`load`], then enriches a copy of the nodes, builds the hierarchy and areas
+/// and prints counts.
+pub fn prepare(engine: &Engine, path: &Path) -> Result<Prepared> {
+    let Prepared {
+        repo,
+        graph,
+        config,
+    } = load(engine, path)?;
 
     // Enrichment works on a copy of the nodes; the server's snapshot does it for real.
     let mut nodes: Vec<_> = graph.nodes().cloned().collect();

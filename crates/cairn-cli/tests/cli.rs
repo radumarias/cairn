@@ -264,17 +264,47 @@ fn bad_config_fails_the_build() {
     assert!(stderr(&out).contains("config.toml"));
 }
 
+/// Kills the child on drop so a failed assertion does not leak the server.
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
-fn serve_prepares_then_reports_server_unavailable() {
+fn serve_serves_api_and_ui() {
+    use std::io::{BufRead, BufReader};
     let bin_dir = tempfile::tempdir().unwrap();
     let bin = fake(bin_dir.path(), "0.9.128");
     let repo = repo();
-    let out = cairn(Some(&bin))
+    let exe = assert_cmd::cargo::cargo_bin("cairn");
+    let child = std::process::Command::new(exe)
         .args(["serve", "--no-open", "--port", "0"])
         .arg(repo.path())
-        .output()
+        .env_remove("GRAPHIFY_OUT")
+        .env("CAIRN_GRAPHIFY_BIN", &bin)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert!(stdout(&out).contains("nodes: 3"));
-    assert!(stderr(&out).contains("not available yet"));
+    let mut server = Server(child);
+    let out = server.0.stdout.take().unwrap();
+    let url = BufReader::new(out)
+        .lines()
+        .map_while(Result::ok)
+        .find(|l| l.starts_with("http://"))
+        .expect("no URL printed");
+    assert!(url.ends_with('/'), "{url}");
+
+    let mut res = ureq::get(format!("{url}api/repo")).call().unwrap();
+    assert_eq!(res.status(), 200);
+    let json: serde_json::Value = res.body_mut().read_json().unwrap();
+    assert!(json.is_object(), "{json}");
+
+    let mut res = ureq::get(&url).call().unwrap();
+    assert_eq!(res.status(), 200);
+    let html = res.body_mut().read_to_string().unwrap();
+    assert!(html.to_lowercase().contains("<!doctype html"), "{html}");
 }

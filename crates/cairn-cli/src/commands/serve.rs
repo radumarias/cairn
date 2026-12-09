@@ -2,10 +2,11 @@
 
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result};
 use cairn_graph::engine::Engine;
+use cairn_server::{AppState, ServeConfig, Snapshot, bind};
 
-use super::build::prepare;
+use super::build::{Prepared, load};
 
 /// The options of `cairn serve`.
 #[derive(Debug, Clone, Default)]
@@ -20,15 +21,42 @@ pub struct ServeOptions {
 
 /// Runs `serve`.
 pub fn run(engine: &Engine, path: &Path, options: &ServeOptions) -> Result<()> {
-    let prepared = prepare(engine, path)?;
-    run_serve(&prepared, options)
+    // `Snapshot::build` enriches, so serve skips the enrichment `build` does.
+    let prepared = load(engine, path)?;
+    run_serve(prepared, options)
 }
 
-/// Starts the server. A follow-up finishes this with
-/// `cairn_server::{Snapshot, AppState, ServeConfig, bind}`: build the snapshot
-/// from `prepared.repo` and `prepared.graph`, bind on `options.port` or
-/// `prepared.config.serve.port`, print `running.url`, open it unless
-/// `options.no_open` or `!prepared.config.serve.open`, then `running.serve()`.
-fn run_serve(_prepared: &super::build::Prepared, _options: &ServeOptions) -> Result<()> {
-    bail!("the server is not available yet in this build of cairn (cairn-server is not merged)")
+/// Builds the snapshot, binds, prints the URL, opens the browser and serves
+/// until Ctrl-C.
+fn run_serve(prepared: Prepared, options: &ServeOptions) -> Result<()> {
+    let Prepared {
+        repo,
+        graph,
+        config,
+    } = prepared;
+    let snapshot = Snapshot::build(&repo, graph).context("cannot build the server snapshot")?;
+    let state = AppState::new(repo, snapshot);
+    let serve_config = ServeConfig {
+        port: options.port.or(config.serve.port),
+        token: None,
+        dev_proxy: options.dev.clone(),
+    };
+    let open_browser = config.serve.open && !options.no_open;
+
+    let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
+    runtime.block_on(async move {
+        let running = bind(serve_config, state.clone()).await?;
+        // live refresh (T18): cairn_server::watch::spawn(...)
+        println!("Cairn is running. Open this address (it contains your access token):");
+        println!("{}", running.url);
+        println!("Press Ctrl-C to stop.");
+        if open_browser && let Err(e) = open::that(&running.url) {
+            eprintln!("warning: could not open the browser: {e}");
+        }
+        tokio::select! {
+            r = running.serve() => r.context("the server stopped")?,
+            _ = tokio::signal::ctrl_c() => println!("Shutting down."),
+        }
+        Ok(())
+    })
 }
