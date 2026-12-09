@@ -327,6 +327,14 @@ dependencies = [
 [[package]]
 name = "cairn-narrate"
 version = "0.1.0"
+dependencies = [
+ "cairn-agent",
+ "cairn-core",
+ "cairn-graph",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
 
 [[package]]
 name = "cairn-paths"
