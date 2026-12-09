@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 cairn-core.workspace = true
+petgraph = { version = "0.8", default-features = false }
+serde_json.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
