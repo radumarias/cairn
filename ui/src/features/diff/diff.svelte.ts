@@ -70,7 +70,13 @@ class DiffMode {
         this.#remove = addCanvasOverlay({ id: "diff", card: mark });
       }
     } catch (e) {
-      if (run === this.#run) this.error = e instanceof Error ? e.message : "The diff could not be read.";
+      if (run === this.#run) {
+        // Marks from an earlier graph must not outlive a failed reload.
+        this.#remove?.();
+        this.#remove = null;
+        this.overlay = null;
+        this.error = e instanceof Error ? e.message : "The diff could not be read.";
+      }
     } finally {
       if (run === this.#run) this.loading = false;
     }

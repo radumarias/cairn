@@ -10,8 +10,7 @@ use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
 use cairn_core::api::{DiffOverlay, DiffStatus};
-use cairn_core::{Error, HierarchyId, Node, NodeId, Relation};
-use cairn_graph::query;
+use cairn_core::{Error, HierarchyId, Node, NodeId, NodeKind};
 use serde::Deserialize;
 
 use crate::error::{ApiError, ApiResult};
@@ -92,7 +91,11 @@ fn build(snap: &Snapshot, base: String, changes: &Changes) -> DiffOverlay {
                         start <= s.end && start + count > s.start
                     } else {
                         // Lines removed after line `start`: inside when the span holds both neighbours.
-                        (start == 0 && s.start <= 1) || (s.start <= start && start < s.end)
+                        // The end of the file counts for the file node, which has no next line.
+                        (start == 0 && s.start <= 1)
+                            || (s.start <= start
+                                && (start < s.end
+                                    || (start == s.end && node.kind == NodeKind::File)))
                     }
                 }),
             });
@@ -104,34 +107,24 @@ fn build(snap: &Snapshot, base: String, changes: &Changes) -> DiffOverlay {
     let changed: Vec<NodeId> = hit.iter().map(|h| h.2.id.clone()).collect();
 
     // Blast radius: everything that reaches a changed node over an edge that is
-    // not containment, nearest first.
+    // not containment, nearest first. One breadth-first walk from all changed
+    // nodes at once, over the same edges `query::affected` follows.
     let graph = snap.graph();
-    let relations: Vec<Relation> = {
-        let mut seen = HashSet::new();
-        graph
-            .edges()
-            .filter(|e| !e.relation.is_containment())
-            .filter(|e| seen.insert(e.relation.clone()))
-            .map(|e| e.relation.clone())
-            .collect()
-    };
-    let changed_set: HashSet<&NodeId> = changed.iter().collect();
-    let mut dist: HashMap<NodeId, (u32, usize)> = HashMap::new();
-    if !relations.is_empty() {
-        for id in &changed {
-            for a in query::affected(graph, id, None, &relations).unwrap_or_default() {
-                if changed_set.contains(&a.node.id) {
-                    continue;
-                }
-                let next = dist.len();
-                let e = dist.entry(a.node.id.clone()).or_insert((a.distance, next));
-                e.0 = e.0.min(a.distance);
+    let mut callers: HashMap<&NodeId, Vec<&NodeId>> = HashMap::new();
+    for e in graph.edges().filter(|e| !e.relation.is_containment()) {
+        callers.entry(&e.target).or_default().push(&e.source);
+    }
+    let mut seen: HashSet<&NodeId> = changed.iter().collect();
+    let mut queue: std::collections::VecDeque<&NodeId> = changed.iter().collect();
+    let mut affected: Vec<NodeId> = Vec::new();
+    while let Some(id) = queue.pop_front() {
+        for &caller in callers.get(id).into_iter().flatten() {
+            if seen.insert(caller) {
+                affected.push(caller.clone());
+                queue.push_back(caller);
             }
         }
     }
-    let mut ranked: Vec<(&NodeId, (u32, usize))> = dist.iter().map(|(k, v)| (k, *v)).collect();
-    ranked.sort_by_key(|&(_, v)| v);
-    let affected: Vec<NodeId> = ranked.into_iter().map(|(k, _)| k.clone()).collect();
 
     let items = |ids: &[NodeId]| -> Vec<HierarchyId> {
         let tree = snap.hierarchy();
@@ -175,6 +168,11 @@ fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("git")
         .arg("-C")
         .arg(root)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
         .args(["-c", "core.quotePath=false", "-c", "diff.external="])
         .args(args)
         .stdin(Stdio::null())
@@ -225,6 +223,9 @@ fn changes(root: &Path, base: Option<&str>) -> Result<Option<(String, Changes)>,
         &[
             "diff",
             "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             "--no-color",
             "--no-renames",
             "--relative",
@@ -276,10 +277,14 @@ fn default_base(root: &Path) -> Option<String> {
 fn parse_patch(patch: &str) -> BTreeMap<String, Vec<(u32, u32)>> {
     let mut out: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
     let mut file: Option<String> = None;
+    let mut after_old = false;
     for line in patch.lines() {
+        let header = std::mem::take(&mut after_old);
         if line.starts_with("diff --git ") {
             file = None;
-        } else if let Some(path) = line.strip_prefix("+++ ") {
+        } else if line.starts_with("--- ") && file.is_none() {
+            after_old = true;
+        } else if let (true, Some(path)) = (header, line.strip_prefix("+++ ")) {
             // Git adds a tab after a path that holds a space.
             let path = path.trim_end_matches('\t');
             file = path

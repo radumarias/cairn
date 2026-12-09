@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
   import { useWorkspace } from "../../lib/workspace";
   import { diffMode } from "./diff.svelte";
 
@@ -6,7 +7,9 @@
   const diff = $derived(diffMode.overlay);
   const byId = $derived(new Map((diff?.nodes ?? []).map((n) => [n.id, n] as const)));
   const label = (id: string) => byId.get(id);
-  const tests = $derived((diff?.affected ?? []).filter((id) => byId.get(id)?.kind === "test"));
+  // A test that changed is also one to run.
+  const tests = $derived([...(diff?.changed ?? []), ...(diff?.affected ?? [])].filter((id) => byId.get(id)?.kind === "test"));
+  const testSet = $derived(new SvelteSet(tests));
 </script>
 
 {#if diffMode.on}
@@ -42,7 +45,7 @@
         {/if}
       {/snippet}
       {@render list("Changed", diff.changed, "changed")}
-      {@render list("Affected", diff.affected.filter((id) => !tests.includes(id)), "affected")}
+      {@render list("Affected", diff.affected.filter((id) => !testSet.has(id)), "affected")}
       {@render list("Tests to run", tests, "affected")}
     {/if}
   </section>

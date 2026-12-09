@@ -56,7 +56,11 @@ async fn diff_marks_changed_nodes_and_their_blast_radius() {
     git(root, &["commit", "-q", "-am", "change"]);
     // An uncommitted change and an untracked file.
     let svc = root.join("src/service.rs");
-    fs::write(&svc, fs::read_to_string(&svc).unwrap() + "\n// edit\n").unwrap();
+    let text = fs::read_to_string(&svc).unwrap().replace(
+        "self.store.save(title, body)",
+        "self.store.save(title, body) /* edit */",
+    );
+    fs::write(&svc, text).unwrap();
     fs::write(root.join("src/new.rs"), "fn x() {}\n").unwrap();
 
     let (s, v) = get(&f.router, "/api/diff").await;
@@ -74,8 +78,12 @@ async fn diff_marks_changed_nodes_and_their_blast_radius() {
     );
     assert!(!changed.contains(&"store_save".to_owned()));
     let affected = ids(&v, "affected");
-    // nearest first: the caller, then the rest of the flow up to main
-    assert_eq!(affected[0], "store_save", "{affected:?}");
+    // nearest first: the callers of the two changed functions, then the rest of the flow up to main
+    assert!(
+        affected[..2].contains(&"store_save".to_owned()),
+        "{affected:?}"
+    );
+    assert_eq!(affected.last().unwrap(), "main_main", "{affected:?}");
     assert!(affected.contains(&"main_main".to_owned()));
     assert!(affected.iter().all(|a| !changed.contains(a)));
     assert!(ids(&v, "changed_items").contains(&"file:src/validate.rs".to_owned()));
@@ -84,6 +92,27 @@ async fn diff_marks_changed_nodes_and_their_blast_radius() {
     let (s, v) = get(&f.router, "/api/diff?base=HEAD").await;
     assert_eq!(s, StatusCode::OK);
     assert!(!ids(&v, "changed").contains(&"validate_check_title".to_owned()));
+
+    // An explicit base is a commit: the first one, so the change counts again.
+    let first = String::from_utf8(
+        Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["rev-parse", "main"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let (s, v) = get(&f.router, &format!("/api/diff?base={}", first.trim())).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["base"], first.trim());
+    assert!(ids(&v, "changed").contains(&"validate_check_title".to_owned()));
+    // The uncommitted edit inside a service function marks it.
+    assert!(
+        ids(&v, "changed").contains(&"service_create".to_owned()),
+        "{v}"
+    );
 
     for bad in ["--output=x", "no-such-ref", "-"] {
         let (s, v) = get(&f.router, &format!("/api/diff?base={bad}")).await;
@@ -99,4 +128,40 @@ async fn diff_outside_git_is_git_required() {
     validate("DiffOverlay", &v);
     assert_eq!(v["status"], "git_required");
     assert!(v["changed"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn diff_counts_untracked_files_and_lines_removed_at_the_end() {
+    let f = fixture(vec![]);
+    let root = &f.root;
+    // The base has two extra lines at the end of validate.rs; store.rs is not tracked.
+    let validate = root.join("src/validate.rs");
+    let original = fs::read_to_string(&validate).unwrap();
+    fs::write(&validate, format!("{original}// a\n// b\n")).unwrap();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["add", "-A"]);
+    git(root, &["rm", "-q", "--cached", "src/store.rs"]);
+    git(root, &["commit", "-q", "-m", "base"]);
+    fs::write(&validate, original).unwrap();
+
+    let (s, v) = get(&f.router, "/api/diff").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    validate_overlay(&v);
+    let changed = ids(&v, "changed");
+    assert!(
+        changed.contains(&"file_validate.rs".to_owned()),
+        "{changed:?}"
+    );
+    assert!(
+        !changed.contains(&"validate_check_title".to_owned()),
+        "{changed:?}"
+    );
+    // untracked: in whole
+    assert!(
+        changed.contains(&"file_store.rs".to_owned()) && changed.contains(&"store_save".to_owned())
+    );
+}
+
+fn validate_overlay(v: &Value) {
+    validate("DiffOverlay", v);
 }
