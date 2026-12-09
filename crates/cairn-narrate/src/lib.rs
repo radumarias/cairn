@@ -1,6 +1,7 @@
 //! Prompt builders, citation validator, narration cache logic, Ask.
 
 pub mod ask;
+pub mod narration;
 
 #[cfg(test)]
 mod tests {
