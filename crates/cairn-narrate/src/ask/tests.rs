@@ -194,6 +194,13 @@ fn one_line_nodes_show_their_own_line_and_named_files_their_top() {
     let top = slice_of(&r, "src_store");
     assert_eq!(top.span.start, 1);
     assert!(top.span.end >= 7, "{:?}", top.span);
+    // A small slice budget still shows the named file first.
+    let few = Budget {
+        max_slices: 1,
+        ..Budget::default()
+    };
+    let r = ask("What is in store.rs?", &few);
+    assert_eq!(r.slices[0].node.as_str(), "src_store");
 }
 
 #[test]
@@ -385,6 +392,11 @@ async fn nothing_retrieved_asks_no_agent() {
         Outcome::CannotTell(CannotTell::NothingRetrieved)
     );
     assert!(p.requests().is_empty());
+    assert_eq!(
+        Asker::new(None).answer(&r).await,
+        Outcome::CannotTell(CannotTell::NothingRetrieved),
+        "no agent would have been asked, so the state is not no-agent"
+    );
 }
 
 #[tokio::test]
@@ -498,7 +510,8 @@ fn the_schema_is_narrations_with_a_verdict() {
 
 /// A stand-in for `claude` that keeps the prompt and prints a recorded
 /// Claude Code envelope whose `structured_output` is `answer`. Unix only: it
-/// is a shell script, as in the narration tests.
+/// is a shell script, as in `tests/rust_notes.rs`. `fake-agent` replays fixed
+/// envelopes, so it cannot return an answer to a given question.
 #[cfg(unix)]
 fn fake_claude(dir: &Path, answer: &Value) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;

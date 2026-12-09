@@ -160,7 +160,11 @@ pub fn retrieve(cx: &Context, question: &str, budget: &Budget) -> Retrieval {
     let slices = pack(cx, &nodes, &seeds, budget);
     Retrieval {
         question,
-        seeds: seeds.into_iter().map(|(id, _)| id).collect(),
+        seeds: seeds
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| ranked.contains(id))
+            .collect(),
         subgraph: Subgraph { nodes, edges },
         slices,
     }
@@ -315,11 +319,12 @@ pub(crate) struct Term {
 }
 
 /// Which kind of character `c` is for cutting a question into words: an
-/// ASCII identifier character, another letter or digit, or a separator.
-/// A change of kind ends a word, so `create_noteは` gives `create_note`
-/// even in a script written without spaces.
+/// identifier character in Latin script (with accents), another letter or
+/// digit, or a separator. A change of kind ends a word, so `create_noteは`
+/// gives `create_note` even in a script written without spaces, while
+/// `naïve_parse` stays whole.
 fn char_class(c: char) -> u8 {
-    if c.is_ascii_alphanumeric() || c == '_' {
+    if c == '_' || (c.is_alphanumeric() && c <= '\u{024F}') {
         1
     } else if c.is_alphanumeric() {
         2
@@ -352,6 +357,18 @@ fn words(question: &str) -> Vec<String> {
         .collect()
 }
 
+/// `w` without a trailing `:<line>` or `:<line>:<column>`.
+fn without_line_number(w: &str) -> &str {
+    let mut w = w;
+    for _ in 0..2 {
+        match w.rsplit_once(':') {
+            Some((head, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => w = head,
+            _ => break,
+        }
+    }
+    w
+}
+
 /// The search terms in `question`: identifier-like words
 /// (`NoteService::create` gives `NoteService` and `create`) not in
 /// [`STOPWORDS`], at most [`MAX_WORDS`] of them; a shorter form of an
@@ -364,6 +381,7 @@ pub(crate) fn terms(question: &str) -> Vec<Term> {
     let paths = question
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '_')))
+        .map(without_line_number)
         .filter(|w| w.contains(['.', '/']) && !w.contains(['(', ':']))
         .map(str::to_lowercase)
         .take(MAX_WORDS)
@@ -395,10 +413,12 @@ pub(crate) fn terms(question: &str) -> Vec<Term> {
             add(stem, 0.7);
         }
     }
-    for pair in words.windows(2) {
-        if kept.contains(&&pair[0]) && kept.contains(&&pair[1]) {
-            add(format!("{}_{}", pair[0], pair[1]), 1.2);
-        }
+    let pairs = words
+        .windows(2)
+        .filter(|p| kept.contains(&&p[0]) && kept.contains(&&p[1]))
+        .take(MAX_WORDS);
+    for pair in pairs {
+        add(format!("{}_{}", pair[0], pair[1]), 1.2);
     }
     for p in paths {
         add(p, 1.5);
@@ -660,8 +680,11 @@ fn span_to_show(node: &Node, max_lines: u32) -> Option<Span> {
     if outside(node) {
         return None;
     }
+    // A symbol with no line would be shown as the top of its file, and a
+    // citation there would point at it wrongly.
     let start = match (node.kind, node.span) {
-        (NodeKind::File, _) | (_, None) => 1,
+        (NodeKind::File, _) => 1,
+        (_, None) => return None,
         (_, Some(s)) => s.start.max(1),
     };
     // A node enrichment did not reach has only its first line; it is shown
@@ -681,6 +704,27 @@ fn span_to_show(node: &Node, max_lines: u32) -> Option<Span> {
     })
 }
 
+/// `span`, the top of `file`, ended before the first symbol of `nodes` in
+/// that file, so the file's slice holds its header (imports, module doc)
+/// and leaves the symbols to their own slices. `None` when a symbol starts
+/// on the first line.
+fn header(nodes: &[Node], file: &str, span: Span) -> Option<Span> {
+    let first = nodes
+        .iter()
+        .filter(|n| n.kind != NodeKind::File && n.file.as_deref() == Some(file))
+        .filter_map(|n| n.span.map(|s| s.start))
+        .filter(|&s| s >= span.start)
+        .min();
+    match first {
+        Some(1) => None,
+        Some(s) if s <= span.end => Some(Span {
+            start: span.start,
+            end: s - 1,
+        }),
+        _ => Some(span),
+    }
+}
+
 /// The part of `span` of `file` from its start up to the first slice already
 /// taken, or `None` when a slice already holds its first line. A file's top
 /// lines stop where a symbol's slice begins.
@@ -696,9 +740,8 @@ fn free_part(taken: &[RetrievedSlice], file: &str, mut span: Span) -> Option<Spa
     Some(span)
 }
 
-/// Source slices for `nodes` in rank order, within the budget. Symbols come
-/// first; a file's own slice (its top lines) is taken only for a file the
-/// question named, after the symbols.
+/// Source slices for `nodes`, seeds first, within the budget. A file's own
+/// slice (its top lines) is taken only for a file the question named.
 fn pack(
     cx: &Context,
     nodes: &[Node],
@@ -708,11 +751,15 @@ fn pack(
     let is_seed = |id: &NodeId| seeds.iter().any(|(s, _)| s == id);
     let mut left = budget.max_source_tokens.saturating_mul(BYTES_PER_TOKEN);
     let mut out: Vec<RetrievedSlice> = Vec::new();
-    let symbols = nodes.iter().filter(|n| n.kind != NodeKind::File);
-    let files = nodes
+    // Seeds first, in rank order, so a node the question named is never left
+    // without source; a named file shows its top, up to the first symbol of
+    // the subgraph in it. Then the other symbols. Other files are not shown:
+    // their symbols are.
+    let named = nodes.iter().filter(|n| is_seed(&n.id));
+    let others = nodes
         .iter()
-        .filter(|n| n.kind == NodeKind::File && is_seed(&n.id));
-    for node in symbols.chain(files) {
+        .filter(|n| n.kind != NodeKind::File && !is_seed(&n.id));
+    for node in named.chain(others) {
         if out.len() >= budget.max_slices || left < MIN_SLICE_BYTES {
             break;
         }
@@ -724,7 +771,12 @@ fn pack(
         let (Some(file), Some(span)) = (node.file.as_deref(), span_to_show(node, lines)) else {
             continue;
         };
-        let Some(span) = free_part(&out, file, span) else {
+        let span = if node.kind == NodeKind::File {
+            header(nodes, file, span)
+        } else {
+            Some(span)
+        };
+        let Some(span) = span.and_then(|span| free_part(&out, file, span)) else {
             continue;
         };
         if file.chars().any(char::is_control) {
@@ -766,6 +818,10 @@ mod tests {
         let t = terms("What is in src/store.rs? And in .save()?");
         assert!(t.iter().any(|t| t.text == "src/store.rs" && t.weight > 1.0));
         assert!(!t.iter().any(|t| t.text.contains('(')));
+        let t = terms("What happens at src/store.rs:12:4?");
+        assert!(t.iter().any(|t| t.text == "src/store.rs"));
+        let long: String = (0..200).map(|i| format!("w{} ", i % 16 + 100)).collect();
+        assert!(terms(&long).len() <= 3 * MAX_WORDS);
         assert!(terms("").is_empty());
     }
 
@@ -777,6 +833,7 @@ mod tests {
         );
         assert_eq!(words("`NoteService::create()`"), ["noteservice", "create"]);
         assert_eq!(words("__init__ é"), ["init", "é"]);
+        assert_eq!(words("naïve_parse"), ["naïve_parse"]);
     }
 
     #[test]
@@ -864,5 +921,8 @@ mod tests {
         assert_eq!(span_to_show(&n, 40), Some(Span { start: 1, end: 40 }));
         n.kind = NodeKind::External;
         assert_eq!(span_to_show(&n, 40), None);
+        n.kind = NodeKind::Function;
+        n.span = None;
+        assert_eq!(span_to_show(&n, 40), None, "a symbol with no line");
     }
 }

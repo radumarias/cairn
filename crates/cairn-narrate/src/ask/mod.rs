@@ -93,7 +93,8 @@ pub enum Outcome {
     },
     /// The retrieved part of the graph does not hold the answer.
     CannotTell(CannotTell),
-    /// No provider is configured or ready. The retrieval is all there is.
+    /// No provider is configured or ready, and the retrieval has source an
+    /// agent could have answered from. The retrieval is all there is.
     NoAgent,
     /// The provider call failed; the provider's own words.
     AgentFailed {
@@ -182,15 +183,17 @@ impl Asker {
     where
         F: FnMut(&Sentence) + Send,
     {
-        let Some(provider) = self.provider.clone() else {
-            return Outcome::NoAgent;
-        };
+        // What needs no agent is said first, so "no agent" is reported only
+        // when an agent would have been asked.
         if retrieval.is_empty() {
             return Outcome::CannotTell(CannotTell::NothingRetrieved);
         }
         if retrieval.slices.is_empty() {
             return Outcome::CannotTell(CannotTell::NoSource);
         }
+        let Some(provider) = self.provider.clone() else {
+            return Outcome::NoAgent;
+        };
         let o = &self.options;
         let mut req = Request::new(user_prompt(retrieval), schema())
             .system(system_prompt(&o.language))
