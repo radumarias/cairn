@@ -123,9 +123,24 @@ fn citation(v: &Value) -> Option<Citation> {
 }
 
 /// Characters that are not control characters but can still reorder or
-/// hide text: zero-width marks and bidirectional embeddings and overrides.
+/// hide text: zero-width spaces, directional marks, embeddings, overrides
+/// and isolates, invisible operators, tag characters and the byte-order mark.
+/// The zero-width joiner and non-joiner stay: several scripts need them.
 fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
 }
 
 /// `text` on one line, trimmed, with runs of whitespace made one space and
@@ -280,5 +295,7 @@ mod tests {
         assert_eq!(clean_text("x\u{202E}y\u{200B}z\u{0007}w"), "xyz w");
         assert_eq!(clean_text("<b>bold</b> & co"), "<b>bold</b> & co");
         assert_eq!(clean_text("\u{200B} \u{FEFF}"), "");
+        assert_eq!(clean_text("a\u{061C}b\u{E0041}c"), "abc");
+        assert_eq!(clean_text("می\u{200C}خواهم"), "می\u{200C}خواهم");
     }
 }

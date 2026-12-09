@@ -140,6 +140,8 @@ pub struct Context<'a> {
     pub graph: &'a Graph,
     /// The enriched nodes. A node it does not know is taken from `graph`.
     pub nodes: &'a dyn EnrichedNodes,
+    /// The areas, for steps whose slot is an area.
+    pub areas: &'a [Area],
     /// The repository's source.
     pub source: &'a dyn SourceText,
 }
@@ -276,9 +278,19 @@ impl<'a> Slices<'a> {
             return;
         };
         // A file, or a node with no line, is shown from the top of its file.
+        // A node enrichment did not reach has only its first line; it is
+        // shown from there.
         let span = match node.span {
-            Some(s) if node.kind != NodeKind::File => s,
-            _ => Span {
+            Some(s) if node.kind == NodeKind::File => Span {
+                start: 1,
+                end: max_lines.max(s.end),
+            },
+            Some(s) if s.end <= s.start && node.content_hash.is_none() => Span {
+                start: s.start,
+                end: s.start.saturating_add(max_lines - 1),
+            },
+            Some(s) => s,
+            None => Span {
                 start: 1,
                 end: max_lines,
             },
@@ -312,6 +324,14 @@ fn cut_to_bytes(text: &str, max: usize) -> String {
         out.push_str(line);
     }
     out
+}
+
+/// The wire name of a unit enum value, such as `core_abstractions`.
+fn word<T: serde::Serialize>(v: &T) -> String {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 /// `kind`'s word, such as `function`.
@@ -376,7 +396,7 @@ fn node_facts(cx: &Context, node: &Node, facts: &mut Vec<String>, neighbours: bo
         facts.push(format!("doc comment: {doc}"));
     }
     if let Some(c) = node.complexity {
-        facts.push(format!("complexity: {c:?}").to_lowercase());
+        facts.push(format!("complexity: {}", word(&c)));
     }
     if neighbours {
         let g = cx.graph;
@@ -406,10 +426,31 @@ impl SlotInput {
         })
     }
 
-    /// The input for a step slot: the step's title, its focus nodes (the
+    /// The input for a step's slot. A step shares its slot's narration
+    /// (ARCHITECTURE.md: two steps about the same node share one), so a step
+    /// whose slot is a node or an area gets that node's or area's input, and
+    /// only a step with a slot of its own is narrated as a step.
+    pub fn step(cx: &Context, step: &Step) -> SlotInput {
+        match step.slot.kind {
+            SlotKind::Node => {
+                if let Some(input) = SlotInput::node(cx, &NodeId::new(step.slot.id.clone())) {
+                    return input;
+                }
+            }
+            SlotKind::Area => {
+                if let Some(area) = cx.areas.iter().find(|a| a.id.as_str() == step.slot.id) {
+                    return SlotInput::area(cx, area);
+                }
+            }
+            SlotKind::Step | SlotKind::PathIntro => {}
+        }
+        SlotInput::own_step(cx, step)
+    }
+
+    /// A step with a slot of its own: the step's title, its focus nodes (the
     /// first with its neighbours) and the code the step shows, then the
     /// focus nodes' own source.
-    pub fn step(cx: &Context, step: &Step) -> SlotInput {
+    fn own_step(cx: &Context, step: &Step) -> SlotInput {
         let mut facts = vec![
             "subject: one step of a learning path".to_owned(),
             format!("step title: {}", step.title),
@@ -476,7 +517,7 @@ impl SlotInput {
         let mut facts = vec![
             "subject: the opening of a learning path".to_owned(),
             format!("path title: {}", path.title),
-            format!("path kind: {:?}", path.kind).to_lowercase(),
+            format!("path kind: {}", word(&path.kind).replace('_', " ")),
             format!("number of steps: {}", path.steps.len()),
         ];
         for (i, step) in path.steps.iter().take(MAX_LISTED).enumerate() {
@@ -504,11 +545,20 @@ impl SlotInput {
         }
     }
 
-    /// A hash of the source shown to the model: each slice's file, lines and
-    /// text. Equal hashes mean the same code at the same lines, so a cached
-    /// narration's citations still hold. BLAKE3, first 16 bytes in hex.
+    /// A hash of what the narration rests on: each slice's file, lines and
+    /// text, so equal hashes mean the same code at the same lines and a
+    /// cached narration's citations still hold. For every slot but a node's
+    /// the facts count too: a path's opening is about its step list, an
+    /// area's about its members. BLAKE3, first 16 bytes in hex.
     pub fn content_hash(&self) -> String {
         let mut h = blake3::Hasher::new();
+        if self.slot.kind != SlotKind::Node {
+            for fact in &self.facts {
+                h.update(&(fact.len() as u64).to_le_bytes());
+                h.update(fact.as_bytes());
+            }
+            h.update(&[1]);
+        }
         for s in &self.sources {
             for part in [
                 s.file.as_bytes(),
@@ -599,5 +649,28 @@ mod tests {
         assert_ne!(base, input("a.rs", 1, "fn b() {}").content_hash());
         assert_ne!(base, input("a.rs", 2, "fn a() {}").content_hash());
         assert_ne!(base, input("b.rs", 1, "fn a() {}").content_hash());
+    }
+
+    #[test]
+    fn facts_count_in_the_hash_for_every_slot_but_a_node() {
+        let mk = |kind: SlotKind, fact: &str| SlotInput {
+            slot: NarrationSlot {
+                kind,
+                id: "x".into(),
+            },
+            facts: vec![fact.to_owned()],
+            sources: vec![SourceSlice::new("a.rs", 1, "fn a() {}").unwrap()],
+            fallback: Fallback::default(),
+        };
+        assert_eq!(
+            mk(SlotKind::Node, "called by: a").content_hash(),
+            mk(SlotKind::Node, "called by: b").content_hash()
+        );
+        for kind in [SlotKind::Step, SlotKind::Area, SlotKind::PathIntro] {
+            assert_ne!(
+                mk(kind, "step 4: one").content_hash(),
+                mk(kind, "step 4: two").content_hash()
+            );
+        }
     }
 }

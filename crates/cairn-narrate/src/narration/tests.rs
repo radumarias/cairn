@@ -279,11 +279,14 @@ async fn changed_or_moved_code_makes_the_narration_stale() {
     assert_eq!(n.lookup(&changed, ReaderLevel::Expert), Lookup::Missing);
 }
 
-/// A provider that waits before answering and counts its calls.
+/// A provider that waits before answering and counts its calls. With
+/// `meet`, each call first waits until that many calls have started.
 #[derive(Debug)]
 struct Slow {
     calls: AtomicUsize,
     delay: Duration,
+    fail: bool,
+    meet: Option<tokio::sync::Barrier>,
 }
 
 impl Provider for Slow {
@@ -302,7 +305,16 @@ impl Provider for Slow {
     fn complete(&self, _req: Request) -> BoxFuture<'_, Result<Response, AgentError>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
+            if let Some(b) = &self.meet {
+                b.wait().await;
+            }
             tokio::time::sleep(self.delay).await;
+            if self.fail {
+                return Err(AgentError::Failed {
+                    provider: "slow",
+                    message: "no".into(),
+                });
+            }
             Ok(Response::new("slow", answer()))
         })
     }
@@ -312,6 +324,8 @@ fn slow(delay_ms: u64) -> Arc<Slow> {
     Arc::new(Slow {
         calls: AtomicUsize::new(0),
         delay: Duration::from_millis(delay_ms),
+        fail: false,
+        meet: None,
     })
 }
 
@@ -348,18 +362,99 @@ async fn concurrent_requests_share_one_provider_call() {
 
 #[tokio::test]
 async fn different_keys_do_not_wait_for_each_other() {
-    let p = slow(20);
+    // Each call waits until both have started, so calls run one after the
+    // other would never finish.
+    let p = Arc::new(Slow {
+        calls: AtomicUsize::new(0),
+        delay: Duration::ZERO,
+        fail: false,
+        meet: Some(tokio::sync::Barrier::new(2)),
+    });
     let n = Narrator::new(
         Some(p.clone() as Arc<dyn Provider>),
         Arc::new(MemoryCache::new()),
     );
     let i = input(CODE);
-    let (a, b) = tokio::join!(
-        n.narrate(&i, ReaderLevel::Beginner),
-        n.narrate(&i, ReaderLevel::Expert),
-    );
+    let both = async {
+        tokio::join!(
+            n.narrate(&i, ReaderLevel::Beginner),
+            n.narrate(&i, ReaderLevel::Expert),
+        )
+    };
+    let (a, b) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the two keys ran at the same time");
     assert!(a.narration().is_some() && b.narration().is_some());
     assert_eq!(p.calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn callers_sharing_a_failed_flight_each_get_their_own_fallback() {
+    let p = Arc::new(Slow {
+        calls: AtomicUsize::new(0),
+        delay: Duration::from_millis(50),
+        fail: true,
+        meet: None,
+    });
+    let n = Narrator::new(
+        Some(p.clone() as Arc<dyn Provider>),
+        Arc::new(MemoryCache::new()),
+    );
+    let a = input(CODE);
+    let mut b = input(CODE);
+    b.fallback = Fallback {
+        signature: None,
+        doc: Some("Other.".into()),
+    };
+    assert_eq!(
+        n.key(&a, ReaderLevel::Expert),
+        n.key(&b, ReaderLevel::Expert)
+    );
+    let (ca, cb) = tokio::join!(
+        n.narrate(&a, ReaderLevel::Expert),
+        n.narrate(&b, ReaderLevel::Expert)
+    );
+    assert_eq!(p.calls.load(Ordering::SeqCst), 1);
+    let fb = |c: Content| match c {
+        Content::Fallback { fallback, .. } => fallback,
+        other => panic!("expected a fallback, got {other:?}"),
+    };
+    assert_eq!(fb(ca), a.fallback);
+    assert_eq!(fb(cb), b.fallback);
+}
+
+#[tokio::test]
+async fn without_a_provider_the_cache_is_still_read_under_the_chosen_id() {
+    let p = Arc::new(ScriptedProvider::new([Ok(answer())]).with_id("claude-code"));
+    let cache = Arc::new(MemoryCache::new());
+    let first = narrator(&p, &cache)
+        .narrate(&input(CODE), ReaderLevel::Intermediate)
+        .await;
+    let offline = Narrator::with_options(
+        None,
+        cache.clone(),
+        NarratorOptions {
+            cache_provider: Some("claude-code".into()),
+            ..NarratorOptions::default()
+        },
+    );
+    let again = offline
+        .narrate(&input(CODE), ReaderLevel::Intermediate)
+        .await;
+    assert_eq!(again.narration(), first.narration());
+    assert!(matches!(
+        offline.lookup(&input(CODE), ReaderLevel::Intermediate),
+        Lookup::Fresh(_)
+    ));
+    // A miss without a provider is the fallback, not an error.
+    let miss = offline.narrate(&input(CODE), ReaderLevel::Expert).await;
+    assert!(matches!(
+        miss,
+        Content::Fallback {
+            reason: FallbackReason::NoProvider,
+            ..
+        }
+    ));
 }
 
 #[tokio::test]

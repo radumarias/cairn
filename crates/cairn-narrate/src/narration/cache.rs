@@ -13,9 +13,13 @@ use super::level::ReaderLevel;
 pub const DEFAULT_MODEL: &str = "default";
 
 /// The content hash under which the store keeps, for each slot and the rest
-/// of a key, the hash of the narration written last. Real hashes are hex, so
-/// this never collides with one.
-const LATEST: &str = "@latest";
+/// of a key, the hash of the narration written last; the row's text is that
+/// hash, not a narration. Real hashes are hex, so this never collides with
+/// one. Whatever reads the store's narration rows directly (an export) must
+/// skip these rows.
+pub const LATEST_HASH_MARKER: &str = "@latest";
+
+const LATEST: &str = LATEST_HASH_MARKER;
 
 /// The key of one cached narration, as ARCHITECTURE.md defines it. Every field
 /// must match for a hit.
@@ -81,17 +85,22 @@ pub trait NarrationCache: Send + Sync + std::fmt::Debug {
 }
 
 /// The SQLite store. A narration is kept as its JSON. Beside it, a row whose
-/// content hash is `@latest` holds the hash written last, for the stale
-/// lookup.
+/// content hash is [`LATEST_HASH_MARKER`] holds the hash written last, for the
+/// stale lookup. A hit marks that row as used too, so pruning by age keeps
+/// it as long as its narration.
 impl NarrationCache for Store {
     fn get(&self, key: &CacheKey) -> Result<Option<Narration>, CacheError> {
         let text = self
             .get_narration(&key.store_key())
             .map_err(|e| CacheError(e.to_string()))?;
         // A row this build cannot read is a miss, not an error.
-        Ok(text
+        let found = text
             .and_then(|t| serde_json::from_str::<Narration>(&t).ok())
-            .filter(|n| !n.sentences.is_empty()))
+            .filter(|n| !n.sentences.is_empty());
+        if found.is_some() {
+            let _ = self.get_narration(&key.with_hash(LATEST).store_key());
+        }
+        Ok(found)
     }
 
     fn put(&self, key: &CacheKey, narration: &Narration) -> Result<(), CacheError> {

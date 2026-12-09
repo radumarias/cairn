@@ -31,7 +31,9 @@ use cairn_agent::{DEFAULT_TIMEOUT, Effort, Provider, Request};
 use cairn_core::Narration;
 use tokio::sync::OnceCell;
 
-pub use cache::{CacheError, CacheKey, DEFAULT_MODEL, MemoryCache, NarrationCache};
+pub use cache::{
+    CacheError, CacheKey, DEFAULT_MODEL, LATEST_HASH_MARKER, MemoryCache, NarrationCache,
+};
 pub use cite::{DropReason, Dropped, Validated, validate};
 pub use input::{Context, EnrichedNodes, Fallback, RepoFiles, SlotInput, SourceSlice, SourceText};
 pub use level::{ReaderLevel, UnknownLevel};
@@ -51,6 +53,10 @@ pub struct NarratorOptions {
     pub timeout: Duration,
     /// The analysed repository, so the agent never runs inside it.
     pub repo: Option<PathBuf>,
+    /// The provider id to read the cache under when no provider is ready,
+    /// such as the one chosen in settings, so narrations written earlier
+    /// still show while the agent is signed out or at its limit.
+    pub cache_provider: Option<String>,
 }
 
 impl Default for NarratorOptions {
@@ -61,6 +67,7 @@ impl Default for NarratorOptions {
             effort: None,
             timeout: DEFAULT_TIMEOUT,
             repo: None,
+            cache_provider: None,
         }
     }
 }
@@ -73,7 +80,7 @@ pub enum Lookup {
     /// A narration of an earlier version of the code: the source changed, or
     /// moved, after it was written.
     Stale(Narration),
-    /// Nothing cached, or no provider to key the cache by.
+    /// Nothing cached, or no provider id to key the cache by.
     Missing,
 }
 
@@ -104,7 +111,7 @@ pub enum Origin {
 /// Why a slot shows its fallback instead of a narration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FallbackReason {
-    /// No provider is configured or ready.
+    /// No provider is configured or ready, and nothing is cached.
     NoProvider,
     /// The slot has no source to cite, so no sentence could be kept.
     NoSource,
@@ -151,7 +158,11 @@ impl Content {
     }
 }
 
-type Flight = Arc<OnceCell<Content>>;
+/// What one flight settles on, without the caller's fallback, which each
+/// caller adds from its own input.
+type Outcome = Result<(Narration, Origin), FallbackReason>;
+
+type Flight = Arc<OnceCell<Outcome>>;
 
 #[derive(Debug)]
 struct Inner {
@@ -170,8 +181,8 @@ pub struct Narrator {
 }
 
 impl Narrator {
-    /// A narrator that asks `provider` (or, with `None`, only ever falls
-    /// back) and keeps narrations in `cache`.
+    /// A narrator that asks `provider` (or, with `None`, only reads the
+    /// cache and otherwise falls back) and keeps narrations in `cache`.
     pub fn new(provider: Option<Arc<dyn Provider>>, cache: Arc<dyn NarrationCache>) -> Self {
         Self::with_options(provider, cache, NarratorOptions::default())
     }
@@ -197,15 +208,20 @@ impl Narrator {
         self.inner.provider.as_ref()
     }
 
-    /// The cache key for `input` at `level`, or `None` without a provider.
+    /// The cache key for `input` at `level`. The provider id is the ready
+    /// provider's, or without one [`NarratorOptions::cache_provider`]; `None`
+    /// when there is neither.
     pub fn key(&self, input: &SlotInput, level: ReaderLevel) -> Option<CacheKey> {
-        let provider = self.inner.provider.as_ref()?;
         let o = &self.inner.options;
+        let provider = match &self.inner.provider {
+            Some(p) => p.id().to_owned(),
+            None => o.cache_provider.clone()?,
+        };
         Some(CacheKey {
             slot: input.slot.clone(),
             content_hash: input.content_hash(),
             prompt_version: PROMPT_VERSION.to_owned(),
-            provider: provider.id().to_owned(),
+            provider,
             model: o.model.clone().unwrap_or_else(|| DEFAULT_MODEL.to_owned()),
             level,
             language: prompt::language_tag(&o.language).to_owned(),
@@ -213,7 +229,8 @@ impl Narrator {
     }
 
     /// What the cache holds for `input` at `level`: fresh, stale, or
-    /// nothing. Never calls the provider.
+    /// nothing. Never calls the provider. Reads the cache on the calling
+    /// thread.
     pub fn lookup(&self, input: &SlotInput, level: ReaderLevel) -> Lookup {
         let Some(key) = self.key(input, level) else {
             return Lookup::Missing;
@@ -236,31 +253,38 @@ impl Narrator {
     /// share one provider call. Never fails: without a narration the slot's
     /// fallback comes back with the reason.
     pub async fn narrate(&self, input: &SlotInput, level: ReaderLevel) -> Content {
-        let fallback = |reason| Content::Fallback {
-            fallback: input.fallback.clone(),
-            reason,
+        let outcome = self.outcome(input, level).await;
+        match outcome {
+            Ok((narration, origin)) => Content::Narration { narration, origin },
+            Err(reason) => Content::Fallback {
+                fallback: input.fallback.clone(),
+                reason,
+            },
+        }
+    }
+
+    async fn outcome(&self, input: &SlotInput, level: ReaderLevel) -> Outcome {
+        let Some(key) = self.key(input, level) else {
+            return Err(FallbackReason::NoProvider);
         };
-        let (Some(provider), Some(key)) = (self.inner.provider.clone(), self.key(input, level))
-        else {
-            return fallback(FallbackReason::NoProvider);
+        if let Some(narration) = self.cached(&key).await {
+            return Ok((narration, Origin::Cache));
+        }
+        let Some(provider) = self.inner.provider.clone() else {
+            return Err(FallbackReason::NoProvider);
         };
         if input.sources.is_empty() {
-            return fallback(FallbackReason::NoSource);
-        }
-        if let Ok(Some(narration)) = self.inner.cache.get(&key) {
-            return Content::Narration {
-                narration,
-                origin: Origin::Cache,
-            };
+            return Err(FallbackReason::NoSource);
         }
         let flight = self.join(&key);
-        let content = flight
-            .cell
-            .get_or_init(|| self.generate(provider.as_ref(), input, level, &key))
-            .await
-            .clone();
-        drop(flight);
-        content
+        // The guard holds its cell until it is dropped.
+        match flight.cell.as_deref() {
+            Some(cell) => cell
+                .get_or_init(|| self.generate(provider.as_ref(), input, level, &key))
+                .await
+                .clone(),
+            None => Err(FallbackReason::NoProvider),
+        }
     }
 
     /// The flight for `key`, joined or started.
@@ -274,8 +298,19 @@ impl Narrator {
         FlightGuard {
             narrator: self,
             key: key.clone(),
-            cell,
+            cell: Some(cell),
         }
+    }
+
+    /// The narration cached under `key`, read off the async threads, since
+    /// the store may wait on a database lock. A failed read is a miss.
+    async fn cached(&self, key: &CacheKey) -> Option<Narration> {
+        let cache = Arc::clone(&self.inner.cache);
+        let key = key.clone();
+        tokio::task::spawn_blocking(move || cache.get(&key).ok().flatten())
+            .await
+            .ok()
+            .flatten()
     }
 
     async fn generate(
@@ -284,19 +319,12 @@ impl Narrator {
         input: &SlotInput,
         level: ReaderLevel,
         key: &CacheKey,
-    ) -> Content {
+    ) -> Outcome {
         // A flight that ended between our cache read and joining has cached
         // its answer.
-        if let Ok(Some(narration)) = self.inner.cache.get(key) {
-            return Content::Narration {
-                narration,
-                origin: Origin::Cache,
-            };
+        if let Some(narration) = self.cached(key).await {
+            return Ok((narration, Origin::Cache));
         }
-        let fallback = |reason| Content::Fallback {
-            fallback: input.fallback.clone(),
-            reason,
-        };
         let o = &self.inner.options;
         let mut req = Request::new(prompt::user_prompt(input), prompt::schema())
             .system(prompt::system_prompt(input.slot.kind, level, &o.language))
@@ -313,25 +341,22 @@ impl Narrator {
         let output = match provider.complete(req).await {
             Ok(r) => r.output,
             Err(e) => {
-                return fallback(FallbackReason::AgentFailed {
+                return Err(FallbackReason::AgentFailed {
                     provider: e.provider().to_owned(),
                     message: e.to_string(),
                 });
             }
         };
-        match validate(&output, &input.sources).narration {
-            Some(narration) => {
-                // A failed write only means the next call asks again.
-                let _ = self.inner.cache.put(key, &narration);
-                Content::Narration {
-                    narration,
-                    origin: Origin::Agent,
-                }
-            }
-            None => fallback(FallbackReason::NoCitedSentence {
+        let Some(narration) = validate(&output, &input.sources).narration else {
+            return Err(FallbackReason::NoCitedSentence {
                 provider: provider.id().to_owned(),
-            }),
-        }
+            });
+        };
+        // A failed write only means the next call asks again.
+        let cache = Arc::clone(&self.inner.cache);
+        let (k, n) = (key.clone(), narration.clone());
+        let _ = tokio::task::spawn_blocking(move || cache.put(&k, &n)).await;
+        Ok((narration, Origin::Agent))
     }
 }
 
@@ -341,7 +366,7 @@ impl Narrator {
 struct FlightGuard<'a> {
     narrator: &'a Narrator,
     key: CacheKey,
-    cell: Flight,
+    cell: Option<Flight>,
 }
 
 impl Drop for FlightGuard<'_> {
@@ -352,12 +377,20 @@ impl Drop for FlightGuard<'_> {
             .in_flight
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let ours = map
-            .get(&self.key)
-            .is_some_and(|c| Arc::ptr_eq(c, &self.cell));
-        // The map holds one reference and this guard another; more means
-        // other callers still wait on an unfinished flight.
-        if ours && (self.cell.initialized() || Arc::strong_count(&self.cell) <= 2) {
+        let Some(cell) = self.cell.take() else {
+            return;
+        };
+        let ours = map.get(&self.key).is_some_and(|c| Arc::ptr_eq(c, &cell));
+        let done = cell.initialized();
+        // Every clone is made and dropped under this lock, so once ours is
+        // gone a count of one means only the map still holds the flight.
+        drop(cell);
+        if ours
+            && (done
+                || map
+                    .get(&self.key)
+                    .is_some_and(|c| Arc::strong_count(c) == 1))
+        {
             map.remove(&self.key);
         }
     }

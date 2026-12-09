@@ -44,6 +44,7 @@ fn node_input_has_facts_neighbours_and_the_enriched_span() {
     let cx = Context {
         graph: &graph,
         nodes: &nodes,
+        areas: &[],
         source: &files,
     };
     let id = NodeId::new("src_handler_create_note");
@@ -78,6 +79,18 @@ fn node_input_has_facts_neighbours_and_the_enriched_span() {
         nodes[&id].signature.as_deref()
     );
     assert!(SlotInput::node(&cx, &NodeId::new("no such node")).is_none());
+
+    // Without enrichment the node has only its first line; it is shown from
+    // there rather than as one line.
+    let plain = Context {
+        graph: &graph,
+        nodes: &graph,
+        areas: &[],
+        source: &files,
+    };
+    let bare = SlotInput::node(&plain, &id).unwrap();
+    assert_eq!(bare.sources[0].span.start, 6);
+    assert!(bare.sources[0].span.end > 6, "{:?}", bare.sources[0].span);
 }
 
 #[test]
@@ -87,11 +100,16 @@ fn step_area_and_path_intro_inputs_cite_real_code() {
     let cx = Context {
         graph: &graph,
         nodes: &nodes,
+        areas: &[],
         source: &files,
     };
     let tree = Hierarchy::build(&graph, Some(&repo()));
     let mut areas = Areas::build(&graph, &tree);
     areas.describe(&nodes);
+    let cx = Context {
+        areas: &areas.areas,
+        ..cx
+    };
     let lookup = |id: &NodeId| nodes.get(id);
     let curriculum = Curriculum::new(&graph, &tree, &areas)
         .with_nodes(&lookup)
@@ -105,18 +123,44 @@ fn step_area_and_path_intro_inputs_cite_real_code() {
     assert!(has_fact(&intro, "step 1: "));
     assert!(!intro.sources.is_empty());
 
-    let step = SlotInput::step(&cx, &path.steps[0]);
-    assert_eq!(step.slot, path.steps[0].slot);
-    assert!(has_fact(&step, "step title: "));
-    assert!(!step.sources.is_empty());
+    assert!(has_fact(&intro, "path kind: orientation"));
 
-    let area = &areas.areas[0];
+    // An orientation step's slot is its area: the step shares the area's
+    // input, so both read and write one cache entry.
+    let first = &path.steps[0];
+    assert_eq!(first.slot.kind, SlotKind::Area);
+    let step = SlotInput::step(&cx, first);
+    let area = areas
+        .areas
+        .iter()
+        .find(|a| a.id.as_str() == first.slot.id)
+        .unwrap();
     let a = SlotInput::area(&cx, area);
-    assert_eq!(a.slot.kind, SlotKind::Area);
+    assert_eq!(step, a);
+    assert_eq!(step.content_hash(), a.content_hash());
     assert!(has_fact(&a, &format!("area name: {}", area.name)));
     assert!(!a.sources.is_empty());
 
-    for input in [&intro, &step, &a] {
+    // A core-abstractions step's slot is its node.
+    let core = curriculum.core_abstractions().path;
+    let hub = &core.steps[0];
+    assert_eq!(hub.slot.kind, SlotKind::Node);
+    let node = SlotInput::node(&cx, &NodeId::new(hub.slot.id.clone())).unwrap();
+    assert_eq!(SlotInput::step(&cx, hub), node);
+
+    // A step with a slot of its own is narrated as a step.
+    let mut own = first.clone();
+    own.slot = cairn_core::NarrationSlot {
+        kind: SlotKind::Step,
+        id: own.id.as_str().to_owned(),
+    };
+    let own_input = SlotInput::step(&cx, &own);
+    assert_eq!(own_input.slot, own.slot);
+    assert!(has_fact(&own_input, "subject: one step of a learning path"));
+    assert!(has_fact(&own_input, "step title: "));
+    assert!(!own_input.sources.is_empty());
+
+    for input in [&intro, &a, &node, &own_input] {
         for s in &input.sources {
             let on_disk = std::fs::read_to_string(repo().join(&s.file)).unwrap();
             let lines: Vec<&str> = on_disk.lines().collect();
@@ -169,6 +213,7 @@ async fn a_fabricated_citation_from_the_agent_is_dropped() {
     let cx = Context {
         graph: &graph,
         nodes: &nodes,
+        areas: &[],
         source: &files,
     };
     let input = SlotInput::node(&cx, &NodeId::new("src_handler_create_note")).unwrap();
