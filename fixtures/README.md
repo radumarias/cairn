@@ -7,7 +7,7 @@ graphify output for each, so crates can be tested without running graphify.
 | --- | --- | --- |
 | `repos/rust-notes` | Rust (~12 files) | traits and impls (`Store` / `MemoryStore`), generics (`NoteService<S: Store>`), a binary entry point, cross-file calls, imports, unit and integration tests |
 | `repos/py-inventory` | Python | inheritance (`PerishableStock(Stock)`), cross-module imports and calls, a `__main__` entry, pytest-style tests |
-| `repos/ts-shapes` | TypeScript | `implements` (`BaseShape implements Shape`), `extends` (`Circle`, `Rect`), imports across files, a test calling `totalArea` |
+| `repos/ts-shapes` | TypeScript | `implements` (`BaseShape implements Shape`), `extends` (`Circle`, `Rect`), imports across files, a graph-only test file calling `totalArea` (no TS toolchain, not runnable) |
 
 ## Rust tree: designed flow
 
@@ -41,4 +41,4 @@ scripts/make-fixtures.sh
 ```
 
 The script checks the version, extracts from a temporary copy of each tree and
-rewrites `graphs/`. Running it twice gives the same node ids and edge set.
+rewrites `graphs/`. Idempotence (identical output on a second run) is expected but unverified until the first real run; check with `git diff` after running it twice, and review `queries.txt` for error text before committing.
