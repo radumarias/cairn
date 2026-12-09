@@ -43,9 +43,9 @@
     {/if}
     <p class="muted">Pick something to read it here: its signature, docs, code and how it connects.</p>
     <ul class="hints">
-      <li><span class="dot" aria-hidden="true"></span>Click an item on the canvas or in <button type="button" class="link" onclick={() => ws.setTab("files")}>Files</button>.</li>
-      <li><span class="dot" aria-hidden="true"></span>Press <kbd>/</kbd> to search any symbol by name or path.</li>
-      <li><span class="dot" aria-hidden="true"></span>Press <kbd>Esc</kbd> to step back up the breadcrumb.</li>
+      <li><span class="dot" aria-hidden="true"></span><span>Click an item on the canvas, or browse the <button type="button" class="link" onclick={() => ws.setTab("files")}>file tree</button></span></li>
+      <li><span class="dot" aria-hidden="true"></span><span>Press <kbd>/</kbd> to search any symbol by name or path</span></li>
+      <li><span class="dot" aria-hidden="true"></span><span>Press <kbd>Esc</kbd> to step back up the breadcrumb</span></li>
     </ul>
   {/if}
 </div>

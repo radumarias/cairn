@@ -154,6 +154,15 @@
     background: var(--bg);
   }
 
+  /* The search palette, in the workspace style. */
+  :global(div.palette) { border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: var(--space-2); }
+  :global(div.palette #palette-results) { margin-top: var(--space-2); }
+  :global(div.palette #palette-results button) { border-radius: var(--radius-sm); align-items: baseline; }
+  :global(div.palette #palette-results button.active) { background: var(--accent-soft); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+  :global(div.palette #palette-results .kind) { font-family: var(--mono); font-size: var(--text-xs); color: var(--accent); }
+  :global(div.palette #palette-results .label) { font-family: var(--mono); }
+  :global(div.palette #palette-results .path) { font-size: var(--text-sm); }
+
   /* Pages that read top to bottom get a comfortable column. */
   .ws-canvas[data-view="start"] > :global(section),
   .ws-canvas[data-view="trace"] > :global(section),
