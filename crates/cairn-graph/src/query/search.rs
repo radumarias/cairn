@@ -1,0 +1,72 @@
+use cairn_core::NodeKind;
+use cairn_core::api::SearchResults;
+
+use crate::load::Graph;
+
+/// Fuzzy search over node labels and file paths, best match first.
+///
+/// Every whitespace-separated word of `q` must match; a node scores its
+/// weakest word. Per word, best first: the label equals it (ignoring case,
+/// `()` and a leading `.`), the label starts with it, the label contains it,
+/// the file name or path contains it, its letters appear in order in the
+/// label. An ambiguous name returns every candidate, up to `limit`; no match
+/// is empty. Ties go to the shorter label, then label, then id.
+pub fn search(g: &Graph, q: &str, kind: Option<NodeKind>, limit: usize) -> SearchResults {
+    let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return SearchResults { nodes: vec![] };
+    }
+    let mut hits: Vec<(u32, &cairn_core::Node)> = g
+        .nodes()
+        .filter(|n| kind.is_none_or(|k| n.kind == k))
+        .filter_map(|n| {
+            let label = n.label.to_lowercase();
+            let label = label.trim_start_matches('.').trim_end_matches("()");
+            let file = n.file.as_deref().map(str::to_lowercase);
+            words
+                .iter()
+                .map(|w| word_score(w, label, file.as_deref()))
+                .min()
+                .filter(|&s| s > 0)
+                .map(|s| (s, n))
+        })
+        .collect();
+    hits.sort_by(|(sa, a), (sb, b)| {
+        sb.cmp(sa)
+            .then_with(|| a.label.len().cmp(&b.label.len()))
+            .then_with(|| a.label.cmp(&b.label))
+            .then_with(|| a.id.as_str().cmp(b.id.as_str()))
+    });
+    SearchResults {
+        nodes: hits
+            .into_iter()
+            .take(limit)
+            .map(|(_, n)| n.clone())
+            .collect(),
+    }
+}
+
+fn word_score(w: &str, label: &str, file: Option<&str>) -> u32 {
+    if label == w {
+        100
+    } else if label.starts_with(w) {
+        80
+    } else if label.contains(w) {
+        60
+    } else if let Some(f) = file.filter(|f| f.contains(w)) {
+        if f.rsplit('/').next().is_some_and(|b| b.contains(w)) {
+            50
+        } else {
+            40
+        }
+    } else if is_subsequence(w, label) {
+        20
+    } else {
+        0
+    }
+}
+
+fn is_subsequence(needle: &str, hay: &str) -> bool {
+    let mut it = hay.chars();
+    needle.chars().all(|c| it.any(|h| h == c))
+}
