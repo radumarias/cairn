@@ -155,6 +155,10 @@ version = "0.1.0"
 [[package]]
 name = "cairn-graph"
 version = "0.1.0"
+dependencies = [
+ "cairn-core",
+ "tempfile",
+]
 
 [[package]]
 name = "cairn-narrate"
