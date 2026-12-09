@@ -67,7 +67,7 @@ pub fn candidates<'g>(g: &'g Graph, question: &str) -> Vec<&'g Node> {
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let words = if words.is_empty() {
+    let mut words: Vec<String> = if words.is_empty() {
         // Only short or common words: search them as typed rather than nothing.
         question
             .split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -79,6 +79,9 @@ pub fn candidates<'g>(g: &'g Graph, question: &str) -> Vec<&'g Node> {
     } else {
         words
     };
+    // A pasted paragraph must not become hundreds of searches: longest words first.
+    words.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+    words.truncate(8);
     let mut score: HashMap<&NodeId, (usize, usize)> = HashMap::new();
     let mut by_id: HashMap<&NodeId, &Node> = HashMap::new();
     for w in &words {

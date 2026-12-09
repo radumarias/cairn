@@ -193,7 +193,7 @@
         </select>
       </div>
       <div class="modes">
-        <ModeSwitch bind:mode {availability} onchange={() => { if (mode === "fuzzy" && q.trim()) void run(); input?.focus(); }} />
+        <ModeSwitch bind:mode {availability} onchange={() => { clearTimeout(timer); if (mode === "fuzzy") { if (q.trim()) void run(); } else { searched = false; notice = ""; ranked = 0; } input?.focus(); }} />
         {#if mode === "semantic"}
           <span class="muted hint">Press Enter to rank by meaning</span>
         {/if}

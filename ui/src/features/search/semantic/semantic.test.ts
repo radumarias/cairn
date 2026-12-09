@@ -69,6 +69,7 @@ it("shows the agent's order and says it was ranked", async () => {
   const box = await openSemantic("where are notes stored");
   await waitFor(() => expect(screen.getByRole("button", { name: "Semantic" })).not.toHaveAttribute("aria-disabled", "true"));
   await fireEvent.click(screen.getByRole("button", { name: "Semantic" }));
+  await fireEvent.keyDown(box, { key: "Enter" });
   await waitFor(() => expect(screen.getByText(/Ranked by meaning: the top 2/)).toBeInTheDocument());
   const first = (await within(screen.getByRole("listbox")).findAllByRole("option"))[0];
   expect(first).toHaveTextContent(reversed[0].label);
