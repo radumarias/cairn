@@ -11,6 +11,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use cairn_core::api::Subgraph;
 use cairn_core::{Error, Narration, Node, NodeKind};
+use cairn_graph::query::search;
 use cairn_narrate::ask::{AskOptions, Asker, Budget, CannotTell, Outcome, retrieve};
 use cairn_narrate::narration::{Context, RepoFiles};
 use cairn_narrate::rerank::{candidates, rerank};
@@ -135,14 +136,41 @@ async fn search_semantic(
             Error::InvalidRequest(format!("q must be 1 to {MAX_QUESTION} characters")).into(),
         );
     }
-    let limit = req.limit.unwrap_or(20).clamp(1, MAX_LIMIT);
+    let limit = req.limit.unwrap_or(20);
+    if !(1..=MAX_LIMIT).contains(&limit) {
+        return Err(Error::InvalidRequest(format!("limit must be 1 to {MAX_LIMIT}")).into());
+    }
     let snap = state.snapshot();
     // Kinds are known only on the enriched nodes, so the filter looks at those.
-    let found: Vec<Node> = candidates(snap.graph(), &q)
-        .into_iter()
-        .map(|n| snap.lift(n.clone()))
-        .filter(|n| req.kind.is_none_or(|k| n.kind == k))
-        .collect();
+    // `candidates` is capped across all kinds: when a kind is asked for and
+    // too few candidates have it, Cairn's own search over the whole graph adds
+    // the rest, as `searchNodes` does.
+    let found: Vec<Node> = {
+        let (q, kind) = (q.clone(), req.kind);
+        tokio::task::spawn_blocking(move || {
+            let of_kind =
+                |n: &Node| kind.is_none_or(|k| snap.node(&n.id).map_or(n.kind, |e| e.kind) == k);
+            let mut found: Vec<Node> = candidates(snap.graph(), &q)
+                .into_iter()
+                .filter(|n| of_kind(n))
+                .map(|n| snap.lift(n.clone()))
+                .collect();
+            if kind.is_some() && found.len() < limit {
+                let all = search(snap.graph(), &q, None, snap.graph().node_count().max(1));
+                for n in all.nodes.into_iter().filter(|n| of_kind(n)) {
+                    if found.len() >= MAX_LIMIT {
+                        break;
+                    }
+                    if !found.iter().any(|f| f.id == n.id) {
+                        found.push(snap.lift(n));
+                    }
+                }
+            }
+            found
+        })
+        .await
+        .map_err(internal)?
+    };
     let refs: Vec<&Node> = found.iter().collect();
     let ranked = match provider(state.repo_root()).await {
         Some(agent) => rerank(agent.as_ref(), &q, &refs).await.ok(),

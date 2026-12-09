@@ -444,8 +444,9 @@ export interface paths {
         /**
          * Choose the agent
          * @description Remembers which provider to use, in the settings of this repository, so
-         *     the choice holds after a restart. `null` goes back to the first ready
-         *     provider. The body names a provider and nothing else: no credential is
+         *     the choice holds after a restart. It is a preference: when that provider is
+         *     not ready (or has no adapter yet), the answer's `selected` names the one
+         *     in use. `null` goes back to the first ready provider. The body names a provider and nothing else: no credential is
          *     sent, read or stored.
          */
         post: operations["selectAgent"];
@@ -1748,7 +1749,7 @@ export interface components {
             kind: components["schemas"]["SlotKind"];
             /** @description The id of the node, step, area or path the slot belongs to. */
             id: string;
-            /** @description Who the narration is written for. `null`, or left out, is `intermediate`. */
+            /** @description Who the narration is written for. `null` is `intermediate`. */
             level: components["schemas"]["ReaderLevel"] | null;
         };
         /** @description A free-form question about the repository. */
@@ -1788,9 +1789,9 @@ export interface components {
         SemanticQuery: {
             /** @description What the reader typed. */
             q: string;
-            /** @description Keep only nodes of this kind. `null`, or left out, keeps every kind. */
+            /** @description Keep only nodes of this kind. `null` keeps every kind. */
             kind: components["schemas"]["NodeKind"] | null;
-            /** @description The most nodes to return. `null`, or left out, is 20. */
+            /** @description The most nodes to return. `null` is 20. */
             limit: number | null;
         };
         /**

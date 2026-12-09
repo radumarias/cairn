@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use axum::extract::State;
 use axum::routing::{get, post};
@@ -70,6 +71,7 @@ fn sign_in_command(id: &str) -> Option<&'static str> {
 }
 
 /// What detection found, and the provider to use.
+#[derive(Clone)]
 pub(crate) struct Detected {
     pub detections: Vec<Detection>,
     pub provider: Option<Arc<dyn Provider>>,
@@ -91,9 +93,40 @@ pub(crate) async fn chosen(root: &Path) -> Option<String> {
     .flatten()
 }
 
+/// How long a detection is believed. Asking an agent CLI who is signed in
+/// spawns it, so a burst of requests must not do that for each one.
+const DETECTION_TTL: Duration = Duration::from_secs(30);
+
+type Seen = HashMap<PathBuf, (Instant, Detected)>;
+static DETECTED: Mutex<Option<Seen>> = Mutex::new(None);
+
+/// One detection at a time: the requests that wait read the one that ran.
+static DETECTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn recent(root: &Path) -> Option<Detected> {
+    let seen = DETECTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let (at, d) = seen.as_ref()?.get(root)?;
+    (at.elapsed() < DETECTION_TTL).then(|| d.clone())
+}
+
+fn forget(root: &Path) {
+    if let Some(m) = DETECTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        m.remove(root);
+    }
+}
+
 /// Detects every provider and picks the chosen one if it is ready, otherwise
-/// the first that is.
-pub(crate) async fn detect(root: &Path) -> Detected {
+/// the first that is. `fresh` asks the CLIs again instead of believing a
+/// detection from the last half minute.
+pub(crate) async fn detect(root: &Path, fresh: bool) -> Detected {
+    let _one = DETECTING.lock().await;
+    if !fresh && let Some(d) = recent(root) {
+        return d;
+    }
     let chosen = chosen(root).await;
     let all = providers::all();
     let detections = detect_each(&all).await;
@@ -103,10 +136,16 @@ pub(crate) async fn detect(root: &Path) -> Detected {
         .and_then(|c| (0..all.len()).find(|&i| detections[i].id == c && ready(&i)))
         .or_else(|| (0..all.len()).find(ready));
     let provider = pick.and_then(|i| all.into_iter().nth(i)).map(Arc::from);
-    Detected {
+    let found = Detected {
         detections,
         provider,
-    }
+    };
+    DETECTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .insert(root.to_owned(), (Instant::now(), found.clone()));
+    found
 }
 
 /// Providers set by a test, by repository root.
@@ -132,7 +171,7 @@ pub(crate) async fn provider(root: &Path) -> Option<Arc<dyn Provider>> {
         .and_then(|m| m.get(root).cloned());
     match set {
         Some(set) => set,
-        None => detect(root).await.provider,
+        None => detect(root, false).await.provider,
     }
 }
 
@@ -163,7 +202,7 @@ fn listing(d: &Detected) -> AgentList {
 }
 
 async fn list_agents(State(state): State<AppState>) -> ApiResult<AgentList> {
-    Ok(Json(listing(&detect(state.repo_root()).await)))
+    Ok(Json(listing(&detect(state.repo_root(), true).await)))
 }
 
 async fn select_agent(
@@ -185,5 +224,6 @@ async fn select_agent(
     })
     .await
     .map_err(|e| Error::Internal(e.to_string()))??;
-    Ok(Json(listing(&detect(state.repo_root()).await)))
+    forget(state.repo_root());
+    Ok(Json(listing(&detect(state.repo_root(), true).await)))
 }

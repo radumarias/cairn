@@ -362,3 +362,32 @@ async fn semantic_search_puts_the_agents_choice_first_and_adds_nothing() {
     assert_eq!(got.len(), ids.len());
     assert!(!got.contains(&"invented_id"));
 }
+
+#[tokio::test]
+async fn two_identical_generate_requests_spend_one_agent_call() {
+    let reply = json!({"sentences": [cited("dispatch picks the handler.", "src/router.rs", 7)]});
+    let (f, p) = with_agent(Some(vec![reply.clone(), reply]));
+    let slot = json!({"kind": "node", "id": "router_dispatch", "level": null});
+    let ((s1, v1), (s2, v2)) = tokio::join!(
+        post(&f, "/api/narration", &slot),
+        post(&f, "/api/narration", &slot)
+    );
+    assert_eq!((s1.as_u16(), s2.as_u16()), (200, 200));
+    assert_eq!(v1["narration"], v2["narration"]);
+    assert!(v1["narration"].is_object());
+    assert_eq!(p.unwrap().requests().len(), 1);
+}
+
+#[tokio::test]
+async fn semantic_search_rejects_a_limit_outside_the_range() {
+    let (f, _) = with_agent(None);
+    for limit in [0, 41, 1000] {
+        let (s, v) = post(
+            &f,
+            "/api/search/semantic",
+            &json!({"q": "save", "limit": limit}),
+        )
+        .await;
+        assert_eq!(s, 400, "{limit}: {v}");
+    }
+}

@@ -17,12 +17,13 @@ use std::time::SystemTime;
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use cairn_agent::providers;
+use cairn_agent::{Provider, providers};
 use cairn_core::{AreaId, Error, Narration, NarrationSlot, NodeId, PathId, SlotKind, StepId};
 use cairn_narrate::narration::{
     Context, DEFAULT_MODEL, Lookup, Narrator, NarratorOptions, ReaderLevel, RepoFiles, SlotInput,
 };
-use cairn_store::bundle::{NARRATIONS_FILE, Narrations};
+use cairn_store::Store;
+use cairn_store::bundle::{FORMAT, NARRATIONS_FILE, Narrations};
 use serde::{Deserialize, Serialize};
 
 use super::agents::{chosen, provider};
@@ -114,35 +115,59 @@ async fn slot_input(state: &AppState, slot: &NarrationSlot) -> Result<SlotInput,
     .map_err(internal)?
 }
 
+/// Largest bundle file read, as the store's own reader allows.
+const MAX_BUNDLE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Most keys looked up for one request.
+const MAX_KEYS: usize = 16;
+
+type Key = (String, String, String);
+
 /// `(provider, model, language)` of the narrations in the share bundle, read
-/// again only when the file changes.
-fn bundle_keys(root: &Path) -> Vec<(String, String, String)> {
-    type Seen = HashMap<PathBuf, (SystemTime, Vec<(String, String, String)>)>;
+/// again only when the file changes. A bundle comes with the repository, so it
+/// is read with care: a regular file (not a link) of bounded size, in the
+/// format this build knows, and only the first few distinct keys count.
+fn bundle_keys(root: &Path) -> Vec<Key> {
+    type Seen = HashMap<PathBuf, (SystemTime, Vec<Key>)>;
     static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
     let file = root.join(".cairn").join("bundle").join(NARRATIONS_FILE);
-    let Ok(modified) = std::fs::metadata(&file).and_then(|m| m.modified()) else {
+    let Ok(meta) = std::fs::symlink_metadata(&file) else {
         return Vec::new();
     };
-    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
-    let seen = seen.get_or_insert_with(HashMap::new);
-    if let Some((at, keys)) = seen.get(&file)
-        && *at == modified
-    {
-        return keys.clone();
+    if !meta.is_file() || meta.len() > MAX_BUNDLE_BYTES {
+        return Vec::new();
     }
-    let mut keys: Vec<(String, String, String)> = Vec::new();
-    // A bundle that cannot be read is no bundle; `serve` already said so.
+    let Ok(modified) = meta.modified() else {
+        return Vec::new();
+    };
+    let known = |seen: &Mutex<Option<Seen>>| {
+        let seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.as_ref()
+            .and_then(|m| m.get(&file))
+            .filter(|(at, _)| *at == modified)
+            .map(|(_, keys)| keys.clone())
+    };
+    if let Some(keys) = known(&SEEN) {
+        return keys;
+    }
+    // Read before the lock is taken. A file that cannot be read is no bundle;
+    // `serve` already said so when it imported it.
+    let mut keys: Vec<Key> = Vec::new();
     if let Ok(bytes) = std::fs::read(&file)
         && let Ok(n) = serde_json::from_slice::<Narrations>(&bytes)
+        && n.format == FORMAT
     {
         for e in n.narrations {
             let key = (e.provider, e.model, e.language);
-            if !keys.contains(&key) {
+            if keys.len() < MAX_KEYS && !keys.contains(&key) {
                 keys.push(key);
             }
         }
     }
-    seen.insert(file, (modified, keys.clone()));
+    SEEN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .insert(file, (modified, keys.clone()));
     keys
 }
 
@@ -152,13 +177,13 @@ fn lookup(root: &Path, chosen: Option<String>, input: &SlotInput, level: ReaderL
     let Ok(cache) = store(root).map(Arc::new) else {
         return Lookup::Missing;
     };
-    let mut keys: Vec<(String, String, String)> = Vec::new();
+    let mut keys: Vec<Key> = Vec::new();
     let default = |p: String| (p, DEFAULT_MODEL.to_owned(), "en".to_owned());
     keys.extend(chosen.map(default));
     keys.extend(bundle_keys(root));
     keys.extend(providers::all().iter().map(|p| default(p.id().to_owned())));
     let mut stale = None;
-    let mut tried: Vec<(String, String, String)> = Vec::new();
+    let mut tried: Vec<Key> = Vec::new();
     for key in keys {
         if tried.contains(&key) {
             continue;
@@ -207,6 +232,27 @@ async fn get_narration(
     }))
 }
 
+/// One narrator for each repository and provider, so two requests for the same
+/// slot share one agent call.
+fn narrator_for(root: &Path, agent: Arc<dyn Provider>, cache: Arc<Store>) -> Narrator {
+    type Narrators = HashMap<(PathBuf, &'static str), Narrator>;
+    static NARRATORS: Mutex<Option<Narrators>> = Mutex::new(None);
+    let mut all = NARRATORS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.get_or_insert_with(HashMap::new)
+        .entry((root.to_owned(), agent.id()))
+        .or_insert_with(|| {
+            Narrator::with_options(
+                Some(agent),
+                cache,
+                NarratorOptions {
+                    repo: Some(root.to_owned()),
+                    ..NarratorOptions::default()
+                },
+            )
+        })
+        .clone()
+}
+
 async fn generate_narration(
     State(state): State<AppState>,
     Body(req): Body<NarrationRequest>,
@@ -215,21 +261,27 @@ async fn generate_narration(
         kind: req.kind,
         id: req.id,
     };
-    let input = slot_input(&state, &slot).await?;
+    let input = Arc::new(slot_input(&state, &slot).await?);
     let level = req.level.unwrap_or_default();
     let root = state.repo_root().to_owned();
-    let Some(agent) = provider(&root).await else {
-        // No agent: what the cache holds is still the answer.
+    let cached = {
+        let (root, input) = (root.clone(), Arc::clone(&input));
         let chosen = chosen(&root).await;
-        let found = tokio::task::spawn_blocking(move || lookup(&root, chosen, &input, level))
+        tokio::task::spawn_blocking(move || lookup(&root, chosen, &input, level))
             .await
-            .map_err(internal)?;
-        let stale = found.is_stale();
-        return Ok(Json(NarrationView {
-            slot,
-            narration: found.narration().cloned(),
-            stale,
-        }));
+            .map_err(internal)?
+    };
+    let view = |found: &Lookup| NarrationView {
+        slot: slot.clone(),
+        narration: found.narration().cloned(),
+        stale: found.is_stale(),
+    };
+    // A narration of the code as it is needs no agent, not even to find one.
+    if matches!(cached, Lookup::Fresh(_)) {
+        return Ok(Json(view(&cached)));
+    }
+    let Some(agent) = provider(&root).await else {
+        return Ok(Json(view(&cached)));
     };
     let cache = {
         let root = root.clone();
@@ -237,22 +289,19 @@ async fn generate_narration(
             .await
             .map_err(internal)??
     };
-    let narrator = Narrator::with_options(
-        Some(agent),
-        cache,
-        NarratorOptions {
-            repo: Some(root),
-            ..NarratorOptions::default()
-        },
-    );
-    let content = narrator.narrate(&input, level).await;
-    Ok(Json(NarrationView {
-        slot,
-        narration: content.narration().cloned(),
-        stale: false,
-    }))
+    let content = narrator_for(&root, agent, cache)
+        .narrate(&input, level)
+        .await;
+    match content.narration() {
+        Some(n) => Ok(Json(NarrationView {
+            slot,
+            narration: Some(n.clone()),
+            stale: false,
+        })),
+        // The agent could not write a new one: an old lesson beats none.
+        None => Ok(Json(view(&cached))),
+    }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

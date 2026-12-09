@@ -48,7 +48,11 @@ async fn get_change_prep(
         .id
         .clone();
     let prep = tokio::task::spawn_blocking(move || {
-        let nodes: Vec<Node> = snap.graph().nodes().map(|n| snap.lift(n.clone())).collect();
+        let nodes: Vec<Node> = snap
+            .graph()
+            .nodes()
+            .map(|n| snap.node(&n.id).unwrap_or(n).clone())
+            .collect();
         let order = LearningOrder::build(snap.graph(), snap.hierarchy(), Granularity::File);
         let prep = prepare(
             snap.graph(),
