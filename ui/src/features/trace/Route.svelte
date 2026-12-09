@@ -36,36 +36,74 @@
     );
   });
 
-  // Deep link: `#/trace?from=<id>&to=<id>[&directed=false]` picks both ends; picks are written back.
+  // Deep link: `#/trace?from=<id>&to=<id>[&directed=false]` picks the ends; picks are written back.
+  // A linked id that does not load stays in the URL, so a reload can try again.
   let linked = $state(false);
-  onMount(() => {
-    const params = new URLSearchParams(location.hash.split("?")[1] ?? "");
-    if (params.get("directed") === "false") directed = false;
-    const load = (id: string | null) =>
-      id ? get("/api/node", { id }).then((d) => d.node) : Promise.resolve(null);
-    Promise.all([load(params.get("from")), load(params.get("to"))]).then(
-      ([a, b]) => {
-        from ??= a;
-        to ??= b;
-      },
-      (e: unknown) => (error = `could not open the linked node: ${e instanceof Error ? e.message : String(e)}`),
-    ).finally(() => (linked = true));
-  });
+  let unresolved = $state<{ from: string | null; to: string | null }>({ from: null, to: null });
+  let reading = 0;
 
-  $effect(() => {
+  function urlEnds() {
+    const params = new URLSearchParams(location.hash.split("?")[1] ?? "");
+    return { from: params.get("from"), to: params.get("to"), directed: params.get("directed") !== "false" };
+  }
+
+  async function readLink() {
+    const mine = ++reading;
+    const ends = urlEnds();
+    directed = ends.directed;
+    const load = async (id: string | null) => (id ? (await get("/api/node", { id })).node : null);
+    const [a, b] = await Promise.allSettled([load(ends.from), load(ends.to)]);
+    if (mine !== reading) return;
+    const failed: string[] = [];
+    unresolved = { from: null, to: null };
+    for (const [end, r, id] of [["from", a, ends.from], ["to", b, ends.to]] as const) {
+      if (r.status === "fulfilled") {
+        if (r.value && (end === "from" ? from?.id : to?.id) !== r.value.id) {
+          if (end === "from") from = r.value;
+          else to = r.value;
+        }
+      } else {
+        unresolved[end] = id;
+        failed.push(r.reason instanceof Error ? r.reason.message : String(r.reason));
+      }
+    }
+    if (failed.length) error = `could not open the linked node: ${failed.join("; ")}`;
+    linked = true;
+  }
+
+  function onHashChange() {
+    if (!location.hash.startsWith("#/trace")) return;
+    const ends = urlEnds();
+    // The toolbar's bare `#/trace`: keep the picks and put them back in the URL.
+    if (!ends.from && !ends.to) return write();
+    if (ends.from !== (from?.id ?? null) || ends.to !== (to?.id ?? null) || ends.directed !== directed) void readLink();
+  }
+
+  function write() {
     if (!linked || !location.hash.startsWith("#/trace")) return;
     // A throwaway value built and read here, not reactive state.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const p = new URLSearchParams();
-    if (from) p.set("from", from.id);
-    if (to) p.set("to", to.id);
+    const a = from?.id ?? unresolved.from;
+    const b = to?.id ?? unresolved.to;
+    if (a) p.set("from", a);
+    if (b) p.set("to", b);
     if (!directed) p.set("directed", "false");
     const h = p.size ? `#/trace?${p}` : "#/trace";
     if (h !== location.hash) history.replaceState(null, "", h);
+  }
+
+  onMount(() => void readLink());
+
+  $effect(() => {
+    void [from, to, directed, linked];
+    write();
   });
 
   const nodeHref = (n: Node) => `#/node?id=${encodeURIComponent(n.id)}`;
 </script>
+
+<svelte:window onhashchange={onHashChange} />
 
 <section>
   <h2>Trace</h2>

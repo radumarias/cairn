@@ -31,16 +31,23 @@
     if (!open) return;
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     void tick().then(() => first?.focus());
-    return () => opener?.focus();
+    // However it closes (the button, Esc, the shell), it stays closed for good.
+    return () => {
+      remember();
+      opener?.focus();
+    };
   });
 
-  function close() {
-    open = false;
+  function remember() {
     try {
       safeStorage()?.setItem(WELCOME_KEY, "seen");
     } catch {
       // Not kept: the welcome shows again next time, which is harmless.
     }
+  }
+
+  function close() {
+    open = false;
   }
 
   function onKey(e: KeyboardEvent) {

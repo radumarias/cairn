@@ -5,7 +5,16 @@
   import { commandFor } from "../features/shortcuts/shortcuts";
   import { LiveNotice, live } from "../lib/live";
   import { theme } from "../lib/theme";
-  import { Workspace, WorkspaceData, nodeHash, parseLocation, provideWorkspace, type WorkspaceApi } from "../lib/workspace";
+  import {
+    NO_SELECTION,
+    Workspace,
+    WorkspaceData,
+    nodeHash,
+    parseLocation,
+    provideWorkspace,
+    type Crumb,
+    type WorkspaceApi,
+  } from "../lib/workspace";
   import Breadcrumb from "./Breadcrumb.svelte";
   import SidePanel from "./SidePanel.svelte";
   import Toolbar from "./Toolbar.svelte";
@@ -41,21 +50,40 @@
     ws.applyLocation(loc);
   }
 
-  /** Go to breadcrumb step `index`: the store first, then the URL when the step has a place there. */
+  /** Where a breadcrumb step leads: the view's own place for it, its node, or no selection. */
+  function hrefFor(crumb: Crumb | undefined): string {
+    return (crumb && view.crumbHref?.(crumb)) ?? (crumb?.node ? nodeHash(crumb.node) : NO_SELECTION);
+  }
+
+  function navigate(href: string) {
+    if (href !== location.hash) location.hash = href;
+  }
+
+  /** Go to breadcrumb step `index`: the store first, then the URL, so both agree. */
   function jump(index: number) {
     const crumb = ws.trail[index];
-    if (!crumb) return;
+    if (!crumb || index === ws.trail.length - 1) return;
     ws.jump(index);
-    const href = view.crumbHref?.(crumb) ?? (crumb.node ? nodeHash(crumb.node) : null);
-    if (href && href !== location.hash) location.hash = href;
+    navigate(hrefFor(crumb));
   }
 
   function up() {
-    if (ws.trail.length > 1) jump(ws.trail.length - 2);
-    else ws.up();
+    if (ws.trail.length > 1) return jump(ws.trail.length - 2);
+    if (ws.selection === null) return;
+    ws.up();
+    navigate(hrefFor(ws.trail[0]));
   }
 
   function onKey(e: KeyboardEvent) {
+    // A dialog is open: it takes the keys. Esc closes it even when focus has left it.
+    if (helpOpen || welcomeOpen) {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        helpOpen = false;
+        welcomeOpen = false;
+      }
+      return;
+    }
     switch (commandFor(e)) {
       case "search":
         e.preventDefault();
@@ -66,7 +94,6 @@
         helpOpen = !helpOpen;
         break;
       case "up":
-        if (helpOpen || welcomeOpen) return;
         e.preventDefault();
         up();
         break;
@@ -79,6 +106,7 @@
   $effect(() => {
     void [selection, trailKey];
     const d = data;
+    // A new graph: the breadcrumb is resolved again.
     untrack(() =>
       ws.resolveTrail(d).catch(() => {
         // The breadcrumb stays at what is known; the Info tab shows the error.
@@ -103,7 +131,7 @@
 
 <svelte:window onhashchange={applyHash} onkeydown={onKey} />
 
-<div class="shell">
+<div class="shell" inert={helpOpen || welcomeOpen}>
   <Toolbar
     views={canvasViews}
     active={view.id}

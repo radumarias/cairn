@@ -82,15 +82,32 @@ describe("Workspace", () => {
     expect(ws.trail).toEqual([]);
   });
 
-  it("does not ask again for a node with no place in the hierarchy", async () => {
+  it("gives a node with no place in the hierarchy the repository root, and asks once", async () => {
     const api = fakeApi({ node: vi.fn(async () => ({ ...(detail as NodeDetail), ancestors: [] })) });
     const data = new WorkspaceData(api);
     const ws = new Workspace();
     ws.select("external");
     await ws.resolveTrail(data);
     await ws.resolveTrail(data);
-    expect(ws.trail).toEqual([]);
+    expect(ws.trail.map((c) => c.id)).toEqual(["repo"]);
     expect(api.node).toHaveBeenCalledOnce();
+  });
+
+  it("resolves the breadcrumb again for a new graph", async () => {
+    const ws = new Workspace();
+    ws.select("router_router_route");
+    const first = fakeApi();
+    await ws.resolveTrail(new WorkspaceData(first));
+    const moved = fakeApi({
+      node: vi.fn(async () => {
+        const d = structuredClone(detail) as NodeDetail;
+        d.ancestors.at(-1)!.label = "renamed()";
+        return d;
+      }),
+    });
+    await ws.resolveTrail(new WorkspaceData(moved));
+    expect(moved.node).toHaveBeenCalledOnce();
+    expect(ws.trail.at(-1)!.label).toBe("renamed()");
   });
 
   it("asks again after a failure", async () => {

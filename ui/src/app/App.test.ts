@@ -22,8 +22,16 @@ function serve(u: URL): [number, string] {
   switch (u.pathname.split("/").pop()) {
     case "repo":
       return [200, repo];
-    case "node":
-      return [200, node];
+    case "node": {
+      // The fixture's node, or one of its ancestors when asked for by id.
+      const d = JSON.parse(node) as { node: { id: string; label: string }; ancestors: { node: string | null; label: string }[] };
+      const at = d.ancestors.findIndex((a) => a.node === id);
+      if (at >= 0 && id !== d.node.id) {
+        d.ancestors = d.ancestors.slice(0, at + 1);
+        d.node = { ...d.node, id: id!, label: d.ancestors[at]!.label };
+      }
+      return [200, JSON.stringify(d)];
+    }
     case "neighbours":
       return [200, neighbours];
     case "source":
@@ -124,6 +132,37 @@ describe("deep links", () => {
     expect(asked.map((u) => u.searchParams.get("id"))).toEqual(expect.arrayContaining(["main_main", "router_router_route"]));
   });
 
+  it("a map fragment with no node clears the selection, so Info follows the map", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ });
+    await go("#/map?item=area%3Aserving");
+    await waitFor(() => expect(screen.queryByRole("heading", { level: 2, name: /\.route\(\)/ })).not.toBeInTheDocument());
+    expect(screen.getByRole("main", { name: "Map canvas" })).toBeInTheDocument();
+  });
+
+  it("an area on Start here selects the area on the map, not a node", async () => {
+    render(App);
+    const area = await screen.findByRole("link", { name: "server and router" });
+    expect(area).toHaveAttribute("href", "#/map?item=area%3Aserving");
+  });
+
+  it("a trace link with an end that does not load keeps it in the URL", async () => {
+    vi.mocked(fetch).mockImplementation(async (u) => {
+      const url = new URL(String(u));
+      if (url.pathname.endsWith("/node") && url.searchParams.get("id") === "gone") {
+        return new Response(JSON.stringify({ code: "not_found", message: "no node gone" }), { status: 404 });
+      }
+      const [status, body] = serve(url);
+      return new Response(body, { status });
+    });
+    at("#/trace?from=main_main&to=gone");
+    render(App);
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not open the linked node");
+    expect(screen.getAllByText("Picked:")).toHaveLength(1);
+    expect(location.hash).toBe("#/trace?from=router_router_route&to=gone");
+  });
+
   it("the Map tab opens the map at the selection", async () => {
     at("#/node?id=router_router_route");
     render(App);
@@ -145,7 +184,18 @@ describe("keyboard", () => {
     await fireEvent.keyDown(document.body, { key: "Escape" });
     // The module stands for no node: nothing is selected and the module is the scope.
     expect(crumbs()).toEqual(["pebble", "server and router", "src"]);
+    expect(location.hash).toBe("#/node");
     expect(await screen.findByRole("heading", { name: "src" })).toBeInTheDocument();
+    // The URL no longer names the old node, so a link to it selects it again.
+    await go("#/node?id=router_rs");
+    await waitFor(() => expect(crumbs().at(-1)).toBe("router.rs"));
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(crumbs()).toEqual(["pebble"]);
+    // At the root there is nowhere left to go.
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(crumbs()).toEqual(["pebble"]);
   });
 
   it("a breadcrumb step goes straight to that level", async () => {
@@ -167,6 +217,20 @@ describe("keyboard", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(crumbs()).toHaveLength(6);
     expect(location.hash).toBe("#/node?id=router_router_route");
+  });
+
+  it("an open dialog takes the keys; Esc closes it even when focus has left it", async () => {
+    localStorage.removeItem(WELCOME_KEY);
+    render(App);
+    await screen.findByRole("dialog", { name: /Learn this codebase/ });
+    document.body.focus();
+    await fireEvent.keyDown(document.body, { key: "/" });
+    await fireEvent.keyDown(document.body, { key: "?" });
+    expect(screen.queryByLabelText("Search by name or path")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(localStorage.getItem(WELCOME_KEY)).toBe("seen");
   });
 
   it("/ focuses search, and so does the toolbar field", async () => {

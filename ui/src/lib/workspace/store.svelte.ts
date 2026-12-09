@@ -26,6 +26,8 @@ export class Workspace {
   /** The selection whose breadcrumb is loading, and the breadcrumb last set for a selection. */
   #pending: string | null = null;
   #resolved: { node: string; trail: readonly Crumb[] } | null = null;
+  /** The graph the breadcrumb was resolved against; a new one resolves it again. */
+  #data: WorkspaceData | null = null;
 
   constructor(init: Partial<WorkspaceState> = {}) {
     this.#state = $state(initialState(init));
@@ -81,6 +83,12 @@ export class Workspace {
    * selection changed is dropped.
    */
   async resolveTrail(data: WorkspaceData): Promise<void> {
+    const fresh = data !== this.#data;
+    if (fresh) {
+      this.#data = data;
+      this.#resolved = null;
+      this.#pending = null;
+    }
     const node = this.selection;
     const last = this.trail.at(-1);
     if (node === null) {
@@ -89,14 +97,16 @@ export class Workspace {
       if (this.selection === null && this.trail.length === 0) this.dispatch({ type: "trail", trail: rootTrail(repo), for: null });
       return;
     }
-    if (last && last.node === node && this.trail.length > 1) return;
+    if (!fresh && last && last.node === node && this.trail.length > 1) return;
     // Already resolved (a node with no place in the hierarchy keeps a short breadcrumb), or on its way.
     if (this.#resolved?.node === node && this.#resolved.trail === this.trail) return;
     if (this.#pending === node) return;
     this.#pending = node;
     try {
       const [repo, detail] = await Promise.all([data.repo(), data.node(node)]);
-      this.dispatch({ type: "trail", trail: buildTrail(repo, detail.ancestors), for: node });
+      // A node outside the hierarchy (an external one) still has the repository to go back to.
+      const trail = buildTrail(repo, detail.ancestors);
+      this.dispatch({ type: "trail", trail: trail.length ? trail : rootTrail(repo), for: node });
       if (this.selection === node) this.#resolved = { node, trail: this.trail };
     } finally {
       if (this.#pending === node) this.#pending = null;

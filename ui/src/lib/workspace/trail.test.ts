@@ -34,3 +34,9 @@ it("is empty for a node outside the hierarchy", () => {
 it("has a root-only form", () => {
   expect(rootTrail({ name: "pebble", root: "repo" })).toEqual([{ id: "repo", level: "repo", label: "pebble", node: null }]);
 });
+
+it("keeps the package step when the package is the node asked for", () => {
+  const pkg = ancestors.slice(0, 2);
+  const trail = buildTrail(repo as Schemas["RepoSummary"], pkg);
+  expect(trail.map((c) => c.level)).toEqual(["repo", "package"]);
+});

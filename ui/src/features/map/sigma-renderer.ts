@@ -51,7 +51,10 @@ function hoverPill(fill: string, stroke: string): NodeHoverDrawingFunction {
       const h = Math.max(data.size * 2, size) + 8;
       const w = data.size * 2 + 3 + ctx.measureText(data.label).width + 12;
       ctx.beginPath();
-      ctx.roundRect(data.x - data.size - 4, data.y - h / 2, w, h, h / 2);
+      const [x, y] = [data.x - data.size - 4, data.y - h / 2];
+      // `roundRect` is missing in older browsers: a plain box there.
+      if (typeof ctx.roundRect === "function") ctx.roundRect(x, y, w, h, h / 2);
+      else ctx.rect(x, y, w, h);
       ctx.fillStyle = fill;
       ctx.fill();
       ctx.strokeStyle = stroke;

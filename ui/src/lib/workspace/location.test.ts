@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nodeHash, parseLocation, viewHash } from "./location";
+import { NO_SELECTION, nodeHash, parseLocation, viewHash } from "./location";
 
 describe("parseLocation", () => {
   it("reads node links in both forms", () => {
@@ -12,9 +12,10 @@ describe("parseLocation", () => {
   });
 
   it("reads the view and a map selection", () => {
-    expect(parseLocation("#/map")).toEqual({ view: "map" });
     expect(parseLocation("#/map?in=mod%3Asrc&node=x")).toEqual({ view: "map", node: "x" });
-    expect(parseLocation("#/map?item=area%3A1")).toEqual({ view: "map" });
+    // The map with no node selected: the workspace selects nothing either.
+    expect(parseLocation("#/map")).toEqual({ view: "map", node: null });
+    expect(parseLocation("#/map?item=area%3A1")).toEqual({ view: "map", node: null });
     expect(parseLocation("#/trace?from=a&to=b")).toEqual({ view: "trace" });
     expect(parseLocation("#/start")).toEqual({ view: "start" });
   });
@@ -27,5 +28,6 @@ describe("parseLocation", () => {
   it("round-trips the links it writes", () => {
     expect(parseLocation(nodeHash("weird id&=?/"))).toEqual({ node: "weird id&=?/" });
     expect(parseLocation(viewHash("trace"))).toEqual({ view: "trace" });
+    expect(parseLocation(NO_SELECTION)).toEqual({ node: null });
   });
 });

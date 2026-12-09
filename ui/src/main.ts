@@ -4,6 +4,6 @@ import { initTheme } from "./lib/theme";
 import "./lib/theme/tokens.css";
 import "./app/app.css";
 
-// Before the first paint: the stored theme (dark by default) is on <html> already.
+// index.html applied a stored light theme before the first paint; this keeps it and follows the system when asked.
 initTheme();
 mount(App, { target: document.getElementById("app")! });

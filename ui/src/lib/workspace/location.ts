@@ -3,6 +3,7 @@
 //
 //   #/start, #/map, #/trace, ...         the canvas view with that id
 //   #/map?...&node=<NodeId>              the map at a node, which is also selected
+//   #/map, #/map?in=..&item=..           the map with no node selected: nothing is selected
 //   #/trace?from=<NodeId>&to=<NodeId>    the trace view; the view reads the ends itself
 //   #/node?id=<NodeId>                   select a node; the canvas keeps its view
 //   #/node/<NodeId>                      the same, as a path
@@ -23,8 +24,8 @@ export function parseLocation(hash: string): WorkspaceLocation {
     return { node: params.get("id") || null };
   }
   const loc: WorkspaceLocation = { view: head };
-  const node = params.get("node");
-  if (node) loc.node = node;
+  // The map keeps its selection in the fragment: the workspace follows it.
+  if (head === "map") loc.node = params.get("node") || null;
   return loc;
 }
 
@@ -40,6 +41,9 @@ function safeDecode(s: string): string {
 export function nodeHash(id: string): string {
   return `#/node?id=${encodeURIComponent(id)}`;
 }
+
+/** The fragment that clears the selection and keeps the view. */
+export const NO_SELECTION = "#/node";
 
 /** The fragment for a canvas view with nothing else in it. */
 export function viewHash(view: string): string {

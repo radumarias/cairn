@@ -51,7 +51,9 @@
         <ScopeInfo {data} />
       {/if}
     {:else if ws.tab === "files"}
-      <FilesTab {data} />
+      {#key data}
+        <FilesTab {data} />
+      {/key}
     {:else}
       <div class="empty">
         <svg viewBox="0 0 48 48" aria-hidden="true" class="art">

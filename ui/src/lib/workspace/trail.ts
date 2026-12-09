@@ -23,11 +23,12 @@ export function buildTrail(repo: TrailRepo, ancestors: readonly HierarchyItem[])
   const ids = new Set(ancestors.map((a) => a.id));
   const area = repo.areas.find((a) => a.members.some((m) => ids.has(m)));
   if (area) out.push({ id: area.id, level: "area", label: area.name, node: null });
-  for (const a of rest) {
-    // A single-package repository names its package after itself: the step adds nothing.
-    if (a.level === "package" && a.label === repo.name) continue;
+  rest.forEach((a, i) => {
+    // A single-package repository names its package after itself: the step adds nothing,
+    // unless it is the node asked for.
+    if (a.level === "package" && a.label === repo.name && i < rest.length - 1) return;
     out.push({ id: a.id, level: a.level === "repo" ? "package" : a.level, label: a.label, node: a.node });
-  }
+  });
   return out;
 }
 
