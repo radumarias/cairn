@@ -10,7 +10,7 @@
     <p class="muted">Loading the repository summary...</p>
   {:then r}
     <h3>{r.name}</h3>
-    <p>{r.readme}</p>
+    {#if r.readme}<p>{r.readme}</p>{/if}
     <p class="muted">
       {r.stats.nodes} nodes, {r.stats.edges} edges, {r.stats.files} files. graphify {r.graphify_version}.
     </p>
