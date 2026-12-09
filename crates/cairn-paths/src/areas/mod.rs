@@ -1,4 +1,282 @@
 //! Five to nine named areas: graphify's communities rolled up along the
 //! module tree.
 //!
-//! Design in the T09 pull request; implementation follows.
+//! ```no_run
+//! # use cairn_paths::{areas::Areas, hierarchy::Hierarchy};
+//! let graph = cairn_graph::load::load_graph(std::path::Path::new("repo/graphify-out"))?;
+//! let tree = Hierarchy::build(&graph, Some(std::path::Path::new("repo")));
+//! let areas = Areas::build(&graph, &tree);
+//! for area in &areas.areas {
+//!     println!("{} ({} nodes)", area.name, area.size);
+//! }
+//! # Ok::<(), cairn_core::Error>(())
+//! ```
+//!
+//! 1. The hierarchy is cut into units, whole subtrees: the largest items are
+//!    opened until there are enough units, then the items whose nodes are spread
+//!    over several Leiden communities. Files are never opened.
+//! 2. Units merge by shared community mass and the edges between them, into at
+//!    most [`MAX_AREAS`] areas and, while pairs are strongly coupled, towards
+//!    [`MIN_AREAS`]. Fewer than five areas happen only when the repository has
+//!    fewer than five files or nothing else can be opened.
+//! 3. An area's members are the topmost items wholly inside it; its name comes
+//!    from their paths, and its id from its largest member, so both stay the
+//!    same while the code is unchanged.
+//!
+//! Every code node of the hierarchy lies in exactly one area; external names
+//! lie in none. The output never depends on the order of `graph.json`.
+
+mod group;
+mod name;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, HashMap};
+
+use cairn_core::{Area, AreaId, HierarchyId, Link, NodeId, Relation};
+use cairn_graph::load::Graph;
+
+use crate::hierarchy::{Hierarchy, Rollup};
+
+/// The fewest areas aimed for.
+pub const MIN_AREAS: usize = 5;
+
+/// The most areas there can be.
+pub const MAX_AREAS: usize = 9;
+
+/// How many hubs an area lists.
+pub const HUBS_PER_AREA: usize = 5;
+
+/// The areas of one graph and the rolled-up edges between them.
+#[derive(Debug, Clone)]
+pub struct Areas {
+    /// The areas in display order: largest first, then by id.
+    pub areas: Vec<Area>,
+    /// The graph edges between areas, rolled up: one link per source area,
+    /// target area and relation, sorted in the order of `areas`, then by relation.
+    pub links: Vec<Link<AreaId>>,
+    by_node: HashMap<NodeId, usize>,
+}
+
+impl Areas {
+    /// Computes the areas of `graph` over its hierarchy `tree`.
+    pub fn build(graph: &Graph, tree: &Hierarchy) -> Self {
+        if tree.size(&tree.root().id) == 0 {
+            return Self {
+                areas: Vec::new(),
+                links: Vec::new(),
+                by_node: HashMap::new(),
+            };
+        }
+        let units = group::cut(graph, tree);
+        let groups = group::merge(graph, tree, &units);
+
+        // Area of every item, by group, from the units down.
+        let mut group_of_item = vec![None; tree.len()];
+        for (g, list) in groups.iter().enumerate() {
+            for &k in list {
+                let u = units[k];
+                group_of_item[u..tree.subtree_end(u)].fill(Some(g));
+            }
+        }
+        let members = topmost(tree, &group_of_item, groups.len());
+
+        let mut drafts: Vec<Draft> = members
+            .into_iter()
+            .map(|members| Draft::new(tree, members))
+            .collect();
+        drafts.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.id.cmp(&b.id)));
+        let names = name::names(tree, &drafts);
+
+        let mut by_node = HashMap::new();
+        for (a, d) in drafts.iter().enumerate() {
+            for m in &d.members {
+                let i = tree.index_of(m).expect("a member is an item");
+                for j in i..tree.subtree_end(i) {
+                    if let Some(n) = &tree.item_at(j).node {
+                        by_node.insert(n.clone(), a);
+                    }
+                }
+            }
+        }
+
+        let stats = Stats::compute(graph, &by_node, drafts.len());
+        let mut rollup = Rollup::new();
+        for e in graph.edges() {
+            if let (Some(&a), Some(&b)) = (by_node.get(&e.source), by_node.get(&e.target))
+                && a != b
+            {
+                rollup.add(a, b, &e.relation, e.confidence);
+            }
+        }
+        let ids: Vec<AreaId> = drafts.iter().map(|d| d.id.clone()).collect();
+        let links = rollup.into_links(|a| ids[a].clone());
+
+        let areas = drafts
+            .into_iter()
+            .zip(names)
+            .enumerate()
+            .map(|(a, (d, name))| Area {
+                id: d.id,
+                name,
+                members: d.members,
+                size: d.size,
+                cohesion: stats.cohesion(a),
+                hubs: stats.hubs(a),
+            })
+            .collect();
+        Self {
+            areas,
+            links,
+            by_node,
+        }
+    }
+
+    /// The area that holds a node. `None` for a node outside the hierarchy.
+    pub fn area_of(&self, node: &NodeId) -> Option<&Area> {
+        self.by_node.get(node).map(|&a| &self.areas[a])
+    }
+
+    /// The area with this id.
+    pub fn get(&self, id: &AreaId) -> Option<&Area> {
+        self.areas.iter().find(|a| &a.id == id)
+    }
+}
+
+/// An area before it is named.
+#[derive(Debug)]
+pub(crate) struct Draft {
+    pub(crate) id: AreaId,
+    /// Topmost items, in pre-order.
+    pub(crate) members: Vec<HierarchyId>,
+    pub(crate) size: u32,
+}
+
+impl Draft {
+    fn new(tree: &Hierarchy, members: Vec<HierarchyId>) -> Self {
+        let size = members
+            .iter()
+            .map(|m| tree.size(m))
+            .fold(0u32, u32::saturating_add);
+        // The largest member names the area; the earliest wins a tie.
+        let largest = members
+            .iter()
+            .rev()
+            .max_by_key(|m| tree.size(m))
+            .expect("an area has a member");
+        Self {
+            id: AreaId::new(format!("area:{largest}")),
+            members,
+            size,
+        }
+    }
+}
+
+/// For each group, the topmost items whose code nodes all lie in it, in
+/// pre-order. Groups that end up with no item are dropped.
+fn topmost(
+    tree: &Hierarchy,
+    group_of_item: &[Option<usize>],
+    groups: usize,
+) -> Vec<Vec<HierarchyId>> {
+    // Whole[i]: the one group all of item i's subtree lies in, if there is one.
+    let mut whole: Vec<Option<usize>> = group_of_item.to_vec();
+    let mut mixed = vec![false; tree.len()];
+    for i in (1..tree.len()).rev() {
+        let Some(p) = tree.parent_at(i) else { continue };
+        if group_of_item[p].is_some() {
+            continue; // inside a unit: whole already
+        }
+        match (whole[p], whole[i], mixed[i]) {
+            (_, _, true) => {
+                whole[p] = None;
+                mixed[p] = true;
+            }
+            (None, Some(g), false) if !mixed[p] => whole[p] = Some(g),
+            (Some(a), Some(b), false) if a != b => {
+                whole[p] = None;
+                mixed[p] = true;
+            }
+            _ => {}
+        }
+    }
+    let mut out: Vec<Vec<HierarchyId>> = vec![Vec::new(); groups];
+    for i in 0..tree.len() {
+        let Some(g) = whole[i] else { continue };
+        let top = tree.parent_at(i).is_none_or(|p| whole[p].is_none());
+        if top {
+            out[g].push(tree.item_at(i).id.clone());
+        }
+    }
+    out.retain(|m| !m.is_empty());
+    out
+}
+
+/// Cohesion and hubs per area.
+struct Stats {
+    inside: Vec<u64>,
+    touching: Vec<u64>,
+    hubs: Vec<Vec<NodeId>>,
+}
+
+impl Stats {
+    fn compute(graph: &Graph, by_node: &HashMap<NodeId, usize>, areas: usize) -> Self {
+        let mut inside = vec![0u64; areas];
+        let mut touching = vec![0u64; areas];
+        let mut degree: BTreeMap<&NodeId, u64> = BTreeMap::new();
+        for e in graph.edges() {
+            let (a, b) = (by_node.get(&e.source), by_node.get(&e.target));
+            match (a, b) {
+                (Some(&x), Some(&y)) if x == y => {
+                    inside[x] += 1;
+                    touching[x] += 1;
+                }
+                _ => {
+                    for &x in a.into_iter().chain(b) {
+                        touching[x] += 1;
+                    }
+                }
+            }
+            let r = e.relation.as_str();
+            if e.source != e.target && r != Relation::CONTAINS && r != Relation::METHOD {
+                for n in [&e.source, &e.target] {
+                    if by_node.contains_key(n) {
+                        *degree.entry(n).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        let mut ranked: Vec<Vec<(u64, &NodeId)>> = vec![Vec::new(); areas];
+        for (n, d) in degree {
+            ranked[by_node[n]].push((d, n));
+        }
+        let hubs = ranked
+            .into_iter()
+            .map(|mut r| {
+                r.sort_by(|x, y| y.0.cmp(&x.0).then_with(|| x.1.cmp(y.1)));
+                r.into_iter()
+                    .take(HUBS_PER_AREA)
+                    .map(|(_, n)| n.clone())
+                    .collect()
+            })
+            .collect();
+        Self {
+            inside,
+            touching,
+            hubs,
+        }
+    }
+
+    fn cohesion(&self, a: usize) -> f64 {
+        if self.touching[a] == 0 {
+            0.0
+        } else {
+            self.inside[a] as f64 / self.touching[a] as f64
+        }
+    }
+
+    fn hubs(&self, a: usize) -> Vec<NodeId> {
+        self.hubs[a].clone()
+    }
+}
