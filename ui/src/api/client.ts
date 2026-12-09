@@ -83,10 +83,12 @@ export function post<P extends PostPath>(
   body: BodyOf<Op<P, "post">>,
   init?: RequestInit,
 ): Promise<JsonOk<Op<P, "post">>> {
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   return send(buildUrl(path, undefined), {
     ...init,
     method: "POST",
-    headers: { "Content-Type": "application/json", ...init?.headers },
+    headers,
     body: JSON.stringify(body),
   });
 }
