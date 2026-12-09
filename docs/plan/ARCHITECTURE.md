@@ -116,8 +116,9 @@ graphify 0.9.128, 53 nodes, 107 edges). Later tasks must plan for these:
 - Labels: a function is `check_title()`, a method `.save()`, an enum variant the
   bare name, a file node the bare file name.
 - Every `calls` edge is `INFERRED`; the other relations are `EXTRACTED`. A rule
-  that takes `EXTRACTED` edges only sees no call
-  ([#71](https://github.com/radumarias/cairn/issues/71)).
+  that takes `EXTRACTED` edges only sees no call, so checkpoints accept
+  `INFERRED` calls above a score threshold (see "Curriculum", item 5;
+  [#71](https://github.com/radumarias/cairn/issues/71)).
 - A method called on a value (`svc.create(..)`) gets no `calls` edge, and an
   import through the crate's own name becomes an `external`, file-less node named
   like the real symbol ([#69](https://github.com/radumarias/cairn/issues/69)).
@@ -272,7 +273,21 @@ All of this is computed from the graph with no model.
    condensation topologically, rank inside a layer by PageRank.
 4. Path generators: Orientation, Core abstractions, Follow a request, Area deep
    dive, Task path.
-5. Checkpoints: questions built from `EXTRACTED` edges only, graded by graph lookup.
+5. Checkpoints: questions built from `EXTRACTED` edges, graded by graph lookup.
+   `who_calls` and `affected_by_change` may also use `INFERRED` `calls` edges whose
+   score is at least 0.8 (a setting), and such a question shows the edge's
+   confidence with its answer. No question uses an `AMBIGUOUS` edge. Decided by
+   the owner on 2026-12-09 ([#71](https://github.com/radumarias/cairn/issues/71)):
+   graphify 0.9.128 marks every Rust `calls` edge `INFERRED` (score 0.85), while
+   its Python and TypeScript `calls` edges are `EXTRACTED`.
+6. Calls graphify misses (a method called on a value) are resolved by Cairn from
+   the Rust source enrichment already parses
+   ([#69](https://github.com/radumarias/cairn/issues/69)) and added to the loaded
+   graph as `INFERRED` `calls` edges whose `context` says Cairn inferred them: score
+   0.8 when the receiver's type is known (so checkpoints may use them), 0.5 when
+   resolved by name alone (shown, never used by a checkpoint). #69 also merges the
+   external stubs that crate-name imports create into the in-repo node. "Follow a
+   request" (T21) waits for this.
 
 ## Local agents (`cairn-agent`, R3)
 
