@@ -62,7 +62,7 @@
           <path d="M8 38c6-10 12-4 18-12s10-14 14-16" />
           <circle cx="8" cy="38" r="3" /><circle cx="26" cy="26" r="3" /><circle cx="40" cy="10" r="3" />
         </svg>
-        <h2>{ws.persona === "learn" ? "Your tour will start here" : "No tour yet"}</h2>
+        <h2>{ws.persona === "learn" ? "Your tour will appear here" : "No tour yet"}</h2>
         <p class="muted">
           A tour walks you through the code one step at a time: each step moves the canvas, opens the code
           it talks about and asks a short question. Tours for this repository will be listed here.

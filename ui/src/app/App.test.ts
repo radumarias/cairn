@@ -302,7 +302,7 @@ describe("side panel", () => {
     expect(screen.getByRole("tab", { name: "Info" })).toHaveFocus();
     await fireEvent.keyDown(screen.getByRole("tab", { name: "Info" }), { key: "ArrowLeft" });
     expect(screen.getByRole("tab", { name: "Tour" })).toHaveFocus();
-    expect(screen.getByRole("heading", { name: "Your tour will start here" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Your tour will appear here" })).toBeInTheDocument();
   });
 });
 
@@ -366,7 +366,7 @@ describe("modes", () => {
     expect(mode("Learn")).toBeChecked();
     expect(tabs()).toEqual(["Tour", "Info", "Files"]);
     expect(screen.getByRole("tab", { name: "Tour" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("heading", { name: "Your tour will start here" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Your tour will appear here" })).toBeInTheDocument();
     expect(screen.getByRole("main", { name: "Explore canvas" })).toHaveAttribute("data-persona", "learn");
     await screen.findByTestId("canvas-level");
   });
