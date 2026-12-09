@@ -44,13 +44,12 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  child?.kill("SIGINT");
-  rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-});
-
-test.afterAll(async () => {
-  child?.kill("SIGINT");
-  rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  if (child && child.exitCode === null) {
+    const gone = new Promise((ok) => child.once("exit", ok));
+    child.kill("SIGINT");
+    await gone;
+  }
+  if (scratch) rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 async function openTour(page: Page) {
@@ -67,8 +66,9 @@ async function openTour(page: Page) {
 
 const shot = async (page: Page, name: string) => {
   const out = process.env.CAIRN_SHOT_DIR;
+  if (!out) return;
   await page.waitForTimeout(600);
-  if (out) await page.screenshot({ path: join(out, name) });
+  await page.screenshot({ path: join(out, name) });
 };
 
 test("a 3-step tour: each step focuses the canvas, opens the node in Info and saves progress", async ({ page }) => {
@@ -84,7 +84,7 @@ test("a 3-step tour: each step focuses the canvas, opens the node in Info and sa
     await expect(tour.getByText(new RegExp(`^Step ${i} of `))).toBeVisible();
     seen.push((await tour.getByRole("heading", { level: 3 }).textContent()) ?? "");
     // The canvas rings the step's cards.
-    await expect(page.locator("[data-card]").first()).toBeVisible();
+    await expect(page.locator("[data-card]").getByText(`step ${i}`, { exact: true }).first()).toBeVisible();
     if (i < 3) await tour.getByRole("button", { name: "Next" }).click();
   }
   expect(new Set(seen).size).toBe(3);

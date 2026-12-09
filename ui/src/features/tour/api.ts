@@ -23,7 +23,7 @@ export interface TourApi {
   /** The `calls` edges that leave a node, for the hop labels. */
   callsFrom(id: string): Promise<{ nodes: Node[]; edges: Edge[] }>;
   /** The narrated text of a step; null when there is none (no agent, or the server has no route yet). */
-  narration(step: string): Promise<{ narration: Narration | null; stale: boolean }>;
+  narration(slot: Step["slot"]): Promise<{ narration: Narration | null; stale: boolean }>;
 }
 
 export const httpTourApi: TourApi = {
@@ -33,9 +33,9 @@ export const httpTourApi: TourApi = {
   markRead: (step) => post("/api/progress", { step }),
   answer: (step, answer) => post("/api/checkpoint", { step, answer }),
   callsFrom: (id) => get("/api/neighbours", { id, direction: "out", relation: "calls" }),
-  narration: async (step) => {
+  narration: async (slot) => {
     try {
-      const v = await get("/api/narration", { kind: "step", id: step });
+      const v = await get("/api/narration", { kind: slot.kind, id: slot.id });
       return { narration: v.narration, stale: v.stale };
     } catch {
       return { narration: null, stale: false };

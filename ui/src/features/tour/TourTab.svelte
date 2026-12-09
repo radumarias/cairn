@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import { live } from "../../lib/live";
   import { useWorkspace } from "../../lib/workspace";
   import type { TourApi } from "./api";
   import { confidenceLabel, Tour } from "./tour.svelte";
@@ -13,8 +14,15 @@
   const nodes = $derived(tour.nodes);
   const label = (id: string) => nodes[id]?.label ?? id;
 
+  // The list is read again each time it is shown, and when the graph changes.
   onMount(() => {
-    if (!tour.list) void tour.load();
+    if (!tour.view) void tour.load();
+  });
+  $effect(() => {
+    void live.version;
+    untrack(() => {
+      if (!tour.view && tour.list) void tour.load();
+    });
   });
 
   const KIND: Record<string, string> = { orientation: "Orientation", follow_request: "Follow a request", core_abstractions: "Core ideas", deep_dive: "Deep dive" };
@@ -48,7 +56,7 @@
       <button type="button" class="ghost back" onclick={() => tour.close()}>All tours</button>
       <h2>{path.title}</h2>
       <p class="muted meta">{tour.done} of {path.steps.length} read · about {minutes(path.steps)} min</p>
-      <div class="bar" role="progressbar" aria-label="Tour progress" aria-valuemin="0" aria-valuemax={path.steps.length} aria-valuenow={tour.index + 1}>
+      <div class="bar" role="group" aria-label="Steps">
         {#each path.steps as s, i (s.id)}
           <button
             type="button"
@@ -85,11 +93,14 @@
         {/if}
 
         {#if tour.narration}
+          {#if tour.narrationStale}
+            <p class="stale-note" role="status">This explanation was written for older code; the lines it cites may have moved.</p>
+          {/if}
           <div class="text" data-testid="narration">
             {#each tour.narration.sentences as s, i (i)}
               <p>
                 {s.text}
-                {#each s.citations as c (c.file + c.line)}<code class="cite">{c.file}:{c.line}</code>{/each}
+                {#each s.citations as c, j (j)}<code class="cite">{c.file}:{c.line}</code>{/each}
               </p>
             {/each}
           </div>
@@ -98,8 +109,9 @@
             {#each lines(step.focus) as n (n.id)}
               <p>
                 <strong>{n.label}</strong>
-                {n.summary?.text ?? n.doc ?? n.signature ?? n.kind}
+                {n.summary?.text ?? n.doc ?? n.kind}
               </p>
+              {#if n.signature}<p class="sig"><code>{n.signature}</code></p>{/if}
             {/each}
           </div>
         {/if}
@@ -146,6 +158,9 @@
           <p class="muted">Loading tours…</p>
         {:else}
           <p class="muted">Nothing to walk through yet for this repository. Click a card on the canvas to read it in the Info tab.</p>
+          {#if ws.persona === "learn"}
+            <p class="muted">Or <button type="button" class="link" onclick={() => ws.setTab("files")}>browse the files</button>.</p>
+          {/if}
         {/if}
       </div>
     {:else}
@@ -209,5 +224,8 @@
   .nav { display: flex; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-4); position: sticky; bottom: calc(-1 * var(--space-6)); padding: var(--space-3) 0; background: var(--surface); }
   .primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
   .primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .sig code { font-size: var(--text-xs); color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .link { all: unset; color: var(--accent); cursor: pointer; text-decoration: underline; }
+  .link:focus-visible { box-shadow: var(--focus-ring); border-radius: 2px; }
   .alert { color: var(--danger); background: var(--danger-soft); border-radius: var(--radius); padding: var(--space-2) var(--space-3); }
 </style>

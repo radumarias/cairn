@@ -11,7 +11,7 @@ import type { Edge, TourApi } from "./api";
 import Harness from "./Harness.test.svelte";
 
 const inferred: Edge = { source: "main_main", target: "server_run", relation: "calls", confidence: "INFERRED", score: 0.85, file: "src/main.rs", line: 4, context: null };
-const extracted: Edge = { source: "server_run", target: "router_router_route", relation: "calls", confidence: "EXTRACTED", score: 1, file: "src/server.rs", line: 12, context: null };
+const extracted: Edge = { source: "server_handle", target: "router_router_route", relation: "calls", confidence: "EXTRACTED", score: 1, file: "src/server.rs", line: 12, context: null };
 
 function fakeApi(over: Partial<TourApi> = {}, state: "stale" | "read" = "stale"): TourApi {
   return {
@@ -20,7 +20,7 @@ function fakeApi(over: Partial<TourApi> = {}, state: "stale" | "read" = "stale")
     progress: async () => ({ ...progress, progress: progress.progress.map((p) => (p.step === "follow-request/2" ? { ...p, state } : p)) }) as never,
     markRead: vi.fn(async (step: string) => ({ learner: "local", step, state: "read" as const, content_hash: null })),
     answer: vi.fn(async () => right as never),
-    callsFrom: async (id: string) => ({ nodes: [], edges: id === "main_main" ? [inferred] : id === "server_run" ? [extracted] : [] }),
+    callsFrom: async (id: string) => ({ nodes: [], edges: id === "main_main" ? [inferred] : id === "server_handle" ? [extracted] : [] }),
     narration: async () => ({ narration: null, stale: false }),
     ...over,
   };
@@ -32,7 +32,10 @@ function mount(api: TourApi) {
   return render(Harness, { ws, api });
 }
 beforeEach(() => history.replaceState(null, "", location.pathname));
-afterEach(() => canvasHooks.setFocus(null));
+afterEach(() => {
+  canvasHooks.setFocus(null);
+  canvasHooks.overlays = [];
+});
 
 describe("tour tab", () => {
   it("lists the paths with how much was read and how many went stale", async () => {
@@ -96,6 +99,30 @@ describe("tour tab", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(screen.queryByTestId("verdict")).toBeNull();
     expect(screen.getByRole("button", { name: "Check answer" })).toBeInTheDocument();
+  });
+
+  it("a right answer is graded by the server and recorded as passed; narration written for old code is marked", async () => {
+    const answer = vi.fn(async () => right as never);
+    mount(fakeApi({ answer, narration: async () => ({ narration: { sentences: [{ text: "Old text.", citations: [{ file: "src/a.rs", line: 1 }, { file: "src/a.rs", line: 1 }] }] }, stale: true }) }));
+    await fireEvent.click(await screen.findByRole("button", { name: /Follow a request/ }));
+    await screen.findByRole("heading", { name: "Execution starts in main" });
+    await fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+    expect(await screen.findByText(/written for older code/)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("radio", { name: "handle()" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Check answer" }));
+    expect(await screen.findByTestId("verdict")).toHaveTextContent("Correct.");
+    // The last step ends the tour.
+    await fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    expect(await screen.findByRole("region", { name: "Tours" })).toBeInTheDocument();
+  });
+
+  it("says so when the list does not load, and tries again", async () => {
+    const paths = vi.fn().mockRejectedValueOnce(new Error("down")).mockResolvedValue(list as never);
+    mount(fakeApi({ paths }));
+    expect(await screen.findByText("down")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: /Follow a request/ })).toBeInTheDocument();
   });
 
   it("shows narrated text with citations when the server has it", async () => {

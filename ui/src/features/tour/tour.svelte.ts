@@ -18,7 +18,9 @@ export function confidenceLabel(e: Pick<Edge, "confidence" | "score">): string {
 
 /** The weaker the confidence, the lower the rank; used to find the weakest hop. */
 export function strength(e: Pick<Edge, "confidence" | "score">): number {
-  return e.confidence === "EXTRACTED" ? 1 : (e.score ?? 0.5) - (e.confidence === "AMBIGUOUS" ? 0.5 : 0);
+  // The tier first, then the score (a missing one counts as 0), as the trace view ranks a path.
+  const tier = e.confidence === "EXTRACTED" ? 2 : e.confidence === "INFERRED" ? 1 : 0;
+  return tier * 2 + (e.score ?? 0);
 }
 
 /** The question a checkpoint asks, in words. */
@@ -44,6 +46,8 @@ export class Tour {
   /** The edge into each step (follow-a-request only), by step index. */
   hops = $state.raw<Record<number, Edge>>({});
   narration = $state.raw<Narration | null>(null);
+  /** The narration was written for older code. */
+  narrationStale = $state(false);
   answers = $state.raw<Record<string, string[]>>({});
   results = $state.raw<Record<string, CheckpointResult>>({});
   answering = $state(false);
@@ -80,7 +84,7 @@ export class Tour {
     try {
       const [list, report] = await Promise.all([this.#api.paths(), this.#api.progress().catch(() => null)]);
       this.list = list;
-      this.#readProgress(report?.progress ?? []);
+      if (report) this.#readProgress(report.progress);
     } catch (e) {
       this.listError = message(e);
     }
@@ -97,7 +101,7 @@ export class Tour {
     try {
       const [view, report] = await Promise.all([this.#api.path(id), this.#api.progress().catch(() => null)]);
       if (token !== this.#token) return;
-      this.#readProgress(report?.progress ?? []);
+      if (report) this.#readProgress(report.progress);
       this.view = view;
       this.hops = {};
       this.answers = {};
@@ -124,12 +128,15 @@ export class Tour {
     const found: Record<number, Edge> = {};
     await Promise.all(
       steps.map(async (s, i) => {
-        const from = steps[i - 1]?.focus[0];
-        const to = s.focus[0];
-        if (!from || !to) return;
+        const from = steps[i - 1]?.focus ?? [];
+        if (!from.length || !s.focus.length) return;
         try {
-          const r = await this.#api.callsFrom(from);
-          const e = r.edges.filter((x) => x.target === to && x.relation === "calls").sort((a, b) => strength(b) - strength(a))[0];
+          // Any node of the previous step may be the one that makes the call.
+          const rs = await Promise.all(from.map((id) => this.#api.callsFrom(id)));
+          const e = rs
+            .flatMap((r) => r.edges)
+            .filter((x) => x.relation === "calls" && from.includes(x.source) && s.focus.includes(x.target))
+            .sort((a, b) => strength(b) - strength(a))[0];
           if (e) found[i] = e;
         } catch {
           /* a hop with no edge is simply not labelled */
@@ -146,6 +153,8 @@ export class Tour {
     this.index = i;
     const step = steps[i]!;
     this.narration = null;
+    this.narrationStale = false;
+    this.error = null;
     const first = step.focus[0];
     if (first) {
       this.#ws.select(first);
@@ -163,8 +172,11 @@ export class Tour {
         /* progress is a convenience; the tour goes on */
       }
     }
-    const n = await this.#api.narration(step.id);
-    if (token === this.#token && this.step?.id === step.id) this.narration = n.narration;
+    const n = await this.#api.narration(step.slot);
+    if (token === this.#token && this.step?.id === step.id) {
+      this.narration = n.narration;
+      this.narrationStale = n.stale;
+    }
   }
 
   next() { return this.goto(this.index + 1); }
@@ -177,6 +189,7 @@ export class Tour {
     focusCanvas(null);
     this.view = null;
     this.index = 0;
+    this.error = null;
   }
 
   choose(step: string, ids: string[]) {
@@ -190,6 +203,7 @@ export class Tour {
     const chosen = this.answers[step] ?? [];
     if (!chosen.length || this.answering) return;
     this.answering = true;
+    this.error = null;
     try {
       const r = await this.#api.answer(step, chosen);
       this.results = { ...this.results, [step]: r };
