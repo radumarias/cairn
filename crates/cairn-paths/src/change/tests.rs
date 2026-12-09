@@ -55,6 +55,9 @@ fn symbol_change_lists_dependents_tests_and_reading() {
     // Tests that call it.
     let tests = ids(prep.tests.iter().map(|t| &t.test));
     assert!(tests.contains(&"tests_flow_check_title_accepts_short_titles"));
+    // An in-file #[test] is a test, not a dependent.
+    assert!(tests.contains(&"src_validate_rejects_empty_title"));
+    assert!(dep("src_validate_rejects_empty_title").is_none());
 
     // Reading: the error type it uses comes before the file that holds it.
     let files: Vec<_> = prep
@@ -165,7 +168,38 @@ fn git_diff_against_a_base() {
     let nodes = input.nodes(&all);
     assert!(ids(&nodes).contains(&"src_validate_check_title"));
     assert!(!ids(&nodes).contains(&"src_validate_max_title"));
+    // An untracked file counts whole.
+    std::fs::write(root.join("src/new.rs"), "fn x() {}\n").unwrap();
+    let Hunks { whole, .. } = diff::git_hunks(root, "HEAD").unwrap();
+    assert!(whole.contains("src/new.rs"));
     assert!(ChangeInput::from_git(root, "no-such-rev").is_err());
+}
+
+#[test]
+fn file_symbol_expands() {
+    let (g, order, nodes) = setup();
+    let prep = prepare(
+        &g,
+        &order,
+        &nodes,
+        &ChangeInput::Symbol(id("src_validate")),
+        &Options::default(),
+    );
+    assert!(prep.changed.len() > 1);
+    assert!(
+        prep.dependents
+            .iter()
+            .any(|d| d.node.as_str() == "src_store_memorystore_save")
+    );
+}
+
+#[test]
+fn patch_parsing_covers_several_files() {
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,0 +2,3 @@\n+x\n@@ -9 +11,0 @@\n-y\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -4 +4 @@\n-a\n+b\n";
+    let h = parse_patch(patch);
+    assert_eq!(h.ranges["a.rs"], [(2, 3), (11, 0)]);
+    assert_eq!(h.ranges["b.rs"], [(4, 1)]);
+    assert!(ChangeInput::from_git(std::path::Path::new("."), "--output=x").is_err());
 }
 
 #[test]

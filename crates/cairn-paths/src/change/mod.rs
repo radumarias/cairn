@@ -33,7 +33,8 @@ use crate::order::{Granularity, LearningOrder};
 /// What changes.
 #[derive(Debug, Clone)]
 pub enum ChangeInput {
-    /// One symbol (or file) node.
+    /// One symbol, or a file (which stands for every node in it). An unknown
+    /// id maps to no node: check it first when that matters.
     Symbol(NodeId),
     /// Edited line ranges by file.
     Diff(Hunks),
@@ -52,12 +53,17 @@ impl ChangeInput {
     /// graph alone gives a symbol one line, not its span.
     pub fn nodes(&self, nodes: &[Node]) -> Vec<NodeId> {
         match self {
-            Self::Symbol(id) => nodes
-                .iter()
-                .find(|n| n.id == *id)
-                .map(|n| n.id.clone())
-                .into_iter()
-                .collect(),
+            Self::Symbol(id) => match nodes.iter().find(|n| n.id == *id) {
+                None => Vec::new(),
+                // A file stands for everything in it: its callers and
+                // importers point at the symbols inside.
+                Some(f) if f.kind == NodeKind::File && f.file.is_some() => {
+                    let mut v: Vec<&Node> = nodes.iter().filter(|n| n.file == f.file).collect();
+                    v.sort_by_key(|n| (n.span.map_or(0, |s| s.start), &n.id));
+                    v.into_iter().map(|n| n.id.clone()).collect()
+                }
+                Some(n) => vec![n.id.clone()],
+            },
             Self::Diff(hunks) => diff::nodes_in(nodes, hunks),
         }
     }
@@ -198,13 +204,31 @@ pub fn prepare(
             }
         }
     }
-    let dependents: Vec<Dependent> = dependents
-        .into_iter()
-        .filter(|d| !seen_tests.contains(&d.node))
-        .cloned()
+    // Tests only the enriched kind knows (such as `#[test]` in a source file)
+    // are tests too.
+    let is_test: HashSet<&NodeId> = nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::Test)
+        .map(|n| &n.id)
         .collect();
+    let mut kept: Vec<Dependent> = Vec::new();
+    for d in dependents {
+        if seen_tests.contains(&d.node) {
+            continue;
+        }
+        if is_test.contains(&d.node) {
+            seen_tests.insert(d.node.clone());
+            tests.push(CoveringTest {
+                test: d.node.clone(),
+                covers: d.via.clone(),
+            });
+        } else {
+            kept.push(d.clone());
+        }
+    }
+    let dependents = kept;
 
-    let reading_list = reading_list(graph, order, &changed, options.reading_depth);
+    let reading_list = reading_list(nodes, order, &changed, options.reading_depth);
     ChangePrep {
         changed,
         dependents,
@@ -214,7 +238,7 @@ pub fn prepare(
 }
 
 fn reading_list(
-    graph: &Graph,
+    nodes: &[Node],
     order: &LearningOrder,
     changed: &[NodeId],
     depth: u32,
@@ -246,7 +270,7 @@ fn reading_list(
         frontier = next;
     }
     let mut file_of: HashMap<&HierarchyId, &str> = HashMap::new();
-    for n in graph.nodes() {
+    for n in nodes {
         if let (Some(u), Some(f)) = (order.unit_of(&n.id), n.file.as_deref())
             && role.contains_key(u)
             && (n.kind == NodeKind::File || !file_of.contains_key(u))

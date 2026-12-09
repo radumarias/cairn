@@ -26,6 +26,9 @@ pub enum ChangeError {
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, ChangeError> {
     let out = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
         .arg("-C")
         .arg(root)
         .args(args)
@@ -46,9 +49,19 @@ pub(super) fn git_hunks(root: &Path, base: &str) -> Result<Hunks, ChangeError> {
     if base.starts_with('-') {
         return Err(ChangeError::Git(format!("{base} is not a revision")));
     }
+    // Diff against the fork point, so commits that landed on `base` since are
+    // not read as reversed edits.
+    let fork = git(root, &["merge-base", base, "HEAD"])
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .map(|b| b.trim().to_owned())
+        .filter(|b| !b.is_empty());
+    let base = fork.as_deref().unwrap_or(base);
     let patch = git(
         root,
         &[
+            "-c",
+            "core.quotePath=false",
             "diff",
             "--no-ext-diff",
             "--no-textconv",
@@ -88,7 +101,9 @@ pub(super) fn git_hunks(root: &Path, base: &str) -> Result<Hunks, ChangeError> {
     Ok(out)
 }
 
-/// The new-side hunks of a zero-context patch. Deleted files have none.
+/// The new-side hunks of a zero-context patch. Deleted files have none, and
+/// code that was removed cannot be mapped (the graph no longer has it); only
+/// its neighbours are marked.
 pub fn parse_patch(patch: &str) -> Hunks {
     let mut out = Hunks::default();
     let mut file: Option<String> = None;
@@ -141,7 +156,7 @@ pub(super) fn nodes_in(nodes: &[Node], hunks: &Hunks) -> Vec<NodeId> {
                         start <= s.end && start + count > s.start
                     } else {
                         // Lines removed after line `start`.
-                        (start == 0 && s.start <= 1) || (s.start <= start && start < s.end)
+                        s.start <= start && start < s.end
                     }
                 }),
             });
