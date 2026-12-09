@@ -8,10 +8,22 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::Value;
 
+/// Git in the test repository only. Run from a git hook, the environment names the
+/// outer repository (`GIT_DIR`, `GIT_INDEX_FILE`, ...): clear it so a commit here
+/// never lands there.
+fn git_cmd(root: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy().starts_with("GIT_") {
+            cmd.env_remove(k);
+        }
+    }
+    cmd.arg("-C").arg(root);
+    cmd
+}
+
 fn git(root: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let out = git_cmd(root)
         .args([
             "-c",
             "user.name=t",
@@ -63,11 +75,14 @@ async fn diff_marks_changed_nodes_and_their_blast_radius() {
     fs::write(&svc, text).unwrap();
     fs::write(root.join("src/new.rs"), "fn x() {}\n").unwrap();
     // A file with no text hunk (here: mode-only) still counts as changed in whole.
-    Command::new("chmod")
-        .arg("+x")
-        .arg(root.join("src/main.rs"))
-        .status()
-        .unwrap();
+    assert!(
+        Command::new("chmod")
+            .arg("+x")
+            .arg(root.join("src/main.rs"))
+            .status()
+            .unwrap()
+            .success()
+    );
 
     let (s, v) = get(&f.router, "/api/diff").await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -105,9 +120,7 @@ async fn diff_marks_changed_nodes_and_their_blast_radius() {
 
     // An explicit base is a commit: the first one, so the change counts again.
     let first = String::from_utf8(
-        Command::new("git")
-            .arg("-C")
-            .arg(root)
+        git_cmd(root)
             .args(["rev-parse", "main"])
             .output()
             .unwrap()
@@ -129,6 +142,47 @@ async fn diff_marks_changed_nodes_and_their_blast_radius() {
         let (s, v) = get(&f.router, &format!("/api/diff?base={bad}")).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {v}");
     }
+    // A query that does not parse is an ErrorBody too.
+    let (s, v) = get(&f.router, "/api/diff?base=HEAD&base=main").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(v["code"], "invalid_request", "{v}");
+}
+
+#[tokio::test]
+async fn diff_marks_a_whole_file_node_and_keeps_hunks_without_context() {
+    // A file in no parsed language keeps graphify's one-line span.
+    let f = fixture(vec![serde_json::json!({
+        "id": "file_cargo", "label": "Cargo.toml", "source_file": "Cargo.toml",
+        "source_location": "L1", "community": 0
+    })]);
+    let root = &f.root;
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "base"]);
+    // A setting that would fuse the two hunks below, and check_title between them.
+    git(root, &["config", "diff.interHunkContext", "20"]);
+    let validate = root.join("src/validate.rs");
+    let text = fs::read_to_string(&validate)
+        .unwrap()
+        .replace("MAX_TITLE: usize = 40", "MAX_TITLE: usize = 41")
+        .replace("#[cfg(test)]", "#[cfg(test)] // edited");
+    fs::write(&validate, text).unwrap();
+    let cargo = root.join("Cargo.toml");
+    let text = fs::read_to_string(&cargo).unwrap();
+    fs::write(&cargo, format!("{text}\n# edited\n")).unwrap();
+
+    let (s, v) = get(&f.router, "/api/diff?base=HEAD").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let changed = ids(&v, "changed");
+    assert!(changed.contains(&"file_cargo".to_owned()), "{changed:?}");
+    assert!(
+        changed.contains(&"file_validate.rs".to_owned()),
+        "{changed:?}"
+    );
+    assert!(
+        !changed.contains(&"validate_check_title".to_owned()),
+        "{changed:?}"
+    );
 }
 
 #[tokio::test]

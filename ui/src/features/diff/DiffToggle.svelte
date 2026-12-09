@@ -2,14 +2,18 @@
   import { live } from "../../lib/live";
   import { diffMode } from "./diff.svelte";
 
-  // A live refresh changes the graph: ask again while the mode is on.
+  // Ask again after every live refresh while the mode is on. A refresh that leaves
+  // the graph's nodes alone (a doc or config file edited) keeps `version` but still
+  // ends in `updated`, and the files on disk have changed all the same.
   let seen = live.version;
+  let status = live.status;
   $effect(() => {
     const v = live.version;
-    if (v !== seen) {
-      seen = v;
-      if (diffMode.on) void diffMode.load();
-    }
+    const s = live.status;
+    const refreshed = v !== seen || (s === "updated" && status !== "updated");
+    seen = v;
+    status = s;
+    if (refreshed && diffMode.on) void diffMode.load();
   });
 </script>
 

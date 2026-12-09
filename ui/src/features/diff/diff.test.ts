@@ -1,14 +1,26 @@
+import { render } from "@testing-library/svelte";
+import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import diffReady from "../../../../fixtures/api/getDiff.json";
 import diffNone from "../../../../fixtures/api/getDiff.no-git.json";
+import { live } from "../../lib/live";
 import { canvasHooks } from "../canvas/hooks.svelte";
 import type { Card } from "../canvas/model";
 import { diffMode, markFor, type DiffOverlay } from "./diff.svelte";
+import DiffToggle from "./DiffToggle.svelte";
 
 const card = (id: string, node: string | null = null) => ({ id, node }) as Card;
 
 describe("markFor", () => {
-  const mark = markFor(diffReady as DiffOverlay, new Map([["area:storage", ["store_rs"]]]));
+  // Area members are hierarchy items, as `getRepo` lists them.
+  const mark = markFor(
+    diffReady as DiffOverlay,
+    new Map([
+      ["area:storage", ["file:src/store.rs", "mod:tests"]],
+      ["area:serving", ["file:src/server.rs"]],
+      ["area:other", ["file:src/other.rs"]],
+    ]),
+  );
 
   it("marks changed nodes danger and affected ones warn", () => {
     expect(mark(card("sym:store_memorystore_get", "store_memorystore_get"))).toEqual({ tone: "danger", badge: "changed" });
@@ -20,6 +32,8 @@ describe("markFor", () => {
     expect(mark(card("mod:src"))).toEqual({ tone: "danger", badge: "changed" });
     expect(mark(card("mod:tests"))).toEqual({ tone: "warn", badge: "affected" });
     expect(mark(card("area:storage"))).toEqual({ tone: "danger", badge: "changed" });
+    expect(mark(card("area:serving"))).toEqual({ tone: "warn", badge: "affected" });
+    expect(mark(card("area:other"))).toBeNull();
   });
 });
 
@@ -53,5 +67,22 @@ describe("diffMode", () => {
     diffMode.set(true);
     await vi.waitFor(() => expect(diffMode.overlay?.status).toBe("git_required"));
     expect(canvasHooks.overlays).toHaveLength(0);
+  });
+
+  it("asks again after a live refresh that changed no graph node", async () => {
+    serve(diffReady);
+    const fetch = globalThis.fetch as ReturnType<typeof vi.fn>;
+    render(DiffToggle);
+    diffMode.set(true);
+    await vi.waitFor(() => expect(diffMode.overlay?.status).toBe("ready"));
+    const diffCalls = () => fetch.mock.calls.filter(([u]) => String(u).includes("/api/diff")).length;
+    expect(diffCalls()).toBe(1);
+    // A doc edited: the update ends without bumping the version.
+    live.status = "updating";
+    flushSync();
+    live.status = "updated";
+    flushSync();
+    await vi.waitFor(() => expect(diffCalls()).toBe(2));
+    live.status = "idle";
   });
 });

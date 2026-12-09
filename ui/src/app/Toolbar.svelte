@@ -1,6 +1,5 @@
 <script lang="ts">
   import DiffToggle from "../features/diff/DiffToggle.svelte";
-  import type { Snippet } from "svelte";
   import { setTheme, theme, type ThemePreference } from "../lib/theme";
   import ExportMenu from "../features/export/ExportMenu.svelte";
   import FilterMenu from "../features/filters/panel/FilterMenu.svelte";
@@ -14,10 +13,8 @@
     onsearch: () => void;
     onhelp: () => void;
     onwelcome: () => void;
-    /** Extra controls at the start of the right-hand group (the mode switch). */
-    controls?: Snippet;
   }
-  let { views, active, selection, repoName, onsearch, onhelp, onwelcome, controls }: Props = $props();
+  let { views, active, selection, repoName, onsearch, onhelp, onwelcome }: Props = $props();
 
   const ws = useWorkspace();
   const primary = $derived(views.filter((v) => v.primary));
@@ -91,7 +88,6 @@
   </button>
 
   <div class="end">
-    {@render controls?.()}
     <div class="tools" role="group" aria-label="Canvas tools">
       <FilterMenu />
       <ExportMenu />
@@ -104,7 +100,7 @@
           onclick={() => ws.setTool(ws.tool === "path" ? "select" : "path")}
         >
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="12" r="1.7" /><circle cx="12.5" cy="4" r="1.7" /><path d="M5 11c4 0 2-6 6-6" /></svg>
-          Path
+          <span class="lbl">Path</span>
         </button>
       {/if}
     </div>
@@ -143,6 +139,10 @@
 
 <style>
   .toolbar {
+    /* A size container is also a stacking context: lift it so its menus open over the canvas. */
+    container: toolbar / inline-size;
+    position: relative;
+    z-index: 30;
     height: var(--toolbar-h);
     display: flex;
     align-items: center;
@@ -271,6 +271,20 @@
 
   @media (max-width: 1500px) {
     .keys { display: none; }
+  }
+  /* The toolbar holds views, search, tools, the diff toggle and theme on one row. When the
+     row is short of room, the canvas tools show as icons: each label is hidden
+     visually but stays the button's accessible name, and the title is the tooltip. */
+  @container toolbar (max-width: 1360px) {
+    .tools :global(.lbl) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .repo { max-width: 9rem; }
   }
   @media (max-width: 1100px) {
     .repo { display: none; }

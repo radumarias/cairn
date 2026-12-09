@@ -172,7 +172,8 @@
     justify-content: center;
     align-items: flex-start;
     padding-top: 12vh;
-    z-index: 10;
+    /* Over the toolbar (30), which is lifted so its menus open over the canvas. */
+    z-index: 35;
   }
   .palette {
     width: min(40rem, 92vw);

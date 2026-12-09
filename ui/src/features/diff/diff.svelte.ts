@@ -21,10 +21,11 @@ export function markFor(
   return (card) => {
     if (card.node && changed.has(card.node)) return CHANGED;
     if (card.node && affected.has(card.node)) return AFFECTED;
+    // An area's members are hierarchy items, so they are looked up among the items.
     const members = areas.get(card.id);
     if (members) {
-      if (members.some((m) => changed.has(m))) return CHANGED;
-      if (members.some((m) => affected.has(m))) return AFFECTED;
+      if (members.some((m) => changedItems.has(m))) return CHANGED;
+      if (members.some((m) => affectedItems.has(m))) return AFFECTED;
       return null;
     }
     if (changedItems.has(card.id)) return CHANGED;

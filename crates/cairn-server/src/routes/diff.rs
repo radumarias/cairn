@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use axum::extract::State;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use cairn_core::api::{DiffOverlay, DiffStatus};
@@ -32,9 +33,13 @@ struct DiffQuery {
 
 async fn get_diff(
     State(state): State<AppState>,
-    query: axum::extract::Query<DiffQuery>,
+    query: Result<Query<DiffQuery>, QueryRejection>,
 ) -> ApiResult<DiffOverlay> {
-    let base = query.0.base;
+    // A query that does not parse is an `invalid_request` `ErrorBody`, as on every other route.
+    let base = query
+        .map_err(|e| Error::InvalidRequest(e.body_text()))?
+        .0
+        .base;
     if let Some(b) = &base
         && (b.is_empty() || b.starts_with('-') || b.contains('\0'))
     {
@@ -84,18 +89,17 @@ fn build(snap: &Snapshot, base: String, changes: &Changes) -> DiffOverlay {
         let in_hunks = changes.hunks.get(&file);
         let touched = changes.whole.contains(&file)
             || in_hunks.is_some_and(|hunks| match node.span {
-                // Without a span the node cannot be placed: any change in its file counts.
+                // A file node stands for the whole file, whatever its span says (a file
+                // in no parsed language keeps graphify's one-line span), and a node
+                // without a span cannot be placed: any change in the file counts.
+                _ if node.kind == NodeKind::File => true,
                 None => true,
                 Some(s) => hunks.iter().any(|&(start, count)| {
                     if count > 0 {
                         start <= s.end && start + count > s.start
                     } else {
                         // Lines removed after line `start`: inside when the span holds both neighbours.
-                        // The end of the file counts for the file node, which has no next line.
-                        (start == 0 && s.start <= 1)
-                            || (s.start <= start
-                                && (start < s.end
-                                    || (start == s.end && node.kind == NodeKind::File)))
+                        (start == 0 && s.start <= 1) || (s.start <= start && start < s.end)
                     }
                 }),
             });
@@ -173,6 +177,8 @@ fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
         .env_remove("GIT_COMMON_DIR")
+        // It overrides `-U0` and would add context lines to every hunk.
+        .env_remove("GIT_DIFF_OPTS")
         .args([
             "-c",
             "core.quotePath=false",
@@ -237,6 +243,8 @@ fn changes(root: &Path, base: Option<&str>) -> Result<Option<(String, Changes)>,
             "--no-renames",
             "--relative",
             "-U0",
+            // `diff.interHunkContext` would fuse nearby hunks with the lines between them.
+            "--inter-hunk-context=0",
             &base,
             "--",
         ],

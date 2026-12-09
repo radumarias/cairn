@@ -210,12 +210,12 @@
     onsearch={() => void palette?.show()}
     onhelp={() => (helpOpen = true)}
     onwelcome={() => (welcomeOpen = true)}
-  >
+  />
+  <FilterBar {data}>
     {#snippet controls()}
       <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
     {/snippet}
-  </Toolbar>
-  <FilterBar {data} />
+  </FilterBar>
   <Breadcrumb trail={ws.trail} onjump={jump} />
   <div class="body">
     <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id} data-persona={ws.persona}>
