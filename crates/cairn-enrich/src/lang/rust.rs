@@ -30,24 +30,34 @@ impl Language for Rust {
         let src = source.as_bytes();
 
         let mut symbols = Vec::new();
-        // Walk every node with a cursor loop instead of recursion, so deeply
-        // nested or broken input cannot overflow the stack. Items inside
-        // `ERROR` nodes are visited too.
-        let mut cursor = root.walk();
-        'walk: loop {
-            let node = cursor.node();
-            if let Some(symbol) = symbol(node, src) {
-                symbols.push(symbol);
+        // Walk with an explicit stack instead of recursion, so deeply nested
+        // or broken input cannot overflow the stack. Each node's children are
+        // listed once and an item's leading docs and attributes are read from
+        // that list: tree-sitter's `prev_sibling` and `parent` rescan, which
+        // would make large files quadratic. Items inside `ERROR` nodes are
+        // visited too.
+        let mut stack = vec![(root, "")];
+        let mut siblings = Vec::new();
+        while let Some((parent, grandparent)) = stack.pop() {
+            siblings.clear();
+            let mut cursor = parent.walk();
+            siblings.extend(parent.children(&mut cursor));
+            let place = Place {
+                parent: parent.kind(),
+                grandparent,
+            };
+            for (j, &child) in siblings.iter().enumerate() {
+                if let Some(symbol) = symbol(child, &siblings[..j], place, src) {
+                    symbols.push(symbol);
+                }
             }
-            if cursor.goto_first_child() {
-                continue;
-            }
-            while !cursor.goto_next_sibling() {
-                if !cursor.goto_parent() {
-                    break 'walk;
+            for &child in siblings.iter().rev() {
+                if child.child_count() > 0 {
+                    stack.push((child, parent.kind()));
                 }
             }
         }
+        symbols.sort_by_key(|s| (s.span.start, std::cmp::Reverse(s.span.end)));
 
         Ok(Outline {
             symbols,
@@ -56,8 +66,21 @@ impl Language for Rust {
     }
 }
 
-/// The symbol for one syntax node, if it is a definition.
-fn symbol(node: SyntaxNode<'_>, src: &[u8]) -> Option<Symbol> {
+/// The kinds of a node's parent and grandparent.
+#[derive(Debug, Clone, Copy)]
+struct Place {
+    parent: &'static str,
+    grandparent: &'static str,
+}
+
+/// The symbol for one syntax node, if it is a definition. `before` holds the
+/// node's preceding siblings, in order.
+fn symbol(
+    node: SyntaxNode<'_>,
+    before: &[SyntaxNode<'_>],
+    place: Place,
+    src: &[u8],
+) -> Option<Symbol> {
     const ITEMS: &[&str] = &[
         "struct_item",
         "union_item",
@@ -76,7 +99,7 @@ fn symbol(node: SyntaxNode<'_>, src: &[u8]) -> Option<Symbol> {
     if !ITEMS.contains(&node.kind()) {
         return None;
     }
-    let leading = Leading::of(node, src);
+    let leading = Leading::of(node, before, src);
     let kind = match node.kind() {
         "struct_item" | "union_item" => NodeKind::Struct,
         "enum_item" => NodeKind::Enum,
@@ -85,7 +108,9 @@ fn symbol(node: SyntaxNode<'_>, src: &[u8]) -> Option<Symbol> {
         "function_item" | "function_signature_item" => {
             if leading.is_test {
                 NodeKind::Test
-            } else if in_impl_or_trait(node) {
+            } else if place.parent == "declaration_list"
+                && matches!(place.grandparent, "impl_item" | "trait_item")
+            {
                 NodeKind::Method
             } else {
                 NodeKind::Function
@@ -153,14 +178,6 @@ fn impl_names(node: SyntaxNode<'_>, src: &[u8]) -> Vec<String> {
     }
 }
 
-/// Whether a function sits directly in an `impl` or `trait` body.
-fn in_impl_or_trait(node: SyntaxNode<'_>) -> bool {
-    node.parent()
-        .filter(|p| p.kind() == "declaration_list")
-        .and_then(|p| p.parent())
-        .is_some_and(|g| matches!(g.kind(), "impl_item" | "trait_item"))
-}
-
 /// The doc comments and attributes directly above an item.
 #[derive(Debug, Default)]
 struct Leading {
@@ -173,11 +190,15 @@ struct Leading {
 }
 
 impl Leading {
-    fn of(node: SyntaxNode<'_>, src: &[u8]) -> Self {
+    /// Reads `before`, the item's preceding siblings, backwards. Stops at
+    /// anything that is not an attribute or comment, at an inner doc, at a
+    /// comment that ends the previous item's line, and at a plain comment
+    /// separated from what follows it by a blank line (a licence header).
+    fn of(item: SyntaxNode<'_>, before: &[SyntaxNode<'_>], src: &[u8]) -> Self {
         let mut leading = Leading::default();
         let mut docs: Vec<String> = Vec::new();
-        let mut prev = node.prev_sibling();
-        while let Some(p) = prev {
+        let mut next_row = item.start_position().row;
+        for (k, &p) in before.iter().enumerate().rev() {
             match p.kind() {
                 "attribute_item" => {
                     if is_test_attribute(p, src) {
@@ -186,15 +207,21 @@ impl Leading {
                     docs.extend(doc_attribute(p, src));
                 }
                 "line_comment" | "block_comment" => {
-                    // A comment that ends the previous item's last line
-                    // belongs to that item, not to this one.
-                    let trailing = p
-                        .prev_sibling()
-                        .is_some_and(|pp| last_row(pp) == p.start_position().row);
-                    if trailing {
+                    let t = text(p, src);
+                    let row = p.start_position().row;
+                    let trailing = k
+                        .checked_sub(1)
+                        .and_then(|i| before.get(i))
+                        .is_some_and(|pp| {
+                            !matches!(
+                                pp.kind(),
+                                "attribute_item" | "line_comment" | "block_comment"
+                            ) && last_row(*pp) == row
+                        });
+                    let detached = !is_outer_doc(t) && last_row(p) + 1 < next_row;
+                    if trailing || detached || is_inner_doc(t) {
                         break;
                     }
-                    let t = text(p, src);
                     if is_outer_doc(t) {
                         docs.push(strip_doc(t));
                     }
@@ -203,8 +230,8 @@ impl Leading {
                 }
                 _ => break,
             }
-            leading.first_line = Some(line(p.start_position().row));
-            prev = p.prev_sibling();
+            next_row = p.start_position().row;
+            leading.first_line = Some(line(next_row));
         }
         docs.reverse();
         leading.doc = join_doc(docs.into_iter());
@@ -234,14 +261,42 @@ fn doc_attribute(attr_item: SyntaxNode<'_>, src: &[u8]) -> Option<String> {
     if value.kind() != "string_literal" {
         return None;
     }
-    let raw = text(value, src);
-    let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
-    Some(
-        inner
-            .strip_prefix(' ')
-            .unwrap_or(inner)
-            .replace("\\n", "\n"),
-    )
+    let mut out = String::new();
+    let mut cursor = value.walk();
+    for part in value.children(&mut cursor) {
+        match part.kind() {
+            "string_content" => out.push_str(text(part, src)),
+            "escape_sequence" => out.push_str(&unescape(text(part, src))),
+            _ => {}
+        }
+    }
+    Some(out.strip_prefix(' ').map(str::to_owned).unwrap_or(out))
+}
+
+/// One Rust string escape, such as `\n`, `\"` or `\u{e9}`, as its text. A line
+/// continuation gives nothing; an escape it does not know is kept as written.
+fn unescape(esc: &str) -> String {
+    let simple = match esc {
+        r"\n" => Some('\n'),
+        r"\t" => Some('\t'),
+        r"\r" => Some('\r'),
+        r"\0" => Some('\0'),
+        r"\\" => Some('\\'),
+        r#"\""# => Some('"'),
+        r"\'" => Some('\''),
+        _ => None,
+    };
+    if let Some(c) = simple {
+        return c.to_string();
+    }
+    if esc.starts_with("\\\n") || esc.starts_with("\\\r\n") {
+        return String::new();
+    }
+    esc.strip_prefix(r"\u{")
+        .and_then(|h| h.strip_suffix('}'))
+        .and_then(|h| u32::from_str_radix(&h.replace('_', ""), 16).ok())
+        .and_then(char::from_u32)
+        .map_or_else(|| esc.to_owned(), String::from)
 }
 
 fn is_outer_doc(t: &str) -> bool {
@@ -569,6 +624,45 @@ where
         );
         assert_eq!(o.file_doc.as_deref(), Some("Crate doc."));
         assert_eq!(find(&o, "attrdoc").doc.as_deref(), Some("Hello\nWorld"));
+    }
+
+    #[test]
+    fn comments_on_attribute_lines_and_licence_headers() {
+        let o = outline(
+            "// Licence header.\n\n/// Regression.\n#[test] // see #12\nfn regression() {}\n",
+        );
+        let s = find(&o, "regression");
+        assert_eq!(s.kind, NodeKind::Test);
+        assert_eq!(s.doc.as_deref(), Some("Regression."));
+        assert_eq!(s.head, Span { start: 3, end: 5 });
+
+        let o = outline("//! Crate doc.\n// note\npub mod app;\n");
+        assert_eq!(find(&o, "app").head, Span { start: 2, end: 3 });
+        let o = outline("//! Crate doc.\npub mod app;\n");
+        assert_eq!(find(&o, "app").head, Span { start: 2, end: 2 });
+    }
+
+    #[test]
+    fn doc_attribute_escapes() {
+        let o = outline("#[doc = \"Returns \\\"ok\\\".\\tTab \\\\ \\u{e9}\\n2nd\"]\nfn f() {}\n");
+        assert_eq!(
+            find(&o, "f").doc.as_deref(),
+            Some("Returns \"ok\".\tTab \\ \u{e9}\n2nd")
+        );
+    }
+
+    #[test]
+    fn many_items_outline_in_linear_time() {
+        let mut src = String::new();
+        for i in 0..20_000 {
+            src.push_str(&format!("/// Doc {i}.\n#[inline]\nfn f{i}() {{}}\n"));
+        }
+        let start = std::time::Instant::now();
+        let o = outline(&src);
+        assert_eq!(o.symbols.len(), 20_000);
+        assert_eq!(o.symbols[19_999].doc.as_deref(), Some("Doc 19999."));
+        // Quadratic sibling scans took minutes here; linear takes well under a second.
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]

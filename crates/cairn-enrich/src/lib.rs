@@ -43,7 +43,9 @@ pub fn enrich(repo: &Path, nodes: &mut [Node]) -> EnrichReport {
 ///
 /// Outlines are cached by language and file content hash, so a second run over
 /// an unchanged repository parses nothing. After each run the cache keeps only
-/// the entries that run used.
+/// the entries that run used, so it stays the size of one repository. Runs on
+/// one `Enricher` may overlap and each stays correct, but a run drops entries
+/// that only another run used; keep one `Enricher` per repository.
 #[derive(Debug, Default)]
 pub struct Enricher {
     cache: Mutex<HashMap<CacheKey, CachedOutline>>,
@@ -402,6 +404,9 @@ impl<'a> LineIndex<'a> {
 }
 
 /// A hash of `text`: BLAKE3, the first 16 bytes in hex. Opaque.
+///
+/// The text is the span's whole lines, as the contract defines `content_hash`,
+/// so other text on the first or last line (a trailing comment) counts too.
 fn content_hash(text: &str) -> String {
     let hash = blake3::hash(text.as_bytes());
     hash.as_bytes()[..16]
