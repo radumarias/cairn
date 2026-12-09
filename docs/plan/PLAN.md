@@ -1,6 +1,6 @@
 # Cairn implementation plan
 
-Status: M1 (read-only explorer) is built and its end-to-end test passes in CI with the real graphify; the M1 gate is pending gate review. Written on 2026-12-09.
+Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). Before T21 and T22 start, [#71](https://github.com/radumarias/cairn/issues/71) needs a decision. Written on 2026-12-09.
 Tasks live as GitHub issues; this file is the map of how they fit together.
 
 Companion files: [ARCHITECTURE.md](ARCHITECTURE.md) (design and hard requirements),
@@ -401,9 +401,78 @@ Gate tasks record their outcome here.
 
 | Milestone | Gate task | Result | Date |
 | --- | --- | --- | --- |
-| M1 Read-only explorer | T19 | pending gate review ([#68](https://github.com/radumarias/cairn/pull/68)) | 2026-12-09 |
+| M1 Read-only explorer | T19 | pass with notes ([#68](https://github.com/radumarias/cairn/pull/68), [review](#m1-gate-review)) | 2026-12-09 |
 | M2 Paths and progress | T27 | not started | |
 | M3 Narration and Ask via local agents | T40 | not started | |
+
+### M1 gate review
+
+Reviewed on 2026-12-09 at tier T4 (`claude-fable-5-2`, effort high) on the head of
+[#68](https://github.com/radumarias/cairn/pull/68), against R1 to R5 and the gate
+statement. Result: **pass with notes**. No hard requirement is violated. One gap
+against architecture decision 1 was closed in the review, and three follow-ups are
+open.
+
+**Gate statement.** "Any symbol can be found and traced with no model configured,
+and Cairn refuses to run without the local graphify CLI."
+
+| Part | Holds | Evidence |
+| --- | --- | --- |
+| Any symbol can be found | yes | `tests/e2e/m1.spec.ts`, "every symbol in the hierarchy is found by its name and opens": each of the 37 symbols of rust-notes is returned by a search for its label and opens (`getNode`, `getNeighbours`). |
+| Any symbol can be traced | yes | "every symbol can be traced from the entry point", added in the review: `getTrace` from `main` answers for every symbol, and each of the 35 other symbols in a source file gets a chain when edges may be walked both ways. A probe of all 1,332 ordered pairs of symbols in both modes, on the recorded graphify output, gave no error. Following edge direction, a pair with no path gets an explicit "no path". |
+| With no model configured | yes | The CI job `e2e (graphify, no agent)` fails if `claude`, `codex`, `gemini` or `ollama` is on `PATH`. The `cairn` binary does not link `cairn-agent` or `cairn-narrate`, which are still empty. |
+| Refuses to run without graphify | yes | See R1. |
+
+"Traced" means that a trace between two symbols works. It does not mean that every
+call chain in the source is in the graph:
+[#69](https://github.com/radumarias/cairn/issues/69) (graphify writes no `calls`
+edge for a method called on a value) limits which directed traces exist. It does
+not block M1, because Cairn shows the edges graphify extracted and says so when
+there is no path.
+
+**Hard requirements.**
+
+| Id | Result | Evidence |
+| --- | --- | --- |
+| R1 | pass | `main.rs` calls `require_engine` before every command but `doctor`. CI step "R1: cairn serve refuses to start without graphify": exit code 3, the hint `uv tool install graphifyy` on stderr, no `graphify-out/` written. Checked by hand: `serve`, `build` and `bake` also exit 3 when a `graphify-out/graph.json` already exists; graphify 0.9.100 gives the upgrade hint and 1.x is refused, both with exit 3. |
+| R2 | pass | The hosted address appears in one tracked file, ARCHITECTURE.md, as the thing never to call (test `no_hosted_graphify_url_in_sources`). Cairn runs only `graphify --version`, `extract --code-only [--cargo]` and `update`, with an environment cut down to an allowlist (test `scrubbed_env_drops_keys_and_graphify_vars`). The binary links no TLS stack, so it cannot reach an HTTPS service. |
+| R3 | pass | No code reads a key: Cairn's own code reads `CAIRN_GRAPHIFY_BIN`, `PATH` and `GRAPHIFY_OUT` (and `PATHEXT` on Windows) and passes graphify an allowlist with no key in it. `.cairn/config.toml` refuses unknown fields, `api_key` included, and the contract test `no_secrets` fails on a credential field. No agent code is linked in M1, so T40 checks R3 again when it is. |
+| R4 | pass for M1 | Start here, search, node, map and trace run in CI with no agent installed. Paths, checkpoints and progress are M2; gate T27 checks them. |
+| R5 | pass | The name appears only in `AGENTS.md`, `README.md` and the two plan files. No dependency, asset or file format comes from it: the input format is graphify's `graph.json` and the API is Cairn's own contract. The fixtures are original (`fixtures/README.md`). This is a search of the repository, not a comparison against that project's code. |
+
+**Server checks** (`crates/cairn-server`), by test and by probe of a running server:
+
+- It listens on `127.0.0.1` only.
+- A missing or wrong token, a token prefix, and a `Host` that is not `127.0.0.1` or
+  `localhost` with the server's port (a rebinding name included) all get `401`.
+- No CORS header is sent, and the response carries `Referrer-Policy: no-referrer`.
+- `getSource` serves only files the graph or manifest names, after normalisation
+  and with links resolved inside the repository root. `..`, absolute paths,
+  encoded dots, links that leave the root and unnamed files all get `404`.
+  Enrichment confines its reads to the repository root in the same way.
+
+**Closed in the review.** `cairn serve --dev <url>` accepted any host, so the
+development proxy could send requests to another machine. It now accepts only
+`localhost`, `127.0.0.1` and `[::1]` (`validate_dev`, with tests); the decision is
+recorded in ARCHITECTURE.md under "Server and UI".
+
+**Follow-ups.** None blocks M1.
+
+- [#71](https://github.com/radumarias/cairn/issues/71): every `calls` edge from
+  graphify is `INFERRED`, so the rule "checkpoints from `EXTRACTED` edges only"
+  leaves T22 no `who_calls` question on Rust, and T21's first criterion (reach
+  `check_title` from `main`) cannot be met on the real graph. The owner decides
+  before T21 and T22 start.
+- [#69](https://github.com/radumarias/cairn/issues/69): calls through a method on
+  a value, and import stubs. A design decision; it is tied to #71.
+- [#70](https://github.com/radumarias/cairn/issues/70): `fixtures/graphs/` was
+  never committed, so three crate tests that should read real graphify output
+  check nothing.
+- Smaller, no issue yet: enum variants have no `NodeKind` (5 of 47 code nodes stay
+  `unknown`; needs a contract change), and the Cargo package node is listed at
+  symbol level though graphify gives it no edge.
+- Dependency licences are compatible with Apache-2.0. `lightningcss` (MPL-2.0)
+  is a build tool of the UI and is not shipped.
 
 ## Keeping this plan current
 

@@ -110,6 +110,18 @@ What `graph.json` gives per node: `id`, `label`, `file_type`, `source_file`,
 What it does not give, and Cairn adds: symbol kind, end line, signature, doc
 comment, a readable hierarchy, named areas, learning order, explanations.
 
+Measured in the M1 gate run on the Rust fixture (`fixtures/repos/rust-notes`,
+graphify 0.9.128, 53 nodes, 107 edges). Later tasks must plan for these:
+
+- Labels: a function is `check_title()`, a method `.save()`, an enum variant the
+  bare name, a file node the bare file name.
+- Every `calls` edge is `INFERRED`; the other relations are `EXTRACTED`. A rule
+  that takes `EXTRACTED` edges only sees no call
+  ([#71](https://github.com/radumarias/cairn/issues/71)).
+- A method called on a value (`svc.create(..)`) gets no `calls` edge, and an
+  import through the crate's own name becomes an `external`, file-less node named
+  like the real symbol ([#69](https://github.com/radumarias/cairn/issues/69)).
+
 ## Core model (`cairn-core`)
 
 `cairn-core` holds the types every crate compiles against, and `api/openapi.yaml`
@@ -291,6 +303,12 @@ agent and no account.
 - `cairn-server` binds `127.0.0.1` only, on a free port, with a random token in the
   URL. It is read-only on the repository. Source slices are served only for files
   named in the graph or manifest, after path normalisation.
+- The only outbound connection the server can open is the development proxy:
+  `cairn serve --dev <vite-url>` sends what the API does not claim to a Vite
+  server, which must be on this machine (`localhost`, `127.0.0.1` or `[::1]`).
+  Any other host is refused before graphify runs. Decided in the M1 gate review
+  on 2026-12-09, so that nothing leaves the machine. As of M1 the binary links
+  no TLS stack, so it cannot open an HTTPS connection at all.
 - `api/openapi.yaml` is the contract. The UI client is generated from it, and the
   UI is developed against mock responses built from `fixtures/`.
 - Live updates use server-sent events: file change, `graphify update`, reload, push.
