@@ -20,7 +20,7 @@ use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use cairn_core::{Node, NodeId, NodeKind, Span};
 use rayon::prelude::*;
@@ -50,7 +50,7 @@ pub struct Enricher {
 }
 
 type CacheKey = (&'static str, [u8; 32]);
-type CachedOutline = Arc<Result<Outline, OutlineError>>;
+type CachedOutline = Arc<OnceLock<Result<Outline, OutlineError>>>;
 
 /// What one enrichment run did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -61,9 +61,10 @@ pub struct EnrichReport {
     pub matched: usize,
     /// Nodes left alone: external, without a file, or not in a code file.
     pub skipped: usize,
-    /// Files parsed in this run.
+    /// Distinct file contents parsed in this run.
     pub files_parsed: usize,
-    /// Files whose outline came from the cache.
+    /// Files whose outline was already cached, from an earlier run or from a
+    /// file with the same content in this one.
     pub files_cached: usize,
     /// How many code nodes each rule matched.
     pub rules: BTreeMap<MatchRule, usize>,
@@ -85,17 +86,27 @@ impl EnrichReport {
 
 /// How a node was matched to a definition, tried in this order.
 ///
-/// Labels and symbol names are compared through [`match_keys`].
+/// Labels and symbol names are compared through [`match_keys`]. The
+/// candidates are the definitions that share a key with the label. A label
+/// that names an impl block (`impl ...`) only ever matches an impl block.
+/// When several candidates fit a rule, those whose own first key equals the
+/// label's first key are preferred, then, for a label that does not name an
+/// impl block, those that are not impl blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MatchRule {
     /// The label is the file's name or path: the node is the file.
     File,
-    /// A definition whose head (leading docs and attributes down to the line of
-    /// its name) holds the node's start line, and whose name matches the label.
+    /// A candidate whose head (leading docs and attributes down to the line of
+    /// its name) holds the node's start line. Of several, the innermost.
     LineAndName,
-    /// No definition at the line has the name, but exactly one in the file has.
+    /// No candidate heads the line (or the node has none), and exactly one
+    /// candidate is left after the preferences.
     NameOnly,
-    /// No definition in the file has the name, but exactly one heads the line.
+    /// Like [`MatchRule::NameOnly`], but several candidates were left and the
+    /// one whose head is nearest the node's line was taken. A guess.
+    NameNearest,
+    /// No definition in the file shares a key with the label, but exactly one
+    /// heads the line.
     LineOnly,
 }
 
@@ -146,6 +157,7 @@ impl fmt::Display for MatchRule {
             MatchRule::File => "file",
             MatchRule::LineAndName => "line_and_name",
             MatchRule::NameOnly => "name_only",
+            MatchRule::NameNearest => "name_nearest",
             MatchRule::LineOnly => "line_only",
         })
     }
@@ -182,7 +194,9 @@ impl Enricher {
     ///
     /// For each node in a registered language this sets `kind`, `span`,
     /// `signature`, `doc` and `content_hash` when the node matches a
-    /// definition, and leaves the node untouched otherwise. External nodes,
+    /// definition. A node that does not match is reset to what the adapter
+    /// gives: `kind: unknown`, `span` narrowed to its start line, no signature,
+    /// doc or hash, so stale data from an earlier run never survives. External nodes,
     /// nodes without a file and nodes in files of no registered language are
     /// skipped. Files are read in parallel. The run never fails as a whole:
     /// every problem is a per-node entry in [`EnrichReport::unmatched`].
@@ -228,13 +242,21 @@ impl Enricher {
                         node.doc = found.doc;
                         node.content_hash = Some(found.content_hash);
                     }
-                    Err(reason) => report.unmatched.push(Unmatched {
-                        id: node.id.clone(),
-                        label: node.label.clone(),
-                        file: node.file.clone(),
-                        line: node.span.map(|s| s.start),
-                        reason,
-                    }),
+                    Err(reason) => {
+                        let line = node.span.map(|s| s.start);
+                        node.kind = NodeKind::Unknown;
+                        node.span = line.map(|l| Span { start: l, end: l });
+                        node.signature = None;
+                        node.doc = None;
+                        node.content_hash = None;
+                        report.unmatched.push(Unmatched {
+                            id: node.id.clone(),
+                            label: node.label.clone(),
+                            file: node.file.clone(),
+                            line,
+                            reason,
+                        });
+                    }
                 }
             }
         }
@@ -269,22 +291,22 @@ impl Enricher {
 
         let key = (lang.name(), *blake3::hash(&bytes).as_bytes());
         let source = String::from_utf8_lossy(&bytes);
-        let cached = self.lock().get(&key).cloned();
-        let (outline, was_cached) = match cached {
-            Some(outline) => (outline, true),
-            None => {
-                let outline = Arc::new(lang.outline(&source));
-                self.lock().insert(key, Arc::clone(&outline));
-                (outline, false)
-            }
-        };
+        // One cell per content: the first thread to reach it parses, any other
+        // waits for that result, so each content is parsed once and the counts
+        // do not depend on scheduling.
+        let cell = Arc::clone(self.lock().entry(key).or_default());
+        let mut parsed = false;
+        let outline = cell.get_or_init(|| {
+            parsed = true;
+            lang.outline(&source)
+        });
         let mut outcome = FileOutcome {
             cache_key: Some(key),
-            cached: was_cached,
-            parsed: !was_cached,
+            cached: !parsed,
+            parsed,
             ..FileOutcome::default()
         };
-        let outline = match outline.as_ref() {
+        let outline = match outline {
             Ok(outline) => outline,
             Err(e) => {
                 outcome.nodes = fail(UnmatchedReason::Outline(e.clone())).nodes;
@@ -302,18 +324,26 @@ impl Enricher {
     }
 }
 
-/// Reads `file` under `root`, refusing anything that leads outside it.
+/// Reads `file` under `root`, refusing anything that leads outside it and
+/// anything that is not a regular file.
 fn read_inside(root: &io::Result<PathBuf>, file: &str) -> Result<Vec<u8>, UnmatchedReason> {
     let root = root
         .as_ref()
         .map_err(|e| UnmatchedReason::Unreadable(format!("repository root: {e}")))?;
     let rel = Path::new(file);
-    if file.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+    let plain = rel
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if file.is_empty() || !plain {
         return Err(UnmatchedReason::OutsideRepo);
     }
     let path = root.join(rel).canonicalize().map_err(io_reason)?;
     if !path.starts_with(root) {
         return Err(UnmatchedReason::OutsideRepo);
+    }
+    // A FIFO or device would block or never end.
+    if !std::fs::metadata(&path).map_err(io_reason)?.is_file() {
+        return Err(UnmatchedReason::Unreadable("not a regular file".to_owned()));
     }
     let mut bytes = Vec::new();
     File::open(&path)
@@ -383,34 +413,65 @@ fn content_hash(text: &str) -> String {
 /// A file's symbols indexed by match key, built once per file and run.
 struct SymbolIndex<'a> {
     outline: &'a Outline,
-    by_key: HashMap<String, Vec<&'a Symbol>>,
+    /// Each symbol's first key: the first key of its first name.
+    primary: Vec<Option<String>>,
+    by_key: HashMap<String, Vec<usize>>,
 }
 
 impl<'a> SymbolIndex<'a> {
     fn new(outline: &'a Outline) -> Self {
-        let mut by_key: HashMap<String, Vec<&'a Symbol>> = HashMap::new();
-        for symbol in &outline.symbols {
+        let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut primary = Vec::with_capacity(outline.symbols.len());
+        for (i, symbol) in outline.symbols.iter().enumerate() {
             let mut keys: Vec<String> = symbol.names.iter().flat_map(|n| match_keys(n)).collect();
+            primary.push(keys.first().cloned());
             keys.sort();
             keys.dedup();
             for key in keys {
-                by_key.entry(key).or_default().push(symbol);
+                by_key.entry(key).or_default().push(i);
             }
         }
-        Self { outline, by_key }
+        Self {
+            outline,
+            primary,
+            by_key,
+        }
+    }
+
+    fn symbol(&self, i: usize) -> &'a Symbol {
+        &self.outline.symbols[i]
     }
 
     /// Symbols that share a key with `keys`, each once, in source order.
-    fn named(&self, keys: &[String]) -> Vec<&'a Symbol> {
-        let mut found: Vec<&'a Symbol> = keys
+    fn named(&self, keys: &[String]) -> Vec<usize> {
+        let mut found: Vec<usize> = keys
             .iter()
             .filter_map(|k| self.by_key.get(k))
             .flatten()
             .copied()
             .collect();
-        found.sort_by_key(|s| (s.span.start, s.span.end, s.head.start));
-        found.dedup_by(|a, b| std::ptr::eq(*a, *b));
+        found.sort_unstable();
+        found.dedup();
         found
+    }
+
+    /// Applies the preferences of [`MatchRule`] to `candidates`: those whose
+    /// first key is `primary`, then non-impl blocks unless `impl_label`. Each
+    /// step only narrows when something is left.
+    fn prefer(&self, candidates: &mut Vec<usize>, primary: Option<&str>, impl_label: bool) {
+        narrow(candidates, |i| {
+            primary.is_some() && self.primary[i].as_deref() == primary
+        });
+        if !impl_label {
+            narrow(candidates, |i| self.symbol(i).kind != NodeKind::Impl);
+        }
+    }
+}
+
+/// Keeps the items that pass `keep`, unless none does.
+fn narrow(items: &mut Vec<usize>, keep: impl Fn(usize) -> bool) {
+    if items.iter().any(|&i| keep(i)) {
+        items.retain(|&i| keep(i));
     }
 }
 
@@ -423,7 +484,8 @@ fn match_node(
 ) -> Result<(Found, MatchRule), UnmatchedReason> {
     let label = node.label.trim();
     let base = file.rsplit('/').next().unwrap_or(file);
-    if label == base || label == file {
+    let bare_file = file.strip_prefix("./").unwrap_or(file);
+    if label == base || label == file || label == bare_file {
         let span = Span {
             start: 1,
             end: lines.count(),
@@ -438,38 +500,48 @@ fn match_node(
         return Ok((found, MatchRule::File));
     }
 
+    let keys = match_keys(label);
+    let primary = keys.first().map(String::as_str);
+    let impl_label = label.starts_with("impl ") || label.starts_with("impl<");
     let line = node.span.map(|s| s.start);
-    let heads = |s: &&Symbol| line.is_some_and(|l| s.head.start <= l && l <= s.head.end);
-    let mut by_name = index.named(&match_keys(label));
+    let heads = |i: usize| {
+        let head = index.symbol(i).head;
+        line.is_some_and(|l| head.start <= l && l <= head.end)
+    };
 
-    let at_line_named: Vec<&Symbol> = by_name.iter().copied().filter(heads).collect();
-    let (symbol, rule) = if let Some(s) = innermost(&at_line_named) {
-        (s, MatchRule::LineAndName)
+    let mut candidates = index.named(&keys);
+    let any_named = !candidates.is_empty();
+    if impl_label {
+        candidates.retain(|&i| index.symbol(i).kind == NodeKind::Impl);
+    }
+
+    let mut at_line: Vec<usize> = candidates.iter().copied().filter(|&i| heads(i)).collect();
+    index.prefer(&mut at_line, primary, impl_label);
+    let chosen = if let Some(i) = innermost(index, &at_line) {
+        (i, MatchRule::LineAndName)
     } else {
-        if by_name.len() > 1 && !label.starts_with("impl") {
-            by_name.retain(|s| s.kind != NodeKind::Impl);
-        }
-        if let Some(l) = line
-            && by_name.len() > 1
-        {
-            let dist = |s: &&Symbol| s.head.start.abs_diff(l).min(s.head.end.abs_diff(l));
-            let best = by_name.iter().map(dist).min().unwrap_or(0);
-            by_name.retain(|s| dist(s) == best);
-        }
-        match by_name.as_slice() {
-            [s] => (*s, MatchRule::NameOnly),
-            [_, _, ..] => return Err(UnmatchedReason::Ambiguous(by_name.len())),
+        index.prefer(&mut candidates, primary, impl_label);
+        match candidates.as_slice() {
+            [i] => (*i, MatchRule::NameOnly),
+            [] if any_named => return Err(UnmatchedReason::NoSymbol),
             [] => {
-                let at_line: Vec<&Symbol> = index.outline.symbols.iter().filter(heads).collect();
+                let at_line: Vec<usize> = (0..index.outline.symbols.len())
+                    .filter(|&i| heads(i))
+                    .collect();
                 match at_line.as_slice() {
-                    [s] => (*s, MatchRule::LineOnly),
+                    [i] => (*i, MatchRule::LineOnly),
                     [] => return Err(UnmatchedReason::NoSymbol),
                     _ => return Err(UnmatchedReason::Ambiguous(at_line.len())),
                 }
             }
+            _ => match nearest(index, &candidates, line) {
+                Some(i) => (i, MatchRule::NameNearest),
+                None => return Err(UnmatchedReason::Ambiguous(candidates.len())),
+            },
         }
     };
 
+    let symbol = index.symbol(chosen.0);
     let found = Found {
         kind: symbol.kind,
         span: symbol.span,
@@ -477,16 +549,35 @@ fn match_node(
         doc: symbol.doc.clone(),
         content_hash: content_hash(lines.text(symbol.span)),
     };
-    Ok((found, rule))
+    Ok((found, chosen.1))
 }
 
 /// The innermost of several symbols: the one that starts last, then the
 /// shortest.
-fn innermost<'a>(symbols: &[&'a Symbol]) -> Option<&'a Symbol> {
-    symbols
+fn innermost(index: &SymbolIndex<'_>, candidates: &[usize]) -> Option<usize> {
+    candidates.iter().copied().max_by_key(|&i| {
+        let span = index.symbol(i).span;
+        (span.start, std::cmp::Reverse(span.end))
+    })
+}
+
+/// The candidate whose head is nearest `line`, if exactly one is nearest.
+fn nearest(index: &SymbolIndex<'_>, candidates: &[usize], line: Option<u32>) -> Option<usize> {
+    let line = line?;
+    let dist = |i: usize| {
+        let head = index.symbol(i).head;
+        head.start.abs_diff(line).min(head.end.abs_diff(line))
+    };
+    let best = candidates.iter().map(|&i| dist(i)).min()?;
+    match candidates
         .iter()
-        .copied()
-        .max_by_key(|s| (s.span.start, std::cmp::Reverse(s.span.end)))
+        .filter(|&&i| dist(i) == best)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [i] => Some(**i),
+        _ => None,
+    }
 }
 
 /// The keys a label or a symbol name is compared by.
@@ -523,19 +614,29 @@ pub fn match_keys(label: &str) -> Vec<String> {
 }
 
 /// `label` without anything inside angle brackets. An arrow's `>` is kept.
+/// Where brackets were removed a space separates the words around them,
+/// except before `::`, `.`, `(` or `!`, so `Router<S>::route` gives
+/// `Router::route`.
 fn strip_generics(label: &str) -> String {
     let mut out = String::with_capacity(label.len());
     let mut depth = 0usize;
     let mut prev = '\0';
+    let mut gap = false;
     for c in label.chars() {
         match c {
             '<' => depth += 1,
-            '>' if prev != '-' && depth > 0 => depth -= 1,
-            _ if depth == 0 => out.push(c),
+            '>' if prev != '-' && depth > 0 => {
+                depth -= 1;
+                gap = depth == 0;
+            }
+            _ if depth == 0 => {
+                if gap && !matches!(c, ':' | '.' | '(' | '!') {
+                    out.push(' ');
+                }
+                gap = false;
+                out.push(c);
+            }
             _ => {}
-        }
-        if depth > 0 && c == '<' {
-            out.push(' ');
         }
         prev = c;
     }
@@ -552,6 +653,9 @@ mod tests {
         assert_eq!(match_keys("check_title()"), ["check_title"]);
         assert_eq!(match_keys(".save()"), ["save"]);
         assert_eq!(match_keys("NoteService::create"), ["create"]);
+        assert_eq!(match_keys("NoteService<S>::create"), ["create"]);
+        assert_eq!(match_keys("Router<S>::route()"), ["route"]);
+        assert_eq!(match_keys("impl<T>Foo<T>"), ["Foo"]);
         assert_eq!(
             match_keys("impl Store for MemoryStore"),
             ["Store for MemoryStore", "MemoryStore"]

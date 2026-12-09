@@ -119,10 +119,11 @@ fn symbol(node: SyntaxNode<'_>, src: &[u8]) -> Option<Symbol> {
     };
 
     let mut doc = leading.doc;
-    if kind == NodeKind::Module
-        && let Some(body) = node.child_by_field_name("body")
-        && let Some(inner) = inner_doc(body, src)
-    {
+    let inner = node
+        .child_by_field_name("body")
+        .filter(|_| kind == NodeKind::Module)
+        .and_then(|body| inner_doc(body, src));
+    if let Some(inner) = inner {
         doc = Some(match doc {
             Some(outer) => format!("{outer}\n{inner}"),
             None => inner,
@@ -174,7 +175,7 @@ struct Leading {
 impl Leading {
     fn of(node: SyntaxNode<'_>, src: &[u8]) -> Self {
         let mut leading = Leading::default();
-        let mut docs: Vec<&str> = Vec::new();
+        let mut docs: Vec<String> = Vec::new();
         let mut prev = node.prev_sibling();
         while let Some(p) = prev {
             match p.kind() {
@@ -182,11 +183,20 @@ impl Leading {
                     if is_test_attribute(p, src) {
                         leading.is_test = true;
                     }
+                    docs.extend(doc_attribute(p, src));
                 }
                 "line_comment" | "block_comment" => {
+                    // A comment that ends the previous item's last line
+                    // belongs to that item, not to this one.
+                    let trailing = p
+                        .prev_sibling()
+                        .is_some_and(|pp| last_row(pp) == p.start_position().row);
+                    if trailing {
+                        break;
+                    }
                     let t = text(p, src);
                     if is_outer_doc(t) {
-                        docs.push(t);
+                        docs.push(strip_doc(t));
                     }
                     // A plain comment between docs and the item is skipped,
                     // as rustdoc does.
@@ -197,7 +207,7 @@ impl Leading {
             prev = p.prev_sibling();
         }
         docs.reverse();
-        leading.doc = join_doc(docs.iter().map(|d| strip_doc(d)));
+        leading.doc = join_doc(docs.into_iter());
         leading
     }
 }
@@ -211,6 +221,27 @@ fn is_test_attribute(attr_item: SyntaxNode<'_>, src: &[u8]) -> bool {
         .named_child(0)
         .map_or_else(|| text(attr, src), |p| text(p, src));
     path.rsplit("::").next().map(str::trim) == Some("test")
+}
+
+/// The text of `#[doc = "..."]` or `#![doc = "..."]` when the value is a
+/// plain string literal. Other values, such as `include_str!(..)`, give none.
+fn doc_attribute(attr_item: SyntaxNode<'_>, src: &[u8]) -> Option<String> {
+    let attr = attr_item.named_child(0)?;
+    if text(attr.named_child(0)?, src) != "doc" {
+        return None;
+    }
+    let value = attr.child_by_field_name("value")?;
+    if value.kind() != "string_literal" {
+        return None;
+    }
+    let raw = text(value, src);
+    let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+    Some(
+        inner
+            .strip_prefix(' ')
+            .unwrap_or(inner)
+            .replace("\\n", "\n"),
+    )
 }
 
 fn is_outer_doc(t: &str) -> bool {
@@ -235,7 +266,8 @@ fn inner_doc(container: SyntaxNode<'_>, src: &[u8]) -> Option<String> {
                     docs.push(strip_doc(t));
                 }
             }
-            "inner_attribute_item" | "{" => {}
+            "inner_attribute_item" => docs.extend(doc_attribute(child, src)),
+            "{" => {}
             _ => break,
         }
     }
@@ -276,25 +308,42 @@ fn join_doc(parts: impl Iterator<Item = String>) -> Option<String> {
     (!doc.trim().is_empty()).then(|| doc.to_owned())
 }
 
+/// The longest `const` or `static` value kept in a signature, in bytes.
+const MAX_INLINE_VALUE: usize = 60;
+
 /// The item's text up to its body, or the whole item without its `;` when it
-/// has no body. Lines after the first lose the item's own indent.
+/// has no body; a `const` or `static` keeps its value only when it is short.
+/// Lines after the first lose the item's own indent.
 fn signature(node: SyntaxNode<'_>, src: &[u8]) -> Option<String> {
     let start = node.start_byte();
     let mut end = node.end_byte();
+    let body = node.child_by_field_name("body").filter(|b| {
+        matches!(
+            b.kind(),
+            "block" | "declaration_list" | "field_declaration_list" | "enum_variant_list"
+        )
+    });
+    let value = node
+        .child_by_field_name("value")
+        .filter(|_| matches!(node.kind(), "const_item" | "static_item"));
     if node.kind() == "macro_definition" {
         end = node
             .child_by_field_name("name")
             .map_or(end, |n| n.end_byte());
-    } else if let Some(body) = node.child_by_field_name("body")
-        && matches!(
-            body.kind(),
-            "block" | "declaration_list" | "field_declaration_list" | "enum_variant_list"
-        )
-    {
+    } else if let Some(body) = body {
         end = body.start_byte();
+    } else if let Some(value) = value {
+        // Keep a short one-line value (`= 40`); drop a long or multi-line
+        // one, such as a lookup table.
+        let short = value.start_position().row == value.end_position().row
+            && value.byte_range().len() <= MAX_INLINE_VALUE;
+        if !short {
+            end = value.start_byte();
+        }
     }
     let raw = src.get(start..end).map(String::from_utf8_lossy)?;
     let raw = raw.trim_end().trim_end_matches(';').trim_end();
+    let raw = raw.strip_suffix('=').unwrap_or(raw).trim_end();
     if raw.is_empty() {
         return None;
     }
@@ -314,14 +363,20 @@ fn signature(node: SyntaxNode<'_>, src: &[u8]) -> Option<String> {
 
 fn span_of(node: SyntaxNode<'_>) -> Span {
     let start = line(node.start_position().row);
-    let mut end_row = node.end_position().row;
-    // An end at column 0 means the node ends with its last newline.
-    if node.end_position().column == 0 && end_row > node.start_position().row {
-        end_row -= 1;
-    }
     Span {
         start,
-        end: line(end_row).max(start),
+        end: line(last_row(node)).max(start),
+    }
+}
+
+/// The row of a node's last character. A node that ends at column 0 ends with
+/// a newline (a `//` comment does), so its last character is on the row above.
+fn last_row(node: SyntaxNode<'_>) -> usize {
+    let end = node.end_position();
+    if end.column == 0 && end.row > node.start_position().row {
+        end.row - 1
+    } else {
+        end.row
     }
 }
 
@@ -490,6 +545,30 @@ where
         let _ = Rust.outline("fn x() { ((((((((((((((((((((((((((( }");
         let deep = format!("fn d() {{ {} }}", "{".repeat(50_000));
         let _ = Rust.outline(&deep).unwrap();
+    }
+
+    #[test]
+    fn long_const_values_are_left_out_of_the_signature() {
+        let o = outline(
+            "pub(crate) static TABLE: [u8; 3] = [\n    1,\n    2,\n    3,\n];\nconst LONG: &str = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\";\n",
+        );
+        assert_eq!(
+            find(&o, "TABLE").signature.as_deref(),
+            Some("pub(crate) static TABLE: [u8; 3]")
+        );
+        assert_eq!(
+            find(&o, "LONG").signature.as_deref(),
+            Some("const LONG: &str")
+        );
+    }
+
+    #[test]
+    fn doc_attributes_count_as_docs() {
+        let o = outline(
+            "#![doc = \"Crate doc.\"]\n#![doc = include_str!(\"../README.md\")]\n#[doc = \"Hello\"]\n/// World\nfn attrdoc() {}\n",
+        );
+        assert_eq!(o.file_doc.as_deref(), Some("Crate doc."));
+        assert_eq!(find(&o, "attrdoc").doc.as_deref(), Some("Hello\nWorld"));
     }
 
     #[test]

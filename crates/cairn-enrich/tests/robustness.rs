@@ -290,3 +290,133 @@ fn the_cache_reparses_only_changed_files_and_forgets_old_entries() {
         "the old entry was dropped"
     );
 }
+
+#[test]
+fn a_label_for_a_type_never_lands_on_an_unrelated_item() {
+    // Struct `Foo` lives in another file; here only its impl blocks do.
+    let dir = repo(&[(
+        "a.rs",
+        "impl Foo {\n    fn a() {}\n}\n\nfn bar() {}\n\nimpl Foo {\n    fn b() {}\n}\n",
+    )]);
+    let mut nodes = vec![node("foo", "Foo", Some("a.rs"), Some(5))];
+    let report = enrich(dir.path(), &mut nodes);
+    assert_eq!(nodes[0].kind, NodeKind::Impl);
+    assert_eq!(nodes[0].span.map(|s| s.start), Some(7));
+    assert_eq!(report.rules.get(&MatchRule::NameNearest), Some(&1));
+}
+
+#[test]
+fn impl_labels_match_only_impl_blocks() {
+    let src = "pub struct MemoryStore;\npub trait Store {}\nimpl MemoryStore {}\nimpl Store for MemoryStore {}\n";
+    let dir = repo(&[("a.rs", src)]);
+    let mut nodes = vec![
+        node("a", "impl Store for MemoryStore", Some("a.rs"), None),
+        node("b", "impl MemoryStore", Some("a.rs"), None),
+        node("c", "impl MemoryStore", Some("a.rs"), Some(1)),
+        node("d", "MemoryStore", Some("a.rs"), None),
+        node("e", "MemoryStore", Some("a.rs"), Some(4)),
+    ];
+    let report = enrich(dir.path(), &mut nodes);
+    assert!(report.unmatched.is_empty(), "{:?}", report.unmatched);
+    let sig = |i: usize| nodes[i].signature.clone().unwrap();
+    assert_eq!(sig(0), "impl Store for MemoryStore");
+    assert_eq!(sig(1), "impl MemoryStore");
+    assert_eq!(sig(2), "impl MemoryStore");
+    assert_eq!(sig(3), "pub struct MemoryStore");
+    // The line points at the trait impl, and the line leads.
+    assert_eq!(sig(4), "impl Store for MemoryStore");
+}
+
+#[test]
+fn a_trailing_comment_does_not_join_the_next_item() {
+    let dir = repo(&[(
+        "a.rs",
+        "pub struct Foo; // marker type\nimpl Foo {\n    fn a() {}\n}\nfn x() {} // c\nfn y() {}\n",
+    )]);
+    let mut nodes = vec![
+        node("foo", "Foo", Some("a.rs"), Some(1)),
+        node("x", "x_renamed", Some("a.rs"), Some(5)),
+    ];
+    let report = enrich(dir.path(), &mut nodes);
+    assert_eq!(nodes[0].kind, NodeKind::Struct);
+    assert_eq!(nodes[1].signature.as_deref(), Some("fn x()"));
+    assert_eq!(report.rules.get(&MatchRule::LineOnly), Some(&1));
+}
+
+#[test]
+fn generic_qualified_labels_match_by_name() {
+    let dir = repo(&[(
+        "a.rs",
+        "struct NoteService<S>(S);\nimpl<S> NoteService<S> {\n    fn create(&self) {}\n}\n",
+    )]);
+    let mut nodes = vec![node("c", "NoteService<S>::create", Some("a.rs"), Some(1))];
+    let report = enrich(dir.path(), &mut nodes);
+    assert_eq!(nodes[0].kind, NodeKind::Method);
+    assert_eq!(report.rules.get(&MatchRule::NameOnly), Some(&1));
+}
+
+#[test]
+fn a_node_that_stops_matching_is_reset() {
+    let dir = repo(&[("a.rs", "/// Doc.\nfn a() {}\n")]);
+    let mut nodes = vec![node("a", "a()", Some("a.rs"), Some(2))];
+    let enricher = Enricher::new();
+    enricher.enrich(dir.path(), &mut nodes);
+    assert_eq!(nodes[0].kind, NodeKind::Function);
+    fs::remove_file(dir.path().join("a.rs")).unwrap();
+    let report = enricher.enrich(dir.path(), &mut nodes);
+    assert_eq!(report.unmatched[0].reason, UnmatchedReason::Missing);
+    let n = &nodes[0];
+    assert_eq!(n.kind, NodeKind::Unknown);
+    assert_eq!(n.span.map(|s| (s.start, s.end)), Some((2, 2)));
+    assert_eq!(
+        (&n.signature, &n.doc, &n.content_hash),
+        (&None, &None, &None)
+    );
+}
+
+#[test]
+fn counts_do_not_depend_on_scheduling() {
+    let files: Vec<(String, &str)> = (0..64)
+        .map(|i| (format!("f{i}.rs"), "fn a() {}\n"))
+        .collect();
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+    let dir = repo(&refs);
+    for _ in 0..20 {
+        let mut nodes: Vec<_> = files
+            .iter()
+            .map(|(p, _)| node(p, "a()", Some(p), Some(1)))
+            .collect();
+        let report = enrich(dir.path(), &mut nodes);
+        assert_eq!((report.files_parsed, report.files_cached), (1, 63));
+    }
+}
+
+#[test]
+fn dot_slash_paths_are_inside_the_repository() {
+    let dir = repo(&[("a.rs", "fn a() {}\n")]);
+    let mut nodes = vec![
+        node("f", "./a.rs", Some("./a.rs"), Some(1)),
+        node("a", "a()", Some("./a.rs"), Some(1)),
+    ];
+    let report = enrich(dir.path(), &mut nodes);
+    assert_eq!(report.matched, 2, "{:?}", report.unmatched);
+    assert_eq!(nodes[0].kind, NodeKind::File);
+}
+
+#[cfg(unix)]
+#[test]
+fn special_files_are_not_opened() {
+    let dir = repo(&[]);
+    let fifo = dir.path().join("gen.rs");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    if !made.is_ok_and(|s| s.success()) {
+        eprintln!("mkfifo is not available; skipping");
+        return;
+    }
+    let mut nodes = vec![node("g", "gen.rs", Some("gen.rs"), Some(1))];
+    let report = enrich(dir.path(), &mut nodes);
+    assert!(matches!(
+        report.unmatched[0].reason,
+        UnmatchedReason::Unreadable(_)
+    ));
+}
