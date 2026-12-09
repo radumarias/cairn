@@ -1,0 +1,415 @@
+# Cairn implementation plan
+
+Status: planning is complete and no code is written yet. Written on 2026-12-09.
+Tasks live as GitHub issues; this file is the map of how they fit together.
+
+Companion files: [ARCHITECTURE.md](ARCHITECTURE.md) (design and hard requirements),
+[AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) (how coding agents carry out the tasks) and
+[AGENTS.md](../../AGENTS.md) (the short rules every agent reads first).
+
+## Goal
+
+Cairn teaches a developer an unfamiliar codebase through a local web UI: a "Start
+here" page, an explorable map with semantic zoom, guided learning paths with
+checkpoints graded by the graph, tracing between two symbols, explanations in plain
+language where every sentence cites a file and line, questions answered from the
+graph, and preparation for a first change. The local `graphify` CLI extracts the
+code graph; Cairn adds the learning layer on top of it.
+
+## Non-goals
+
+- Running without graphify, or re-implementing graphify's extraction.
+- Calling hosted Graphify or any model API directly. No accounts and no keys.
+- Editing code. Cairn only reads the repository and writes inside its own `.cairn/`
+  directory.
+- A hosted service, an IDE plugin or a multi-user server in M1 to M3. Team features
+  are an M4 epic that needs product decisions from the owner first.
+- Reusing code, assets or data formats from Understand-Anything. It is inspiration
+  for feature ideas only.
+
+## Constraints
+
+Set by the project owner on 2026-12-09. They are the hard requirements R1 to R5 in
+[ARCHITECTURE.md](ARCHITECTURE.md), and each one is checked by a task in this plan.
+
+| Id | Constraint | Checked by |
+| --- | --- | --- |
+| R1 | The local `graphify` CLI is a mandatory dependency at run. Cairn refuses to run without a compatible version and prints how to install it. | T05, T13, gate T19 |
+| R2 | Hosted Graphify is never used: no hosted API, no Graphify account, no hosted MCP server. | T05 |
+| R3 | Model work goes through an agent CLI the developer has already installed and signed in to, Claude Code first, using its own login and configuration. No API key is asked for, read or stored. | T28, T36, T37, gate T40 |
+| R4 | Everything except generated prose works with no agent at all. | Gates T19, T27, T40 |
+| R5 | Understand-Anything is inspiration only. Nothing from that repository enters this one. | `AGENTS.md`, every gate review |
+
+Also from the owner: this repository is the home of the product, Rust is preferred
+where it fits, the work must be split so it can run in parallel, every task and
+subtask names a model and an effort, and Claude Fable 5.2 advises every task.
+
+## Architecture decisions
+
+The reasoning and the details are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+1. **One Rust binary, local first.** `cairn serve` starts an axum server on
+   `127.0.0.1` with the web UI embedded in the binary. Nothing leaves the machine
+   except what the developer's own agent CLI sends.
+2. **graphify stays an external program.** Cairn finds it on `PATH`, checks the
+   version against a supported range (starting at `>=0.9.128, <0.10`), runs
+   `graphify extract --code-only` and `graphify update` as child processes, and
+   reads `graphify-out/graph.json` (schema version 1). Structure extraction needs
+   no model.
+3. **Enrichment with tree-sitter.** graphify's nodes carry no symbol kind, end
+   line, signature or doc comment, so Cairn adds them per language, Rust first.
+4. **The learning layer is deterministic.** Hierarchy, named areas, learning order,
+   paths and checkpoint grading are computed from the graph with no model, so they
+   are reproducible and free to run.
+5. **A model writes prose only, through local agent CLIs.** Narration and Ask call
+   the developer's own `claude` (then Codex, Gemini, Ollama) in an empty working
+   directory with tools switched off and a JSON schema for the answer. Sentences
+   without a valid citation are dropped. Results are cached by content hash.
+6. **Contract first.** `crates/cairn-core` and `api/openapi.yaml` are written
+   before anything else and change only through pull requests labelled `contract`.
+   The UI is built against mock responses, so it does not wait for the server.
+7. **UI in Svelte and TypeScript** with Sigma.js for the map and CodeMirror 6 for
+   code. This is the plan's default and an open decision below.
+8. **State in SQLite** at `<repo>/.cairn/cairn.db`. `cairn bake` exports generated
+   explanations to `.cairn/bundle/` so a team can commit and share them.
+
+## Open decisions
+
+None of these blocks wave 1 or wave 2.
+
+| Decision | Default in this plan | Needed before |
+| --- | --- | --- |
+| UI stack | Svelte and TypeScript. The alternative is Leptos, all Rust, with a thinner ecosystem for graph rendering and code viewing. | T11 starts (wave 3) |
+| Licence | None chosen. Apache-2.0 would match graphify. T01 adds no licence file. | First release |
+| Product name | "Cairn" is a working name and has not been checked for trademark conflicts. | First release |
+| Windows support | After M1. CI covers Linux and macOS. | T44 |
+| Team features | Hosted or self-hosted, accounts, what is shared. | T45 |
+
+## Model, effort and advisor
+
+Each task names the cheapest model and effort expected to do it well, and each
+subtask carries its own pair because tasks mix mechanical and delicate parts. The
+picks are a judgement about the kind of work, not a measurement; move up a tier
+when a task proves harder, and say so in the pull request.
+
+| Tier | Model | Effort | Use for | Tasks |
+| --- | --- | --- | --- | --- |
+| T1 | `claude-haiku-5-5` | low | Mechanical work with a fully specified result. | T01 |
+| T2 | `claude-sonnet-5-5` | low to medium | Implementation against a written contract with tests. | T02, T04, T05, T06, T07, T10, T11, T12, T13, T15, T16, T17, T18, T22, T23, T24, T25, T26, T29, T30, T31, T33, T35, T36, T37, T38, T39, T41, T42, T44 |
+| T3 | `claude-opus-5-5` | high | Design latitude or subtle correctness. | T08, T09, T14, T19, T20, T21, T27, T28, T32, T34, T40 |
+| T4 | `claude-fable-5-2` | high | Contracts, cross-cutting design, gate reviews. | T03, T43, T45 |
+
+**Advisor.** Every task, whatever its worker model, uses Claude Fable 5.2
+(`claude-fable-5-2`) as advisor. It is set once for the repository in
+`.claude/settings.json` (`advisorModel`). The worker consults it for design
+questions, when stuck, and for a review before opening the pull request. Neither
+the frequency nor the depth of consultation is fixed: the worker decides, as it
+sees fit. Details and the caveats checked on 2026-12-09 are in
+[AGENT_WORKFLOW.md](AGENT_WORKFLOW.md).
+
+## Milestones
+
+Each milestone ends in something that runs and has a gate task that proves it.
+
+| Milestone | Ends with | Tasks | Gate |
+| --- | --- | --- | --- |
+| [M1 Read-only explorer](https://github.com/radumarias/cairn/milestone/1) | Any symbol can be found and traced with no model configured, and Cairn refuses to run without the local graphify CLI. | T01 to T19 (19) | [T19](https://github.com/radumarias/cairn/issues/19) |
+| [M2 Paths and progress](https://github.com/radumarias/cairn/milestone/2) | A full learning path runs end to end with no agent configured. | T20 to T27 (8) | [T27](https://github.com/radumarias/cairn/issues/27) |
+| [M3 Narration and Ask via local agents](https://github.com/radumarias/cairn/milestone/3) | Every generated sentence cites a file and line, through a local agent CLI and with no API key. | T28 to T40 (13) | [T40](https://github.com/radumarias/cairn/issues/40) |
+| [M4 Reach](https://github.com/radumarias/cairn/milestone/4) | More languages, several repositories, packaging, teams. Epics; not yet broken into tasks. | T41 to T45 (5) | none yet |
+
+## Waves
+
+A wave is a dependency level. Every task in a wave depends only on tasks in earlier waves, and tasks in one wave own different paths, so a whole wave can run at the same time. A task does not have to wait for its wave: it can start as soon as its own blockers are merged. For example T28 (local agents) needs only T03, so M3 work starts in wave 3 beside M1 work.
+
+| Wave | Tasks | Agents at once | Starts when |
+| --- | --- | --- | --- |
+| 1 | [T01](https://github.com/radumarias/cairn/issues/1) | 1 | The plan pull request is merged |
+| 2 | [T02](https://github.com/radumarias/cairn/issues/2), [T03](https://github.com/radumarias/cairn/issues/3), [T04](https://github.com/radumarias/cairn/issues/4) | 3 | Its blockers are merged (T01) |
+| 3 | [T05](https://github.com/radumarias/cairn/issues/5), [T06](https://github.com/radumarias/cairn/issues/6), [T08](https://github.com/radumarias/cairn/issues/8), [T10](https://github.com/radumarias/cairn/issues/10), [T11](https://github.com/radumarias/cairn/issues/11), [T28](https://github.com/radumarias/cairn/issues/28) | 6 | Its blockers are merged (T03, T04) |
+| 4 | [T07](https://github.com/radumarias/cairn/issues/7), [T09](https://github.com/radumarias/cairn/issues/9), [T14](https://github.com/radumarias/cairn/issues/14), [T15](https://github.com/radumarias/cairn/issues/15), [T16](https://github.com/radumarias/cairn/issues/16), [T17](https://github.com/radumarias/cairn/issues/17), [T29](https://github.com/radumarias/cairn/issues/29), [T30](https://github.com/radumarias/cairn/issues/30), [T31](https://github.com/radumarias/cairn/issues/31), [T32](https://github.com/radumarias/cairn/issues/32), [T33](https://github.com/radumarias/cairn/issues/33), [T41](https://github.com/radumarias/cairn/issues/41), [T42](https://github.com/radumarias/cairn/issues/42) | 13 | Its blockers are merged (T06, T08, T10, T11, T28) |
+| 5 | [T12](https://github.com/radumarias/cairn/issues/12), [T20](https://github.com/radumarias/cairn/issues/20), [T21](https://github.com/radumarias/cairn/issues/21), [T22](https://github.com/radumarias/cairn/issues/22), [T23](https://github.com/radumarias/cairn/issues/23), [T25](https://github.com/radumarias/cairn/issues/25), [T26](https://github.com/radumarias/cairn/issues/26), [T34](https://github.com/radumarias/cairn/issues/34), [T38](https://github.com/radumarias/cairn/issues/38) | 9 | Its blockers are merged (T07, T08, T09, T10, T11, T14, T15, T28, T32) |
+| 6 | [T13](https://github.com/radumarias/cairn/issues/13), [T18](https://github.com/radumarias/cairn/issues/18), [T24](https://github.com/radumarias/cairn/issues/24), [T35](https://github.com/radumarias/cairn/issues/35), [T37](https://github.com/radumarias/cairn/issues/37) | 5 | Its blockers are merged (T05, T07, T08, T11, T12, T15, T20, T21, T22, T23, T25) |
+| 7 | [T19](https://github.com/radumarias/cairn/issues/19), [T36](https://github.com/radumarias/cairn/issues/36), [T39](https://github.com/radumarias/cairn/issues/39) | 3 | Its blockers are merged (T02, T12, T13, T14, T15, T16, T17, T18, T32, T33, T34, T35) |
+| 8 | [T27](https://github.com/radumarias/cairn/issues/27), [T43](https://github.com/radumarias/cairn/issues/43), [T44](https://github.com/radumarias/cairn/issues/44) | 3 | Its blockers are merged (T19, T24, T25, T26) |
+| 9 | [T40](https://github.com/radumarias/cairn/issues/40) | 1 | Its blockers are merged (T27, T36, T37, T38, T39) |
+| 10 | [T45](https://github.com/radumarias/cairn/issues/45) | 1 | Its blockers are merged (T40) |
+
+The same list with checkboxes is in the tracking issue [#46](https://github.com/radumarias/cairn/issues/46).
+
+Serial tasks, which run alone:
+
+- T01: every other task builds on the workspace it creates, so it merges alone and first.
+- T19: it runs after every other M1 task is merged and fixes integration gaps across their paths, so no other M1 task should be in flight.
+- T27: it runs after every other M2 task is merged and fixes integration gaps across their paths, so no other M2 task should be in flight.
+- T40: it runs after every other M3 task is merged and fixes integration gaps across their paths, so no other M3 task should be in flight.
+
+Serial steps inside otherwise parallel tasks: T24 and T36 each begin with a small pull request labelled `contract` that promotes their endpoints in `api/openapi.yaml`. That pull request merges before the rest of the task and before UI work that needs the final shapes.
+
+## Dependency graph
+
+An arrow points from a task to a task it blocks. Colour is the recommended model: green haiku, blue sonnet, light purple opus, dark purple fable.
+
+```mermaid
+flowchart LR
+  subgraph W1["Wave 1"]
+    T01["T01 scaffold"]:::haiku
+  end
+  subgraph W2["Wave 2"]
+    T02["T02 CI"]:::sonnet
+    T03["T03 core contract"]:::fable
+    T04["T04 fixtures"]:::sonnet
+  end
+  subgraph W3["Wave 3"]
+    T05["T05 graphify runner"]:::sonnet
+    T06["T06 graph adapter"]:::sonnet
+    T08["T08 enrichment, Rust"]:::opus
+    T10["T10 store"]:::sonnet
+    T11["T11 UI scaffold"]:::sonnet
+    T28["T28 agent core, Claude Code"]:::opus
+  end
+  subgraph W4["Wave 4"]
+    T07["T07 queries, search"]:::sonnet
+    T09["T09 hierarchy, areas"]:::opus
+    T14["T14 UI map"]:::opus
+    T15["T15 UI node, code"]:::sonnet
+    T16["T16 UI start, search"]:::sonnet
+    T17["T17 UI trace"]:::sonnet
+    T29["T29 Codex adapter"]:::sonnet
+    T30["T30 Gemini adapter"]:::sonnet
+    T31["T31 Ollama adapter"]:::sonnet
+    T32["T32 narration"]:::opus
+    T33["T33 Rust concepts"]:::sonnet
+    T41["T41 Python enrichment"]:::sonnet
+    T42["T42 TS and JS enrichment"]:::sonnet
+  end
+  subgraph W5["Wave 5"]
+    T12["T12 server"]:::sonnet
+    T20["T20 curriculum"]:::opus
+    T21["T21 follow a request"]:::opus
+    T22["T22 checkpoints"]:::sonnet
+    T23["T23 progress"]:::sonnet
+    T25["T25 UI path player"]:::sonnet
+    T26["T26 UI progress"]:::sonnet
+    T34["T34 Ask"]:::opus
+    T38["T38 UI change prep"]:::sonnet
+  end
+  subgraph W6["Wave 6"]
+    T13["T13 CLI"]:::sonnet
+    T18["T18 live refresh"]:::sonnet
+    T24["T24 paths API"]:::sonnet
+    T35["T35 change prep"]:::sonnet
+    T37["T37 UI narration, Ask"]:::sonnet
+  end
+  subgraph W7["Wave 7"]
+    T19["T19 M1 gate"]:::opus
+    T36["T36 M3 API"]:::sonnet
+    T39["T39 cairn bake"]:::sonnet
+  end
+  subgraph W8["Wave 8"]
+    T27["T27 M2 gate"]:::opus
+    T43["T43 multi-repo epic"]:::fable
+    T44["T44 packaging epic"]:::sonnet
+  end
+  subgraph W9["Wave 9"]
+    T40["T40 M3 gate"]:::opus
+  end
+  subgraph W10["Wave 10"]
+    T45["T45 teams epic"]:::fable
+  end
+  T01 --> T02
+  T01 --> T03
+  T01 --> T04
+  T03 --> T05
+  T04 --> T05
+  T03 --> T06
+  T04 --> T06
+  T06 --> T07
+  T03 --> T08
+  T04 --> T08
+  T06 --> T09
+  T03 --> T10
+  T03 --> T11
+  T07 --> T12
+  T08 --> T12
+  T09 --> T12
+  T10 --> T12
+  T11 --> T12
+  T05 --> T13
+  T12 --> T13
+  T11 --> T14
+  T11 --> T15
+  T11 --> T16
+  T11 --> T17
+  T05 --> T18
+  T11 --> T18
+  T12 --> T18
+  T02 --> T19
+  T13 --> T19
+  T14 --> T19
+  T15 --> T19
+  T16 --> T19
+  T17 --> T19
+  T18 --> T19
+  T08 --> T20
+  T09 --> T20
+  T07 --> T21
+  T08 --> T21
+  T07 --> T22
+  T09 --> T22
+  T08 --> T23
+  T09 --> T23
+  T10 --> T23
+  T12 --> T24
+  T20 --> T24
+  T21 --> T24
+  T22 --> T24
+  T23 --> T24
+  T15 --> T25
+  T14 --> T26
+  T19 --> T27
+  T24 --> T27
+  T25 --> T27
+  T26 --> T27
+  T03 --> T28
+  T28 --> T29
+  T28 --> T30
+  T28 --> T31
+  T08 --> T32
+  T10 --> T32
+  T28 --> T32
+  T08 --> T33
+  T07 --> T34
+  T28 --> T34
+  T32 --> T34
+  T07 --> T35
+  T08 --> T35
+  T20 --> T35
+  T12 --> T36
+  T13 --> T36
+  T32 --> T36
+  T33 --> T36
+  T34 --> T36
+  T35 --> T36
+  T15 --> T37
+  T25 --> T37
+  T14 --> T38
+  T13 --> T39
+  T32 --> T39
+  T27 --> T40
+  T36 --> T40
+  T37 --> T40
+  T38 --> T40
+  T39 --> T40
+  T08 --> T41
+  T08 --> T42
+  T19 --> T43
+  T19 --> T44
+  T40 --> T45
+  classDef haiku fill:#d4f4dd,stroke:#2da44e,color:#000
+  classDef sonnet fill:#cfe8ff,stroke:#0969da,color:#000
+  classDef opus fill:#e3d5ff,stroke:#8250df,color:#000
+  classDef fable fill:#5319e7,stroke:#2b0d80,color:#fff
+```
+
+Critical path: T01, T03, T06, T07, T12, T13, T19, T27, T40. These nine tasks sit one per wave from wave 1 to wave 9, so finishing them promptly sets the pace of the whole plan.
+
+## Tasks
+
+Model and effort are for the task as a whole; every subtask inside the issue carries its own pair. Every task uses `claude-fable-5-2` as advisor.
+
+### M1 Read-only explorer
+
+| Task | Issue | Wave | Blocked by | Model | Effort | Mode | Owns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T01 Workspace scaffold | [#1](https://github.com/radumarias/cairn/issues/1) | 1 | none | `claude-haiku-5-5` | low | serial | `Cargo.toml`; `rust-toolchain.toml`; `rustfmt.toml`; `.gitignore`; `crates/*/Cargo.toml`; `crates/*/src/lib.rs` (stubs only); `crates/cairn-cli/src/main.rs` |
+| T02 Continuous integration | [#2](https://github.com/radumarias/cairn/issues/2) | 2 | T01 | `claude-sonnet-5-5` | low | parallel-ok | `.github/workflows/` |
+| T03 Core contract: shared types and HTTP API | [#3](https://github.com/radumarias/cairn/issues/3) | 2 | T01 | `claude-fable-5-2` | high | parallel-ok | `crates/cairn-core/`; `api/openapi.yaml`; `fixtures/api/`; `docs/plan/ARCHITECTURE.md` (Core model section only) |
+| T04 Fixtures: small source trees and their graphs | [#4](https://github.com/radumarias/cairn/issues/4) | 2 | T01 | `claude-sonnet-5-5` | low | parallel-ok | `fixtures/repos/`; `fixtures/graphs/`; `fixtures/README.md`; `scripts/make-fixtures.sh` |
+| T05 graphify requirement and runner | [#5](https://github.com/radumarias/cairn/issues/5) | 3 | T03, T04 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-graph/src/engine/` |
+| T06 graph.json adapter | [#6](https://github.com/radumarias/cairn/issues/6) | 3 | T03, T04 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-graph/src/load/` |
+| T07 Graph queries and search index | [#7](https://github.com/radumarias/cairn/issues/7) | 4 | T06 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-graph/src/query/` |
+| T08 Enrichment framework and Rust support | [#8](https://github.com/radumarias/cairn/issues/8) | 3 | T03, T04 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-enrich/` (except `src/concepts/` and `src/lang/python.rs`, `src/lang/typescript.rs`) |
+| T09 Hierarchy and named areas | [#9](https://github.com/radumarias/cairn/issues/9) | 4 | T06 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-paths/src/hierarchy/`; `crates/cairn-paths/src/areas/` |
+| T10 Store | [#10](https://github.com/radumarias/cairn/issues/10) | 3 | T03 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-store/` (except `src/bundle/`) |
+| T11 UI scaffold | [#11](https://github.com/radumarias/cairn/issues/11) | 3 | T03 | `claude-sonnet-5-5` | medium | parallel-ok | `ui/` (except `ui/src/features/*`, which later UI tasks own) |
+| T12 Server: graph API, source slices, embedded UI | [#12](https://github.com/radumarias/cairn/issues/12) | 5 | T07, T08, T09, T10, T11 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-server/` (except `src/watch/` and the route files owned by T24 and T36) |
+| T13 Command line: serve, build, doctor | [#13](https://github.com/radumarias/cairn/issues/13) | 6 | T05, T12 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-cli/` (except `src/commands/bake.rs`) |
+| T14 UI: map with semantic zoom | [#14](https://github.com/radumarias/cairn/issues/14) | 4 | T11 | `claude-opus-5-5` | high | parallel-ok | `ui/src/features/map/` |
+| T15 UI: node panel and code view | [#15](https://github.com/radumarias/cairn/issues/15) | 4 | T11 | `claude-sonnet-5-5` | medium | parallel-ok | `ui/src/features/node/`; `ui/src/lib/code-view/` |
+| T16 UI: Start here and search | [#16](https://github.com/radumarias/cairn/issues/16) | 4 | T11 | `claude-sonnet-5-5` | medium | parallel-ok | `ui/src/features/start/`; `ui/src/features/search/` |
+| T17 UI: trace | [#17](https://github.com/radumarias/cairn/issues/17) | 4 | T11 | `claude-sonnet-5-5` | medium | parallel-ok | `ui/src/features/trace/` |
+| T18 Live refresh | [#18](https://github.com/radumarias/cairn/issues/18) | 6 | T05, T11, T12 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-server/src/watch/`; `ui/src/lib/live/` |
+| T19 M1 gate: end-to-end test and quickstart | [#19](https://github.com/radumarias/cairn/issues/19) | 7 | T02, T13, T14, T15, T16, T17, T18 | `claude-opus-5-5` | high | serial | `tests/e2e/`; `README.md`; `docs/plan/PLAN.md` (status only) |
+
+### M2 Paths and progress
+
+| Task | Issue | Wave | Blocked by | Model | Effort | Mode | Owns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T20 Curriculum: learning order and the first paths | [#20](https://github.com/radumarias/cairn/issues/20) | 5 | T08, T09 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-paths/src/order/`; `crates/cairn-paths/src/generators/` (except `follow_request.rs`) |
+| T21 Path: follow a request | [#21](https://github.com/radumarias/cairn/issues/21) | 5 | T07, T08 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-paths/src/entry/`; `crates/cairn-paths/src/generators/follow_request.rs` |
+| T22 Checkpoints graded by the graph | [#22](https://github.com/radumarias/cairn/issues/22) | 5 | T07, T09 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-paths/src/checkpoints/` |
+| T23 Progress and stale lessons | [#23](https://github.com/radumarias/cairn/issues/23) | 5 | T08, T09, T10 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-paths/src/progress/` |
+| T24 Paths and progress API | [#24](https://github.com/radumarias/cairn/issues/24) | 6 | T12, T20, T21, T22, T23 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-server/src/routes/paths.rs`; `crates/cairn-server/src/routes/progress.rs` |
+| T25 UI: path player | [#25](https://github.com/radumarias/cairn/issues/25) | 5 | T15 | `claude-sonnet-5-5` | medium | parallel-ok | `ui/src/features/paths/` |
+| T26 UI: progress page and map overlay | [#26](https://github.com/radumarias/cairn/issues/26) | 5 | T14 | `claude-sonnet-5-5` | medium | parallel-ok | `ui/src/features/progress/`; `ui/src/features/map/overlays/progress.ts` |
+| T27 M2 gate: a path with no agent | [#27](https://github.com/radumarias/cairn/issues/27) | 8 | T19, T24, T25, T26 | `claude-opus-5-5` | high | serial | `tests/e2e/` (M2 specs); `docs/plan/PLAN.md` (status only) |
+
+### M3 Narration and Ask via local agents
+
+| Task | Issue | Wave | Blocked by | Model | Effort | Mode | Owns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T28 Local agents: provider core and Claude Code adapter | [#28](https://github.com/radumarias/cairn/issues/28) | 3 | T03 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-agent/` (except `src/providers/codex.rs`, `gemini.rs`, `ollama.rs`); `scripts/try-claude-code.sh` |
+| T29 Local agents: Codex CLI adapter | [#29](https://github.com/radumarias/cairn/issues/29) | 4 | T28 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-agent/src/providers/codex.rs` |
+| T30 Local agents: Gemini CLI adapter | [#30](https://github.com/radumarias/cairn/issues/30) | 4 | T28 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-agent/src/providers/gemini.rs` |
+| T31 Local agents: Ollama adapter for local models | [#31](https://github.com/radumarias/cairn/issues/31) | 4 | T28 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-agent/src/providers/ollama.rs` |
+| T32 Narration engine with enforced citations | [#32](https://github.com/radumarias/cairn/issues/32) | 4 | T08, T10, T28 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-narrate/` (except `src/ask/`) |
+| T33 Language concept callouts for Rust | [#33](https://github.com/radumarias/cairn/issues/33) | 4 | T08 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-enrich/src/concepts/` |
+| T34 Ask: questions answered from the graph | [#34](https://github.com/radumarias/cairn/issues/34) | 5 | T07, T28, T32 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-narrate/src/ask/` |
+| T35 Change prep: blast radius, tests, reading list | [#35](https://github.com/radumarias/cairn/issues/35) | 6 | T07, T08, T20 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-paths/src/change/` |
+| T36 API for narration, Ask, change prep and agent settings | [#36](https://github.com/radumarias/cairn/issues/36) | 7 | T12, T13, T32, T33, T34, T35 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-server/src/routes/narration.rs`; `crates/cairn-server/src/routes/ask.rs`; `crates/cairn-server/src/routes/change.rs`; `crates/cairn-server/src/routes/agents.rs`; `crates/cairn-cli/src/commands/doctor.rs` (agent section only) |
+| T37 UI: narration, Ask panel, agent settings | [#37](https://github.com/radumarias/cairn/issues/37) | 6 | T15, T25 | `claude-sonnet-5-5` | medium | parallel-ok | `ui/src/lib/narration/`; `ui/src/features/ask/`; `ui/src/features/settings/` |
+| T38 UI: change prep | [#38](https://github.com/radumarias/cairn/issues/38) | 5 | T14 | `claude-sonnet-5-5` | medium | parallel-ok | `ui/src/features/change/` |
+| T39 Share bundle: cairn bake | [#39](https://github.com/radumarias/cairn/issues/39) | 7 | T13, T32 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-store/src/bundle/`; `crates/cairn-cli/src/commands/bake.rs` |
+| T40 M3 gate: cited prose through a local agent | [#40](https://github.com/radumarias/cairn/issues/40) | 9 | T27, T36, T37, T38, T39 | `claude-opus-5-5` | high | serial | `tests/e2e/` (M3 specs); `docs/plan/PLAN.md` (status only) |
+
+### M4 Reach
+
+| Task | Issue | Wave | Blocked by | Model | Effort | Mode | Owns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T41 Python enrichment | [#41](https://github.com/radumarias/cairn/issues/41) | 4 | T08 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-enrich/src/lang/python.rs` |
+| T42 TypeScript and JavaScript enrichment | [#42](https://github.com/radumarias/cairn/issues/42) | 4 | T08 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-enrich/src/lang/typescript.rs` |
+| T43 Epic: several repositories in one map | [#43](https://github.com/radumarias/cairn/issues/43) | 8 | T19 | `claude-fable-5-2` | high | parallel-ok | `docs/design/multi-repo.md` |
+| T44 Epic: packaging and desktop build | [#44](https://github.com/radumarias/cairn/issues/44) | 8 | T19 | `claude-sonnet-5-5` | medium | parallel-ok | `docs/design/packaging.md` |
+| T45 Epic: team features | [#45](https://github.com/radumarias/cairn/issues/45) | 10 | T40 | `claude-fable-5-2` | high | parallel-ok | `docs/design/teams.md` |
+
+## What can start now
+
+- **Wave 1:** T01 alone, as soon as the pull request that adds this plan is merged.
+- **Wave 2:** T02, T03 and T04 together. T03 is the one to protect: six tasks
+  (T05, T06, T08, T10, T11, T28) are blocked on it, three of them also on T04.
+- **Waves 3 to 6:** five to thirteen tasks are open at once, across the Rust
+  crates, the UI (against mocks) and the local-agent work.
+
+## Gate results
+
+Gate tasks record their outcome here.
+
+| Milestone | Gate task | Result | Date |
+| --- | --- | --- | --- |
+| M1 Read-only explorer | T19 | not started | |
+| M2 Paths and progress | T27 | not started | |
+| M3 Narration and Ask via local agents | T40 | not started | |
+
+## Keeping this plan current
+
+- Issues are the source of truth for the status of a task. This file is the source
+  of truth for order, ownership and constraints.
+- A new task uses the Task issue template and the labels `wave:<n>`,
+  `area:<name>`, `model:<alias>`, `effort:<level>` and `parallel-ok` or `serial`,
+  and gets a row in the task table here. If it changes dependencies, update the
+  graph too.
+- A change to a constraint or an architecture decision is a pull request on this
+  file and on ARCHITECTURE.md, reviewed at tier T4.
+- M4 tasks T43 to T45 are epics: each starts with a design note and is then split
+  into tasks with their own waves, models and efforts.
