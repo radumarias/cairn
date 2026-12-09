@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { ApiError, get } from "./client";
+import { ApiError, get, post } from "./client";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -19,4 +19,29 @@ it("turns an ErrorBody into an ApiError", async () => {
   );
   await expect(get("/api/repo")).rejects.toMatchObject({ status: 404, code: "not_found", message: "gone" });
   await expect(get("/api/repo")).rejects.toBeInstanceOf(ApiError);
+});
+
+it("turns a non-JSON 2xx body into an internal ApiError", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>", { status: 200 })));
+  await expect(get("/api/repo")).rejects.toMatchObject({ status: 200, code: "internal" });
+});
+
+it("rethrows an abort instead of calling it a network error", async () => {
+  const abort = new DOMException("aborted", "AbortError");
+  vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(abort)));
+  await expect(get("/api/repo")).rejects.toBe(abort);
+});
+
+it("reports a failed fetch as a network ApiError", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("down"))));
+  await expect(get("/api/repo")).rejects.toMatchObject({ status: 0, code: "network" });
+});
+
+it("posts a JSON body", async () => {
+  const f = vi.fn(async () => new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", f);
+  await post("/api/progress", { node: "a", status: "seen" } as never);
+  const init = (f.mock.calls[0] as unknown[])[1] as RequestInit;
+  expect(init.method).toBe("POST");
+  expect(init.body).toBe('{"node":"a","status":"seen"}');
 });

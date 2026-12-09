@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { views } from "./features/registry";
+  import { views } from "./lib/registry";
   import { routeFor, routes } from "./lib/routes";
 
   let hash = $state(location.hash);

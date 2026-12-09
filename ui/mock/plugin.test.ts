@@ -32,6 +32,7 @@ describe("mock plugin", () => {
     expect(resolveMock("getNode", "nope")).toBeNull();
     expect(resolveMock("getNode", "error.../../Cargo")).toBeNull();
     expect(resolveMock("getNode", "../getRepo")).toBeNull();
+    expect(resolveMock("markProgress", "request")).toBeNull();
   });
 
   it("knows an operation for every non-request fixture", () => {

@@ -46,6 +46,8 @@ export function resolveMock(
 ): MockResponse | null {
   // A variant is a file-name part, never a path.
   if (variant !== null && !/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(variant)) return null;
+  // `<operationId>.request.json` fixtures are request bodies, not responses.
+  if (variant?.split(".").includes("request")) return null;
   if (variant?.startsWith("error.")) {
     const file = resolve(fixtures, `${variant}.json`);
     if (!existsSync(file)) return null;
@@ -61,6 +63,16 @@ export function resolveMock(
     if (existsSync(file)) return { status: 200, type, body: readFileSync(file, "utf8") };
   }
   return null;
+}
+
+/** Write the fixture, then hold the stream open with keep-alive comments so EventSource does not reconnect. */
+function respondStream(req: IncomingMessage, res: ServerResponse, body: string) {
+  res.statusCode = 200;
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-store");
+  res.write(body);
+  const timer = setInterval(() => res.write(": keep-alive\n\n"), 15_000);
+  req.on("close", () => clearInterval(timer));
 }
 
 function respond(res: ServerResponse, status: number, type: string, body: string) {
@@ -91,7 +103,8 @@ export function mockApi(): Plugin {
             JSON.stringify({ code: "not_found", message: `no mock for ${operationId}` }),
           );
         }
-        respond(res, mock.status, mock.type, mock.body);
+        if (mock.type === "text/event-stream") respondStream(req, res, mock.body);
+        else respond(res, mock.status, mock.type, mock.body);
       });
     },
   };

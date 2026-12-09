@@ -9,7 +9,11 @@ export default ts.config(
   ...ts.configs.recommended,
   ...svelte.configs["flat/recommended"],
   {
-    languageOptions: { globals: { ...globals.browser, ...globals.node } },
+    languageOptions: { globals: globals.browser },
+  },
+  {
+    files: ["*.{js,ts}", "scripts/**", "mock/**", "e2e/**"],
+    languageOptions: { globals: globals.node },
   },
   {
     files: ["**/*.svelte", "**/*.svelte.ts"],
