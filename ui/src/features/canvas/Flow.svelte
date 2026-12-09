@@ -7,6 +7,7 @@
     Panel,
     SvelteFlow,
     useSvelteFlow,
+    useViewport,
     type Edge,
     type Node,
   } from "@xyflow/svelte";
@@ -50,10 +51,13 @@
   let host = $state<HTMLDivElement>();
   let retry = $state(0);
   /** Zoomed out far enough that small text is unreadable: cards show fewer, larger words. */
-  let far = $state(false);
   /** Whether the whole level is in view (after a fit); the minimap shows once the reader zooms or pans away. */
   let fitted = $state(true);
   const FAR_BELOW = 0.72;
+  const viewport = useViewport();
+  const far = $derived(viewport.current.zoom < FAR_BELOW);
+  /** Further out still: names only. */
+  const farther = $derived(viewport.current.zoom < 0.45);
 
   /** The deepest breadcrumb step that is not a symbol: the level to show. */
   const scopeIndex = $derived.by(() => {
@@ -293,7 +297,7 @@
   const minimapClass = (n: Node) => (n.type === "group" ? "mm-group" : n.class === "is-more" ? "mm-more" : "mm-card");
 </script>
 
-<div class="canvas" class:far bind:this={host} data-testid="card-canvas" data-level={level?.key} aria-busy={loading}>
+<div class="canvas" class:far class:farther bind:this={host} data-testid="card-canvas" data-level={level?.key} aria-busy={loading}>
   {#if loading}<div class="progress" aria-hidden="true"></div>{/if}
   <SvelteFlow
     bind:nodes
@@ -310,8 +314,7 @@
     zoomOnDoubleClick={false}
     proOptions={{ hideAttribution: true }}
     onpaneclick={() => (ui.hover = null)}
-    onmove={(e, v) => {
-      far = v.zoom < FAR_BELOW;
+    onmove={(e) => {
       // Moves the reader makes (not a fit) bring the minimap.
       if (e) fitted = false;
     }}
@@ -445,7 +448,8 @@
     white-space: nowrap;
     pointer-events: none;
   }
-  .canvas :global(.cairn-edge-label.lit) { color: var(--accent); border-color: var(--accent-line); z-index: 10; }
+  /* A lit label sits above the cards (its inline z-index is the edge's, under them). */
+  .canvas :global(.cairn-edge-label.lit) { color: var(--accent); border-color: var(--accent-line); z-index: 1000 !important; }
   .canvas :global(.cairn-edge-label.ambiguous) { color: var(--warn); }
   .canvas :global(.cairn-edge-label.dim) { opacity: 0.2; }
   .defs {

@@ -221,6 +221,9 @@
   :global(.far) .open {
     display: none;
   }
+  :global(.farther) .label {
+    font-size: 1.875rem;
+  }
   :global(.far) .head {
     justify-content: center;
     padding-top: 0;

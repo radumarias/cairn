@@ -354,8 +354,9 @@
   .dot.moderate { background: var(--accent); border-color: var(--accent); }
   .dot.complex { background: var(--warn); border-color: var(--warn); }
   .card.more {
-    background: transparent;
+    background: var(--surface);
     border-style: dashed;
+    border-color: var(--accent-line);
     justify-content: center;
     gap: 6px;
   }
@@ -417,5 +418,21 @@
   }
   :global(.far) .more-label {
     font-size: 1.375rem;
+  }
+  :global(.farther) .card .name,
+  :global(.farther) .card .name.code,
+  :global(.farther) .more-label {
+    font-size: 1.875rem;
+    white-space: normal;
+    line-height: 1.15;
+  }
+  :global(.farther) .card .top,
+  :global(.farther) .card .summary,
+  :global(.farther) .card .detail,
+  :global(.farther) .more-hint {
+    display: none;
+  }
+  :global(.farther) .card {
+    justify-content: center;
   }
 </style>
