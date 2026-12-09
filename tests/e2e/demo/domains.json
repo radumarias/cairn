@@ -1,0 +1,26 @@
+{
+  "domains": [
+    {"key": "requests", "name": "Request handling", "summary": "Takes a request, routes it to a handler and turns errors into a response.",
+     "entities": ["src_app_handle_request", "src_router_dispatch", "src_main_main", "src_model_request", "src_model_response"]},
+    {"key": "notes", "name": "Notes", "summary": "Creates and fetches notes through a service that owns the rules.",
+     "entities": ["src_service_noteservice_s", "src_handler_create_note", "src_handler_show_note", "src_model_note"]},
+    {"key": "validation", "name": "Validation", "summary": "Checks a note's title before anything is stored.",
+     "entities": ["src_validate_check_title", "src_validate_max_title", "src_error_noteserror"]},
+    {"key": "storage", "name": "Storage", "summary": "Keeps notes behind a Store trait, in memory for now.",
+     "entities": ["src_store_store", "src_store_memorystore", "src_store_memorystore_save"]}
+  ],
+  "flows": [
+    {"name": "Create a note", "steps": [
+      {"text": "main hands the request to the app.", "domain": "requests", "cites": ["src_main_main", "src_app_handle_request"]},
+      {"text": "The router picks the create handler.", "domain": "requests", "cites": ["src_router_dispatch"]},
+      {"text": "The handler asks the service to create the note.", "domain": "notes", "cites": ["src_handler_create_note", "src_service_noteservice_s_create"]},
+      {"text": "The store saves it.", "domain": "storage", "cites": ["src_store_memorystore_save"]},
+      {"text": "Saving checks the title first.", "domain": "validation", "cites": ["src_validate_check_title"]}
+    ]},
+    {"name": "Show a note", "steps": [
+      {"text": "The router picks the show handler.", "domain": "requests", "cites": ["src_router_dispatch"]},
+      {"text": "The service fetches the note by id.", "domain": "notes", "cites": ["src_handler_show_note", "src_service_noteservice_s_fetch"]},
+      {"text": "The store loads it.", "domain": "storage", "cites": ["src_store_memorystore_load"]}
+    ]}
+  ]
+}

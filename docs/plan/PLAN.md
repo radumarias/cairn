@@ -1,6 +1,6 @@
 # Cairn implementation plan
 
-Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). [#71](https://github.com/radumarias/cairn/issues/71) is decided: checkpoints may use `INFERRED` calls above a score threshold, and [#69](https://github.com/radumarias/cairn/issues/69) (Cairn's own call resolution) now blocks T21. Written on 2026-12-09.
+Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). [#71](https://github.com/radumarias/cairn/issues/71) is decided: checkpoints may use `INFERRED` calls above a score threshold, and [#69](https://github.com/radumarias/cairn/issues/69) (Cairn's own call resolution) now blocks T21. The UX explorer workspace (UX0 to UX11, [milestone 5](https://github.com/radumarias/cairn/milestone/5)) is built and passed its gate on 2026-12-09, with notes: see [UX gate review](#ux-gate-review). Written on 2026-12-09.
 Tasks live as GitHub issues; this file is the map of how they fit together.
 
 Companion files: [ARCHITECTURE.md](ARCHITECTURE.md) (design and hard requirements),
@@ -409,6 +409,7 @@ Gate tasks record their outcome here.
 | M1 Read-only explorer | T19 | pass with notes ([#68](https://github.com/radumarias/cairn/pull/68), [review](#m1-gate-review)) | 2026-12-09 |
 | M2 Paths and progress | T27 | not started | |
 | M3 Narration and Ask via local agents | T40 | not started | |
+| UX explorer workspace | [#86](https://github.com/radumarias/cairn/issues/86) (UX11) | pass with notes ([#111](https://github.com/radumarias/cairn/pull/111), [review](#ux-gate-review)) | 2026-12-09 |
 
 ### M1 gate review
 
@@ -479,6 +480,37 @@ recorded in ARCHITECTURE.md under "Server and UI".
   graphify gives it no edge.
 - Dependency licences are compatible with Apache-2.0. `lightningcss` (MPL-2.0)
   is a build tool of the UI and is not shipped.
+
+### UX gate review
+
+Reviewed on 2026-12-09 at `claude-opus-5-5`, effort high, on
+[#111](https://github.com/radumarias/cairn/pull/111). Result: **pass with notes**.
+
+**Gate statement.** "The workspace passes an end-to-end run on the fixtures and on
+Cairn's own repository with real graphify and no agent, and a captioned demo video
+shows it."
+
+| Part | Holds | Evidence |
+| --- | --- | --- |
+| End to end on a fixture | yes | `tests/e2e/ux-gate.spec.ts` on a git copy of rust-notes: drill area -> file -> symbol, filter by kind (live count, URL), path tool (6 hops, weakest hop 4, Cairn-inferred 0.80), JSON export of the filtered graph, the three modes, diff mode with blast radius, Follow a request with a graded checkpoint, and the Domain switch's no-agent state. |
+| End to end on Cairn itself | yes, with one known issue | The same walk on `git archive HEAD` of this repository (about 4,850 nodes; graphify extracts it in about 6 s). The canvas does not ring a tour step there ([#112](https://github.com/radumarias/cairn/issues/112)); the spec records it and skips that one assertion. |
+| Real graphify, no agent | yes | The agent binary variables (`CAIRN_CLAUDE_BIN` and the like) point at a path that does not exist, so no agent is found even where one is on `PATH` (CI also fails if one is); the spec asserts `GET /api/agents` lists the providers and none installed, and no request leaves `127.0.0.1`. |
+| Captioned demo video | yes | `tests/e2e/demo/record.ts`: 1440x900, dark, about 2 min 14 s, H.264. The Domain view in it was built ahead of time by `cairn bake` with a scripted stand-in for the agent; the caption says so. |
+
+**Findings filed.** None blocks the milestone; the first two matter on real workspaces.
+
+- [#112](https://github.com/radumarias/cairn/issues/112): nested files get an extra
+  path-labelled symbol level, because graphify labels deep file nodes with a path
+  suffix and the hierarchy matches the bare name. Hides tour steps and diff marks.
+- [#114](https://github.com/radumarias/cairn/issues/114): on Cairn, Follow a request
+  walks the rust-notes fixture, and one area tour has 172 steps.
+- [#113](https://github.com/radumarias/cairn/issues/113): calls through a module
+  path (`commands::serve::run()`) get no `calls` edge.
+- [#115](https://github.com/radumarias/cairn/issues/115): polish (raw tour kind
+  labels, the Domain view's stale breadcrumb, duplicate search results, canvas
+  handles in the accessibility tree, list-like area names).
+- Still open from M1: [#73](https://github.com/radumarias/cairn/issues/73)
+  (one area holds most of Cairn's crates).
 
 ## Keeping this plan current
 

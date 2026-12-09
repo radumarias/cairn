@@ -1,0 +1,18 @@
+#!/bin/sh
+# A scripted stand-in for Claude Code, for recording the demo only: `cairn bake`
+# runs it through CAIRN_CLAUDE_BIN to build the domain view ahead of time. It
+# answers `--version`, `auth status` and one `-p` call with the fixed answer in
+# domains.json (rust-notes node ids), which Cairn then validates as it would a
+# real agent's. It never reads the prompt and never touches the network.
+here=$(dirname "$0")
+case "$1" in
+  --version) echo "2.1.0 (Claude Code, scripted stand-in)" ;;
+  auth) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}' ;;
+  -p)
+    cat > /dev/null
+    printf '{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":'
+    tr -d '\n' < "$here/domains.json"
+    printf ',"modelUsage":{"scripted-stand-in":{}}}\n'
+    ;;
+  *) echo "unexpected call: $*" >&2; exit 2 ;;
+esac

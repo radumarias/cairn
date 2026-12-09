@@ -1,6 +1,6 @@
 # End-to-end tests
 
-The milestone 1 gate: the real `cairn` binary with the embedded UI, graphify, a
+The milestone 1 and UX gates: the real `cairn` binary with the embedded UI, graphify, a
 browser and no agent. `global-setup.ts` copies `fixtures/repos/rust-notes` to a
 temporary directory, starts `cairn serve <copy> --no-open --port 0`, and passes
 the printed URL to the tests. `m1.spec.ts` walks Start here, search, the node
@@ -23,12 +23,49 @@ With graphify installed, that runs against the real graphify. Without it, point
 CAIRN_GRAPHIFY_BIN=$PWD/fake-graphify/graphify npx playwright test
 ```
 
+The stand-in knows only rust-notes, so the UX gate's run on Cairn's own
+repository is skipped with it.
+
+## UX gate
+
+`ux-gate.spec.ts` walks the workspace on two repositories, each a scratch git
+repository on a `feature` branch with one committed change: a copy of rust-notes
+and `git archive HEAD` of this checkout. On each: drill area -> file -> symbol,
+filter, the path tool, export, the three modes, diff mode, the guided tour
+(Follow a request, a checkpoint answered) and the Domain switch with no agent.
+`serve.ts` starts each `cairn serve` with the agent binary variables
+(`CAIRN_CLAUDE_BIN` and the like) pointing at a path that does not exist, so no
+agent is found even where one is installed; the spec checks `GET /api/agents`. Set `CAIRN_SELF_GRAPHIFY_OUT` to an existing `graphify-out` of
+this repository to reuse it instead of extracting again.
+
+## Demo video
+
+`demo/record.ts` records the captioned walkthrough (1440x900, dark) from the same
+kind of run on rust-notes. It is not a test and runs with its own config:
+
+```bash
+CAIRN_CHROMIUM=/opt/pw-browsers/chromium npx playwright test -c demo.config.ts
+```
+
+The video, its MP4 (with `ffmpeg` on `PATH`, or `CAIRN_FFMPEG`) and six stills go
+to `demo-out/` (or `CAIRN_DEMO_OUT`); `CAIRN_DEMO_COPY` copies the MP4 and stills
+to another folder. Captions and the pointer are drawn by the script, not the
+product. Before serving, the script runs `cairn bake` with `CAIRN_CLAUDE_BIN` set
+to `demo/claude`, a scripted stand-in for Claude Code that answers the domain
+prompt with `demo/domains.json`; Cairn validates that answer like any agent's,
+and `cairn serve` then runs with no agent. Playwright needs its own ffmpeg build
+to record; if the one it asks for is missing, point `PLAYWRIGHT_BROWSERS_PATH` at
+a folder whose `ffmpeg-<revision>/ffmpeg-linux` links to a system ffmpeg.
+
+## Variables
+
 | Variable | Meaning |
 | --- | --- |
 | `CAIRN_BIN` | the binary to run (default `target/debug/cairn`) |
 | `CAIRN_E2E_REPO` | serve this directory instead of a temporary copy (CI uses it to keep `graphify-out/`) |
 | `CAIRN_GRAPHIFY_BIN` | the graphify to use (default: `graphify` on `PATH`) |
 | `CAIRN_CHROMIUM` | a Chromium executable, instead of Playwright's download |
+| `CAIRN_SELF_GRAPHIFY_OUT` | an existing `graphify-out` of this repository, reused by the UX gate for its copy of Cairn |
 
 The server's output is in `test-results/server.log`.
 
