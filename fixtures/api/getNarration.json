@@ -1,0 +1,33 @@
+{
+  "slot": {
+    "kind": "node",
+    "id": "router_router_route"
+  },
+  "narration": {
+    "sentences": [
+      {
+        "text": "The router answers a read by asking the store for the key.",
+        "citations": [
+          {
+            "file": "src/router.rs",
+            "line": 15
+          }
+        ]
+      },
+      {
+        "text": "A write goes to the store first, and the reply only says that the value was stored.",
+        "citations": [
+          {
+            "file": "src/router.rs",
+            "line": 17
+          },
+          {
+            "file": "src/router.rs",
+            "line": 18
+          }
+        ]
+      }
+    ]
+  },
+  "stale": false
+}

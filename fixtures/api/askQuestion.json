@@ -1,0 +1,92 @@
+{
+  "answer": {
+    "sentences": [
+      {
+        "text": "The router passes a put to the store it was built with.",
+        "citations": [
+          {
+            "file": "src/router.rs",
+            "line": 17
+          }
+        ]
+      },
+      {
+        "text": "In this repository that store is MemoryStore, which keeps the value in its map.",
+        "citations": [
+          {
+            "file": "src/store.rs",
+            "line": 21
+          }
+        ]
+      }
+    ]
+  },
+  "subgraph": {
+    "nodes": [
+      {
+        "id": "router_router_route",
+        "label": ".route()",
+        "kind": "method",
+        "file": "src/router.rs",
+        "span": {
+          "start": 13,
+          "end": 21
+        },
+        "signature": "pub fn route(&self, request: &Request) -> Response",
+        "doc": "Picks the store call that answers a request.",
+        "community": 0,
+        "content_hash": "168a30ae90b12880"
+      },
+      {
+        "id": "store_memorystore_put",
+        "label": ".put()",
+        "kind": "method",
+        "file": "src/store.rs",
+        "span": {
+          "start": 21,
+          "end": 23
+        },
+        "signature": "fn put(&self, key: &str, value: &str)",
+        "doc": null,
+        "community": 1,
+        "content_hash": "8887bae0c080269a"
+      },
+      {
+        "id": "store_memorystore",
+        "label": "MemoryStore",
+        "kind": "struct",
+        "file": "src/store.rs",
+        "span": {
+          "start": 12,
+          "end": 14
+        },
+        "signature": "pub struct MemoryStore",
+        "doc": "A store that keeps everything in a map.",
+        "community": 1,
+        "content_hash": "960212f70a681ef0"
+      }
+    ],
+    "edges": [
+      {
+        "source": "router_router_route",
+        "target": "store_memorystore_put",
+        "relation": "calls",
+        "confidence": "INFERRED",
+        "score": 0.8,
+        "file": "src/router.rs",
+        "line": 17,
+        "context": "call through the Store trait"
+      },
+      {
+        "source": "store_memorystore",
+        "target": "store_memorystore_put",
+        "relation": "method",
+        "confidence": "EXTRACTED",
+        "score": 1.0,
+        "file": "src/store.rs",
+        "line": 21,
+        "context": null
+      }
+    ]
+  }
+}

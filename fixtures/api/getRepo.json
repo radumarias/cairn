@@ -1,0 +1,139 @@
+{
+  "name": "pebble",
+  "readme": "pebble is a tiny key-value service. It reads one request per line from standard input and answers on standard output.",
+  "graphify_version": "0.9.128",
+  "stats": {
+    "nodes": 17,
+    "edges": 24,
+    "files": 6
+  },
+  "root": "repo",
+  "areas": [
+    {
+      "id": "area:serving",
+      "name": "server and router",
+      "members": [
+        "file:src/lib.rs",
+        "file:src/main.rs",
+        "file:src/router.rs",
+        "file:src/server.rs"
+      ],
+      "size": 9,
+      "cohesion": 0.71,
+      "hubs": [
+        "router_router_route",
+        "server_handle"
+      ]
+    },
+    {
+      "id": "area:storage",
+      "name": "store and tests",
+      "members": [
+        "file:src/store.rs",
+        "mod:tests"
+      ],
+      "size": 7,
+      "cohesion": 0.69,
+      "hubs": [
+        "store_memorystore_get",
+        "store_memorystore_put"
+      ]
+    }
+  ],
+  "area_links": [
+    {
+      "source": "area:serving",
+      "target": "area:storage",
+      "relation": "calls",
+      "count": 2,
+      "confidence": "INFERRED"
+    },
+    {
+      "source": "area:serving",
+      "target": "area:storage",
+      "relation": "imports_from",
+      "count": 2,
+      "confidence": "EXTRACTED"
+    }
+  ],
+  "entry_points": [
+    "main_main"
+  ],
+  "hubs": [
+    "router_router_route",
+    "store_memorystore_get",
+    "server_handle"
+  ],
+  "nodes": [
+    {
+      "id": "main_main",
+      "label": "main()",
+      "kind": "function",
+      "file": "src/main.rs",
+      "span": {
+        "start": 3,
+        "end": 5
+      },
+      "signature": "fn main()",
+      "doc": null,
+      "community": 0,
+      "content_hash": "f910ce1acb41936c"
+    },
+    {
+      "id": "router_router_route",
+      "label": ".route()",
+      "kind": "method",
+      "file": "src/router.rs",
+      "span": {
+        "start": 13,
+        "end": 21
+      },
+      "signature": "pub fn route(&self, request: &Request) -> Response",
+      "doc": "Picks the store call that answers a request.",
+      "community": 0,
+      "content_hash": "168a30ae90b12880"
+    },
+    {
+      "id": "store_memorystore_get",
+      "label": ".get()",
+      "kind": "method",
+      "file": "src/store.rs",
+      "span": {
+        "start": 17,
+        "end": 19
+      },
+      "signature": "fn get(&self, key: &str) -> Option<String>",
+      "doc": null,
+      "community": 1,
+      "content_hash": "56b9094ca3bf31ac"
+    },
+    {
+      "id": "server_handle",
+      "label": "handle()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 18,
+        "end": 23
+      },
+      "signature": "fn handle(router: &Router<MemoryStore>, line: &str) -> Response",
+      "doc": "Parses one line and hands the request to the router.",
+      "community": 0,
+      "content_hash": "14b20c7c2b9e6ee3"
+    },
+    {
+      "id": "store_memorystore_put",
+      "label": ".put()",
+      "kind": "method",
+      "file": "src/store.rs",
+      "span": {
+        "start": 21,
+        "end": 23
+      },
+      "signature": "fn put(&self, key: &str, value: &str)",
+      "doc": null,
+      "community": 1,
+      "content_hash": "8887bae0c080269a"
+    }
+  ]
+}
