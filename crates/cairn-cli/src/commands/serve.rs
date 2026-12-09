@@ -33,17 +33,23 @@ fn say(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
 }
 
-/// Accepts `http://host:port` (an optional trailing `/`) and nothing else;
+/// The hosts `--dev` may name. Cairn sends nothing to another machine, so the
+/// Vite server it proxies to must be on this one.
+const DEV_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+
+/// Accepts `http://host:port` (an optional trailing `/`) where the host is
+/// this machine (`localhost`, `127.0.0.1` or `[::1]`), and nothing else;
 /// returns it without the trailing `/`.
 fn validate_dev(url: &str) -> Result<String> {
-    let bad = || anyhow::anyhow!("--dev must look like http://localhost:5173, got `{url}`");
+    let bad = || {
+        anyhow::anyhow!(
+            "--dev must be a Vite server on this machine, like http://localhost:5173, got `{url}`"
+        )
+    };
     let rest = url.strip_prefix("http://").ok_or_else(bad)?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
     let (host, port) = rest.rsplit_once(':').ok_or_else(bad)?;
-    let host_ok = !host.is_empty()
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':'));
+    let host_ok = DEV_HOSTS.iter().any(|h| host.eq_ignore_ascii_case(h));
     if host_ok && port.parse::<u16>().is_ok_and(|p| p > 0) {
         Ok(format!("http://{rest}"))
     } else {
@@ -182,17 +188,26 @@ mod tests {
             "http://localhost:5173",
             "http://127.0.0.1:5173/",
             "http://[::1]:80",
+            "http://LOCALHOST:5173",
         ] {
             assert!(validate_dev(ok).is_ok(), "{ok}");
         }
         for bad in [
             "localhost:5173",
-            "https://x:1",
-            "http://x",
+            "https://localhost:1",
+            "http://localhost",
             "http://:1",
-            "http://x:99999",
-            "http://x:1/a",
+            "http://localhost:99999",
+            "http://localhost:1/a",
             "http://a b:1",
+            // Another machine: Cairn proxies to this one only.
+            "http://example.com:5173",
+            "http://192.168.1.10:5173",
+            "http://0.0.0.0:5173",
+            "http://127.0.0.1.example.com:5173",
+            "http://localhost.example.com:5173",
+            "http://user@localhost:5173",
+            "http://[::2]:5173",
         ] {
             assert!(validate_dev(bad).is_err(), "{bad}");
         }

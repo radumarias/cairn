@@ -327,11 +327,16 @@ fn serve_rejects_a_bad_dev_url() {
     let bin_dir = tempfile::tempdir().unwrap();
     let bin = fake(bin_dir.path(), "0.9.128");
     let repo = repo();
-    let out = cairn(Some(&bin))
-        .args(["serve", "--no-open", "--dev", "localhost:5173"])
-        .arg(repo.path())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("--dev"), "{}", stderr(&out));
+    // Not a URL, and a URL on another machine: Cairn proxies to this one only.
+    for dev in ["localhost:5173", "http://example.com:5173"] {
+        let out = cairn(Some(&bin))
+            .args(["serve", "--no-open", "--dev", dev])
+            .arg(repo.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{dev}");
+        assert!(stderr(&out).contains("--dev"), "{}", stderr(&out));
+        // Refused before graphify is asked for a graph.
+        assert!(!repo.path().join("graphify-calls.log").exists(), "{dev}");
+    }
 }

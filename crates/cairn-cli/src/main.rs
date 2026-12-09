@@ -55,7 +55,7 @@ enum Command {
         /// Do not open the browser.
         #[arg(long)]
         no_open: bool,
-        /// Proxy the UI from a running Vite dev server, for example http://localhost:5173.
+        /// Proxy the UI from a Vite dev server running on this machine, for example http://localhost:5173.
         #[arg(long, value_name = "VITE_URL")]
         dev: Option<String>,
     },

@@ -4,7 +4,7 @@
 //
 // Flow in the fixture: main -> handle_request -> dispatch -> create_note ->
 // NoteService::create -> MemoryStore::save -> check_title.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 function url(hash: string): string {
   const base = process.env.CAIRN_URL;
@@ -91,17 +91,20 @@ test("search finds a symbol and the node panel shows its code and callers", asyn
   await expect(page.locator(".where code")).toHaveText("src/app.rs");
 });
 
-test("every symbol in the hierarchy is found by its name and opens", async ({ request }) => {
-  const api = (path: string) => url("api/" + path);
+type SymbolNode = { id: string; label: string; file: string | null };
+
+const api = (path: string) => url("api/" + path);
+
+/** Every symbol of the repository, by walking the hierarchy from the root down. */
+async function allSymbols(request: APIRequestContext): Promise<SymbolNode[]> {
   type Item = { id: string; level: string; children: string[]; node: string | null };
-  type Node = { id: string; label: string };
-  const symbols = new Map<string, Node>();
+  const symbols = new Map<string, SymbolNode>();
   const queue = [""];
   while (queue.length) {
     const id = queue.shift()!;
     const res = await request.get(api("hierarchy" + (id ? "?id=" + encodeURIComponent(id) : "")));
     expect(res.ok(), `hierarchy ${id}`).toBe(true);
-    const view = (await res.json()) as { children: Item[]; nodes: Node[] };
+    const view = (await res.json()) as { children: Item[]; nodes: SymbolNode[] };
     const byId = new Map(view.nodes.map((n) => [n.id, n]));
     for (const c of view.children) {
       if (c.level === "symbol" && c.node) symbols.set(c.node, byId.get(c.node)!);
@@ -109,16 +112,49 @@ test("every symbol in the hierarchy is found by its name and opens", async ({ re
     }
   }
   expect(symbols.size).toBeGreaterThan(20);
-  for (const n of symbols.values()) {
+  return [...symbols.values()];
+}
+
+test("every symbol in the hierarchy is found by its name and opens", async ({ request }) => {
+  for (const n of await allSymbols(request)) {
     const found = await request.get(api(`search?q=${encodeURIComponent(n.label)}&limit=100`));
     expect(found.ok(), `search for ${n.label}`).toBe(true);
-    const ids = ((await found.json()) as { nodes: Node[] }).nodes.map((m) => m.id);
+    const ids = ((await found.json()) as { nodes: SymbolNode[] }).nodes.map((m) => m.id);
     expect(ids, `search for ${n.label}`).toContain(n.id);
     for (const what of ["node", "neighbours"]) {
       const res = await request.get(api(`${what}?id=${encodeURIComponent(n.id)}`));
       expect(res.status(), `${what} ${n.id}`).toBe(200);
     }
   }
+});
+
+test("every symbol can be traced from the entry point", async ({ request }) => {
+  const repo = (await (await request.get(api("repo"))).json()) as { entry_points: string[] };
+  const main = repo.entry_points[0];
+  expect(main).toBeTruthy();
+  const trace = async (to: string, directed: boolean) => {
+    const res = await request.get(
+      api(`trace?from=${encodeURIComponent(main)}&to=${encodeURIComponent(to)}&directed=${directed}`),
+    );
+    expect(res.status(), `trace to ${to}, directed ${directed}`).toBe(200);
+    return ((await res.json()) as { nodes: SymbolNode[] }).nodes.map((n) => n.id);
+  };
+  let inSource = 0;
+  for (const n of await allSymbols(request)) {
+    if (n.id === main) continue;
+    // Following edge direction, the answer is a chain or an explicit "no
+    // path" (empty), never an error: graphify records no call for a method
+    // called on a value (#69), so not every symbol is downstream of main.
+    const directed = await trace(n.id, true);
+    if (directed.length) expect([directed[0], directed.at(-1)], `directed to ${n.label}`).toEqual([main, n.id]);
+    // In either direction, every symbol defined in a source file connects to
+    // the entry point. (The package node of Cargo.toml has no edge to code.)
+    if (!n.file?.endsWith(".rs")) continue;
+    inSource += 1;
+    const chain = await trace(n.id, false);
+    expect([chain[0], chain.at(-1)], `trace to ${n.label}`).toEqual([main, n.id]);
+  }
+  expect(inSource).toBeGreaterThan(20);
 });
 
 test("the map opens at the areas and a deep link lands on a symbol", async ({ page }) => {
