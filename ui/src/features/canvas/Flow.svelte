@@ -185,7 +185,7 @@
       zIndex: 0,
       selectable: false,
       focusable: false,
-      data: { edge: e, mark: canvasHooks.edgeMark(e), label: total <= LABELS_UP_TO, width: edgeWidth(e.count) },
+      data: { edge: e, mark: canvasHooks.edgeMark(e), label: ws.persona === "deep" || (ws.persona !== "overview" && total <= LABELS_UP_TO), full: ws.persona === "deep", width: edgeWidth(e.count) },
     });
     const card = (c: Card, container: Block | null): Node => {
       const p = res.placed[c.id]!;

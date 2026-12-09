@@ -1,0 +1,10 @@
+/* Card density by mode. The shell sets data-persona on the canvas host. */
+
+/* Overview: summaries and sizes, no paths or signatures. */
+[data-persona="overview"] .card:not(.compact) .detail { visibility: hidden; }
+[data-persona="overview"] .card:not(.compact) .summary { font-size: var(--text-md); color: var(--text); opacity: 0.85; }
+
+/* Deep dive: tighter cards, one line of prose. */
+[data-persona="deep"] .card:not(.compact) { gap: 2px; padding-top: 10px; padding-bottom: 8px; }
+[data-persona="deep"] .card:not(.compact) .summary { -webkit-line-clamp: 1; line-clamp: 1; min-height: 1.4em; max-height: 1.4em; }
+[data-persona="deep"] .card:not(.compact) .detail { -webkit-line-clamp: 2; line-clamp: 2; }

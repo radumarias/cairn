@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { DEFAULT_PERSONA, applyPersona, forcePersona, loadPersona, personaFromHash, savePersona } from "../features/persona/modes";
+  import PersonaSwitch from "../features/persona/PersonaSwitch.svelte";
+  import "../features/persona/density.css";
   import Palette from "../features/search/Palette.svelte";
   import Overlay from "../features/shortcuts/Overlay.svelte";
   import { commandFor } from "../features/shortcuts/shortcuts";
@@ -13,6 +16,7 @@
     parseLocation,
     provideWorkspace,
     type Crumb,
+    type Persona,
     type WorkspaceApi,
   } from "../lib/workspace";
   import Breadcrumb from "./Breadcrumb.svelte";
@@ -48,6 +52,8 @@
   const View = $derived(view.component);
 
   function applyHash() {
+    const asked = personaFromHash(location.hash);
+    if (asked) choosePersona(asked);
     const loc = parseLocation(location.hash);
     if (loc.view !== undefined && !viewById(loc.view)) loc.view = DEFAULT_VIEW;
     ws.applyLocation(loc);
@@ -80,6 +86,13 @@
   // Before the effect below records the current view.
   restoreView();
   $effect(() => session("set", ws.view));
+
+  let repoKey: string | null = null;
+  /** Switch mode (with its defaults) and remember it for this repository. */
+  function choosePersona(p: Persona) {
+    applyPersona(ws, p);
+    if (repoKey) savePersona(repoKey, p);
+  }
 
   /** Where a breadcrumb step leads: the view's own place for it, its node, or no selection. */
   function hrefFor(crumb: Crumb | undefined): string {
@@ -149,13 +162,26 @@
   $effect(() => {
     let current = true;
     data.repo().then(
-      (r) => current && (repoName = r.name),
+      (r) => {
+        if (!current) return;
+        repoName = r.name;
+        repoKey = r.name;
+        // A link that names a mode wins; otherwise the repository's last choice.
+        const asked = personaFromHash(location.hash);
+        if (asked) savePersona(r.name, asked);
+        else {
+          const saved = loadPersona(r.name);
+          if (saved) applyPersona(ws, saved);
+        }
+      },
       () => {},
     );
     return () => (current = false);
   });
 
   onMount(() => {
+    // The mode's defaults first: a selection in the fragment then opens the Info tab.
+    forcePersona(ws, DEFAULT_PERSONA);
     applyHash();
     if (welcome && !welcomeSeen()) welcomeOpen = true;
   });
@@ -172,10 +198,14 @@
     onsearch={() => void palette?.show()}
     onhelp={() => (helpOpen = true)}
     onwelcome={() => (welcomeOpen = true)}
-  />
+  >
+    {#snippet controls()}
+      <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
+    {/snippet}
+  </Toolbar>
   <Breadcrumb trail={ws.trail} onjump={jump} />
   <div class="body">
-    <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id}>
+    <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id} data-persona={ws.persona}>
       {#key live.version}
         <!-- Sigma reads its colours once: draw the map again when the theme changes. -->
         {#key view.id === "map" ? theme.resolved : ""}

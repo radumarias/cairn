@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { setTheme, theme, type ThemePreference } from "../lib/theme";
   import { viewHash, type CanvasView } from "../lib/workspace";
 
@@ -10,8 +11,10 @@
     onsearch: () => void;
     onhelp: () => void;
     onwelcome: () => void;
+    /** Extra controls at the start of the right-hand group (the mode switch). */
+    controls?: Snippet;
   }
-  let { views, active, selection, repoName, onsearch, onhelp, onwelcome }: Props = $props();
+  let { views, active, selection, repoName, onsearch, onhelp, onwelcome, controls }: Props = $props();
 
   const primary = $derived(views.filter((v) => v.primary));
   const more = $derived(views.filter((v) => !v.primary));
@@ -84,6 +87,7 @@
   </button>
 
   <div class="end">
+    {@render controls?.()}
     <div class="theme" role="group" aria-label="Theme">
       {#each themes as t (t.id)}
         <button
