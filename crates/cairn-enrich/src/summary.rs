@@ -20,13 +20,13 @@ pub const MAX_CHARS: usize = 160;
 /// or at the first blank line.
 pub fn first_sentence(doc: &str) -> Option<String> {
     let paragraph = doc
-        .trim()
-        .split("\n\n")
-        .next()
-        .unwrap_or_default()
-        .split_whitespace()
+        .lines()
+        .skip_while(|l| l.trim().is_empty())
+        .take_while(|l| !l.trim().is_empty())
+        .flat_map(str::split_whitespace)
         .collect::<Vec<_>>()
-        .join(" ");
+        .join(" ")
+        .replace(['`', '[', ']'], "");
     let chars: Vec<char> = paragraph.chars().collect();
     let end = chars
         .iter()
@@ -43,7 +43,8 @@ pub fn first_sentence(doc: &str) -> Option<String> {
     Some(clip(sentence))
 }
 
-fn clip(s: &str) -> String {
+/// Cuts `s` to [`MAX_CHARS`] characters, ending with `…` when it was cut.
+pub fn clip(s: &str) -> String {
     if s.chars().count() <= MAX_CHARS {
         return s.to_owned();
     }
@@ -153,28 +154,41 @@ fn graph_line(
     }
     let mut line = format!("{} in {}", kind_word(n.kind), base(file));
     // Who uses it: the most common kind of user, in the most common file.
-    let users: Vec<&(NodeKind, Option<String>)> = links
+    let all: Vec<&(NodeKind, Option<String>)> = links
         .incoming
         .get(&n.id)
         .into_iter()
         .flatten()
         .filter_map(|id| info.get(id))
         .collect();
+    // A file that imports the node is not a user of its own: its functions are.
+    let mut users: Vec<&(NodeKind, Option<String>)> = all
+        .iter()
+        .copied()
+        .filter(|(k, _)| *k != NodeKind::File)
+        .collect();
+    if users.is_empty() {
+        users = all;
+    }
     if !users.is_empty() {
         let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        for (k, _) in &users {
+            *kinds.entry(plural(*k)).or_default() += 1;
+        }
+        let word = best(kinds.iter().map(|(k, c)| (*k, *c)), |a, b| a.cmp(b))?;
+        let total = kinds[word];
         let mut files: BTreeMap<&str, usize> = BTreeMap::new();
         for (k, f) in &users {
-            *kinds.entry(plural(*k)).or_default() += 1;
-            if let Some(f) = f {
+            if plural(*k) == word
+                && let Some(f) = f
+            {
                 *files.entry(base(f)).or_default() += 1;
             }
         }
-        let plural_word = best(kinds.into_iter(), |a, b| a.cmp(b))?;
-        let total = users.len();
         let word = if total == 1 {
-            plural_word.trim_end_matches('s')
+            word.trim_end_matches('s')
         } else {
-            plural_word
+            word
         };
         line.push_str(&format!("; used by {total} {word}"));
         if let Some(f) = best(files.into_iter(), |a, b| a.cmp(b)) {
@@ -213,6 +227,14 @@ mod tests {
             Some("Uses v1.2 of it.")
         );
         assert_eq!(first_sentence("   \n "), None);
+        assert_eq!(
+            first_sentence("Holds notes\n \nSecond paragraph.").as_deref(),
+            Some("Holds notes")
+        );
+        assert_eq!(
+            first_sentence("The [`Item`] `x`.").as_deref(),
+            Some("The Item x.")
+        );
         let long = "word ".repeat(100);
         let s = first_sentence(&long).unwrap();
         assert_eq!(s.chars().count(), MAX_CHARS);

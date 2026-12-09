@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cairn_core::{Node, NodeId, NodeKind, Summary, SummarySource};
-use cairn_enrich::complexity::{aggregate, is_file_node};
+use cairn_enrich::complexity::{aggregate, is_file_node, rolls_up};
+use cairn_enrich::summary::clip;
 
 use super::Areas;
 
@@ -12,8 +13,8 @@ impl Areas {
     /// enrichment, [`cairn_enrich::complexity::grade_nodes`] and
     /// [`cairn_enrich::summary::summarise_nodes`] have processed.
     ///
-    /// The summary reads `<n> symbols in <k> files; centred on <hub>, <hub>`,
-    /// with the labels of up to three hubs, marked [`SummarySource::Graph`].
+    /// The summary reads `<name>: <n> symbols in <k> files; centred on <hub>, <hub>`,
+    /// with the area's name (from its modules) and up to three hub labels, marked [`SummarySource::Graph`].
     /// The grade is the [`aggregate`] of the grades of the area's symbols.
     /// An area whose nodes are all unknown to `nodes` gets neither.
     pub fn describe(&mut self, nodes: &HashMap<NodeId, Node>) {
@@ -25,9 +26,12 @@ impl Areas {
         }
         for area in &mut self.areas {
             let members = symbols.get(&area.id).map(Vec::as_slice).unwrap_or_default();
-            let code = members.iter().filter(|n| !is_file_node(n));
-            area.complexity = aggregate(code.clone().filter_map(|n| n.complexity));
-            let count = code.filter(|n| n.kind != NodeKind::External).count();
+            let graded = members.iter().filter(|n| rolls_up(n));
+            area.complexity = aggregate(graded.filter_map(|n| n.complexity));
+            let count = members
+                .iter()
+                .filter(|n| !is_file_node(n) && n.kind != NodeKind::External)
+                .count();
             let mut files: Vec<&str> = members.iter().filter_map(|n| n.file.as_deref()).collect();
             files.sort_unstable();
             files.dedup();
@@ -35,15 +39,21 @@ impl Areas {
                 area.summary = None;
                 continue;
             }
-            let hubs: Vec<&str> = area
-                .hubs
-                .iter()
-                .filter_map(|h| nodes.get(h))
-                .map(|n| n.label.as_str())
-                .take(3)
-                .collect();
+            let mut hubs: Vec<String> = Vec::new();
+            for n in area.hubs.iter().filter_map(|h| nodes.get(h)) {
+                let label = n.label.split_whitespace().collect::<Vec<_>>().join(" ");
+                let label = label
+                    .trim_start_matches('.')
+                    .trim_end_matches("()")
+                    .to_owned();
+                if !label.is_empty() && !hubs.contains(&label) {
+                    hubs.push(label);
+                }
+            }
+            hubs.truncate(3);
             let mut text = format!(
-                "{count} {} in {} {}",
+                "{}: {count} {} in {} {}",
+                area.name,
                 if count == 1 { "symbol" } else { "symbols" },
                 files.len(),
                 if files.len() == 1 { "file" } else { "files" },
@@ -53,7 +63,7 @@ impl Areas {
                 text.push_str(&hubs.join(", "));
             }
             area.summary = Some(Summary {
-                text,
+                text: clip(&text),
                 source: SummarySource::Graph,
             });
         }

@@ -394,7 +394,11 @@ fn describe_fills_summary_and_grade() {
     for a in &areas.areas {
         let s = a.summary.as_ref().expect("summary");
         assert_eq!(s.source, SummarySource::Graph);
-        assert!(s.text.contains(" in "), "{}", s.text);
+        assert!(
+            s.text.starts_with(&a.name) && s.text.contains(" in "),
+            "{}",
+            s.text
+        );
         assert_eq!(a.complexity, None);
     }
     for n in nodes.values_mut() {

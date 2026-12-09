@@ -25,7 +25,10 @@
 //! do not count.
 //!
 //! A file is graded from its members and an area from its files' members; see
-//! [`aggregate`].
+//! [`aggregate`] and [`rolls_up`]. A node enrichment could not match (today
+//! every Python and TypeScript node) has no real size and is graded by its
+//! links alone; the keyword scan for branches takes effect once those
+//! languages have outlines.
 //!
 //! The result depends only on the sources and the graph, never on edge or node
 //! order.
@@ -158,6 +161,12 @@ pub fn is_file_node(node: &Node) -> bool {
             }))
 }
 
+/// Whether a node's grade counts towards its file's and area's: not the file
+/// itself, and not a module or impl block, whose lines repeat their members'.
+pub fn rolls_up(node: &Node) -> bool {
+    !is_file_node(node) && !matches!(node.kind, NodeKind::Module | NodeKind::Impl)
+}
+
 /// Grades every node that has a file. Run after [`crate::enrich`], which sets
 /// the spans.
 ///
@@ -199,7 +208,12 @@ pub fn grade_nodes<'a>(repo: &Path, nodes: &mut [Node], edges: impl IntoIterator
                 NodeKind::Function | NodeKind::Method | NodeKind::Test
             );
             let m = Metrics {
-                lines: span.map_or(1, |s| s.end.saturating_sub(s.start) + 1),
+                // A node enrichment could not match has only a start line, no
+                // real size: it is graded by its links alone.
+                lines: match span {
+                    Some(s) if n.kind != NodeKind::Unknown => s.end.saturating_sub(s.start) + 1,
+                    _ => 0,
+                },
                 branches: match span {
                     Some(s) if callable => counter.count(s.start, s.end),
                     _ => 0,
@@ -211,10 +225,11 @@ pub fn grade_nodes<'a>(repo: &Path, nodes: &mut [Node], edges: impl IntoIterator
         }
         let members: Vec<Complexity> = indices
             .iter()
-            .filter(|&&i| !is_file_node(&nodes[i]))
+            .filter(|&&i| rolls_up(&nodes[i]))
             .filter_map(|&i| nodes[i].complexity)
             .collect();
-        let file_grade = aggregate(members);
+        // A file with nothing graded in it (only `mod` lines, say) is simple.
+        let file_grade = aggregate(members).or(Some(Complexity::Simple));
         for &i in indices {
             if is_file_node(&nodes[i]) {
                 nodes[i].complexity = file_grade;

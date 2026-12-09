@@ -101,3 +101,48 @@ fn an_agent_summary_is_kept() {
     summarise_nodes(&mut nodes, []);
     assert_eq!(nodes[0].summary.as_ref(), Some(&agent));
 }
+
+#[test]
+fn a_branchy_function_is_complex_and_a_stale_grade_is_cleared() {
+    use cairn_core::{Node, NodeCategory, NodeId, NodeKind, Span};
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = String::from("fn busy(x: i32) -> i32 {\n");
+    for i in 0..12 {
+        src.push_str(&format!("    if x == {i} {{ return {i}; }}\n"));
+    }
+    src.push_str("    for _ in 0..x { if x > 3 && x < 9 { return 0; } }\n");
+    for _ in 0..50 {
+        src.push_str("    let _y = x;\n");
+    }
+    src.push_str("    x\n}\n");
+    std::fs::write(dir.path().join("a.rs"), &src).unwrap();
+    let end = u32::try_from(src.lines().count()).unwrap();
+    let node = |id: &str, kind, span: Option<Span>| Node {
+        id: NodeId::new(id),
+        label: id.into(),
+        kind,
+        file: Some("a.rs".into()),
+        span,
+        signature: None,
+        doc: None,
+        community: None,
+        content_hash: None,
+        category: NodeCategory::Code,
+        complexity: Some(Complexity::Complex), // stale
+        summary: None,
+    };
+    let mut nodes = vec![
+        node("file", NodeKind::File, None),
+        node("busy", NodeKind::Function, Some(Span { start: 1, end })),
+        node("ext", NodeKind::External, None),
+    ];
+    nodes[2].file = None;
+    grade_nodes(dir.path(), &mut nodes, []);
+    assert_eq!(nodes[1].complexity, Some(Complexity::Complex));
+    assert_eq!(
+        nodes[0].complexity,
+        Some(Complexity::Complex),
+        "file rolls up"
+    );
+    assert_eq!(nodes[2].complexity, None, "stale grade cleared");
+}
