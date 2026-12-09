@@ -356,7 +356,14 @@ export interface paths {
          */
         get: operations["getNarration"];
         put?: never;
-        post?: never;
+        /**
+         * Write a narration
+         * @description Asks the local agent for the narration of a slot and caches it. Where a
+         *     narration is cached already it is returned without a call. With no
+         *     agent, or when the agent's answer has no sentence that cites the code it
+         *     was shown, `narration` is `null`, as in `getNarration`.
+         */
+        post: operations["generateNarration"];
         delete?: never;
         options?: never;
         head?: never;
@@ -419,6 +426,53 @@ export interface paths {
         get: operations["listAgents"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/select": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose the agent
+         * @description Remembers which provider to use, in the settings of this repository, so
+         *     the choice holds after a restart. `null` goes back to the first ready
+         *     provider. The body names a provider and nothing else: no credential is
+         *     sent, read or stored.
+         */
+        post: operations["selectAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/semantic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search by meaning
+         * @description Cairn's own search finds the candidates, plus their callers and callees,
+         *     and the local agent puts them in the order that best answers the
+         *     question. The agent never adds a node. With no agent, or when its answer
+         *     names no candidate, the candidates come back in Cairn's order and
+         *     `ranked` is 0.
+         */
+        post: operations["searchSemantic"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1434,7 +1488,10 @@ export interface components {
         QuestionTemplate: "who_calls" | "implements" | "defined_in" | "affected_by_change";
         /**
          * @description A question whose answer the graph already holds, so no model is needed
-         *     to grade it. It is built from `EXTRACTED` edges only.
+         *     to grade it. It is built from `EXTRACTED` edges, and from `INFERRED`
+         *     `calls` edges whose `confidence_score` is 0.8 or more; the edges that
+         *     back an answer are listed with their confidence, so the reader sees how
+         *     sure the graph is.
          * @example {
          *       "template": "who_calls",
          *       "subject": "router_router_route",
@@ -1676,6 +1733,24 @@ export interface components {
             /** @description Whether the code changed after the narration was written. */
             stale: boolean;
         };
+        /**
+         * @description Who a narration is written for. `beginner` is new to the codebase and its
+         *     language, `intermediate` knows the language, `expert` wants the purpose,
+         *     the invariants and the surprises.
+         * @default intermediate
+         * @example intermediate
+         * @enum {string}
+         */
+        ReaderLevel: "beginner" | "intermediate" | "expert";
+        /** @description The slot to write a narration for. */
+        NarrationRequest: {
+            /** @description The kind of slot. */
+            kind: components["schemas"]["SlotKind"];
+            /** @description The id of the node, step, area or path the slot belongs to. */
+            id: string;
+            /** @description Who the narration is written for. `null`, or left out, is `intermediate`. */
+            level: components["schemas"]["ReaderLevel"] | null;
+        };
         /** @description A free-form question about the repository. */
         Question: {
             /** @description The question, as the reader typed it. */
@@ -1684,12 +1759,52 @@ export interface components {
         /** @description What Cairn found for a question, and what a local agent made of it. */
         Answer: {
             /**
-             * @description The answer, citing only code inside `subgraph`. `null` when no agent
-             *     is available or the graph does not hold the answer.
+             * @description The answer, citing only code inside `subgraph`. `null` unless
+             *     `outcome` is `answered`.
              */
             answer: components["schemas"]["Narration"] | null;
+            /**
+             * @description Why `answer` is what it is. `answered`: an agent answered and every
+             *     sentence cites the retrieved code. `no_agent`: nothing could answer
+             *     without an agent, and none is ready; the subgraph is all there is.
+             *     `nothing_retrieved`: no node matched the question. `no_source`:
+             *     nodes matched but none has source that can be read. `not_in_graph`:
+             *     the agent read the retrieved code and said it does not hold the
+             *     answer. `agent_failed`: the agent could not be run or did not
+             *     answer. `no_cited_sentence`: the agent answered, but no sentence
+             *     cited the code it was shown.
+             */
+            outcome: components["schemas"]["AnswerOutcome"];
             /** @description The part of the graph retrieved for the question. */
             subgraph: components["schemas"]["Subgraph"];
+        };
+        /**
+         * @description What came of a question. See `Answer.outcome`.
+         * @example answered
+         * @enum {string}
+         */
+        AnswerOutcome: "answered" | "no_agent" | "nothing_retrieved" | "no_source" | "not_in_graph" | "agent_failed" | "no_cited_sentence";
+        /** @description A question to search by meaning. */
+        SemanticQuery: {
+            /** @description What the reader typed. */
+            q: string;
+            /** @description Keep only nodes of this kind. `null`, or left out, keeps every kind. */
+            kind: components["schemas"]["NodeKind"] | null;
+            /** @description The most nodes to return. `null`, or left out, is 20. */
+            limit: number | null;
+        };
+        /**
+         * @description Candidates for a question, in the agent's order.
+         * @example {
+         *       "nodes": [],
+         *       "ranked": 0
+         *     }
+         */
+        SemanticResults: {
+            /** @description The candidates, the agent's choices first, then the rest in Cairn's order. */
+            nodes: components["schemas"]["Node"][];
+            /** @description How many leading nodes the agent chose. 0 when no agent ranked them. */
+            ranked: number;
         };
         /** @description What to know before changing a node. */
         ChangePrep: {
@@ -1723,6 +1838,11 @@ export interface components {
             agents: components["schemas"]["Agent"][];
             /** @description The id of the provider in use. `null` when none is usable. */
             selected: string | null;
+        };
+        /** @description The provider to use. Never a credential. */
+        AgentChoice: {
+            /** @description The id of a provider listed by `listAgents`. `null` goes back to the first ready provider. */
+            id: string | null;
         };
     };
     responses: {
@@ -2232,12 +2352,42 @@ export interface operations {
                 kind: components["schemas"]["SlotKind"];
                 /** @description The id of the node, step, area or path the slot belongs to. */
                 id: string;
+                /** @description Who the narration is written for. Each level is cached on its own. */
+                level?: components["schemas"]["ReaderLevel"];
             };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description The slot and what fills it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NarrationView"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    generateNarration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NarrationRequest"];
+            };
+        };
         responses: {
             /** @description The slot and what fills it. */
             200: {
@@ -2326,6 +2476,60 @@ export interface operations {
                     "application/json": components["schemas"]["AgentList"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    selectAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentChoice"];
+            };
+        };
+        responses: {
+            /** @description The agents as they are after the choice. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    searchSemantic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SemanticQuery"];
+            };
+        };
+        responses: {
+            /** @description The candidates, the agent's choices first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticResults"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             default: components["responses"]["Failure"];
         };

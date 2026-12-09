@@ -67,8 +67,8 @@ info:
     ## Unstable operations
 
     An operation or schema marked `x-unstable: true` is a sketch for milestone M2
-    or M3. The server does not implement it yet and its shape can change in the
-    contract pull request that promotes it (T24 for M2, T36 for M3). Everything
+    or M3. Its shape can change in the contract pull request that promotes it
+    (T24 for M2, T36 for M3). The server may already serve it. Everything
     without the marker is settled: the M1 contract and the workspace contract.
 
     ## Workspace operations
@@ -638,6 +638,43 @@ paths:
           description: The id of the node, step, area or path the slot belongs to.
           schema:
             type: string
+        - name: level
+          in: query
+          required: false
+          description: Who the narration is written for. Each level is cached on its own.
+          schema:
+            $ref: "#/components/schemas/ReaderLevel"
+      responses:
+        "200":
+          description: The slot and what fills it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NarrationView"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+    post:
+      operationId: generateNarration
+      x-unstable: true
+      tags: [prose]
+      summary: Write a narration
+      description: |
+        Asks the local agent for the narration of a slot and caches it. Where a
+        narration is cached already it is returned without a call. With no
+        agent, or when the agent's answer has no sentence that cites the code it
+        was shown, `narration` is `null`, as in `getNarration`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NarrationRequest"
       responses:
         "200":
           description: The slot and what fills it.
@@ -721,6 +758,67 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/agents/select:
+    post:
+      operationId: selectAgent
+      x-unstable: true
+      tags: [prose]
+      summary: Choose the agent
+      description: |
+        Remembers which provider to use, in the settings of this repository, so
+        the choice holds after a restart. `null` goes back to the first ready
+        provider. The body names a provider and nothing else: no credential is
+        sent, read or stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentChoice"
+      responses:
+        "200":
+          description: The agents as they are after the choice.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentList"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/search/semantic:
+    post:
+      operationId: searchSemantic
+      x-unstable: true
+      tags: [prose]
+      summary: Search by meaning
+      description: |
+        Cairn's own search finds the candidates, plus their callers and callees,
+        and the local agent puts them in the order that best answers the
+        question. The agent never adds a node. With no agent, or when its answer
+        names no candidate, the candidates come back in Cairn's order and
+        `ranked` is 0.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SemanticQuery"
+      responses:
+        "200":
+          description: The candidates, the agent's choices first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SemanticResults"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         default:
@@ -1974,7 +2072,10 @@ components:
       x-unstable: true
       description: |
         A question whose answer the graph already holds, so no model is needed
-        to grade it. It is built from `EXTRACTED` edges only.
+        to grade it. It is built from `EXTRACTED` edges, and from `INFERRED`
+        `calls` edges whose `confidence_score` is 0.8 or more; the edges that
+        back an answer are listed with their confidence, so the reader sees how
+        sure the graph is.
       type: object
       additionalProperties: false
       required: [template, subject, choices, expected, edges]
@@ -2316,6 +2417,35 @@ components:
         stale:
           description: Whether the code changed after the narration was written.
           type: boolean
+    ReaderLevel:
+      x-unstable: true
+      description: |
+        Who a narration is written for. `beginner` is new to the codebase and its
+        language, `intermediate` knows the language, `expert` wants the purpose,
+        the invariants and the surprises.
+      type: string
+      enum: [beginner, intermediate, expert]
+      default: intermediate
+      examples:
+        - intermediate
+    NarrationRequest:
+      x-unstable: true
+      description: The slot to write a narration for.
+      type: object
+      additionalProperties: false
+      required: [kind, id, level]
+      properties:
+        kind:
+          description: The kind of slot.
+          $ref: "#/components/schemas/SlotKind"
+        id:
+          description: The id of the node, step, area or path the slot belongs to.
+          type: string
+        level:
+          description: Who the narration is written for. `null`, or left out, is `intermediate`.
+          oneOf:
+            - $ref: "#/components/schemas/ReaderLevel"
+            - type: "null"
     Question:
       x-unstable: true
       description: A free-form question about the repository.
@@ -2332,18 +2462,84 @@ components:
       description: What Cairn found for a question, and what a local agent made of it.
       type: object
       additionalProperties: false
-      required: [answer, subgraph]
+      required: [answer, outcome, subgraph]
       properties:
         answer:
           description: |
-            The answer, citing only code inside `subgraph`. `null` when no agent
-            is available or the graph does not hold the answer.
+            The answer, citing only code inside `subgraph`. `null` unless
+            `outcome` is `answered`.
           oneOf:
             - $ref: "#/components/schemas/Narration"
             - type: "null"
+        outcome:
+          description: |
+            Why `answer` is what it is. `answered`: an agent answered and every
+            sentence cites the retrieved code. `no_agent`: nothing could answer
+            without an agent, and none is ready; the subgraph is all there is.
+            `nothing_retrieved`: no node matched the question. `no_source`:
+            nodes matched but none has source that can be read. `not_in_graph`:
+            the agent read the retrieved code and said it does not hold the
+            answer. `agent_failed`: the agent could not be run or did not
+            answer. `no_cited_sentence`: the agent answered, but no sentence
+            cited the code it was shown.
+          $ref: "#/components/schemas/AnswerOutcome"
         subgraph:
           description: The part of the graph retrieved for the question.
           $ref: "#/components/schemas/Subgraph"
+    AnswerOutcome:
+      x-unstable: true
+      description: What came of a question. See `Answer.outcome`.
+      type: string
+      enum:
+        - answered
+        - no_agent
+        - nothing_retrieved
+        - no_source
+        - not_in_graph
+        - agent_failed
+        - no_cited_sentence
+      examples:
+        - answered
+    SemanticQuery:
+      x-unstable: true
+      description: A question to search by meaning.
+      type: object
+      additionalProperties: false
+      required: [q, kind, limit]
+      properties:
+        q:
+          description: What the reader typed.
+          type: string
+          minLength: 1
+        kind:
+          description: Keep only nodes of this kind. `null`, or left out, keeps every kind.
+          oneOf:
+            - $ref: "#/components/schemas/NodeKind"
+            - type: "null"
+        limit:
+          description: The most nodes to return. `null`, or left out, is 20.
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 40
+    SemanticResults:
+      x-unstable: true
+      description: Candidates for a question, in the agent's order.
+      type: object
+      additionalProperties: false
+      required: [nodes, ranked]
+      properties:
+        nodes:
+          description: The candidates, the agent's choices first, then the rest in Cairn's order.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+        ranked:
+          description: How many leading nodes the agent chose. 0 when no agent ranked them.
+          type: integer
+          minimum: 0
+      examples:
+        - nodes: []
+          ranked: 0
     ChangePrep:
       x-unstable: true
       description: What to know before changing a node.
@@ -2408,4 +2604,14 @@ components:
             $ref: "#/components/schemas/Agent"
         selected:
           description: The id of the provider in use. `null` when none is usable.
+          type: [string, "null"]
+    AgentChoice:
+      x-unstable: true
+      description: The provider to use. Never a credential.
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          description: The id of a provider listed by `listAgents`. `null` goes back to the first ready provider.
           type: [string, "null"]

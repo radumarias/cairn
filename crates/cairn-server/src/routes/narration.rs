@@ -1,10 +1,288 @@
-//! `narration` module. Owned by a later task; no routes yet.
+//! `getNarration` and `generateNarration`.
+//!
+//! A read never starts an agent: it looks in the cache only. With no agent the
+//! cache is keyed by the providers and models that could have written into it:
+//! the one chosen in settings, the ones found in the share bundle
+//! (`.cairn/bundle`), and every provider Cairn knows, so a teammate with no
+//! agent sees the lessons that were baked. A write asks the ready agent and
+//! caches what it says; with none, or with no sentence that cites the code, the
+//! answer is `narration: null` and the client shows the node's own signature
+//! and doc comment (R4).
 
-use axum::Router;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
+use axum::extract::State;
+use axum::routing::get;
+use axum::{Json, Router};
+use cairn_agent::providers;
+use cairn_core::{AreaId, Error, Narration, NarrationSlot, NodeId, PathId, SlotKind, StepId};
+use cairn_narrate::narration::{
+    Context, DEFAULT_MODEL, Lookup, Narrator, NarratorOptions, ReaderLevel, RepoFiles, SlotInput,
+};
+use cairn_store::bundle::{NARRATIONS_FILE, Narrations};
+use serde::{Deserialize, Serialize};
+
+use super::agents::{chosen, provider};
+use super::paths::{Body, Q, built};
+use super::progress::store;
+use crate::error::ApiResult;
 use crate::state::AppState;
 
-/// The routes of this module, relative to the token.
+/// The routes, relative to the token.
 pub fn router() -> Router<AppState> {
-    Router::new()
+    Router::new().route(
+        "/api/narration",
+        get(get_narration).post(generate_narration),
+    )
+}
+
+#[derive(Deserialize)]
+struct NarrationQuery {
+    kind: SlotKind,
+    id: String,
+    level: Option<ReaderLevel>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NarrationRequest {
+    kind: SlotKind,
+    id: String,
+    level: Option<ReaderLevel>,
+}
+
+#[derive(Serialize)]
+struct NarrationView {
+    slot: NarrationSlot,
+    narration: Option<Narration>,
+    stale: bool,
+}
+
+fn internal(e: impl ToString) -> Error {
+    Error::Internal(e.to_string())
+}
+
+/// What the slot is shown from, or `NotFound` for a slot that names nothing.
+async fn slot_input(state: &AppState, slot: &NarrationSlot) -> Result<SlotInput, Error> {
+    // Paths and steps come from the curriculum; nodes and areas need only the
+    // snapshot.
+    let needs_paths = matches!(slot.kind, SlotKind::Step | SlotKind::PathIntro);
+    let (snap, paths) = if needs_paths {
+        let (snap, b) = built(state).await?;
+        (snap, Some(b))
+    } else {
+        (state.snapshot(), None)
+    };
+    let root = state.repo_root().to_owned();
+    let slot = slot.clone();
+    tokio::task::spawn_blocking(move || {
+        let nodes = |id: &NodeId| snap.node(id).cloned();
+        let source = RepoFiles::new(&root);
+        let cx = Context {
+            graph: snap.graph(),
+            nodes: &nodes,
+            areas: &snap.areas().areas,
+            source: &source,
+        };
+        let missing = || Error::NotFound(format!("{:?} {}", slot.kind, slot.id));
+        match slot.kind {
+            SlotKind::Node => SlotInput::node(&cx, &NodeId::new(&slot.id)).ok_or_else(missing),
+            SlotKind::Area => {
+                let id = AreaId::new(&slot.id);
+                let area = snap.areas().areas.iter().find(|a| a.id == id);
+                area.map(|a| SlotInput::area(&cx, a)).ok_or_else(missing)
+            }
+            SlotKind::Step => {
+                let id = StepId::new(&slot.id);
+                let step = paths.as_ref().and_then(|b| b.step(&id));
+                step.map(|s| SlotInput::step(&cx, s)).ok_or_else(missing)
+            }
+            SlotKind::PathIntro => {
+                let id = PathId::new(&slot.id);
+                let path = paths
+                    .as_ref()
+                    .and_then(|b| b.paths.iter().find(|p| p.id == id));
+                path.map(|p| SlotInput::path_intro(&cx, p))
+                    .ok_or_else(missing)
+            }
+        }
+    })
+    .await
+    .map_err(internal)?
+}
+
+/// `(provider, model, language)` of the narrations in the share bundle, read
+/// again only when the file changes.
+fn bundle_keys(root: &Path) -> Vec<(String, String, String)> {
+    type Seen = HashMap<PathBuf, (SystemTime, Vec<(String, String, String)>)>;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let file = root.join(".cairn").join("bundle").join(NARRATIONS_FILE);
+    let Ok(modified) = std::fs::metadata(&file).and_then(|m| m.modified()) else {
+        return Vec::new();
+    };
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let seen = seen.get_or_insert_with(HashMap::new);
+    if let Some((at, keys)) = seen.get(&file)
+        && *at == modified
+    {
+        return keys.clone();
+    }
+    let mut keys: Vec<(String, String, String)> = Vec::new();
+    // A bundle that cannot be read is no bundle; `serve` already said so.
+    if let Ok(bytes) = std::fs::read(&file)
+        && let Ok(n) = serde_json::from_slice::<Narrations>(&bytes)
+    {
+        for e in n.narrations {
+            let key = (e.provider, e.model, e.language);
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    seen.insert(file, (modified, keys.clone()));
+    keys
+}
+
+/// What the cache holds for the slot under any key an agent or a bundle could
+/// have written it with. A fresh narration beats a stale one.
+fn lookup(root: &Path, chosen: Option<String>, input: &SlotInput, level: ReaderLevel) -> Lookup {
+    let Ok(cache) = store(root).map(Arc::new) else {
+        return Lookup::Missing;
+    };
+    let mut keys: Vec<(String, String, String)> = Vec::new();
+    let default = |p: String| (p, DEFAULT_MODEL.to_owned(), "en".to_owned());
+    keys.extend(chosen.map(default));
+    keys.extend(bundle_keys(root));
+    keys.extend(providers::all().iter().map(|p| default(p.id().to_owned())));
+    let mut stale = None;
+    let mut tried: Vec<(String, String, String)> = Vec::new();
+    for key in keys {
+        if tried.contains(&key) {
+            continue;
+        }
+        let (provider, model, language) = key.clone();
+        tried.push(key);
+        let narrator = Narrator::with_options(
+            None,
+            cache.clone(),
+            NarratorOptions {
+                language,
+                model: Some(model),
+                cache_provider: Some(provider),
+                ..NarratorOptions::default()
+            },
+        );
+        match narrator.lookup(input, level) {
+            fresh @ Lookup::Fresh(_) => return fresh,
+            s @ Lookup::Stale(_) => stale = stale.or(Some(s)),
+            Lookup::Missing => {}
+        }
+    }
+    stale.unwrap_or(Lookup::Missing)
+}
+
+async fn get_narration(
+    State(state): State<AppState>,
+    Q(q): Q<NarrationQuery>,
+) -> ApiResult<NarrationView> {
+    let slot = NarrationSlot {
+        kind: q.kind,
+        id: q.id,
+    };
+    let input = slot_input(&state, &slot).await?;
+    let level = q.level.unwrap_or_default();
+    let root = state.repo_root().to_owned();
+    let chosen = chosen(&root).await;
+    let found = tokio::task::spawn_blocking(move || lookup(&root, chosen, &input, level))
+        .await
+        .map_err(internal)?;
+    let stale = found.is_stale();
+    Ok(Json(NarrationView {
+        slot,
+        narration: found.narration().cloned(),
+        stale,
+    }))
+}
+
+async fn generate_narration(
+    State(state): State<AppState>,
+    Body(req): Body<NarrationRequest>,
+) -> ApiResult<NarrationView> {
+    let slot = NarrationSlot {
+        kind: req.kind,
+        id: req.id,
+    };
+    let input = slot_input(&state, &slot).await?;
+    let level = req.level.unwrap_or_default();
+    let root = state.repo_root().to_owned();
+    let Some(agent) = provider(&root).await else {
+        // No agent: what the cache holds is still the answer.
+        let chosen = chosen(&root).await;
+        let found = tokio::task::spawn_blocking(move || lookup(&root, chosen, &input, level))
+            .await
+            .map_err(internal)?;
+        let stale = found.is_stale();
+        return Ok(Json(NarrationView {
+            slot,
+            narration: found.narration().cloned(),
+            stale,
+        }));
+    };
+    let cache = {
+        let root = root.clone();
+        tokio::task::spawn_blocking(move || store(&root).map(Arc::new))
+            .await
+            .map_err(internal)??
+    };
+    let narrator = Narrator::with_options(
+        Some(agent),
+        cache,
+        NarratorOptions {
+            repo: Some(root),
+            ..NarratorOptions::default()
+        },
+    );
+    let content = narrator.narrate(&input, level).await;
+    Ok(Json(NarrationView {
+        slot,
+        narration: content.narration().cloned(),
+        stale: false,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bundle_names_the_provider_and_model_to_look_up_under() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join(".cairn").join("bundle");
+        std::fs::create_dir_all(&bundle).unwrap();
+        let entry = |provider: &str, model: &str| {
+            serde_json::json!({
+                "slot_kind": "node", "slot_id": "a", "content_hash": "h",
+                "prompt_version": "1", "provider": provider, "model": model,
+                "level": "intermediate", "language": "en", "text": "{}", "latest": true,
+            })
+        };
+        let file = serde_json::json!({
+            "format": 1,
+            "narrations": [entry("claude-code", "sonnet"), entry("claude-code", "sonnet"), entry("codex", "o4")],
+        });
+        std::fs::write(bundle.join(NARRATIONS_FILE), file.to_string()).unwrap();
+        let keys = bundle_keys(dir.path());
+        assert_eq!(
+            keys,
+            [
+                ("claude-code".into(), "sonnet".into(), "en".into()),
+                ("codex".into(), "o4".into(), "en".into()),
+            ]
+        );
+        // No bundle, no keys.
+        assert!(bundle_keys(&dir.path().join("elsewhere")).is_empty());
+    }
 }

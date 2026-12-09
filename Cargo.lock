@@ -362,6 +362,7 @@ name = "cairn-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "cairn-agent",
  "cairn-core",
  "cairn-enrich",
  "cairn-graph",

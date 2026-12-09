@@ -1,0 +1,364 @@
+//! The M3 endpoints: agents, narration, Ask, change prep and semantic search,
+//! checked against the spec. No agent is installed and nothing touches the
+//! network: a `ScriptedProvider` stands in, or "no agent" is set outright.
+
+mod common;
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use cairn_agent::{Provider, ScriptedProvider};
+use cairn_server::routes::agents::use_provider;
+use common::*;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+async fn post(f: &Fixture, path: &str, body: &Value) -> (StatusCode, Value) {
+    let req = Request::post(format!("/{TOKEN}{path}"))
+        .header("host", format!("127.0.0.1:{PORT}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let res = f.router.clone().oneshot(req).await.unwrap();
+    let (parts, body) = res.into_parts();
+    let bytes = body.collect().await.unwrap().to_bytes();
+    (
+        parts.status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// A fixture whose prose endpoints reach `replies` as provider `claude-code`,
+/// or no agent at all.
+fn with_agent(replies: Option<Vec<Value>>) -> (Fixture, Option<Arc<ScriptedProvider>>) {
+    let f = fixture(vec![]);
+    let p = replies
+        .map(|r| Arc::new(ScriptedProvider::new(r.into_iter().map(Ok)).with_id("claude-code")));
+    use_provider(&f.root, p.clone().map(|p| p as Arc<dyn Provider>));
+    (f, p)
+}
+
+fn cited(text: &str, file: &str, line: u32) -> Value {
+    json!({"text": text, "citations": [{"file": file, "line": line}]})
+}
+
+#[tokio::test]
+async fn agents_are_listed_without_a_credential() {
+    let f = fixture(vec![]);
+    let (s, v) = get(&f.router, "/api/agents").await;
+    assert_eq!(s, 200, "{v}");
+    validate("AgentList", &v);
+    let ids: Vec<_> = v["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["claude-code", "codex", "gemini", "ollama"]);
+    let text = v.to_string().to_lowercase();
+    assert!(
+        !text.contains("api_key") && !text.contains("token"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn the_chosen_agent_is_kept_in_the_settings() {
+    let f = fixture(vec![]);
+    let (s, v) = post(&f, "/api/agents/select", &json!({"id": "codex"})).await;
+    assert_eq!(s, 200, "{v}");
+    validate("AgentList", &v);
+    // A new store handle, as after a restart, reads the same choice.
+    let store = cairn_store::Store::open(&f.root).unwrap();
+    assert_eq!(
+        store.get_setting("agent.provider").unwrap().as_deref(),
+        Some("codex")
+    );
+
+    let (s, v) = post(&f, "/api/agents/select", &json!({"id": null})).await;
+    assert_eq!(s, 200, "{v}");
+    let store = cairn_store::Store::open(&f.root).unwrap();
+    assert_eq!(
+        store.get_setting("agent.provider").unwrap().as_deref(),
+        Some("")
+    );
+
+    for bad in [
+        json!({"id": "gpt-9"}),
+        json!({"id": "x", "api_key": "k"}),
+        json!({}),
+    ] {
+        let (s, v) = post(&f, "/api/agents/select", &bad).await;
+        assert_eq!(s, 400, "{bad}: {v}");
+        validate("ErrorBody", &v);
+    }
+}
+
+#[tokio::test]
+async fn narration_with_no_agent_is_null_and_never_an_error() {
+    let (f, _) = with_agent(None);
+    let (s, v) = get(&f.router, "/api/narration?kind=node&id=router_dispatch").await;
+    assert_eq!(s, 200, "{v}");
+    validate("NarrationView", &v);
+    assert!(v["narration"].is_null() && v["stale"] == false);
+
+    let (s, v) = post(
+        &f,
+        "/api/narration",
+        &json!({"kind": "node", "id": "router_dispatch", "level": null}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    validate("NarrationView", &v);
+    assert!(v["narration"].is_null());
+}
+
+#[tokio::test]
+async fn narration_slots_that_name_nothing_are_not_found_or_invalid() {
+    let (f, _) = with_agent(None);
+    for q in [
+        "kind=node&id=nope",
+        "kind=step&id=nope",
+        "kind=area&id=nope",
+        "kind=path_intro&id=nope",
+    ] {
+        let (s, v) = get(&f.router, &format!("/api/narration?{q}")).await;
+        assert_eq!(s, 404, "{q}: {v}");
+        validate("ErrorBody", &v);
+    }
+    for q in [
+        "kind=node",
+        "kind=bogus&id=x",
+        "id=x",
+        "kind=node&id=router_dispatch&level=wizard",
+    ] {
+        let (s, v) = get(&f.router, &format!("/api/narration?{q}")).await;
+        assert_eq!(s, 400, "{q}: {v}");
+    }
+}
+
+#[tokio::test]
+async fn a_generated_narration_is_cached_and_read_back_without_the_agent() {
+    let reply = json!({"sentences": [cited("dispatch picks the handler.", "src/router.rs", 7)]});
+    let (f, p) = with_agent(Some(vec![reply]));
+    let slot = json!({"kind": "node", "id": "router_dispatch", "level": "beginner"});
+    let (s, v) = post(&f, "/api/narration", &slot).await;
+    assert_eq!(s, 200, "{v}");
+    validate("NarrationView", &v);
+    assert_eq!(
+        v["narration"]["sentences"][0]["text"],
+        "dispatch picks the handler."
+    );
+    assert_eq!(p.as_ref().unwrap().requests().len(), 1);
+
+    // Now there is no agent: a read still shows it, for that level only.
+    use_provider(&f.root, None);
+    let (_, v) = get(
+        &f.router,
+        "/api/narration?kind=node&id=router_dispatch&level=beginner",
+    )
+    .await;
+    validate("NarrationView", &v);
+    assert_eq!(
+        v["narration"]["sentences"][0]["text"],
+        "dispatch picks the handler."
+    );
+    assert_eq!(v["stale"], false);
+    let (_, v) = get(
+        &f.router,
+        "/api/narration?kind=node&id=router_dispatch&level=expert",
+    )
+    .await;
+    assert!(v["narration"].is_null());
+    // A second generate is answered from the cache: the script is spent.
+    use_provider(&f.root, p.clone().map(|p| p as Arc<dyn Provider>));
+    let (_, v) = post(&f, "/api/narration", &slot).await;
+    assert!(v["narration"].is_object());
+    assert_eq!(p.unwrap().requests().len(), 1);
+}
+
+#[tokio::test]
+async fn an_uncited_narration_is_dropped() {
+    let reply = json!({"sentences": [cited("Made up.", "src/router.rs", 999)]});
+    let (f, _) = with_agent(Some(vec![reply]));
+    let slot = json!({"kind": "node", "id": "router_dispatch", "level": null});
+    let (s, v) = post(&f, "/api/narration", &slot).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["narration"].is_null());
+}
+
+#[tokio::test]
+async fn ask_says_why_there_is_no_answer() {
+    let (f, _) = with_agent(None);
+    let (s, v) = post(
+        &f,
+        "/api/ask",
+        &json!({"question": "how does dispatch route a request?"}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    validate("Answer", &v);
+    assert_eq!(v["outcome"], "no_agent");
+    assert!(v["answer"].is_null());
+    assert!(!v["subgraph"]["nodes"].as_array().unwrap().is_empty());
+
+    let (_, v) = post(&f, "/api/ask", &json!({"question": "zzqxj wvvk"})).await;
+    validate("Answer", &v);
+    assert_eq!(v["outcome"], "nothing_retrieved");
+
+    for bad in [
+        json!({"question": "  "}),
+        json!({}),
+        json!({"question": "x", "key": "k"}),
+    ] {
+        let (s, v) = post(&f, "/api/ask", &bad).await;
+        assert_eq!(s, 400, "{bad}: {v}");
+        validate("ErrorBody", &v);
+    }
+}
+
+#[tokio::test]
+async fn ask_answers_from_the_retrieved_code_with_citations() {
+    let reply = json!({"verdict": "answered", "sentences": [
+        cited("dispatch hands the request to a handler.", "src/router.rs", 7)
+    ]});
+    let (f, p) = with_agent(Some(vec![reply]));
+    let (s, v) = post(
+        &f,
+        "/api/ask",
+        &json!({"question": "how does dispatch route a request?"}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    validate("Answer", &v);
+    assert_eq!(v["outcome"], "answered");
+    assert_eq!(v["answer"]["sentences"].as_array().unwrap().len(), 1);
+    assert_eq!(p.unwrap().requests().len(), 1);
+
+    let (f, _) = with_agent(Some(vec![
+        json!({"verdict": "cannot_tell", "sentences": []}),
+    ]));
+    let (_, v) = post(
+        &f,
+        "/api/ask",
+        &json!({"question": "how does dispatch route a request?"}),
+    )
+    .await;
+    validate("Answer", &v);
+    assert_eq!(v["outcome"], "not_in_graph");
+}
+
+#[tokio::test]
+async fn change_prep_lists_dependents_and_a_reading_path() {
+    let f = fixture(vec![]);
+    let (s, v) = get(&f.router, "/api/change?id=store_save").await;
+    assert_eq!(s, 200, "{v}");
+    validate("ChangePrep", &v);
+    assert_eq!(v["target"], "store_save");
+    let affected: Vec<_> = v["affected"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        affected.first(),
+        Some(&"service_create"),
+        "nearest first: {affected:?}"
+    );
+    assert_eq!(v["reading"]["kind"], "task");
+    // Every node named is in `nodes`, once.
+    let named: Vec<_> = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    let mut dedup = named.clone();
+    dedup.sort_unstable();
+    dedup.dedup();
+    assert_eq!(named.len(), dedup.len());
+    for id in affected.iter().chain(&["store_save"]) {
+        assert!(named.contains(id), "{id} not in nodes");
+    }
+    for step in v["reading"]["steps"].as_array().unwrap() {
+        for id in step["focus"].as_array().unwrap() {
+            assert!(named.contains(&id.as_str().unwrap()));
+        }
+    }
+
+    let (s, v) = get(&f.router, "/api/change?id=nope").await;
+    assert_eq!(s, 404, "{v}");
+    validate("ErrorBody", &v);
+    let (s, _) = get(&f.router, "/api/change").await;
+    assert_eq!(s, 400);
+}
+
+#[tokio::test]
+async fn semantic_search_falls_back_to_cairns_order_and_filters_by_kind() {
+    let (f, _) = with_agent(None);
+    let (s, v) = post(
+        &f,
+        "/api/search/semantic",
+        &json!({"q": "where is a note saved", "kind": null, "limit": null}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    validate("SemanticResults", &v);
+    assert_eq!(v["ranked"], 0);
+    assert!(!v["nodes"].as_array().unwrap().is_empty());
+
+    // The UI sends no `kind` when there is none.
+    let (s, v) = post(
+        &f,
+        "/api/search/semantic",
+        &json!({"q": "save", "limit": 1}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["nodes"].as_array().unwrap().len(), 1);
+
+    let (_, v) = post(
+        &f,
+        "/api/search/semantic",
+        &json!({"q": "save", "kind": "trait"}),
+    )
+    .await;
+    validate("SemanticResults", &v);
+    assert!(v["nodes"].as_array().unwrap().is_empty());
+
+    let (s, v) = post(&f, "/api/search/semantic", &json!({"q": ""})).await;
+    assert_eq!(s, 400, "{v}");
+}
+
+#[tokio::test]
+async fn semantic_search_puts_the_agents_choice_first_and_adds_nothing() {
+    let (f, _) = with_agent(None);
+    let (_, plain) = post(&f, "/api/search/semantic", &json!({"q": "save a note"})).await;
+    let ids: Vec<String> = plain["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(ids.len() >= 2, "{ids:?}");
+    let last = ids.last().unwrap().clone();
+
+    let reply = json!({"ids": [last, "invented_id"]});
+    let (f, _) = with_agent(Some(vec![reply]));
+    let (s, v) = post(&f, "/api/search/semantic", &json!({"q": "save a note"})).await;
+    assert_eq!(s, 200, "{v}");
+    validate("SemanticResults", &v);
+    assert_eq!(v["ranked"], 1);
+    assert_eq!(v["nodes"][0]["id"], last.as_str());
+    let got: Vec<&str> = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(got.len(), ids.len());
+    assert!(!got.contains(&"invented_id"));
+}

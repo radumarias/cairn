@@ -160,7 +160,7 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
                 Err(e) => eprintln!("warning: could not open the browser: {e:#}"),
             }
         }
-        let shutdown = async {
+        let ctrl_c = async {
             match tokio::signal::ctrl_c().await {
                 Ok(()) => {}
                 Err(e) => {
@@ -169,11 +169,36 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
                 }
             }
         };
-        tokio::select! {
-            r = running.serve() => r.context("the server stopped")?,
-            () = shutdown => say("Shutting down."),
-        }
-        Ok(())
+        // SIGTERM ends the server the same way, so no agent call is left behind.
+        #[cfg(unix)]
+        let sigterm = async {
+            use tokio::signal::unix::{SignalKind, signal};
+            match signal(SignalKind::terminate()) {
+                Ok(mut s) => {
+                    s.recv().await;
+                }
+                Err(_) => std::future::pending::<()>().await,
+            }
+        };
+        #[cfg(not(unix))]
+        let sigterm = std::future::pending::<()>();
+        let shutdown = async {
+            tokio::select! {
+                () = ctrl_c => {}
+                () = sigterm => {}
+            }
+        };
+        let result = tokio::select! {
+            r = running.serve() => r.context("the server stopped"),
+            () = shutdown => {
+                say("Shutting down.");
+                Ok(())
+            }
+        };
+        // An agent runs in its own process group, so Ctrl-C in the terminal
+        // does not reach it: end the calls still running.
+        cairn_agent::runner::kill_running();
+        result
     });
     runtime.shutdown_timeout(SHUTDOWN_GRACE);
     result
