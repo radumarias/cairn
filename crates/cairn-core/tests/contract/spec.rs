@@ -47,10 +47,9 @@ fn spec_references_resolve_and_every_component_is_used() {
             "{at}: `{reference}` does not resolve"
         );
     }
-    let used: BTreeSet<&str> = refs
-        .iter()
-        .map(|(_, reference)| reference.as_str())
-        .collect();
+    // Used means reached from an operation. Two components that refer only to
+    // each other, or a component only an unused one refers to, are not used.
+    let used = reachable_refs(&spec, &spec["paths"]);
     let components = spec["components"].as_object().expect("components is a map");
     for (group, members) in components {
         for name in members
@@ -60,8 +59,8 @@ fn spec_references_resolve_and_every_component_is_used() {
         {
             let reference = format!("#/components/{group}/{name}");
             assert!(
-                used.contains(reference.as_str()),
-                "`{reference}` is never used"
+                used.contains(&reference),
+                "`{reference}` is not reached from any operation"
             );
         }
     }
