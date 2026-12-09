@@ -86,6 +86,7 @@
     if (!q.trim()) return;
     // Search again unless the list on screen answers exactly what is typed now.
     if (fetchedFor !== `${kind}\u0000${q.trim()}` || !searched) await run();
+    if (!open || fetchedFor !== `${kind}\u0000${q.trim()}` || !searched) return;
     const n = results[active];
     if (n) choose(n);
   }
@@ -100,8 +101,10 @@
 
   function onDialogKey(e: KeyboardEvent) {
     if (e.isComposing) return;
-    if (e.key === "Escape") close();
-    else if (e.key === "ArrowDown") {
+    if (e.key === "Escape") return close();
+    // Arrows and Enter drive the result list only from the search box; the select and buttons keep their own keys.
+    if (e.target !== input) return;
+    if (e.key === "ArrowDown") {
       e.preventDefault();
       active = Math.max(0, Math.min(active + 1, results.length - 1));
     } else if (e.key === "ArrowUp") {
