@@ -2,6 +2,7 @@
 
 pub mod ask;
 pub mod narration;
+pub mod rerank;
 
 #[cfg(test)]
 mod tests {
