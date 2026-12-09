@@ -71,7 +71,7 @@ A task that needs a new module adds it to this list in the same pull request.
 
 ```
 cairn-graph     engine  load  query
-cairn-enrich    lang::{rust, python, typescript}  concepts
+cairn-enrich    lang::{rust, python, typescript}  concepts  calls
 cairn-paths     hierarchy  areas  order  generators::{follow_request}  entry
                 checkpoints  progress  change
 cairn-agent     providers::{claude_code, codex, gemini, ollama}
@@ -287,7 +287,13 @@ All of this is computed from the graph with no model.
    0.8 when the receiver's type is known (so checkpoints may use them), 0.5 when
    resolved by name alone (shown, never used by a checkpoint). #69 also merges the
    external stubs that crate-name imports create into the in-repo node. "Follow a
-   request" (T21) waits for this.
+   request" (T21) waits for this. Done in #69: `cairn_enrich::calls::infer` returns
+   the edges (`context` starts `cairn:`; `is_cairn_inferred`), `Graph::add_inferred_edges`
+   adds them (`_origin: "cairn"` in the edge extras; `Graph::is_cairn_edge`) and
+   `Graph::resolve_crate_imports` moves the imports; `Snapshot::build` runs both.
+   Name-only matching stays inside the caller's Cargo package and skips method
+   names std types commonly have. Because areas merge by edge affinity, the
+   added edges can change how files group into areas.
 
 ## Local agents (`cairn-agent`, R3)
 

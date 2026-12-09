@@ -1,4 +1,13 @@
 //! Rust, read with tree-sitter-rust.
+//!
+//! Besides the [`Outline`] of a file, this module lists the file's
+//! [`call_sites`]: the method calls (`recv.m(..)`) and type-qualified calls
+//! (`Type::f(..)`) that graphify 0.9.128 records no edge for, each with what the
+//! file says about the receiver's type. [`crate::calls`] resolves them against
+//! the graph.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use cairn_core::{NodeKind, Span};
 use tree_sitter::{Node as SyntaxNode, Parser};
@@ -64,6 +73,849 @@ impl Language for Rust {
             file_doc: inner_doc(root, src),
         })
     }
+}
+
+/// A call whose callee graphify 0.9.128 does not record: a method called on a
+/// value (`svc.create(..)`) or a function called through a type
+/// (`MemoryStore::empty()`, `Self::new()`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallSite {
+    /// The line of the called name.
+    pub line: u32,
+    /// The called name: `save` for `self.store.save(..)`.
+    pub name: String,
+    /// What the file says about the type the name is looked up on.
+    pub receiver: Receiver,
+}
+
+/// The type of a call's receiver, as far as one file tells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Receiver {
+    /// A named type, by the last segment of its path and without generics:
+    /// `NoteService` for `&mut NoteService<S>`. It may name a trait.
+    Type(String),
+    /// A generic parameter, `impl Trait` or `dyn Trait`: the traits that bound
+    /// it, never empty.
+    Bounds(Vec<String>),
+    /// What an associated function returned: `x` after `let x = T::f(..)`.
+    /// It is `T` only if `T::f` returns `Self` or `T`, which the file alone
+    /// may not show.
+    Returned {
+        /// The type the function was called through.
+        ty: String,
+        /// The function.
+        func: String,
+    },
+    /// A type named through a path into `std`, `core` or `alloc`.
+    External,
+    /// Not worked out from the file.
+    Unknown,
+}
+
+/// How deep a receiver expression such as `self.a.b.c` is followed.
+const MAX_RECEIVER_DEPTH: usize = 8;
+
+/// How deep macro calls inside macro calls are read.
+const MAX_MACRO_DEPTH: usize = 4;
+
+/// Smart pointers a method call sees through.
+const POINTERS: &[&str] = &["Box", "Rc", "Arc"];
+
+/// Crates whose types are never in the repository.
+const EXTERNAL_ROOTS: &[&str] = &["std", "core", "alloc"];
+
+/// Every method call and type-qualified call in `source`, in line order.
+///
+/// The receiver's type is read from the file alone: `self` is the type of the
+/// enclosing `impl` (the trait, inside a trait); a parameter or `let x: T` has
+/// its declared type; `let x = T { .. }` gives `T` and `let x = T::f(..)` gives
+/// [`Receiver::Returned`]; `self.field` and `x.field` take the field's declared
+/// type from a struct in the same file; and a generic parameter becomes the
+/// traits that bound it. A name bound twice with different types, or bound by
+/// a closure parameter, a `match` arm, a `for`, an `if let` or a destructuring
+/// `let`, is [`Receiver::Unknown`] in the whole function. A call through a
+/// lowercase path (`validate::check`) is a plain function call and is left
+/// out, as graphify records those. Calls inside the arguments of a macro call
+/// (`assert_eq!(x.f(), 1)`) are read by parsing the arguments as an expression.
+///
+/// Like [`Language::outline`], it never panics on broken input.
+pub fn call_sites(source: &str) -> Result<Vec<CallSite>, OutlineError> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .map_err(|_| OutlineError::Parser("rust"))?;
+    let tree = parser
+        .parse(source, None)
+        .ok_or(OutlineError::NoTree("rust"))?;
+    let root = tree.root_node();
+    let src = source.as_bytes();
+    let mut walker = Walker {
+        structs: struct_fields(root, src),
+        file_src: src,
+        scopes: vec![Scope {
+            externals: Rc::new(std_imports(root, src)),
+            ..Scope::default()
+        }],
+        out: Vec::new(),
+        parser,
+    };
+    walker.walk(root, src, 0, 0, 0);
+    let mut out = walker.out;
+    out.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
+    Ok(out)
+}
+
+/// The state of one [`call_sites`] run.
+struct Walker<'t> {
+    structs: HashMap<String, StructInfo<'t>>,
+    /// The file's text, which the struct field types point into.
+    file_src: &'t [u8],
+    scopes: Vec<Scope>,
+    out: Vec<CallSite>,
+    /// Reused for macro arguments.
+    parser: Parser,
+}
+
+impl Walker<'_> {
+    /// Walks `root`, whose text is `src` and whose first row is `row_offset`
+    /// in the file, in scope `scope`.
+    fn walk(
+        &mut self,
+        root: SyntaxNode<'_>,
+        src: &[u8],
+        row_offset: usize,
+        scope: usize,
+        depth: usize,
+    ) {
+        let mut stack = vec![(root, scope)];
+        while let Some((node, mut s)) = stack.pop() {
+            match node.kind() {
+                "impl_item" | "trait_item" => {
+                    let mut scope = Scope {
+                        externals: Rc::clone(&self.scopes[s].externals),
+                        ..Scope::default()
+                    };
+                    add_bounds(node, src, &mut scope.bounds);
+                    scope.self_ty = if node.kind() == "trait_item" {
+                        node.child_by_field_name("name")
+                            .map(|n| Receiver::Bounds(vec![text(n, src).to_owned()]))
+                    } else {
+                        node.child_by_field_name("type")
+                            .map(|t| type_receiver(t, &scope, src))
+                    };
+                    self.scopes.push(scope);
+                    s = self.scopes.len() - 1;
+                }
+                "function_item" => {
+                    let mut scope = Scope {
+                        self_ty: self.scopes[s].self_ty.clone(),
+                        bounds: self.scopes[s].bounds.clone(),
+                        vars: HashMap::new(),
+                        externals: Rc::clone(&self.scopes[s].externals),
+                    };
+                    add_bounds(node, src, &mut scope.bounds);
+                    bind_parameters(node, &mut scope, src);
+                    if let Some(body) = node.child_by_field_name("body") {
+                        bind_lets(body, &mut scope, src);
+                    }
+                    self.scopes.push(scope);
+                    s = self.scopes.len() - 1;
+                }
+                "call_expression" => {
+                    let cx = Cx {
+                        scope: &self.scopes[s],
+                        structs: &self.structs,
+                        src,
+                        file_src: self.file_src,
+                        row_offset,
+                    };
+                    let site = cx.call_site(node);
+                    self.out.extend(site);
+                }
+                "macro_invocation" => {
+                    if depth < MAX_MACRO_DEPTH {
+                        self.walk_macro(node, src, row_offset, s, depth);
+                    }
+                    continue;
+                }
+                "macro_definition" => continue,
+                _ => {}
+            }
+            let mut cursor = node.walk();
+            let children: Vec<_> = node.children(&mut cursor).collect();
+            stack.extend(children.into_iter().rev().map(|c| (c, s)));
+        }
+    }
+
+    /// Reads the calls in a macro call's arguments: tree-sitter keeps them as
+    /// tokens, so they are parsed again as the value of a `let`, on the rows
+    /// they hold in the file.
+    fn walk_macro(
+        &mut self,
+        mac: SyntaxNode<'_>,
+        src: &[u8],
+        row_offset: usize,
+        scope: usize,
+        depth: usize,
+    ) {
+        let mut cursor = mac.walk();
+        let Some(args) = mac
+            .children(&mut cursor)
+            .filter(|c| c.kind() == "token_tree")
+            .last()
+        else {
+            return;
+        };
+        let Some(body) = src
+            .get(args.byte_range())
+            .and_then(|b| std::str::from_utf8(b).ok())
+        else {
+            return;
+        };
+        let wrapped = format!("fn __cairn_macro() {{ let _ = {body}; }}");
+        let Some(tree) = self.parser.parse(&wrapped, None) else {
+            return;
+        };
+        // The function's block, not the function: a function would open a
+        // new scope without the caller's variables.
+        let block = tree
+            .root_node()
+            .named_child(0)
+            .and_then(|f| f.child_by_field_name("body"));
+        if let Some(block) = block {
+            let offset = row_offset + args.start_position().row;
+            self.walk(block, wrapped.as_bytes(), offset, scope, depth + 1);
+        }
+    }
+}
+
+/// What is known inside one `impl`, trait or function.
+#[derive(Debug, Clone, Default)]
+struct Scope {
+    /// The type `self` and `Self` stand for.
+    self_ty: Option<Receiver>,
+    /// Generic parameters in scope and the traits that bound each.
+    bounds: HashMap<String, Vec<String>>,
+    /// Parameters and `let` bindings of the function.
+    vars: HashMap<String, Receiver>,
+    /// Names the file imports from `std`, `core` or `alloc` (`Command` after
+    /// `use std::process::Command`, `io` after `use std::io`).
+    externals: Rc<HashSet<String>>,
+}
+
+/// A struct's generic bounds and its named fields' type nodes.
+#[derive(Debug, Default)]
+struct StructInfo<'t> {
+    bounds: HashMap<String, Vec<String>>,
+    fields: HashMap<String, SyntaxNode<'t>>,
+}
+
+/// Everything a call site is resolved with.
+struct Cx<'a, 't> {
+    scope: &'a Scope,
+    structs: &'a HashMap<String, StructInfo<'t>>,
+    /// The text of the tree being walked (a macro's arguments, or the file).
+    src: &'a [u8],
+    /// The file's text, for struct field types.
+    file_src: &'a [u8],
+    /// The row in the file of the walked tree's first row.
+    row_offset: usize,
+}
+
+impl Cx<'_, '_> {
+    fn call_site(&self, call: SyntaxNode<'_>) -> Option<CallSite> {
+        let mut f = call.child_by_field_name("function")?;
+        if f.kind() == "generic_function" {
+            f = f.child_by_field_name("function")?;
+        }
+        let (name, receiver) = match f.kind() {
+            "field_expression" => {
+                let name = f.child_by_field_name("field")?;
+                if name.kind() != "field_identifier" {
+                    return None;
+                }
+                (name, self.expr_receiver(f.child_by_field_name("value")?, 0))
+            }
+            "scoped_identifier" => {
+                let name = f.child_by_field_name("name")?;
+                let path = f.child_by_field_name("path")?;
+                (name, path_receiver(path, self.scope, self.src)?)
+            }
+            _ => return None,
+        };
+        Some(CallSite {
+            line: line(name.start_position().row + self.row_offset),
+            name: text(name, self.src).to_owned(),
+            receiver,
+        })
+    }
+
+    /// The type of a receiver expression.
+    fn expr_receiver(&self, e: SyntaxNode<'_>, depth: usize) -> Receiver {
+        if depth > MAX_RECEIVER_DEPTH {
+            return Receiver::Unknown;
+        }
+        match e.kind() {
+            "self" => self.scope.self_ty.clone().unwrap_or(Receiver::Unknown),
+            "identifier" => self
+                .scope
+                .vars
+                .get(text(e, self.src))
+                .cloned()
+                .unwrap_or(Receiver::Unknown),
+            "field_expression" => {
+                let (Some(value), Some(field)) = (
+                    e.child_by_field_name("value"),
+                    e.child_by_field_name("field"),
+                ) else {
+                    return Receiver::Unknown;
+                };
+                let Receiver::Type(owner) = self.expr_receiver(value, depth + 1) else {
+                    return Receiver::Unknown;
+                };
+                let Some(info) = self.structs.get(&owner) else {
+                    return Receiver::Unknown;
+                };
+                let Some(&ty) = info.fields.get(text(field, self.src)) else {
+                    return Receiver::Unknown;
+                };
+                // The struct's own generics, unless the enclosing scope
+                // bounds a parameter of the same name.
+                let mut bounds = self.scope.bounds.clone();
+                for (k, v) in &info.bounds {
+                    bounds.entry(k.clone()).or_insert_with(|| v.clone());
+                }
+                let scope = Scope {
+                    self_ty: self.scope.self_ty.clone(),
+                    bounds,
+                    vars: HashMap::new(),
+                    externals: Rc::clone(&self.scope.externals),
+                };
+                type_receiver(ty, &scope, self.file_src)
+            }
+            "parenthesized_expression" | "unary_expression" => e
+                .named_child(0)
+                .map_or(Receiver::Unknown, |c| self.expr_receiver(c, depth + 1)),
+            "reference_expression" => e
+                .child_by_field_name("value")
+                .map_or(Receiver::Unknown, |c| self.expr_receiver(c, depth + 1)),
+            _ => Receiver::Unknown,
+        }
+    }
+}
+
+/// The first segment of a path: `std` for `::std::io::Error`.
+fn first_segment(path: &str) -> &str {
+    path.trim_start_matches("::")
+        .split("::")
+        .next()
+        .unwrap_or("")
+        .trim()
+}
+
+/// Whether a path leads out of the repository: its first segment is `std`,
+/// `core` or `alloc`, or a name the file imports from them (`io::Error`).
+fn is_external_path(path: &str, scope: &Scope) -> bool {
+    let root = first_segment(path);
+    EXTERNAL_ROOTS.contains(&root) || scope.externals.contains(root)
+}
+
+/// Whether a path goes through a generic parameter or `Self`, as an
+/// associated type does (`I::Item`, `Self::Err`): any type at all.
+fn is_associated_path(path: &str, scope: &Scope) -> bool {
+    let root = first_segment(path);
+    root == "Self" || scope.bounds.contains_key(root)
+}
+
+/// The names `use` declarations bring in from `std`, `core` or `alloc`.
+fn std_imports(root: SyntaxNode<'_>, src: &[u8]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "use_declaration" {
+            if let Some(arg) = node.child_by_field_name("argument") {
+                use_names(arg, None, src, &mut out);
+            }
+            continue;
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
+    }
+    out
+}
+
+/// Adds to `out` the names one `use` tree binds when its path starts in
+/// `std`, `core` or `alloc`. `root` is the first segment of an enclosing
+/// `a::{..}` list. Lists are walked with a stack, so nesting cannot overflow.
+fn use_names(tree: SyntaxNode<'_>, root: Option<&str>, src: &[u8], out: &mut HashSet<String>) {
+    let mut stack: Vec<(SyntaxNode<'_>, Option<String>)> = vec![(tree, root.map(str::to_owned))];
+    while let Some((node, root)) = stack.pop() {
+        let external = |path: &str| {
+            let r = root.as_deref().unwrap_or_else(|| first_segment(path));
+            EXTERNAL_ROOTS.contains(&r)
+        };
+        match node.kind() {
+            "scoped_identifier" => {
+                if external(text(node, src))
+                    && let Some(name) = node.child_by_field_name("name")
+                {
+                    out.insert(text(name, src).to_owned());
+                }
+            }
+            "identifier" => {
+                if root.is_some() && external("") {
+                    out.insert(text(node, src).to_owned());
+                }
+            }
+            "use_as_clause" => {
+                let (Some(path), Some(alias)) = (
+                    node.child_by_field_name("path"),
+                    node.child_by_field_name("alias"),
+                ) else {
+                    continue;
+                };
+                if external(text(path, src)) {
+                    out.insert(text(alias, src).to_owned());
+                }
+            }
+            "scoped_use_list" => {
+                let path = node.child_by_field_name("path").map(|p| text(p, src));
+                let list_root = root
+                    .clone()
+                    .or_else(|| path.map(|p| first_segment(p).to_owned()));
+                let Some(list) = node.child_by_field_name("list") else {
+                    continue;
+                };
+                let mut cursor = list.walk();
+                for item in list.named_children(&mut cursor) {
+                    if item.kind() == "self" {
+                        // `use std::io::{self, Write}` binds `io`.
+                        let last = path.and_then(|p| p.rsplit("::").next());
+                        if let (Some(last), Some(r)) = (last, list_root.as_deref())
+                            && EXTERNAL_ROOTS.contains(&r)
+                        {
+                            out.insert(last.trim().to_owned());
+                        }
+                    } else {
+                        stack.push((item, list_root.clone()));
+                    }
+                }
+            }
+            "use_list" => {
+                let mut cursor = node.walk();
+                for item in node.named_children(&mut cursor) {
+                    stack.push((item, root.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The type a path before `::` names, for a call such as `Bar::new()`.
+/// `None` for a lowercase path (a module), which leads to a plain function,
+/// and for a path through a generic parameter (`T::Item::new()`).
+fn path_receiver(path: SyntaxNode<'_>, scope: &Scope, src: &[u8]) -> Option<Receiver> {
+    let last = match path.kind() {
+        "identifier" | "type_identifier" | "self" => path,
+        "scoped_identifier" | "scoped_type_identifier" => {
+            if is_external_path(text(path, src), scope) {
+                return Some(Receiver::External);
+            }
+            if is_associated_path(text(path, src), scope) {
+                return None;
+            }
+            path.child_by_field_name("name")?
+        }
+        "generic_type" => path.child_by_field_name("type")?,
+        _ => return None,
+    };
+    let name = text(last, src);
+    if name == "Self" {
+        return scope.self_ty.clone();
+    }
+    if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        return None;
+    }
+    Some(named(name, scope))
+}
+
+/// A type name seen in `scope`: a generic parameter becomes its bounds.
+fn named(name: &str, scope: &Scope) -> Receiver {
+    if name == "Self" {
+        return scope.self_ty.clone().unwrap_or(Receiver::Unknown);
+    }
+    match scope.bounds.get(name) {
+        Some(b) if b.is_empty() => Receiver::Unknown,
+        Some(b) => Receiver::Bounds(b.clone()),
+        None if scope.externals.contains(name) => Receiver::External,
+        None => Receiver::Type(name.to_owned()),
+    }
+}
+
+/// The receiver a type node stands for.
+fn type_receiver(ty: SyntaxNode<'_>, scope: &Scope, src: &[u8]) -> Receiver {
+    // Reference and pointer layers are peeled in a loop; nothing recurses.
+    let mut ty = ty;
+    for _ in 0..MAX_RECEIVER_DEPTH {
+        match ty.kind() {
+            "reference_type" => match ty.child_by_field_name("type") {
+                Some(t) => ty = t,
+                None => break,
+            },
+            // `(impl A + B)` parses as a tuple of one type.
+            "tuple_type" if ty.named_child_count() == 1 => match ty.named_child(0) {
+                Some(t) => ty = t,
+                None => break,
+            },
+            "generic_type" => {
+                let Some(base) = ty.child_by_field_name("type") else {
+                    break;
+                };
+                let inner = ty
+                    .child_by_field_name("type_arguments")
+                    .and_then(|a| a.named_child(0));
+                let pointer = type_name(base, src).is_some_and(|n| POINTERS.contains(&n.as_str()));
+                match inner {
+                    Some(inner) if pointer => ty = inner,
+                    _ => ty = base,
+                }
+            }
+            "type_identifier" => return named(text(ty, src), scope),
+            "scoped_type_identifier" => {
+                if is_external_path(text(ty, src), scope) {
+                    return Receiver::External;
+                }
+                if is_associated_path(text(ty, src), scope) {
+                    return Receiver::Unknown;
+                }
+                return ty
+                    .child_by_field_name("name")
+                    .map_or(Receiver::Unknown, |n| {
+                        Receiver::Type(text(n, src).to_owned())
+                    });
+            }
+            "primitive_type" => return Receiver::External,
+            "dynamic_type" | "abstract_type" | "bounded_type" => {
+                let traits = dyn_traits(ty, src);
+                return if traits.is_empty() {
+                    Receiver::Unknown
+                } else {
+                    Receiver::Bounds(traits)
+                };
+            }
+            _ => break,
+        }
+    }
+    Receiver::Unknown
+}
+
+/// The traits of `dyn A + B`, `impl A + B` or `A + B`, lifetimes left out.
+fn dyn_traits(ty: SyntaxNode<'_>, src: &[u8]) -> Vec<String> {
+    match ty.kind() {
+        "dynamic_type" | "abstract_type" => ty
+            .child_by_field_name("trait")
+            .map(|t| dyn_traits(t, src))
+            .unwrap_or_default(),
+        "bounded_type" | "trait_bounds" => {
+            let mut cursor = ty.walk();
+            let parts: Vec<_> = ty.named_children(&mut cursor).collect();
+            parts
+                .into_iter()
+                .flat_map(|p| match p.kind() {
+                    // One level: `dyn A + B` nests no deeper.
+                    "dynamic_type" | "abstract_type" => p
+                        .child_by_field_name("trait")
+                        .and_then(|t| type_name(t, src))
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                    _ => type_name(p, src).into_iter().collect(),
+                })
+                .collect()
+        }
+        _ => type_name(ty, src).into_iter().collect(),
+    }
+}
+
+/// The name of a type node without its path and generics: `Store` for
+/// `crate::store::Store<T>`.
+fn type_name(ty: SyntaxNode<'_>, src: &[u8]) -> Option<String> {
+    match ty.kind() {
+        "type_identifier" => Some(text(ty, src).to_owned()),
+        "scoped_type_identifier" => Some(text(ty.child_by_field_name("name")?, src).to_owned()),
+        "generic_type" => type_name(ty.child_by_field_name("type")?, src),
+        "higher_ranked_trait_bound" => type_name(ty.child_by_field_name("type")?, src),
+        _ => None,
+    }
+}
+
+/// The traits in a bound: `Store + Clone + 'a` gives `Store` and `Clone`.
+fn trait_names(bounds: SyntaxNode<'_>, src: &[u8]) -> Vec<String> {
+    if let Some(one) = type_name(bounds, src) {
+        return vec![one];
+    }
+    let mut cursor = bounds.walk();
+    bounds
+        .named_children(&mut cursor)
+        .filter_map(|b| type_name(b, src))
+        .collect()
+}
+
+/// Adds the generic parameters of an item (`<S: Store>` and `where S: Store`)
+/// to `bounds`. A parameter with no bound is added with none.
+fn add_bounds(item: SyntaxNode<'_>, src: &[u8], bounds: &mut HashMap<String, Vec<String>>) {
+    if let Some(params) = item.child_by_field_name("type_parameters") {
+        let mut cursor = params.walk();
+        for p in params.named_children(&mut cursor) {
+            let (name, b) = match p.kind() {
+                "type_parameter" => (
+                    p.child_by_field_name("name"),
+                    p.child_by_field_name("bounds"),
+                ),
+                "constrained_type_parameter" => (
+                    p.child_by_field_name("left"),
+                    p.child_by_field_name("bounds"),
+                ),
+                _ => continue,
+            };
+            let Some(name) = name else { continue };
+            let entry = bounds.entry(text(name, src).to_owned()).or_default();
+            entry.extend(b.map(|b| trait_names(b, src)).unwrap_or_default());
+        }
+    }
+    let mut cursor = item.walk();
+    for clause in item.children(&mut cursor) {
+        if clause.kind() != "where_clause" {
+            continue;
+        }
+        let mut c2 = clause.walk();
+        for pred in clause.named_children(&mut c2) {
+            let (Some(left), Some(b)) = (
+                pred.child_by_field_name("left"),
+                pred.child_by_field_name("bounds"),
+            ) else {
+                continue;
+            };
+            if left.kind() == "type_identifier" {
+                bounds
+                    .entry(text(left, src).to_owned())
+                    .or_default()
+                    .extend(trait_names(b, src));
+            }
+        }
+    }
+}
+
+/// The identifier a pattern binds: `x`, `mut x`, `ref x`.
+fn pattern_name<'s>(p: SyntaxNode<'_>, src: &'s [u8]) -> Option<&'s str> {
+    match p.kind() {
+        "identifier" => Some(text(p, src)),
+        "mut_pattern" | "ref_pattern" => {
+            let mut cursor = p.walk();
+            let found = p
+                .named_children(&mut cursor)
+                .find(|c| c.kind() == "identifier");
+            found.map(|c| text(c, src))
+        }
+        _ => None,
+    }
+}
+
+/// Binds `name` in `scope`; a name bound twice with different types is unknown.
+fn bind(scope: &mut Scope, name: &str, r: Receiver) {
+    scope
+        .vars
+        .entry(name.to_owned())
+        .and_modify(|old| {
+            if *old != r {
+                *old = Receiver::Unknown;
+            }
+        })
+        .or_insert(r);
+}
+
+/// Makes every name a pattern binds unknown in `scope`.
+fn unbind_pattern(pattern: SyntaxNode<'_>, scope: &mut Scope, src: &[u8]) {
+    let mut stack = vec![pattern];
+    while let Some(p) = stack.pop() {
+        match p.kind() {
+            "identifier" => {
+                scope
+                    .vars
+                    .insert(text(p, src).to_owned(), Receiver::Unknown);
+            }
+            // `E::V` or `a::B` in a pattern names a variant, not a binding.
+            "scoped_identifier" => continue,
+            _ => {}
+        }
+        let mut cursor = p.walk();
+        stack.extend(p.named_children(&mut cursor));
+    }
+}
+
+fn bind_parameters(func: SyntaxNode<'_>, scope: &mut Scope, src: &[u8]) {
+    let Some(params) = func.child_by_field_name("parameters") else {
+        return;
+    };
+    let mut cursor = params.walk();
+    for p in params.named_children(&mut cursor) {
+        if p.kind() != "parameter" {
+            continue;
+        }
+        let (Some(pat), Some(ty)) = (
+            p.child_by_field_name("pattern"),
+            p.child_by_field_name("type"),
+        ) else {
+            continue;
+        };
+        match pattern_name(pat, src) {
+            Some(name) => {
+                let r = type_receiver(ty, scope, src);
+                bind(scope, name, r);
+            }
+            None => unbind_pattern(pat, scope, src),
+        }
+    }
+}
+
+/// Binds the `let`s of a function body, without entering nested items, and
+/// makes unknown every name some other pattern in it binds.
+fn bind_lets(body: SyntaxNode<'_>, scope: &mut Scope, src: &[u8]) {
+    let mut stack = vec![body];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "let_declaration" => {
+                let pattern = node.child_by_field_name("pattern");
+                match pattern.and_then(|p| pattern_name(p, src)) {
+                    Some(name) => {
+                        let r = if let Some(ty) = node.child_by_field_name("type") {
+                            type_receiver(ty, scope, src)
+                        } else {
+                            node.child_by_field_name("value")
+                                .and_then(|v| value_receiver(v, scope, src))
+                                .unwrap_or(Receiver::Unknown)
+                        };
+                        bind(scope, name, r);
+                    }
+                    None => {
+                        if let Some(p) = pattern {
+                            unbind_pattern(p, scope, src);
+                        }
+                    }
+                }
+            }
+            "closure_parameters" => unbind_pattern(node, scope, src),
+            "match_arm" | "for_expression" | "let_condition" => {
+                if let Some(p) = node.child_by_field_name("pattern") {
+                    // A match arm's pattern node holds its guard too; the
+                    // guard binds nothing.
+                    let guard = p.child_by_field_name("condition").map(|c| c.id());
+                    let mut cursor = p.walk();
+                    let parts: Vec<_> = p.named_children(&mut cursor).collect();
+                    if p.kind() == "match_pattern" {
+                        for part in parts.into_iter().filter(|c| Some(c.id()) != guard) {
+                            unbind_pattern(part, scope, src);
+                        }
+                    } else {
+                        unbind_pattern(p, scope, src);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mut cursor = node.walk();
+        for c in node.children(&mut cursor) {
+            if !matches!(
+                c.kind(),
+                "function_item" | "impl_item" | "trait_item" | "mod_item"
+            ) {
+                stack.push(c);
+            }
+        }
+    }
+}
+
+/// The type of a `let` value that names it: `T { .. }` (an enum's struct
+/// variant `E::V { .. }` gives `E`) or `T::f(..)`.
+fn value_receiver(v: SyntaxNode<'_>, scope: &Scope, src: &[u8]) -> Option<Receiver> {
+    match v.kind() {
+        "struct_expression" => {
+            let name = v.child_by_field_name("name")?;
+            if name.kind() == "scoped_type_identifier" {
+                if is_external_path(text(name, src), scope) {
+                    return Some(Receiver::External);
+                }
+                let enum_ty = name
+                    .child_by_field_name("path")
+                    .map(|p| {
+                        text(p, src)
+                            .rsplit("::")
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .to_owned()
+                    })
+                    .filter(|p| p.starts_with(|c: char| c.is_ascii_uppercase()));
+                if let Some(enum_ty) = enum_ty {
+                    return Some(named(&enum_ty, scope));
+                }
+            }
+            let name = type_name(name, src).unwrap_or_else(|| text(name, src).to_owned());
+            Some(named(&name, scope))
+        }
+        "call_expression" => {
+            let f = v.child_by_field_name("function")?;
+            if f.kind() != "scoped_identifier" {
+                return None;
+            }
+            let func = text(f.child_by_field_name("name")?, src).to_owned();
+            match path_receiver(f.child_by_field_name("path")?, scope, src)? {
+                Receiver::Type(ty) => Some(Receiver::Returned { ty, func }),
+                Receiver::External => Some(Receiver::External),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Every struct in the file with named fields, by name.
+fn struct_fields<'t>(root: SyntaxNode<'t>, src: &[u8]) -> HashMap<String, StructInfo<'t>> {
+    let mut out: HashMap<String, StructInfo<'t>> = HashMap::new();
+    let mut twice = Vec::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "struct_item"
+            && let (Some(name), Some(body)) = (
+                node.child_by_field_name("name"),
+                node.child_by_field_name("body"),
+            )
+            && body.kind() == "field_declaration_list"
+        {
+            let mut info = StructInfo::default();
+            add_bounds(node, src, &mut info.bounds);
+            let mut cursor = body.walk();
+            for f in body.named_children(&mut cursor) {
+                if let (Some(n), Some(t)) =
+                    (f.child_by_field_name("name"), f.child_by_field_name("type"))
+                {
+                    info.fields.insert(text(n, src).to_owned(), t);
+                }
+            }
+            let name = text(name, src).to_owned();
+            if out.insert(name.clone(), info).is_some() {
+                // Two structs of one name (in different modules of the file):
+                // which one a value has is not known.
+                twice.push(name);
+            }
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
+    for name in twice {
+        out.remove(&name);
+    }
+    out
 }
 
 /// The kinds of a node's parent and grandparent.
@@ -676,5 +1528,317 @@ where
             assert!(s.head.start <= s.head.end);
         }
         assert_eq!(find(&o, "b").span, Span { start: 3, end: 4 });
+    }
+
+    fn sites(src: &str) -> Vec<(u32, String, Receiver)> {
+        call_sites(src)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.line, c.name, c.receiver))
+            .collect()
+    }
+
+    fn ty(n: &str) -> Receiver {
+        Receiver::Type(n.to_owned())
+    }
+
+    fn bounds(n: &[&str]) -> Receiver {
+        Receiver::Bounds(n.iter().map(|s| (*s).to_owned()).collect())
+    }
+
+    #[test]
+    fn call_sites_of_the_rust_notes_flow() {
+        let handler = "\
+pub fn create_note<S: Store>(
+    svc: &mut NoteService<S>,
+    req: &Request,
+) -> Result<Response, NotesError> {
+    let note = svc.create(&req.title, &req.body)?;
+    Ok(Response { status: 201, text: format!(\"created {}\", note.id) })
+}
+";
+        assert_eq!(sites(handler), [(5, "create".into(), ty("NoteService"))]);
+
+        let service = "\
+pub struct NoteService<S: Store> {
+    store: S,
+}
+
+impl<S: Store> NoteService<S> {
+    pub fn with_store(store: S) -> Self {
+        NoteService { store }
+    }
+
+    pub fn create(&mut self, title: &str, body: &str) -> Result<Note, NotesError> {
+        self.store.save(title, body)
+    }
+
+    pub fn fetch(&self, id: u64) -> Result<Note, NotesError> {
+        self.store.load(id).cloned()
+    }
+}
+";
+        assert_eq!(
+            sites(service),
+            [
+                (11, "save".into(), bounds(&["Store"])),
+                (15, "cloned".into(), Receiver::Unknown),
+                (15, "load".into(), bounds(&["Store"])),
+            ]
+        );
+
+        let app = "\
+pub fn handle_request(req: &Request) -> Response {
+    let mut svc = NoteService::with_store(MemoryStore::empty());
+    match dispatch(&mut svc, req) {
+        Ok(resp) => resp,
+        Err(e) => Response { status: 400, text: e.to_string() },
+    }
+}
+";
+        assert_eq!(
+            sites(app),
+            [
+                (2, "empty".into(), ty("MemoryStore")),
+                (2, "with_store".into(), ty("NoteService")),
+                (5, "to_string".into(), Receiver::Unknown),
+            ]
+        );
+    }
+
+    #[test]
+    fn receivers_from_lets_fields_pointers_and_bounds() {
+        let src = "\
+struct Holder { inner: Box<dyn Shape>, n: Counter, list: std::vec::Vec<u8> }
+trait Shape { fn area(&self) -> u32; fn twice(&self) -> u32 { self.area() * 2 } }
+impl Holder {
+    fn go<T>(&self, t: T, i: impl Shape, g: &Arc<Counter>) where T: Shape + Clone {
+        let a: Counter = make();
+        let b = Counter { v: 0 };
+        let c = Self::new();
+        let d = other();
+        self.inner.area();
+        self.n.bump();
+        self.list.push(1);
+        t.area();
+        i.area();
+        g.bump();
+        a.bump(); b.bump(); c.bump(); d.bump();
+        (*g).bump();
+        Self::helper();
+        Counter::new();
+        crate::util::free();
+        self.missing.go();
+    }
+}
+";
+        let got = sites(src);
+        let at = |line: u32, name: &str| {
+            got.iter()
+                .find(|(l, n, _)| *l == line && n == name)
+                .map(|(_, _, r)| r.clone())
+                .unwrap_or_else(|| panic!("no {name} on line {line} in {got:#?}"))
+        };
+        assert_eq!(at(2, "area"), bounds(&["Shape"]));
+        assert_eq!(at(9, "area"), bounds(&["Shape"]));
+        assert_eq!(at(10, "bump"), ty("Counter"));
+        assert_eq!(at(11, "push"), Receiver::External);
+        assert_eq!(at(12, "area"), bounds(&["Shape", "Clone"]));
+        assert_eq!(at(13, "area"), bounds(&["Shape"]));
+        assert_eq!(at(14, "bump"), ty("Counter"));
+        let line15: Vec<_> = got.iter().filter(|(l, _, _)| *l == 15).collect();
+        assert_eq!(
+            line15.iter().map(|(_, _, r)| r.clone()).collect::<Vec<_>>(),
+            [
+                ty("Counter"),
+                ty("Counter"),
+                Receiver::Returned {
+                    ty: "Holder".into(),
+                    func: "new".into()
+                },
+                Receiver::Unknown
+            ]
+        );
+        assert_eq!(at(16, "bump"), ty("Counter"));
+        assert_eq!(at(17, "helper"), ty("Holder"));
+        assert_eq!(at(18, "new"), ty("Counter"));
+        assert!(
+            !got.iter().any(|(_, n, _)| n == "free"),
+            "a module path is a plain call"
+        );
+        assert_eq!(at(20, "go"), Receiver::Unknown);
+    }
+
+    #[test]
+    fn a_name_bound_to_two_types_is_unknown() {
+        let src = "fn f(x: A) { x.run(); let x = B { }; x.run(); }\n";
+        assert!(sites(src).iter().all(|(_, _, r)| *r == Receiver::Unknown));
+        let src = "struct S { a: A }\nmod m { struct S { a: B } }\nimpl S { fn f(&self) { self.a.run(); } }\n";
+        assert_eq!(sites(src), [(3, "run".into(), Receiver::Unknown)]);
+    }
+
+    #[test]
+    fn call_sites_survive_broken_and_deep_input() {
+        let full = "impl A { fn f(&self, x: B) { self.g(); x.h(); Self::k(); } }\n";
+        for cut in 0..=full.len() {
+            let _ = call_sites(&full[..cut]).unwrap();
+        }
+        let chain = format!("fn f(&self) {{ self{}.go(); }}", ".a".repeat(50_000));
+        assert_eq!(call_sites(&chain).unwrap()[0].receiver, Receiver::Unknown);
+        let deep = format!("fn d() {{ {} }}", "{".repeat(50_000));
+        let _ = call_sites(&deep).unwrap();
+    }
+
+    #[test]
+    fn names_rebound_by_other_patterns_are_unknown() {
+        let src = "\
+fn f(s: Svc, x: A, p: P, q: Q) {
+    v.iter().map(|s| s.run());
+    match y { Some(x) => x.run(), _ => {} }
+    for p in list { p.run(); }
+    if let Some(q) = o { q.run(); }
+    let (a, b) = pair;
+    a.run();
+}
+";
+        assert!(
+            sites(src).iter().all(|(_, _, r)| *r == Receiver::Unknown),
+            "{:#?}",
+            sites(src)
+        );
+    }
+
+    #[test]
+    fn calls_inside_macro_arguments_are_read() {
+        let src = "\
+fn t(s: Svc) {
+    assert!(s.run());
+    println!(\"{}\", s.go());
+    let v = vec![s.mk()];
+    assert_eq!(
+        s.deep(Counter::new()),
+        format!(\"{}\", s.inner()),
+    );
+    s.plain();
+}
+macro_rules! m { ($x:expr) => { $x.hidden() } }
+";
+        let got = sites(src);
+        let names: Vec<(u32, &str)> = got.iter().map(|(l, n, _)| (*l, n.as_str())).collect();
+        assert_eq!(
+            names,
+            [
+                (2, "run"),
+                (3, "go"),
+                (4, "mk"),
+                (6, "deep"),
+                (6, "new"),
+                (7, "inner"),
+                (9, "plain")
+            ]
+        );
+        assert!(
+            got.iter()
+                .filter(|(_, n, _)| n != "new")
+                .all(|(_, _, r)| *r == ty("Svc"))
+        );
+    }
+
+    #[test]
+    fn paths_pointers_dyn_bounds_and_variants() {
+        let src = "\
+fn f(a: std::sync::Arc<Counter>, b: Box<dyn Shape + Send>, c: &(impl Shape + Sync), t: T, d: std::process::Command) where T: Tr {
+    a.bump();
+    b.area();
+    c.area();
+    T::Item::make();
+    std::process::Command::new(\"git\");
+    d.arg();
+    let e = Shape::Circle { r: 1 };
+    e.area();
+    let k = Client::builder();
+    k.timeout();
+    let n = String::new();
+    n.len();
+}
+";
+        let got = sites(src);
+        let at = |line: u32| {
+            got.iter()
+                .find(|(l, _, _)| *l == line)
+                .map(|(_, _, r)| r.clone())
+                .unwrap_or_else(|| panic!("nothing on line {line} in {got:#?}"))
+        };
+        assert_eq!(at(2), ty("Counter"));
+        assert_eq!(at(3), bounds(&["Shape", "Send"]));
+        assert!(matches!(at(4), Receiver::Bounds(b) if b.contains(&"Shape".to_owned())));
+        assert!(
+            !got.iter().any(|(_, n, _)| n == "make"),
+            "through a generic: {got:#?}"
+        );
+        assert_eq!(at(6), Receiver::External);
+        assert_eq!(at(7), Receiver::External);
+        assert_eq!(at(9), ty("Shape"));
+        assert_eq!(
+            at(11),
+            Receiver::Returned {
+                ty: "Client".into(),
+                func: "builder".into()
+            }
+        );
+        assert_eq!(
+            at(13),
+            Receiver::Returned {
+                ty: "String".into(),
+                func: "new".into()
+            }
+        );
+    }
+
+    #[test]
+    fn std_imports_aliases_associated_types_and_guards() {
+        let src = "\
+use std::io;
+use std::process::Command;
+use std::{fmt, collections::{self, HashMap as Map}};
+use crate::model::Note;
+fn f<I: Iterator>(x: I::Item, e: Self::Err, m: Map<u8, u8>, n: Note, svc: Svc, o: Option<u8>) {
+    io::Error::new(1);
+    Command::new();
+    x.process();
+    e.show();
+    m.get(1);
+    n.title();
+    fmt::Error::default();
+    collections::HashMap::new();
+    match o { Some(k) if svc.ok(k) => {}, Kind::A => {}, _ => {} }
+    svc.save();
+}
+";
+        let got = sites(src);
+        let at = |name: &str| {
+            got.iter()
+                .find(|(_, n, _)| n == name)
+                .map(|(_, _, r)| r.clone())
+                .unwrap_or_else(|| panic!("no {name} in {got:#?}"))
+        };
+        assert_eq!(at("new"), Receiver::External, "io::Error::new: {got:#?}");
+        assert_eq!(
+            got.iter().filter(|(_, n, _)| n == "new").count(),
+            3,
+            "io::Error, Command and collections::HashMap"
+        );
+        assert!(
+            got.iter()
+                .filter(|(_, n, _)| n == "new")
+                .all(|(_, _, r)| *r == Receiver::External)
+        );
+        assert_eq!(at("process"), Receiver::Unknown);
+        assert_eq!(at("show"), Receiver::Unknown);
+        assert_eq!(at("get"), Receiver::External);
+        assert_eq!(at("title"), ty("Note"));
+        assert_eq!(at("default"), Receiver::External);
+        assert_eq!(at("ok"), ty("Svc"));
+        assert_eq!(at("save"), ty("Svc"), "a guard binds nothing");
     }
 }

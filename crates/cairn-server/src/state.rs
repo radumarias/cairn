@@ -24,8 +24,10 @@ const README_CHARS: usize = 1500;
 ///
 /// `cairn_graph::load::Graph` has no way to change a node, so the enriched
 /// nodes live beside it and every response is lifted onto them (see
-/// [`Snapshot::lift`]). The hierarchy and the areas are built over the graph
-/// as graphify wrote it.
+/// [`Snapshot::lift`]). Before that, crate-name imports are resolved and the
+/// calls graphify misses are added (`Graph::resolve_crate_imports`,
+/// `cairn_enrich::calls::infer`); the hierarchy and the areas are built over
+/// that graph.
 #[derive(Debug)]
 pub struct Snapshot {
     graph: Graph,
@@ -46,10 +48,18 @@ impl Snapshot {
                 repo_root.display()
             )));
         }
+        // Cairn's additions to graphify's graph (#69): crate-name imports
+        // pointed at the in-repo symbol, then the calls graphify misses,
+        // inferred from the enriched nodes.
+        let mut graph = graph;
+        graph.resolve_crate_imports();
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
         cairn_enrich::enrich(repo_root, &mut nodes);
-        cairn_enrich::complexity::grade_nodes(repo_root, &mut nodes, graph.edges());
-        cairn_enrich::summary::summarise_nodes(&mut nodes, graph.edges());
+        graph.add_inferred_edges(cairn_enrich::calls::infer(repo_root, &nodes, graph.edges()));
+        // Grades and summaries count callers; a guess by name is not one.
+        let sure = || graph.edges().filter(|e| !cairn_enrich::calls::is_guess(e));
+        cairn_enrich::complexity::grade_nodes(repo_root, &mut nodes, sure());
+        cairn_enrich::summary::summarise_nodes(&mut nodes, sure());
         let nodes: HashMap<NodeId, Node> = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 
         let hierarchy = Hierarchy::build(&graph, Some(repo_root));
@@ -81,7 +91,8 @@ impl Snapshot {
         })
     }
 
-    /// The graph as graphify wrote it, nodes not enriched.
+    /// The graph as graphify wrote it, nodes not enriched, with Cairn's
+    /// resolved imports and inferred calls added.
     pub fn graph(&self) -> &Graph {
         &self.graph
     }

@@ -6,11 +6,13 @@
 //! # Ok::<(), cairn_core::Error>(())
 //! ```
 
+mod augment;
 mod graph;
 mod manifest;
 mod paths;
 mod raw;
 
+pub use augment::{CAIRN_ORIGIN, ImportResolution, RESOLVED_FROM};
 pub use graph::Graph;
 pub use manifest::{Manifest, load_manifest};
 

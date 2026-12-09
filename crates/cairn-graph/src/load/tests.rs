@@ -569,3 +569,208 @@ fn bench_load_50k_nodes() {
     assert_eq!(g.node_count(), n);
     assert_eq!(g.edge_count(), n * 2);
 }
+
+fn rust_notes() -> Graph {
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/graphs/rust-notes/0.9.128");
+    load_graph(&dir).unwrap()
+}
+
+fn targets_of(g: &Graph, from: &str, relation: &str) -> Vec<String> {
+    let s = g.index_of(&NodeId::new(from)).unwrap();
+    let mut out: Vec<String> = g
+        .graph()
+        .edges(s)
+        .filter(|e| e.weight().relation.as_str() == relation)
+        .map(|e| e.weight().target.as_str().to_owned())
+        .collect();
+    out.sort();
+    out
+}
+
+/// Real graphify 0.9.128 output: `use notes_fixture::app::handle_request` in
+/// `main.rs` and `tests/flow.rs` points at external stubs, which resolve to the
+/// crate's own symbols; `std` imports stay external.
+#[test]
+fn crate_name_imports_resolve_on_rust_notes() {
+    use petgraph::visit::EdgeRef;
+    let mut g = rust_notes();
+    let before = (g.node_count(), g.edge_count());
+    assert!(g.node(&NodeId::new("handle_request")).is_some());
+
+    let r = g.resolve_crate_imports();
+    assert_eq!(
+        r,
+        ImportResolution {
+            edges: 4,
+            stubs_removed: 2
+        }
+    );
+    assert_eq!((g.node_count(), g.edge_count()), (before.0 - 2, before.1));
+    assert!(g.node(&NodeId::new("handle_request")).is_none());
+    assert!(g.node(&NodeId::new("request")).is_none());
+    assert!(
+        g.node(&NodeId::new("btreemap")).is_some(),
+        "std stays external"
+    );
+    assert!(g.node(&NodeId::new("fmt")).is_some());
+    for from in ["src_main", "tests_flow"] {
+        let t = targets_of(&g, from, Relation::IMPORTS_FROM);
+        assert!(
+            t.contains(&"src_app_handle_request".to_owned()),
+            "{from}: {t:?}"
+        );
+        assert!(t.contains(&"src_model_request".to_owned()), "{from}: {t:?}");
+    }
+    // The index, the petgraph and the extras still agree after the rebuild.
+    for n in g.nodes() {
+        assert_eq!(g.graph()[g.index_of(&n.id).unwrap()].id, n.id);
+    }
+    for e in g.graph().edge_references() {
+        assert_eq!(g.graph()[e.source()].id, e.weight().source);
+        assert_eq!(g.graph()[e.target()].id, e.weight().target);
+    }
+    let moved: Vec<_> = g
+        .graph()
+        .edge_references()
+        .filter_map(|e| {
+            let from = g.edge_extra(e.id())?.get(RESOLVED_FROM)?.as_str()?;
+            Some((e.weight().source.as_str(), from, e.weight().confidence))
+        })
+        .collect();
+    assert_eq!(moved.len(), 4);
+    assert!(moved.iter().all(|m| m.2 == Confidence::Extracted));
+    assert!(moved.contains(&("src_main", "handle_request", Confidence::Extracted)));
+    // The graphify extras of a moved edge are kept.
+    let e = g
+        .graph()
+        .edge_references()
+        .find(|e| {
+            g.edge_extra(e.id())
+                .is_some_and(|x| x.contains_key(RESOLVED_FROM))
+        })
+        .unwrap();
+    assert!(
+        g.edge_extra(e.id())
+            .unwrap()
+            .contains_key("_rust_use_module_path")
+    );
+
+    assert_eq!(
+        g.resolve_crate_imports(),
+        ImportResolution::default(),
+        "idempotent"
+    );
+}
+
+fn use_edge(src: &str, tgt: &str, segments: &[&str]) -> Value {
+    json!({"source": src, "target": tgt, "relation": "imports_from", "confidence": "EXTRACTED",
+           "_rust_use_module_path": {"root": segments[0], "segments": segments}})
+}
+
+#[test]
+fn crate_imports_resolve_to_mod_rs_modules_and_lib() {
+    let doc = json!({"graph": {"schema_version": 1}, "nodes": [
+        {"id": "pkg", "label": "my-crate", "source_file": "crates/my/Cargo.toml", "type": "package"},
+        {"id": "dep", "label": "other_crate", "source_file": "crates/my/Cargo.toml"},
+        {"id": "bin", "label": "main.rs", "source_file": "crates/my/src/main.rs"},
+        {"id": "net", "label": "mod.rs", "source_file": "crates/my/src/net/mod.rs"},
+        {"id": "net_dial", "label": "dial()", "source_file": "crates/my/src/net/mod.rs"},
+        {"id": "lib_run", "label": "run()", "source_file": "crates/my/src/lib.rs"},
+        {"id": "dial", "label": "dial", "external": true},
+        {"id": "run", "label": "run", "external": true},
+        {"id": "netmod", "label": "net", "external": true},
+        {"id": "other", "label": "other", "external": true}
+    ], "links": [
+        use_edge("bin", "dial", &["my_crate", "net", "dial"]),
+        use_edge("bin", "run", &["my_crate", "run"]),
+        use_edge("bin", "netmod", &["my_crate", "net"]),
+        use_edge("bin", "other", &["other_crate", "net", "dial"]),
+        {"source": "bin", "target": "dial", "relation": "calls"}
+    ]});
+    let mut g = load(&doc).unwrap();
+    let r = g.resolve_crate_imports();
+    // `dial` keeps a `calls` edge that is not an import, so it stays.
+    assert_eq!(
+        r,
+        ImportResolution {
+            edges: 3,
+            stubs_removed: 2
+        }
+    );
+    assert_eq!(
+        targets_of(&g, "bin", Relation::IMPORTS_FROM),
+        ["lib_run", "net", "net_dial", "other"]
+    );
+    assert_eq!(targets_of(&g, "bin", Relation::CALLS), ["dial"]);
+    assert!(g.node(&NodeId::new("dial")).is_some());
+    assert!(g.node(&NodeId::new("run")).is_none());
+}
+
+#[test]
+fn ambiguous_or_unlisted_crate_imports_stay() {
+    let doc = json!({"graph": {"schema_version": 1}, "nodes": [
+        {"id": "pkg", "label": "app", "source_file": "Cargo.toml", "type": "package"},
+        {"id": "toml", "label": "Cargo.toml", "source_file": "Cargo.toml"},
+        {"id": "bin", "label": "main.rs", "source_file": "src/main.rs"},
+        {"id": "a1", "label": "Thing", "source_file": "src/m.rs"},
+        {"id": "a2", "label": "Thing", "source_file": "src/m/mod.rs"},
+        {"id": "thing", "label": "Thing", "external": true},
+        {"id": "gone", "label": "gone", "external": true}
+    ], "links": [
+        use_edge("bin", "thing", &["app", "m", "Thing"]),
+        use_edge("bin", "gone", &["app", "m", "gone"]),
+        {"source": "bin", "target": "gone", "relation": "imports_from",
+         "_rust_use_module_path": {"root": "app", "segments": "app::m::gone"}}
+    ]});
+    let mut g = load(&doc).unwrap();
+    assert_eq!(g.resolve_crate_imports(), ImportResolution::default());
+    assert_eq!(g.node_count(), 7);
+}
+
+#[test]
+fn inferred_edges_are_added_once_and_marked() {
+    let mut g = load(&sample("links")).unwrap();
+    let loaded: Vec<EdgeIndex> = g.graph().edge_indices().collect();
+    let mut e = g.edges().next().unwrap().clone();
+    let duplicate = e.clone();
+    e.relation = Relation::new("calls_again");
+    e.confidence = Confidence::Extracted;
+    let mut dangling = e.clone();
+    dangling.target = NodeId::new("nowhere");
+    let n = g.edge_count();
+    assert_eq!(g.add_inferred_edges([duplicate, e.clone(), dangling, e]), 1);
+    assert_eq!(g.edge_count(), n + 1);
+    let added = g.graph().edge_indices().next_back().unwrap();
+    assert_eq!(g.graph()[added].confidence, Confidence::Inferred);
+    assert!(g.is_cairn_edge(added));
+    assert!(loaded.iter().all(|&i| !g.is_cairn_edge(i)));
+    assert_eq!(
+        g.edge_extra(added).unwrap()["_origin"].as_str(),
+        Some(CAIRN_ORIGIN)
+    );
+}
+
+/// A generic type has a struct node and an impl-block node of one name; the
+/// one labelled exactly so is the import's target.
+#[test]
+fn a_crate_import_of_a_generic_type_resolves_to_the_type() {
+    let doc = json!({"graph": {"schema_version": 1}, "nodes": [
+        {"id": "pkg", "label": "notes-fixture", "source_file": "Cargo.toml", "type": "package"},
+        {"id": "flow", "label": "flow.rs", "source_file": "tests/flow.rs"},
+        {"id": "svc", "label": "NoteService", "source_file": "src/service.rs"},
+        {"id": "svc_impl", "label": "NoteService<S>", "source_file": "src/service.rs"},
+        {"id": "noteservice", "label": "noteservice", "external": true}
+    ], "links": [
+        use_edge("flow", "noteservice", &["notes_fixture", "service", "NoteService"])
+    ]});
+    let mut g = load(&doc).unwrap();
+    assert_eq!(
+        g.resolve_crate_imports(),
+        ImportResolution {
+            edges: 1,
+            stubs_removed: 1
+        }
+    );
+    assert_eq!(targets_of(&g, "flow", Relation::IMPORTS_FROM), ["svc"]);
+}
