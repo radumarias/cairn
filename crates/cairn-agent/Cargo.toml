@@ -9,3 +9,19 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = "3"
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[[bin]]
+name = "fake-agent"
+path = "src/bin/fake-agent.rs"
+test = false
+doc = false
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
