@@ -494,7 +494,7 @@ shows it."
 | --- | --- | --- |
 | End to end on a fixture | yes | `tests/e2e/ux-gate.spec.ts` on a git copy of rust-notes: drill area -> file -> symbol, filter by kind (live count, URL), path tool (6 hops, weakest hop 4, Cairn-inferred 0.80), JSON export of the filtered graph, the three modes, diff mode with blast radius, Follow a request with a graded checkpoint, and the Domain switch's no-agent state. |
 | End to end on Cairn itself | yes, with one known issue | The same walk on `git archive HEAD` of this repository (about 4,850 nodes; graphify extracts it in about 6 s). The canvas does not ring a tour step there ([#112](https://github.com/radumarias/cairn/issues/112)); the spec records it and skips that one assertion. |
-| Real graphify, no agent | yes | The server runs with every directory holding `claude`, `codex`, `gemini` or `ollama` removed from `PATH`; the spec asserts `GET /api/agents` reports none installed, and no request leaves `127.0.0.1`. |
+| Real graphify, no agent | yes | The agent binary variables (`CAIRN_CLAUDE_BIN` and the like) point at a path that does not exist, so no agent is found even where one is on `PATH` (CI also fails if one is); the spec asserts `GET /api/agents` lists the providers and none installed, and no request leaves `127.0.0.1`. |
 | Captioned demo video | yes | `tests/e2e/demo/record.ts`: 1440x900, dark, about 2 min 14 s, H.264. The Domain view in it was built ahead of time by `cairn bake` with a scripted stand-in for the agent; the caption says so. |
 
 **Findings filed.** None blocks the milestone; the first two matter on real workspaces.

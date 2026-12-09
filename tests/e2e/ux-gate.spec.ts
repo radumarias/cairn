@@ -155,6 +155,7 @@ for (const t of TARGETS) {
       // Down the hierarchy. A level may show an item as a card, as a group
       // (with its children already inside), or folded into a "more" card.
       let i = chain.findIndex((it) => area!.members.includes(it.id));
+      let unfolds = 0;
       while (i < chain.length) {
         const item = chain[i]!;
         const card = page.locator(`[data-card="${item.id}"]`);
@@ -166,9 +167,11 @@ for (const t of TARGETS) {
         if (await card.count()) await card.click();
         else if (await head.count()) await head.click();
         else {
+          expect(++unfolds, `${item.id} still folded after showing more`).toBeLessThanOrEqual(3);
           await more.click();
           continue;
         }
+        unfolds = 0;
         if (item.level === "file") await expect(level(page)).toContainText(new RegExp(`${escape(item.label)}\\s+\\d+ symbols`));
         i++;
       }

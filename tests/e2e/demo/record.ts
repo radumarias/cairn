@@ -22,7 +22,7 @@ import { cairnBin, cleanup, commitAll, copyFixture, git, here, noAgentEnv, scrat
 const OUT = resolve(process.env.CAIRN_DEMO_OUT ?? join(here, "demo-out"));
 const SIZE = { width: 1440, height: 900 };
 
-/** Seconds a caption stays up: about 15 characters a second, 2.2 s to 4 s. */
+/** Milliseconds a caption stays up: about 15 characters a second, 2.2 s to 4 s. */
 const readTime = (text: string) => Math.min(4000, Math.max(2200, text.length * 65));
 
 // --- what the script draws over the page (never part of the product) --------
@@ -206,6 +206,7 @@ async function record(browser: Browser, base: string, mp4: string): Promise<stri
     const pathPanel = page.getByTestId("path-panel");
 
     const agents = await (await page.request.get(base + "api/agents")).json();
+    expect(agents.agents.length).toBeGreaterThan(0);
     expect(agents.agents.every((a: { installed: boolean }) => !a.installed)).toBe(true);
 
     await page.goto(base + "#/explore");
