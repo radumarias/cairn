@@ -1,0 +1,43 @@
+// Test helpers: the contract's mock answers as a canvas API.
+import repoJson from "../../../../fixtures/api/getRepo.json?raw";
+import rootJson from "../../../../fixtures/api/getHierarchy.json?raw";
+import fileJson from "../../../../fixtures/api/getHierarchy.file.json?raw";
+import moduleJson from "../../../../fixtures/api/getHierarchy.module.json?raw";
+import type { CanvasApi } from "./data";
+import type { HierarchyView, RepoSummary } from "./model";
+
+/** The contract's mocks, with a view for every item they name. */
+export function fixtureApi(extra: HierarchyView[] = []): CanvasApi & { calls: string[] } {
+  const repo = JSON.parse(repoJson) as RepoSummary;
+  const root = JSON.parse(rootJson) as HierarchyView;
+  const mod = JSON.parse(moduleJson) as HierarchyView;
+  const file = JSON.parse(fileJson) as HierarchyView;
+  const calls: string[] = [];
+  const views = new Map<string, HierarchyView>([
+    [root.item.id, root],
+    [mod.item.id, mod],
+    [file.item.id, file],
+  ]);
+  for (const c of mod.children) {
+    if (views.has(c.id)) continue;
+    views.set(c.id, { item: c, children: [], links: [], nodes: mod.nodes.filter((n) => n.id === c.node) });
+  }
+  views.set("mod:tests", {
+    item: { id: "mod:tests", level: "module", label: "tests", parent: "pkg:pebble", children: [], node: null, counts: [] },
+    children: [],
+    links: [],
+    nodes: [],
+  });
+  for (const v of extra) views.set(v.item.id, v);
+  return {
+    calls,
+    repo: async () => repo,
+    hierarchy: async (id) => {
+      calls.push(id ?? "");
+      const v = views.get(id ?? root.item.id);
+      if (!v) throw new Error(`no view ${id}`);
+      return structuredClone(v);
+    },
+  };
+}
+

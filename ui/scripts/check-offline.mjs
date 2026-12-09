@@ -6,7 +6,13 @@ import { extname, join } from "node:path";
 // Namespace identifiers that are never fetched.
 const allowedHosts = new Set(["www.w3.org"]);
 // Svelte's runtime names `https://svelte.dev/e/<code>` inside error messages; it is text, never fetched.
-const allowedUrls = [/^https:\/\/svelte\.dev\/e\/[a-z_]+$/];
+const allowedUrls = [
+  /^https:\/\/svelte\.dev\/e\/[a-z_]+$/,
+  // Svelte Flow (the card canvas) names its docs in error messages and holds an
+  // attribution link the canvas hides (`proOptions.hideAttribution`); text, never fetched.
+  /^https:\/\/\$\{e\}flow\.dev\/error#\d+$/,
+  /^https:\/\/svelteflow\.dev\/?(\?utm_source=attribution)?$/,
+];
 const textExt = new Set([".html", ".css", ".js", ".mjs", ".cjs", ".svg", ".json", ".map", ".webmanifest", ".txt", ".xml"]);
 const patterns = [
   /https?:\/\/([^\s"'`)\\<>]+)/gi, // an absolute URL anywhere, including in JS strings

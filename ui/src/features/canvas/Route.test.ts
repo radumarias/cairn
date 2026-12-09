@@ -1,0 +1,171 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Workspace, rootTrail } from "../../lib/workspace";
+import { addCanvasOverlay, focusCanvas } from "./hooks.svelte";
+import type { HierarchyItem, HierarchyView } from "./model";
+import Route from "./Route.svelte";
+import { fixtureApi } from "./testing";
+
+/** A card on screen by its card id; xyflow keeps nodes hidden until measured, which jsdom never does. */
+const cardEl = (id: string) => document.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
+const groupEl = (id: string) => document.querySelector<HTMLElement>(`[data-group="${CSS.escape(id)}"] .head`);
+const level = () => screen.getByTestId("canvas-level");
+
+function setup(api = fixtureApi()) {
+  const ws = new Workspace({ view: "explore", trail: rootTrail({ name: "pebble", root: "repo" }) });
+  render(Route, { workspace: ws, api });
+  return ws;
+}
+
+beforeEach(() => history.replaceState(null, "", location.pathname));
+let removeOverlay: (() => void) | null = null;
+afterEach(() => {
+  removeOverlay?.();
+  removeOverlay = null;
+  focusCanvas(null);
+});
+
+describe("card canvas", () => {
+  it("opens at the areas, an area of several parts drawn as a container of its parts", async () => {
+    setup();
+    await waitFor(() => expect(level()).toHaveTextContent("pebble 2 areas"));
+    expect(groupEl("area:serving")).toHaveAccessibleName("Open area server and router");
+    for (const f of ["lib.rs", "main.rs", "router.rs", "server.rs"]) {
+      expect(document.querySelector(`[data-card="file:src/${f}"]`)).not.toBeNull();
+    }
+    expect(groupEl("area:storage")).toHaveAccessibleName("Open area store and tests");
+    expect(cardEl("mod:tests")).toHaveAccessibleName("Open module tests");
+    // The legend names the confidence styles.
+    expect(screen.getByRole("list", { name: "Edge confidence", hidden: true })).toHaveTextContent(/extracted.*inferred.*ambiguous/);
+  });
+
+  it("drills into a container, then into a file, then selects a symbol; the URL follows", async () => {
+    const ws = setup();
+    await waitFor(() => expect(groupEl("area:serving")).not.toBeNull());
+    await fireEvent.click(groupEl("area:serving")!);
+    expect(ws.trail.map((c) => c.id)).toEqual(["repo", "area:serving"]);
+    expect(ws.selection).toBeNull();
+    await waitFor(() => expect(level()).toHaveTextContent("server and router 4 parts"));
+
+    await fireEvent.click(cardEl("file:src/server.rs")!);
+    expect(ws.trail.map((c) => c.level)).toEqual(["repo", "area", "file"]);
+    expect(ws.selection).toBe("server_rs");
+    expect(location.hash).toBe("#/node?id=server_rs");
+    await waitFor(() => expect(level()).toHaveTextContent("server.rs 2 symbols"));
+
+    await fireEvent.click(cardEl("sym:server_handle")!);
+    expect(ws.trail.map((c) => c.level)).toEqual(["repo", "area", "file", "symbol"]);
+    expect(ws.selection).toBe("server_handle");
+    expect(location.hash).toBe("#/node?id=server_handle");
+    // A symbol keeps its file's level on screen, with the symbol marked.
+    await waitFor(() => expect(cardEl("sym:server_handle")).toHaveClass("selected"));
+    expect(level()).toHaveTextContent("server.rs");
+
+    // Another symbol replaces the first on the breadcrumb.
+    await fireEvent.click(cardEl("sym:server_run")!);
+    expect(ws.trail.map((c) => c.id).at(-1)).toBe("sym:server_run");
+    expect(ws.trail).toHaveLength(4);
+  });
+
+  it("goes back up with the breadcrumb", async () => {
+    const ws = setup();
+    await waitFor(() => expect(groupEl("area:serving")).not.toBeNull());
+    await fireEvent.click(groupEl("area:serving")!);
+    await waitFor(() => expect(level()).toHaveTextContent("server and router"));
+    ws.up();
+    await waitFor(() => expect(level()).toHaveTextContent("pebble 2 areas"));
+  });
+
+  it("drills through the container when a card inside it is opened", async () => {
+    const ws = setup();
+    await waitFor(() => expect(cardEl("file:src/server.rs")).not.toBeNull());
+    await fireEvent.click(cardEl("file:src/server.rs")!);
+    expect(ws.trail.map((c) => c.id)).toEqual(["repo", "area:serving", "file:src/server.rs"]);
+  });
+
+  it("shows a leaf's own level when the breadcrumb ends at a file with nothing inside", async () => {
+    const ws = setup();
+    await waitFor(() => expect(cardEl("file:src/lib.rs")).not.toBeNull());
+    await fireEvent.click(cardEl("file:src/lib.rs")!);
+    expect(ws.trail.at(-1)!.id).toBe("file:src/lib.rs");
+    // lib.rs has no symbols: the area it sits in stays on screen, lib.rs selected.
+    await waitFor(() => expect(level()).toHaveTextContent("server and router"));
+    await waitFor(() => expect(cardEl("file:src/lib.rs")).toHaveClass("selected"));
+  });
+
+  it("lights a hovered card's neighbours and fades the rest", async () => {
+    setup();
+    await waitFor(() => expect(groupEl("area:serving")).not.toBeNull());
+    await fireEvent.click(groupEl("area:serving")!);
+    await waitFor(() => expect(cardEl("file:src/router.rs")).not.toBeNull());
+    await fireEvent.pointerEnter(cardEl("file:src/server.rs")!);
+    expect(cardEl("file:src/server.rs")).toHaveClass("hovered");
+    expect(cardEl("file:src/router.rs")).toHaveClass("lit");
+    expect(cardEl("file:src/lib.rs")).toHaveClass("dim");
+    await fireEvent.pointerLeave(cardEl("file:src/server.rs")!);
+    expect(cardEl("file:src/lib.rs")).not.toHaveClass("dim");
+  });
+
+  it("folds a crowded level into a +N more card and unfolds it on demand", async () => {
+    const kids: HierarchyItem[] = Array.from({ length: 75 }, (_, i) => ({
+      id: `file:big/f${i}.rs`,
+      level: "file",
+      label: `f${i}.rs`,
+      parent: "mod:big",
+      children: [],
+      node: null,
+      counts: [],
+    }));
+    const big: HierarchyView = {
+      item: { id: "mod:big", level: "module", label: "big", parent: "repo", children: kids.map((k) => k.id), node: null, counts: [] },
+      children: kids,
+      links: [],
+      nodes: [],
+    };
+    const ws = new Workspace({
+      view: "explore",
+      trail: [...rootTrail({ name: "pebble", root: "repo" }), { id: "mod:big", level: "module", label: "big", node: null }],
+    });
+    render(Route, { workspace: ws, api: fixtureApi([big]) });
+    await waitFor(() => expect(level()).toHaveTextContent("big 75 items · 60 cards shown"));
+    expect(document.querySelectorAll("[data-card]")).toHaveLength(60);
+    const more = cardEl("more:mod:big")!;
+    expect(more).toHaveAccessibleName("Show all more +16 more");
+    await fireEvent.click(more);
+    await waitFor(() => expect(document.querySelectorAll("[data-card]")).toHaveLength(75));
+    await fireEvent.click(screen.getByRole("button", { name: "Fold to 60 cards", hidden: true }));
+    await waitFor(() => expect(document.querySelectorAll("[data-card]")).toHaveLength(60));
+  });
+
+  it("leaves out the categories the workspace hides", async () => {
+    const ws = setup();
+    await waitFor(() => expect(groupEl("area:serving")).not.toBeNull());
+    await fireEvent.click(groupEl("area:serving")!);
+    await waitFor(() => expect(cardEl("file:src/main.rs")).not.toBeNull());
+    ws.toggleCategory("code");
+    await waitFor(() => expect(cardEl("file:src/main.rs")).toBeNull());
+  });
+
+  it("draws overlay marks and rings the cards a tour focuses", async () => {
+    setup();
+    await waitFor(() => expect(groupEl("area:serving")).not.toBeNull());
+    removeOverlay = addCanvasOverlay({ id: "test", card: (c) => (c.node === "router_rs" ? { tone: "warn", badge: "changed" } : null) });
+    await waitFor(() => expect(cardEl("file:src/router.rs")).toHaveAttribute("data-tone", "warn"));
+    expect(cardEl("file:src/router.rs")).toHaveTextContent("router.rs");
+    focusCanvas(["main_rs"]);
+    await waitFor(() => expect(cardEl("file:src/main.rs")).toHaveClass("focused"));
+    focusCanvas(null);
+    await waitFor(() => expect(cardEl("file:src/main.rs")).not.toHaveClass("focused"));
+  });
+
+  it("says when a level cannot be read, and tries again", async () => {
+    const api = fixtureApi();
+    let fail = true;
+    const flaky = { ...api, repo: () => (fail ? Promise.reject(new Error("server down")) : api.repo()) };
+    setup(flaky);
+    expect(await screen.findByRole("alert")).toHaveTextContent("server down");
+    fail = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(level()).toHaveTextContent("pebble"));
+  });
+});

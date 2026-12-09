@@ -1,0 +1,164 @@
+// Loads one level of the canvas from the API: the cards of a scope and, for
+// the containers among them, the cards they hold.
+import { WorkspaceData, type Crumb, type Granularity } from "../../lib/workspace";
+import {
+  MAX_CARDS,
+  areaCard,
+  itemCard,
+  keepMostConnected,
+  type Area,
+  type HierarchyItem,
+  type HierarchyView,
+  type LevelSource,
+  type Link,
+  type RepoSummary,
+  type SourceItem,
+} from "./model";
+
+/** The reads the canvas needs. `WorkspaceData` answers them and caches per graph. */
+export interface CanvasApi {
+  repo(): Promise<RepoSummary>;
+  /** A hierarchy item and its children; no id is the repository root. */
+  hierarchy(id?: string): Promise<HierarchyView>;
+}
+
+export interface LevelOptions {
+  granularity?: Granularity;
+  /** Cards per screen; containers are only loaded for the items that can be shown. */
+  budget?: number;
+  /** Keys the reader unfolded. */
+  expanded?: ReadonlySet<string>;
+}
+
+/** At most this many requests at once. */
+const CONCURRENCY = 6;
+
+/** `Promise.all(items.map(f))` with at most `CONCURRENCY` calls running. */
+export async function inBatches<T, R>(items: readonly T[], f: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await f(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker));
+  return out;
+}
+
+export class CanvasData {
+  constructor(private readonly api: CanvasApi = new WorkspaceData()) {}
+
+  repo(): Promise<RepoSummary> {
+    return this.api.repo();
+  }
+
+  /** A view, or null when it cannot be read: the item is then drawn as a plain card. */
+  private async view(id: string): Promise<HierarchyView | null> {
+    try {
+      return await this.api.hierarchy(id);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The level a breadcrumb step opens; null or the repository step is the top: the areas. */
+  async level(scope: Crumb | null, opts: LevelOptions = {}): Promise<LevelSource> {
+    const repo = await this.api.repo();
+    if (!scope || scope.level === "repo") {
+      if (repo.areas.length) return this.areas(repo);
+      // No areas (a tiny repository): the top of the hierarchy instead.
+      return this.items(await this.api.hierarchy(), repo.name, opts);
+    }
+    if (scope.level === "area") {
+      const area = repo.areas.find((a) => a.id === scope.id);
+      if (!area) throw new Error(`There is no area ${scope.label} in this graph any more.`);
+      return this.area(area, opts);
+    }
+    return this.items(await this.api.hierarchy(scope.id), scope.label, opts);
+  }
+
+  /** Each member's view, and the links between members found in their parents' views. */
+  private async members(area: Area): Promise<{ views: HierarchyView[]; links: Link[] }> {
+    const views = (await inBatches(area.members, (m) => this.view(m))).filter((v): v is HierarchyView => v !== null);
+    const ids = new Set(views.map((v) => v.item.id));
+    const parents = [...new Set(views.map((v) => v.item.parent).filter((p): p is string => p !== null))];
+    const parentViews = await inBatches(parents, (p) => this.view(p));
+    const links = parentViews.flatMap((v) => v?.links ?? []).filter((l) => ids.has(l.source) && ids.has(l.target));
+    return { views, links };
+  }
+
+  /** The top level: one card per area; an area of several parts holds them as cards. */
+  private async areas(repo: RepoSummary): Promise<LevelSource> {
+    const all = await inBatches(repo.areas, (a) => this.members(a));
+    const items: SourceItem[] = repo.areas.map((area, i) => {
+      const { views, links } = all[i]!;
+      return {
+        card: areaCard(area, views.map((v) => v.item)),
+        inner: views.length >= 2 ? { cards: views.map(ownCard), links } : null,
+      };
+    });
+    return { key: repo.root, title: repo.name, noun: "areas", items, links: repo.area_links };
+  }
+
+  /** An area opened: its members, each holding its children. */
+  private async area(area: Area, opts: LevelOptions): Promise<LevelSource> {
+    const { views, links } = await this.members(area);
+    const shown = this.shown(
+      area.id,
+      views.map((v) => v.item.id),
+      links,
+      opts,
+    );
+    const items: SourceItem[] = views.map((v) => ({
+      card: ownCard(v),
+      inner: shown.has(v.item.id) && holds(v.item, opts) ? innerOf(v) : null,
+    }));
+    return { key: area.id, title: area.name, noun: "parts", items, links };
+  }
+
+  /** A hierarchy item opened: its children; those with children of their own hold them. */
+  private async items(view: HierarchyView, title: string, opts: LevelOptions): Promise<LevelSource> {
+    const nodes = new Map(view.nodes.map((n) => [n.id, n]));
+    const shown = this.shown(
+      view.item.id,
+      view.children.map((c) => c.id),
+      view.links,
+      opts,
+    );
+    const open = view.children.filter((c) => shown.has(c.id) && holds(c, opts));
+    const views = new Map<string, HierarchyView | null>();
+    await inBatches(open, async (c) => views.set(c.id, await this.view(c.id)));
+    const items: SourceItem[] = view.children.map((c) => {
+      const v = views.get(c.id);
+      return { card: itemCard(c, c.node ? nodes.get(c.node) : null), inner: v ? innerOf(v) : null };
+    });
+    const noun = view.item.level === "file" || view.item.level === "symbol" ? "symbols" : "items";
+    return { key: view.item.id, title, noun, items, links: view.links };
+  }
+
+  /** The children that can be on screen, so containers are loaded only for those. */
+  private shown(key: string, ids: readonly string[], links: readonly Link[], opts: LevelOptions): Set<string> {
+    const budget = opts.budget ?? MAX_CARDS;
+    if (opts.expanded?.has(key) || ids.length <= budget) return new Set(ids);
+    return new Set(keepMostConnected(ids, links, budget - 1));
+  }
+}
+
+/** Whether an item is drawn as a container of its children. Files hold their symbols only at symbol granularity. */
+function holds(item: HierarchyItem, opts: LevelOptions): boolean {
+  if (item.children.length < 2) return false;
+  return item.level !== "file" || opts.granularity === "symbols";
+}
+
+function ownCard(v: HierarchyView): ReturnType<typeof itemCard> {
+  const node = v.item.node ? v.nodes.find((n) => n.id === v.item.node) : null;
+  return itemCard(v.item, node);
+}
+
+function innerOf(v: HierarchyView): SourceItem["inner"] {
+  if (v.children.length < 2) return null;
+  const nodes = new Map(v.nodes.map((n) => [n.id, n]));
+  return { cards: v.children.map((c) => itemCard(c, c.node ? nodes.get(c.node) : null)), links: v.links };
+}

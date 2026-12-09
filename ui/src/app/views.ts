@@ -1,15 +1,17 @@
-// The views the canvas can show. The card canvas (UX2) adds itself here and
-// becomes the first entry; the Sigma map stays reachable.
+// The views the canvas can show. The first entry is the default: the card
+// canvas. The Sigma map stays reachable as "Overview graph".
+import CardCanvas from "../features/canvas/Route.svelte";
 import { mapHash, mapHref } from "../features/map/url";
 import { views as registry } from "../lib/registry";
 import { routes } from "../lib/routes";
 import type { CanvasView } from "../lib/workspace";
 
 /** Views shown as toolbar tabs; the rest go in the "More" menu. */
-const PRIMARY = new Set(["start", "map", "trace"]);
+const PRIMARY = new Set(["explore", "start", "map", "trace"]);
 
 const extra: Record<string, Partial<CanvasView>> = {
   map: {
+    label: "Overview graph",
     // On the map a breadcrumb step selects that item in its frame.
     crumbHref: (c) =>
       c.node
@@ -21,13 +23,16 @@ const extra: Record<string, Partial<CanvasView>> = {
   },
 };
 
-export const canvasViews: CanvasView[] = routes.map((r) => ({
-  id: r.id,
-  label: r.label,
-  component: registry[r.id]!,
-  primary: PRIMARY.has(r.id),
-  ...extra[r.id],
-}));
+export const canvasViews: CanvasView[] = [
+  { id: "explore", label: "Explore", component: CardCanvas, primary: true },
+  ...routes.map((r) => ({
+    id: r.id,
+    label: r.label,
+    component: registry[r.id]!,
+    primary: PRIMARY.has(r.id),
+    ...extra[r.id],
+  })),
+];
 
 export const DEFAULT_VIEW = canvasViews[0]!.id;
 
