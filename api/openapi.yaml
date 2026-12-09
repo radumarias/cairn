@@ -51,8 +51,11 @@ info:
       them. `getRepo`, `getHierarchy`, `getNeighbours` and `getTrace` have one.
       `getNode` names nodes only inside hierarchy items, which carry their own
       label, so it has none.
-    - File paths are relative to the repository root and use `/`. Line numbers
-      start at 1 and ranges include both ends.
+    - File paths are relative to the repository root and use `/`. A path that
+      is absolute, has a `..` segment, or reaches outside the repository
+      through a symbolic link is not a file path of this API: the server
+      neither reads nor serves it, even when `graph.json` names it. Line
+      numbers start at 1 and ranges include both ends.
     - Text taken from the repository or from an agent (labels, signatures, doc
       comments, source, narration) is plain text. A client must never render it
       as HTML.
@@ -175,10 +178,11 @@ paths:
       summary: Source slice
       description: |
         Lines of one source file. Only files named in the graph or in graphify's
-        manifest are served; any other path, including one that leaves the
-        repository, gets `404`. A file with no text counts as one empty line. A
-        `start` after the last line of the file, or an `end` before `start`,
-        gets `400`.
+        manifest are served, and only when the path, once normalised and with
+        symbolic links resolved, lies inside the repository; any other path
+        gets `404`, whatever the graph says. A file with no text counts as one
+        empty line. A `start` after the last line of the file, or an `end`
+        before `start`, gets `400`.
       parameters:
         - name: file
           in: query
@@ -224,7 +228,8 @@ paths:
       summary: Search
       description: |
         Fuzzy search over node labels and file paths. An ambiguous name returns
-        every candidate; the server never picks one on the reader's behalf.
+        its candidates, best first and up to `limit`; the server never picks one
+        on the reader's behalf.
       parameters:
         - name: q
           in: query
@@ -353,7 +358,11 @@ paths:
       description: |
         Server-sent events for live refresh. Each event's `event` field is the
         `type` of the JSON object in its `data` field. The server sends a comment
-        line as a keep-alive; clients ignore it.
+        line as a keep-alive; clients ignore it. The stream has no event ids and
+        does not replay: a browser reconnects by itself after a dropped
+        connection, and an event sent meanwhile is lost. A client therefore
+        loads its views again every time the stream opens, as well as on each
+        `graph_updated` event.
       responses:
         "200":
           description: |
