@@ -3,7 +3,9 @@
 //! graphify gives each code node an id, a label, a file and a start line.
 //! Enrichment reads the file and fills in what graphify leaves out: the
 //! node's [`NodeKind`], its full line range, its signature, its leading doc
-//! comment and a hash of its text. It never changes a node's id, label, file or
+//! comment and a hash of its text. It also sets each node's `category` from its
+//! file path ([`classify`]) and names a file graphify lists without a kind
+//! ([`NodeKind::File`]). It never changes a node's id, label, file or
 //! community.
 //!
 //! ```no_run
@@ -25,11 +27,13 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use cairn_core::{Node, NodeId, NodeKind, Span};
 use rayon::prelude::*;
 
+pub mod category;
 pub mod complexity;
 pub mod concepts;
 pub mod lang;
 pub mod summary;
 
+pub use category::classify;
 pub use lang::{Language, Outline, OutlineError, Symbol};
 
 /// Files larger than this are not read; their nodes stay unmatched.
@@ -63,7 +67,8 @@ pub struct EnrichReport {
     pub code_nodes: usize,
     /// Code nodes that got a kind other than [`NodeKind::Unknown`].
     pub matched: usize,
-    /// Nodes left alone: external, without a file, or not in a code file.
+    /// Nodes whose kind and span were left alone: external, without a file, or not
+    /// in a code file. Their `category` is still set when they have a file.
     pub skipped: usize,
     /// Distinct file contents parsed in this run.
     pub files_parsed: usize,
@@ -189,6 +194,24 @@ struct FileOutcome {
     parsed: bool,
 }
 
+/// Sets the category of a node from its file, and names a file graphify lists
+/// without a kind. An external node or one without a file stays as it is.
+fn categorise(node: &mut Node) {
+    if node.kind == NodeKind::External {
+        return;
+    }
+    let Some(file) = node.file.as_deref() else {
+        return;
+    };
+    node.category = category::classify(file);
+    if node.kind == NodeKind::Unknown
+        && lang::for_path(file).is_none()
+        && file.rsplit('/').next() == Some(node.label.as_str())
+    {
+        node.kind = NodeKind::File;
+    }
+}
+
 impl Enricher {
     /// An enricher with an empty cache.
     pub fn new() -> Self {
@@ -207,6 +230,9 @@ impl Enricher {
     /// every problem is a per-node entry in [`EnrichReport::unmatched`].
     pub fn enrich(&self, repo: &Path, nodes: &mut [Node]) -> EnrichReport {
         let mut report = EnrichReport::default();
+        for node in nodes.iter_mut() {
+            categorise(node);
+        }
         let mut by_file: BTreeMap<&str, (&'static dyn Language, Vec<usize>)> = BTreeMap::new();
         for (i, node) in nodes.iter().enumerate() {
             let lang = node

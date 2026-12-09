@@ -16,6 +16,7 @@
     type WorkspaceApi,
   } from "../lib/workspace";
   import Breadcrumb from "./Breadcrumb.svelte";
+  import FilterBar from "../features/filters/categories/FilterBar.svelte";
   import SidePanel from "./SidePanel.svelte";
   import Toolbar from "./Toolbar.svelte";
   import { DEFAULT_VIEW, canvasViews, viewById } from "./views";
@@ -173,6 +174,7 @@
     onhelp={() => (helpOpen = true)}
     onwelcome={() => (welcomeOpen = true)}
   />
+  <FilterBar {data} />
   <Breadcrumb trail={ws.trail} onjump={jump} />
   <div class="body">
     <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id}>
@@ -198,7 +200,7 @@
   .shell {
     height: 100vh;
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
     overflow: hidden;
   }
   .body {
