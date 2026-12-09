@@ -1,12 +1,23 @@
 //! axum routes, SSE, embedded UI assets.
+//!
+//! ```text
+//! let snapshot = Snapshot::build(&repo, load_graph(&out)?)?;
+//! let state = AppState::new(repo, snapshot);
+//! let running = bind(ServeConfig::default(), state).await?;
+//! println!("{}", running.url);
+//! running.serve().await?;
+//! ```
 
+mod app;
+mod assets;
+mod error;
 pub mod routes;
+mod serve;
+pub mod source;
+mod state;
 pub mod watch;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_compiles() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "cairn-server");
-    }
-}
+pub use app::app;
+pub use error::ApiError;
+pub use serve::{Running, ServeConfig, ServeError, bind, random_token};
+pub use state::{AppState, Snapshot};
