@@ -245,6 +245,32 @@ fn search_accepts_labels_as_displayed() {
 }
 
 #[test]
+fn search_puts_repository_symbols_before_import_stubs() {
+    // graphify 0.9.128 adds an external, file-less node for an import it does
+    // not resolve, labelled with the bare name: `handle_request` beside the
+    // real `handle_request()`. Typing the name must open the real one.
+    let doc = json!({
+        "graph": {"schema_version": 1},
+        "nodes": [
+            {"id": "handle_request", "label": "handle_request", "source_file": "", "external": true},
+            {"id": "formatter", "label": "Formatter"},
+            node("src_app_handle_request", "handle_request()", "src/app.rs", 7),
+            node("src_fmt_formatter", "Formatter()", "src/fmt.rs", 1),
+        ],
+        "links": [],
+    });
+    let g = parse_graph(doc.to_string().as_bytes()).unwrap();
+    assert_eq!(
+        ids(&search(&g, "handle_request", None, 5).nodes),
+        ["src_app_handle_request", "handle_request"]
+    );
+    assert_eq!(
+        ids(&search(&g, "formatter", None, 5).nodes),
+        ["src_fmt_formatter", "formatter"]
+    );
+}
+
+#[test]
 fn tests_for_is_strict() {
     let doc = json!({
         "graph": {"schema_version": 1},

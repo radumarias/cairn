@@ -43,6 +43,8 @@ test("Start here shows the repository, its areas and entry points", async ({ pag
   await expect(page.getByRole("heading", { name: "rust-notes" })).toBeVisible();
   await expect(page.getByText(/\d+ nodes, \d+ edges, \d+ files\. graphify 0\.9\./)).toBeVisible();
   await expect(page.locator("ul.areas li").first()).toBeVisible();
+  // Area names come from paths inside the repository, never its own name.
+  await expect(page.locator("ul.areas")).not.toContainText("rust-notes/");
 
   // The binary's main is an entry point, and it opens in the node panel.
   const entry = page.locator("ul.symbols").first().getByRole("link", { name: /^main/ });
@@ -68,6 +70,40 @@ test("search finds a symbol and the node panel shows its code and callers", asyn
   await caller.first().click();
   await expect(page.getByRole("heading", { level: 2, name: /save/ })).toBeVisible();
   await expect(page.locator(".where code")).toHaveText("src/store.rs");
+
+  // graphify also adds a file-less stub named `handle_request` for an import
+  // it does not resolve; search opens the real function first.
+  await search(page, "handle_request");
+  await expect(page.locator(".where code")).toHaveText("src/app.rs");
+});
+
+test("every symbol in the hierarchy is found by its name and opens", async ({ request }) => {
+  const api = (path: string) => url("api/" + path);
+  type Item = { id: string; level: string; children: string[]; node: string | null };
+  type Node = { id: string; label: string };
+  const symbols = new Map<string, Node>();
+  const queue = [""];
+  while (queue.length) {
+    const id = queue.shift()!;
+    const res = await request.get(api("hierarchy" + (id ? "?id=" + encodeURIComponent(id) : "")));
+    expect(res.ok(), `hierarchy ${id}`).toBe(true);
+    const view = (await res.json()) as { children: Item[]; nodes: Node[] };
+    const byId = new Map(view.nodes.map((n) => [n.id, n]));
+    for (const c of view.children) {
+      if (c.level === "symbol" && c.node) symbols.set(c.node, byId.get(c.node)!);
+      if (c.children.length) queue.push(c.id);
+    }
+  }
+  expect(symbols.size).toBeGreaterThan(20);
+  for (const n of symbols.values()) {
+    const found = await request.get(api(`search?q=${encodeURIComponent(n.label)}&limit=100`));
+    const ids = ((await found.json()) as { nodes: Node[] }).nodes.map((m) => m.id);
+    expect(ids, `search for ${n.label}`).toContain(n.id);
+    for (const what of ["node", "neighbours"]) {
+      const res = await request.get(api(`${what}?id=${encodeURIComponent(n.id)}`));
+      expect(res.status(), `${what} ${n.id}`).toBe(200);
+    }
+  }
 });
 
 test("the map opens at the areas and a deep link lands on a symbol", async ({ page }) => {
@@ -87,37 +123,51 @@ test("the map opens at the areas and a deep link lands on a symbol", async ({ pa
   await expect(page.getByRole("listbox").getByRole("option", { selected: true })).toContainText("check_title");
 });
 
-test("trace follows the request from main to check_title", async ({ page }) => {
+/** Picks a node in one trace picker: search `q`, choose the match in `file`. */
+async function pick(page: Page, label: "From" | "To", q: string, file: string) {
+  const box = page.getByRole("searchbox", { name: label, exact: true });
+  const picker = page.locator("form.picker").filter({ has: box });
+  await box.fill(q);
+  await picker.getByRole("button", { name: "Search" }).click();
+  await page
+    .getByRole("list", { name: `${label} candidates` })
+    .getByRole("button")
+    .filter({ hasText: new RegExp(`^\\.?${q}\\b`) })
+    .filter({ hasText: file })
+    .first()
+    .click();
+  await expect(picker.getByText("Picked:")).toBeVisible();
+  await expect(picker.locator("strong")).toContainText(q);
+}
+
+test("trace follows the calls from main into the handler", async ({ page }) => {
   await page.goto(url("#/trace"));
   await expect(page.getByRole("heading", { name: "Trace" })).toBeVisible();
+  await pick(page, "From", "main", "src/main.rs");
+  await pick(page, "To", "create_note", "src/handler.rs");
 
-  for (const [label, q, file] of [
-    ["From", "main", "src/main.rs"],
-    ["To", "check_title", "src/validate.rs"],
-  ] as const) {
-    const picker = page.locator("form.picker").filter({ hasText: label });
-    await picker.getByRole("searchbox").fill(q);
-    await picker.getByRole("button", { name: "Search" }).click();
-    const candidate = page
-      .getByRole("list", { name: `${label} candidates` })
-      .getByRole("button")
-      .filter({ hasText: new RegExp(`^${q}\\b`) })
-      .filter({ hasText: file });
-    await candidate.first().click();
-    await expect(picker).toContainText("Picked:");
-  }
-
-  const chain = page.getByRole("list", { name: "Trace" });
-  await expect(chain).toBeVisible();
-  const hops = chain.locator("li.hop > a");
-  await expect(hops.first()).toHaveText(/^main/);
-  await expect(hops.last()).toHaveText(/check_title/);
-  const labels = await hops.allTextContents();
-  for (const step of ["handle_request", "dispatch", "create_note", "create", "save"]) {
-    expect(labels.some((l) => l.includes(step)), `${step} in ${labels.join(" -> ")}`).toBe(true);
-  }
+  const hops = page.getByRole("list", { name: "Trace" }).locator("li.hop > a");
+  await expect(hops).toHaveText([/^main/, /^handle_request/, /^dispatch/, /^create_note/]);
+  await expect(page.getByRole("list", { name: "Trace" }).locator(".edge")).toHaveText([/calls/, /calls/, /calls/]);
 
   // Every hop opens in the node panel.
   await hops.nth(1).click();
   await expect(page.getByRole("heading", { level: 2, name: /handle_request/ })).toBeVisible();
+});
+
+test("trace reaches the leaf of the flow", async ({ page }) => {
+  await page.goto(url("#/trace"));
+  await pick(page, "From", "save", "src/store.rs");
+  await pick(page, "To", "check_title", "src/validate.rs");
+  const chain = page.getByRole("list", { name: "Trace" });
+  await expect(chain.locator("li.hop > a")).toHaveText([/save/, /^check_title/]);
+
+  // From the entry point: graphify 0.9.128 records no call for a method
+  // called on a value (`svc.create(..)`, `self.store.save(..)`), so the
+  // directed trace stops and says so; the undirected one still connects them.
+  await pick(page, "From", "main", "src/main.rs");
+  await expect(page.getByRole("status")).toContainText("No path connects these two following edge direction");
+  await page.getByLabel("Follow edges in their direction only").uncheck();
+  await expect(chain.locator("li.hop > a").first()).toHaveText(/^main/);
+  await expect(chain.locator("li.hop > a").last()).toHaveText(/^check_title/);
 });

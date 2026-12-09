@@ -1,6 +1,6 @@
 # Cairn implementation plan
 
-Status: planning is complete and no code is written yet. Written on 2026-12-09.
+Status: M1 (read-only explorer) is built and its end-to-end test passes in CI with the real graphify; the M1 gate is pending gate review. Written on 2026-12-09.
 Tasks live as GitHub issues; this file is the map of how they fit together.
 
 Companion files: [ARCHITECTURE.md](ARCHITECTURE.md) (design and hard requirements),
@@ -401,7 +401,7 @@ Gate tasks record their outcome here.
 
 | Milestone | Gate task | Result | Date |
 | --- | --- | --- | --- |
-| M1 Read-only explorer | T19 | not started | |
+| M1 Read-only explorer | T19 | pending gate review ([#68](https://github.com/radumarias/cairn/pull/68)) | 2026-12-09 |
 | M2 Paths and progress | T27 | not started | |
 | M3 Narration and Ask via local agents | T40 | not started | |
 

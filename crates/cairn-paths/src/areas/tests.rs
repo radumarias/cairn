@@ -285,6 +285,24 @@ fn names_come_from_paths_never_say_community_and_stay_unique() {
 }
 
 #[test]
+fn a_root_package_is_left_out_of_names() {
+    // A Cargo.toml at the root makes a root package labelled like the repo;
+    // `src/lib.rs` is still named `src/lib.rs`, not `notes/src/lib.rs`.
+    let mut j = GraphJson::new();
+    for path in ["src/lib.rs", "src/validate.rs", "w/mod.rs"] {
+        j.file(path, None);
+    }
+    let g = j.graph();
+    let packages: BTreeSet<String> = [String::new()].into();
+    let tree = Hierarchy::build_with_packages(&g, "notes", &packages);
+    let drafts = [
+        Draft::new(&tree, vec![HierarchyId::new("file:src/lib.rs")]),
+        Draft::new(&tree, vec![HierarchyId::new("file:w/mod.rs")]),
+    ];
+    assert_eq!(name::names(&tree, &drafts), ["src/lib.rs", "w/mod.rs"]);
+}
+
+#[test]
 fn islands_become_areas_with_cohesion_and_hubs() {
     let mut j = GraphJson::new();
     // Five islands of two files that only talk inside themselves.

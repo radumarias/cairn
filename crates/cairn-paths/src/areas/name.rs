@@ -119,12 +119,13 @@ fn shared_package(tree: &Hierarchy, draft: &Draft) -> Option<String> {
 }
 
 /// The path of a file down from its nearest ancestor whose name says
-/// something (`w/mod.rs`, `src/lib.rs`); the repository is left out.
+/// something (`w/mod.rs`, `src/lib.rs`); the repository, and the root
+/// package that stands for it, are left out.
 fn named_ancestor(tree: &Hierarchy, item: &HierarchyItem) -> String {
     let mut labels = vec![item.label.as_str()];
     let mut at = tree.parent(&item.id);
     while let Some(p) = at {
-        if p.level == HierarchyLevel::Repo {
+        if p.level == HierarchyLevel::Repo || p.id.as_str() == ROOT_PACKAGE_ID {
             break;
         }
         labels.push(&p.label);
