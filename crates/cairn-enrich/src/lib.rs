@@ -293,9 +293,10 @@ impl Enricher {
         };
 
         let lines = LineIndex::new(&source);
+        let index = SymbolIndex::new(outline);
         outcome.nodes = indices
             .iter()
-            .map(|&i| (i, match_node(&nodes[i], file, outline, &lines)))
+            .map(|&i| (i, match_node(&nodes[i], file, &index, &lines)))
             .collect();
         outcome
     }
@@ -379,11 +380,45 @@ fn content_hash(text: &str) -> String {
         .collect()
 }
 
+/// A file's symbols indexed by match key, built once per file and run.
+struct SymbolIndex<'a> {
+    outline: &'a Outline,
+    by_key: HashMap<String, Vec<&'a Symbol>>,
+}
+
+impl<'a> SymbolIndex<'a> {
+    fn new(outline: &'a Outline) -> Self {
+        let mut by_key: HashMap<String, Vec<&'a Symbol>> = HashMap::new();
+        for symbol in &outline.symbols {
+            let mut keys: Vec<String> = symbol.names.iter().flat_map(|n| match_keys(n)).collect();
+            keys.sort();
+            keys.dedup();
+            for key in keys {
+                by_key.entry(key).or_default().push(symbol);
+            }
+        }
+        Self { outline, by_key }
+    }
+
+    /// Symbols that share a key with `keys`, each once, in source order.
+    fn named(&self, keys: &[String]) -> Vec<&'a Symbol> {
+        let mut found: Vec<&'a Symbol> = keys
+            .iter()
+            .filter_map(|k| self.by_key.get(k))
+            .flatten()
+            .copied()
+            .collect();
+        found.sort_by_key(|s| (s.span.start, s.span.end, s.head.start));
+        found.dedup_by(|a, b| std::ptr::eq(*a, *b));
+        found
+    }
+}
+
 /// Matches one node against a file's outline; see [`MatchRule`].
 fn match_node(
     node: &Node,
     file: &str,
-    outline: &Outline,
+    index: &SymbolIndex<'_>,
     lines: &LineIndex<'_>,
 ) -> Result<(Found, MatchRule), UnmatchedReason> {
     let label = node.label.trim();
@@ -397,26 +432,20 @@ fn match_node(
             kind: NodeKind::File,
             span,
             signature: None,
-            doc: outline.file_doc.clone(),
+            doc: index.outline.file_doc.clone(),
             content_hash: content_hash(lines.text(span)),
         };
         return Ok((found, MatchRule::File));
     }
 
-    let keys = match_keys(label);
     let line = node.span.map(|s| s.start);
     let heads = |s: &&Symbol| line.is_some_and(|l| s.head.start <= l && l <= s.head.end);
-    let named = |s: &&Symbol| {
-        s.names
-            .iter()
-            .any(|n| match_keys(n).iter().any(|k| keys.contains(k)))
-    };
+    let mut by_name = index.named(&match_keys(label));
 
-    let at_line_named: Vec<&Symbol> = outline.symbols.iter().filter(heads).filter(named).collect();
+    let at_line_named: Vec<&Symbol> = by_name.iter().copied().filter(heads).collect();
     let (symbol, rule) = if let Some(s) = innermost(&at_line_named) {
         (s, MatchRule::LineAndName)
     } else {
-        let mut by_name: Vec<&Symbol> = outline.symbols.iter().filter(named).collect();
         if by_name.len() > 1 && !label.starts_with("impl") {
             by_name.retain(|s| s.kind != NodeKind::Impl);
         }
@@ -431,7 +460,7 @@ fn match_node(
             [s] => (*s, MatchRule::NameOnly),
             [_, _, ..] => return Err(UnmatchedReason::Ambiguous(by_name.len())),
             [] => {
-                let at_line: Vec<&Symbol> = outline.symbols.iter().filter(heads).collect();
+                let at_line: Vec<&Symbol> = index.outline.symbols.iter().filter(heads).collect();
                 match at_line.as_slice() {
                     [s] => (*s, MatchRule::LineOnly),
                     [] => return Err(UnmatchedReason::NoSymbol),

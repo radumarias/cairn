@@ -175,6 +175,7 @@ dependencies = [
  "cairn-core",
  "rayon",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tree-sitter",
  "tree-sitter-rust",
