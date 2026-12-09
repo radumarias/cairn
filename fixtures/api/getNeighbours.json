@@ -1,0 +1,116 @@
+{
+  "nodes": [
+    {
+      "id": "router_router_route",
+      "label": ".route()",
+      "kind": "method",
+      "file": "src/router.rs",
+      "span": {
+        "start": 13,
+        "end": 21
+      },
+      "signature": "pub fn route(&self, request: &Request) -> Response",
+      "doc": "Picks the store call that answers a request.",
+      "community": 0,
+      "content_hash": "168a30ae90b12880"
+    },
+    {
+      "id": "server_handle",
+      "label": "handle()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 18,
+        "end": 23
+      },
+      "signature": "fn handle(router: &Router<MemoryStore>, line: &str) -> Response",
+      "doc": "Parses one line and hands the request to the router.",
+      "community": 0,
+      "content_hash": "14b20c7c2b9e6ee3"
+    },
+    {
+      "id": "router_router",
+      "label": "Router<S>",
+      "kind": "struct",
+      "file": "src/router.rs",
+      "span": {
+        "start": 5,
+        "end": 7
+      },
+      "signature": "pub struct Router<S: Store>",
+      "doc": "Maps a request to a call on the store.",
+      "community": 0,
+      "content_hash": "c024b41024887862"
+    },
+    {
+      "id": "store_memorystore_get",
+      "label": ".get()",
+      "kind": "method",
+      "file": "src/store.rs",
+      "span": {
+        "start": 17,
+        "end": 19
+      },
+      "signature": "fn get(&self, key: &str) -> Option<String>",
+      "doc": null,
+      "community": 1,
+      "content_hash": "56b9094ca3bf31ac"
+    },
+    {
+      "id": "store_memorystore_put",
+      "label": ".put()",
+      "kind": "method",
+      "file": "src/store.rs",
+      "span": {
+        "start": 21,
+        "end": 23
+      },
+      "signature": "fn put(&self, key: &str, value: &str)",
+      "doc": null,
+      "community": 1,
+      "content_hash": "8887bae0c080269a"
+    }
+  ],
+  "edges": [
+    {
+      "source": "server_handle",
+      "target": "router_router_route",
+      "relation": "calls",
+      "confidence": "EXTRACTED",
+      "score": 1.0,
+      "file": "src/server.rs",
+      "line": 21,
+      "context": null
+    },
+    {
+      "source": "router_router",
+      "target": "router_router_route",
+      "relation": "method",
+      "confidence": "EXTRACTED",
+      "score": 1.0,
+      "file": "src/router.rs",
+      "line": 13,
+      "context": null
+    },
+    {
+      "source": "router_router_route",
+      "target": "store_memorystore_get",
+      "relation": "calls",
+      "confidence": "INFERRED",
+      "score": 0.8,
+      "file": "src/router.rs",
+      "line": 15,
+      "context": "call through the Store trait"
+    },
+    {
+      "source": "router_router_route",
+      "target": "store_memorystore_put",
+      "relation": "calls",
+      "confidence": "INFERRED",
+      "score": 0.8,
+      "file": "src/router.rs",
+      "line": 17,
+      "context": "call through the Store trait"
+    }
+  ]
+}

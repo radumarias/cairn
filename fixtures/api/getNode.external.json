@@ -1,0 +1,14 @@
+{
+  "node": {
+    "id": "std_collections_hashmap",
+    "label": "HashMap",
+    "kind": "external",
+    "file": null,
+    "span": null,
+    "signature": null,
+    "doc": null,
+    "community": null,
+    "content_hash": null
+  },
+  "ancestors": []
+}

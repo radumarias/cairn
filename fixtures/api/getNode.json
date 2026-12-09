@@ -1,0 +1,81 @@
+{
+  "node": {
+    "id": "router_router_route",
+    "label": ".route()",
+    "kind": "method",
+    "file": "src/router.rs",
+    "span": {
+      "start": 13,
+      "end": 21
+    },
+    "signature": "pub fn route(&self, request: &Request) -> Response",
+    "doc": "Picks the store call that answers a request.",
+    "community": 0,
+    "content_hash": "168a30ae90b12880"
+  },
+  "ancestors": [
+    {
+      "id": "repo",
+      "level": "repo",
+      "label": "pebble",
+      "parent": null,
+      "children": [
+        "pkg:pebble"
+      ],
+      "node": null
+    },
+    {
+      "id": "pkg:pebble",
+      "level": "package",
+      "label": "pebble",
+      "parent": "repo",
+      "children": [
+        "mod:src",
+        "mod:tests"
+      ],
+      "node": null
+    },
+    {
+      "id": "mod:src",
+      "level": "module",
+      "label": "src",
+      "parent": "pkg:pebble",
+      "children": [
+        "file:src/lib.rs",
+        "file:src/main.rs",
+        "file:src/router.rs",
+        "file:src/server.rs",
+        "file:src/store.rs"
+      ],
+      "node": null
+    },
+    {
+      "id": "file:src/router.rs",
+      "level": "file",
+      "label": "router.rs",
+      "parent": "mod:src",
+      "children": [
+        "sym:router_router"
+      ],
+      "node": "router_rs"
+    },
+    {
+      "id": "sym:router_router",
+      "level": "symbol",
+      "label": "Router<S>",
+      "parent": "file:src/router.rs",
+      "children": [
+        "sym:router_router_route"
+      ],
+      "node": "router_router"
+    },
+    {
+      "id": "sym:router_router_route",
+      "level": "symbol",
+      "label": ".route()",
+      "parent": "sym:router_router",
+      "children": [],
+      "node": "router_router_route"
+    }
+  ]
+}

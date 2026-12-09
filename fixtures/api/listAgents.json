@@ -1,0 +1,33 @@
+{
+  "agents": [
+    {
+      "id": "claude-code",
+      "installed": true,
+      "signed_in": true,
+      "version": "2.1.321",
+      "sign_in_command": "claude auth login"
+    },
+    {
+      "id": "codex",
+      "installed": true,
+      "signed_in": false,
+      "version": "0.50.0",
+      "sign_in_command": "codex login"
+    },
+    {
+      "id": "gemini",
+      "installed": false,
+      "signed_in": false,
+      "version": null,
+      "sign_in_command": null
+    },
+    {
+      "id": "ollama",
+      "installed": false,
+      "signed_in": false,
+      "version": null,
+      "sign_in_command": null
+    }
+  ],
+  "selected": "claude-code"
+}

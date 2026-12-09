@@ -1,0 +1,9 @@
+{
+  "file": "src/router.rs",
+  "span": {
+    "start": 12,
+    "end": 21
+  },
+  "total_lines": 23,
+  "text": "    /// Picks the store call that answers a request.\n    pub fn route(&self, request: &Request) -> Response {\n        match request {\n            Request::Get(key) => Response::from(self.store.get(key)),\n            Request::Put(key, value) => {\n                self.store.put(key, value);\n                Response::Stored\n            }\n        }\n    }"
+}
