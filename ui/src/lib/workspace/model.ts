@@ -87,13 +87,12 @@ export type Action =
   | { type: "location"; location: WorkspaceLocation };
 
 function select(s: WorkspaceState, node: string | null): WorkspaceState {
-  if (node === s.selection) return node ? { ...s, tab: "info" } : s;
-  if (node === null) {
-    // Keep the scope; drop the step that stood for the old selection.
-    const last = s.trail.at(-1);
-    const trail = last && last.node === s.selection && last.level === "symbol" ? s.trail.slice(0, -1) : s.trail;
-    return { ...s, selection: null, trail };
-  }
+  // The same node again (a fragment that repeats it) leaves the panel on the tab the reader chose.
+  if (node === s.selection) return s;
+  // Cleared from outside (the map moved to an item with no node): the old path no longer
+  // says where the reader is, so only the root stays. Esc and the breadcrumb cut the path
+  // themselves before the fragment changes, so they keep their scope.
+  if (node === null) return { ...s, selection: null, trail: s.trail.slice(0, 1) };
   // A step already on the breadcrumb: cut back to it at once, no request needed.
   const at = s.trail.findIndex((c) => c.node === node);
   // Otherwise keep only the root until the new breadcrumb is resolved.

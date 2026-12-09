@@ -59,6 +59,7 @@ const viewTab = (name: string) => within(screen.getByRole("navigation", { name: 
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   localStorage.setItem(WELCOME_KEY, "seen");
   vi.stubGlobal("fetch", vi.fn(async (u: URL) => {
     const [status, body] = serve(new URL(String(u)));
@@ -161,6 +162,30 @@ describe("deep links", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("could not open the linked node");
     expect(screen.getAllByText("Picked:")).toHaveLength(1);
     expect(location.hash).toBe("#/trace?from=router_router_route&to=gone");
+  });
+
+  it("a node link reopens the view of the last visit in this tab", async () => {
+    sessionStorage.setItem("cairn.view", "trace");
+    at("#/node?id=router_router_route");
+    const first = render(App);
+    expect(await screen.findByRole("main", { name: "Trace canvas" })).toBeInTheDocument();
+    first.unmount();
+    // The map keeps its place in the fragment: it is written before the map opens.
+    sessionStorage.setItem("cairn.view", "map");
+    at("#/node?id=router_router_route");
+    render(App);
+    expect(await screen.findByRole("main", { name: "Map canvas" })).toBeInTheDocument();
+    expect(location.hash).toMatch(/^#\/map\?.*node=router_router_route/);
+    expect(await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ })).toBeInTheDocument();
+  });
+
+  it("a fragment that repeats the selection leaves the panel on its tab", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await waitFor(() => expect(crumbs()).toHaveLength(6));
+    await fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    await go("#/map?node=router_router_route");
+    expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("the Map tab opens the map at the selection", async () => {
@@ -306,6 +331,14 @@ describe("theme and welcome", () => {
     // It can still be opened from the toolbar.
     await fireEvent.click(screen.getByRole("button", { name: "Show the welcome" }));
     expect(screen.getByRole("dialog", { name: /Learn this codebase/ })).toBeInTheDocument();
+  });
+
+  it("a welcome nobody closed shows again", async () => {
+    localStorage.removeItem(WELCOME_KEY);
+    const first = render(App);
+    await screen.findByRole("dialog", { name: /Learn this codebase/ });
+    first.unmount();
+    expect(localStorage.getItem(WELCOME_KEY)).toBeNull();
   });
 
   it("Esc closes the welcome for good without moving the breadcrumb", async () => {

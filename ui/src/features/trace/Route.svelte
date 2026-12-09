@@ -50,6 +50,7 @@
   async function readLink() {
     const mine = ++reading;
     const ends = urlEnds();
+    const before = { from: from?.id ?? null, to: to?.id ?? null };
     directed = ends.directed;
     const load = async (id: string | null) => (id ? (await get("/api/node", { id })).node : null);
     const [a, b] = await Promise.allSettled([load(ends.from), load(ends.to)]);
@@ -57,6 +58,8 @@
     const failed: string[] = [];
     unresolved = { from: null, to: null };
     for (const [end, r, id] of [["from", a, ends.from], ["to", b, ends.to]] as const) {
+      // The reader picked this end while the link was loading: their pick stays.
+      if ((end === "from" ? from?.id : to?.id) !== (before[end] ?? undefined)) continue;
       if (r.status === "fulfilled") {
         if (r.value && (end === "from" ? from?.id : to?.id) !== r.value.id) {
           if (end === "from") from = r.value;
@@ -84,6 +87,9 @@
     // A throwaway value built and read here, not reactive state.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const p = new URLSearchParams();
+    // A picked end replaces a linked id that did not load.
+    if (from && unresolved.from) unresolved.from = null;
+    if (to && unresolved.to) unresolved.to = null;
     const a = from?.id ?? unresolved.from;
     const b = to?.id ?? unresolved.to;
     if (a) p.set("from", a);

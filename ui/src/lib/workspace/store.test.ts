@@ -110,6 +110,20 @@ describe("Workspace", () => {
     expect(ws.trail.at(-1)!.label).toBe("renamed()");
   });
 
+  it("drops a breadcrumb from the old graph that answers after the new one", async () => {
+    let release!: (d: NodeDetail) => void;
+    const old = fakeApi({ node: vi.fn(() => new Promise<NodeDetail>((ok) => (release = ok))) });
+    const ws = new Workspace();
+    ws.select("router_router_route");
+    const slow = ws.resolveTrail(new WorkspaceData(old));
+    const renamed = structuredClone(detail) as NodeDetail;
+    renamed.ancestors.at(-1)!.label = "new()";
+    await ws.resolveTrail(new WorkspaceData(fakeApi({ node: vi.fn(async () => renamed) })));
+    release(detail as NodeDetail);
+    await slow;
+    expect(ws.trail.at(-1)!.label).toBe("new()");
+  });
+
   it("asks again after a failure", async () => {
     let fail = true;
     const api = fakeApi({

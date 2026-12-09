@@ -29,6 +29,9 @@
   }
   let { api, welcome = true }: Props = $props();
 
+  /** The canvas view of this tab's last visit, for fragments that name none. */
+  const VIEW_KEY = "cairn.view";
+
   const ws = provideWorkspace(new Workspace({ view: DEFAULT_VIEW }));
   // A new graph (live refresh) starts with a fresh cache.
   const data = $derived.by(() => {
@@ -50,9 +53,38 @@
     ws.applyLocation(loc);
   }
 
+  /**
+   * On load, a fragment that names no view (`#/node?id=`) reopens the view of the last visit
+   * in this tab; a view that keeps its place in the fragment (the map) gets it written first.
+   */
+  function restoreView() {
+    if (parseLocation(location.hash).view !== undefined) return;
+    const last = viewById(session("get") ?? "");
+    if (!last) return;
+    const node = parseLocation(location.hash).node ?? null;
+    if (last.href) history.replaceState(null, "", last.href(node));
+    ws.setView(last.id);
+  }
+
+  function session(op: "get"): string | null;
+  function session(op: "set", value: string): void;
+  function session(op: "get" | "set", value?: string): string | null | void {
+    try {
+      if (op === "get") return sessionStorage.getItem(VIEW_KEY);
+      sessionStorage.setItem(VIEW_KEY, value!);
+    } catch {
+      return null;
+    }
+  }
+
+  // Before the effect below records the current view.
+  restoreView();
+  $effect(() => session("set", ws.view));
+
   /** Where a breadcrumb step leads: the view's own place for it, its node, or no selection. */
   function hrefFor(crumb: Crumb | undefined): string {
-    return (crumb && view.crumbHref?.(crumb)) ?? (crumb?.node ? nodeHash(crumb.node) : NO_SELECTION);
+    if (!crumb) return view.href?.(null) ?? NO_SELECTION;
+    return view.crumbHref?.(crumb) ?? (crumb.node ? nodeHash(crumb.node) : NO_SELECTION);
   }
 
   function navigate(href: string) {

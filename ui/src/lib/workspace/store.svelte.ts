@@ -94,7 +94,7 @@ export class Workspace {
     if (node === null) {
       if (this.trail.length) return;
       const repo = await data.repo();
-      if (this.selection === null && this.trail.length === 0) this.dispatch({ type: "trail", trail: rootTrail(repo), for: null });
+      if (this.#data === data && this.selection === null && this.trail.length === 0) this.dispatch({ type: "trail", trail: rootTrail(repo), for: null });
       return;
     }
     if (!fresh && last && last.node === node && this.trail.length > 1) return;
@@ -104,12 +104,14 @@ export class Workspace {
     this.#pending = node;
     try {
       const [repo, detail] = await Promise.all([data.repo(), data.node(node)]);
+      // The graph changed while this was loading: the newer call answers.
+      if (this.#data !== data) return;
       // A node outside the hierarchy (an external one) still has the repository to go back to.
       const trail = buildTrail(repo, detail.ancestors);
       this.dispatch({ type: "trail", trail: trail.length ? trail : rootTrail(repo), for: node });
       if (this.selection === node) this.#resolved = { node, trail: this.trail };
     } finally {
-      if (this.#pending === node) this.#pending = null;
+      if (this.#data === data && this.#pending === node) this.#pending = null;
     }
   }
 }

@@ -42,17 +42,17 @@ describe("selection", () => {
     expect(s.trail).toHaveLength(4);
   });
 
-  it("clearing the selection drops the symbol step and keeps the scope", () => {
+  it("clearing the selection from outside keeps only the root", () => {
     const s = reduce(selected(), { type: "select", node: null });
     expect(s.selection).toBeNull();
-    expect(s.trail.at(-1)!.id).toBe("sym:router_router");
+    expect(s.trail.map((c) => c.id)).toEqual(["repo"]);
   });
 
-  it("the same selection again only brings the Info tab forward", () => {
-    const before = selected({ tab: "tour" });
-    const s = reduce(before, { type: "select", node: "router_router_route" });
-    expect(s.tab).toBe("info");
-    expect(s.trail).toBe(before.trail);
+  it("the same selection again changes nothing, not even the tab the reader chose", () => {
+    const before = selected({ tab: "files" });
+    expect(reduce(before, { type: "select", node: "router_router_route" })).toBe(before);
+    const none = initialState({ trail: TRAIL.slice(0, 3) });
+    expect(reduce(none, { type: "select", node: null })).toBe(none);
   });
 
   it("a resolved breadcrumb applies only to the node still selected", () => {

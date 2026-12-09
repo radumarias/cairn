@@ -30,7 +30,7 @@
         role="tab"
         id="tab-{t}"
         aria-selected={ws.tab === t}
-        aria-controls="panel-{t}"
+        aria-controls={ws.tab === t ? `panel-${t}` : undefined}
         tabindex={ws.tab === t ? 0 : -1}
         bind:this={tabs[t]}
         onclick={() => ws.setTab(t)}

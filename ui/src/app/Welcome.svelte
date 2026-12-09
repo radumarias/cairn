@@ -31,11 +31,18 @@
     if (!open) return;
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     void tick().then(() => first?.focus());
-    // However it closes (the button, Esc, the shell), it stays closed for good.
-    return () => {
+    return () => opener?.focus();
+  });
+
+  // However it closes (the button, Esc, the shell), it stays closed for good. Not on unmount:
+  // a welcome nobody closed shows again.
+  let shown = false;
+  $effect(() => {
+    if (open) shown = true;
+    else if (shown) {
+      shown = false;
       remember();
-      opener?.focus();
-    };
+    }
   });
 
   function remember() {
