@@ -11,6 +11,7 @@ pub mod ask;
 pub mod change;
 pub mod diff;
 pub mod explorer;
+pub mod export;
 pub mod narration;
 pub mod paths;
 pub mod progress;
@@ -25,5 +26,6 @@ pub fn api() -> Router<AppState> {
         .merge(ask::router())
         .merge(change::router())
         .merge(diff::router())
+        .merge(export::router())
         .merge(agents::router())
 }

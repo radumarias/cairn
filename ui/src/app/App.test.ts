@@ -77,8 +77,9 @@ describe("shell", () => {
     expect(viewTab("Explore")).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: /Search symbols and files/ })).toBeInTheDocument();
     expect(screen.getByRole("main", { name: "Explore canvas" })).toBeInTheDocument();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Info", "Files", "Tour"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Tour", "Info", "Files"]);
     expect(await screen.findByTestId("canvas-level")).toHaveTextContent("pebble");
+    await fireEvent.click(screen.getByRole("tab", { name: "Info" }));
     expect(screen.getByText("Nothing selected")).toBeInTheDocument();
     await waitFor(() => expect(crumbs()).toEqual(["pebble"]));
   });
@@ -295,11 +296,13 @@ describe("side panel", () => {
 
   it("Tour shows its empty state; arrow keys move between tabs", async () => {
     render(App);
-    const info = screen.getByRole("tab", { name: "Info" });
-    info.focus();
-    await fireEvent.keyDown(info, { key: "ArrowLeft" });
+    const tour = screen.getByRole("tab", { name: "Tour" });
+    tour.focus();
+    await fireEvent.keyDown(tour, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Info" })).toHaveFocus();
+    await fireEvent.keyDown(screen.getByRole("tab", { name: "Info" }), { key: "ArrowLeft" });
     expect(screen.getByRole("tab", { name: "Tour" })).toHaveFocus();
-    expect(screen.getByRole("heading", { name: "No tour yet" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Your tour will appear here" })).toBeInTheDocument();
   });
 });
 
@@ -351,5 +354,71 @@ describe("theme and welcome", () => {
     await fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(localStorage.getItem(WELCOME_KEY)).toBe("seen");
+  });
+});
+
+describe("modes", () => {
+  const mode = (name: string) => within(screen.getByRole("radiogroup", { name: "Mode" })).getByRole("radio", { name });
+  const tabs = () => screen.getAllByRole("tab").map((t) => t.textContent?.trim());
+
+  it("starts in Learn: the Tour tab first, with a helpful empty state", async () => {
+    render(App);
+    expect(mode("Learn")).toBeChecked();
+    expect(tabs()).toEqual(["Tour", "Info", "Files"]);
+    expect(screen.getByRole("tab", { name: "Tour" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { name: "Your tour will appear here" })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Explore canvas" })).toHaveAttribute("data-persona", "learn");
+    await screen.findByTestId("canvas-level");
+  });
+
+  it("Overview opens Info and keeps files; Deep dive shows symbols; each remembers per repository", async () => {
+    render(App);
+    await screen.findByTestId("canvas-level");
+    await fireEvent.click(mode("Overview"));
+    expect(tabs()).toEqual(["Info", "Files", "Tour"]);
+    expect(screen.getByRole("tab", { name: "Info" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("main", { name: "Explore canvas" })).toHaveAttribute("data-persona", "overview");
+    await waitFor(() => expect(localStorage.getItem("cairn.persona.pebble")).toBe("overview"));
+
+    await fireEvent.click(mode("Deep dive"));
+    expect(screen.getByRole("main", { name: "Explore canvas" })).toHaveAttribute("data-persona", "deep");
+    expect(localStorage.getItem("cairn.persona.pebble")).toBe("deep");
+  });
+
+  it("restores the repository's last mode on load", async () => {
+    localStorage.setItem("cairn.persona.pebble", "deep");
+    render(App);
+    await waitFor(() => expect(mode("Deep dive")).toBeChecked());
+    expect(tabs()[0]).toBe("Info");
+  });
+
+  it("a link with ?persona= sets the mode and wins over the stored one", async () => {
+    localStorage.setItem("cairn.persona.pebble", "deep");
+    at("#/explore?persona=overview");
+    render(App);
+    await waitFor(() => expect(mode("Overview")).toBeChecked());
+    await waitFor(() => expect(localStorage.getItem("cairn.persona.pebble")).toBe("overview"));
+    await go("#/explore?persona=deep");
+    await waitFor(() => expect(mode("Deep dive")).toBeChecked());
+  });
+
+  it("explains each mode in the help", async () => {
+    render(App);
+    const help = screen.getByRole("region", { name: "Modes", hidden: true });
+    for (const t of ["Overview", "Learn", "Deep dive"]) expect(within(help).getByRole("rowheader", { name: new RegExp(t), hidden: true })).toBeInTheDocument();
+  });
+});
+
+describe("mode help", () => {
+  it("Esc closes the sheet without going up the breadcrumb", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await waitFor(() => expect(crumbs()).toHaveLength(6));
+    const summary = document.querySelector<HTMLElement>(".help summary")!;
+    await fireEvent.click(summary);
+    expect(document.querySelector<HTMLDetailsElement>(".help")!.open).toBe(true);
+    await fireEvent.keyDown(summary, { key: "Escape" });
+    expect(document.querySelector<HTMLDetailsElement>(".help")!.open).toBe(false);
+    expect(crumbs()).toHaveLength(6);
   });
 });

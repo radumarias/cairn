@@ -54,6 +54,12 @@ async fn m1_endpoints_match_the_spec() {
     let root_id = repo["root"].as_str().unwrap();
     let h = ok(r, "/api/hierarchy", "HierarchyView").await;
     assert_eq!(h["item"]["id"], root_id);
+    assert!(
+        h["item"]["counts"].as_array().is_some_and(|c| c
+            .iter()
+            .any(|n| n["category"] == "code" && n["files"].as_u64() > Some(0))),
+        "the root carries category counts: {h}"
+    );
     let child = h["children"][0]["id"].as_str().unwrap();
     let uri = format!("/api/hierarchy?id={}", child.replace(':', "%3A"));
     ok(r, &uri, "HierarchyView").await;

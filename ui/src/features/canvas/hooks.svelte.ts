@@ -5,6 +5,7 @@
 // - Overlays (a learning path, a diff, a tour): `addCanvasOverlay` marks cards
 //   and edges with a tone and a short badge; the canvas redraws when the overlay
 //   list or an overlay's own reactive state changes.
+// - A tool that takes clicks (Path): `setCanvasPicker(card => boolean)`.
 // - Tour focus: `focusCanvas(ids)` asks the canvas to fit the view to those cards
 //   (by card id or graph node id) and ring them, until `focusCanvas(null)`.
 import type { CanvasEdge, Card } from "./model";
@@ -38,6 +39,11 @@ class CanvasHooks {
   overlays = $state.raw<CanvasOverlay[]>([]);
   /** Cards to focus, by card id or node id; `seq` changes on every request so asking twice refits. */
   focus = $state<{ ids: string[]; seq: number } | null>(null);
+  /**
+   * A tool that takes the click on a card (the Path tool picks the ends of a route).
+   * Returns true when it used the click, so the canvas does not open the card.
+   */
+  picker = $state.raw<((card: Card) => boolean) | null>(null);
   #seq = 0;
 
   add(o: CanvasOverlay): () => void {
@@ -77,6 +83,14 @@ export const canvasHooks = new CanvasHooks();
 /** Add an overlay; call the returned function to remove it. */
 export function addCanvasOverlay(o: CanvasOverlay): () => void {
   return canvasHooks.add(o);
+}
+
+/** Let a tool take clicks on cards; call the returned function to give them back. */
+export function setCanvasPicker(pick: (card: Card) => boolean): () => void {
+  canvasHooks.picker = pick;
+  return () => {
+    if (canvasHooks.picker === pick) canvasHooks.picker = null;
+  };
 }
 
 /** Fit the canvas to these cards (card ids or node ids) and ring them; null clears it. */

@@ -4,7 +4,7 @@
   import { edgeLabel, type CanvasEdge } from "./model";
   import { useCanvasUi } from "./ui.svelte";
 
-  type Data = { edge: CanvasEdge; mark: EdgeMark | null; label: boolean; width: number };
+  type Data = { edge: CanvasEdge; mark: EdgeMark | null; label: boolean; full?: boolean; width: number };
   let { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data: raw }: EdgeProps = $props();
   const data = $derived(raw as Data);
   const ui = useCanvasUi();
@@ -13,8 +13,8 @@
   const e = $derived(data.edge);
   const lit = $derived(ui.hover !== null && (ui.hover === e.source || ui.hover === e.target));
   const dim = $derived((ui.hover !== null && !lit) || !!data.mark?.dim);
-  const text = $derived(edgeLabel(e));
   const conf = $derived(e.confidence.toLowerCase());
+  const text = $derived(data.full ? `${edgeLabel(e)} · ${conf}` : edgeLabel(e));
   const title = $derived(
     `${e.relations.map((r) => `${r.relation} ${r.count} (${r.confidence.toLowerCase()})`).join(", ")}`,
   );

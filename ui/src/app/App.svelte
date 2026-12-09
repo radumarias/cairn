@@ -1,5 +1,9 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { DEFAULT_PERSONA, applyPersona, loadPersona, modeOf, personaFromHash, savePersona } from "../features/persona/modes";
+  import PersonaSwitch from "../features/persona/PersonaSwitch.svelte";
+  import "../features/persona/density.css";
+  import PathPanel from "../features/trace/PathPanel.svelte";
   import Palette from "../features/search/Palette.svelte";
   import Overlay from "../features/shortcuts/Overlay.svelte";
   import { commandFor } from "../features/shortcuts/shortcuts";
@@ -13,9 +17,11 @@
     parseLocation,
     provideWorkspace,
     type Crumb,
+    type Persona,
     type WorkspaceApi,
   } from "../lib/workspace";
   import Breadcrumb from "./Breadcrumb.svelte";
+  import FilterBar from "../features/filters/categories/FilterBar.svelte";
   import SidePanel from "./SidePanel.svelte";
   import Toolbar from "./Toolbar.svelte";
   import { DEFAULT_VIEW, canvasViews, viewById } from "./views";
@@ -32,7 +38,7 @@
   /** The canvas view of this tab's last visit, for fragments that name none. */
   const VIEW_KEY = "cairn.view";
 
-  const ws = provideWorkspace(new Workspace({ view: DEFAULT_VIEW }));
+  const ws = provideWorkspace(new Workspace({ view: DEFAULT_VIEW, persona: DEFAULT_PERSONA, tab: modeOf(DEFAULT_PERSONA).tab, granularity: modeOf(DEFAULT_PERSONA).granularity }));
   // A new graph (live refresh) starts with a fresh cache.
   const data = $derived.by(() => {
     void live.version;
@@ -48,6 +54,13 @@
   const View = $derived(view.component);
 
   function applyHash() {
+    const asked = personaFromHash(location.hash);
+    if (asked) {
+      linked = asked;
+      choosePersona(asked);
+      // The link has done its work: the fragment no longer repeats it, so later fragments cannot undo a choice.
+      history.replaceState(null, "", location.hash.replace(/([?&])persona=[^&]*&?/, "$1").replace(/[?&]$/, ""));
+    }
     const loc = parseLocation(location.hash);
     if (loc.view !== undefined && !viewById(loc.view)) loc.view = DEFAULT_VIEW;
     ws.applyLocation(loc);
@@ -80,6 +93,17 @@
   // Before the effect below records the current view.
   restoreView();
   $effect(() => session("set", ws.view));
+
+  let repoKey: string | null = null;
+  /** The mode a link asked for, or a choice made before the repository name is known; saved once it is. */
+  let linked: Persona | null = null;
+  let restored = false;
+  /** Switch mode (with its defaults) and remember it for this repository. */
+  function choosePersona(p: Persona) {
+    applyPersona(ws, p);
+    linked = repoKey ? null : p;
+    if (repoKey) savePersona(repoKey, p);
+  }
 
   /** Where a breadcrumb step leads: the view's own place for it, its node, or no selection. */
   function hrefFor(crumb: Crumb | undefined): string {
@@ -149,7 +173,21 @@
   $effect(() => {
     let current = true;
     data.repo().then(
-      (r) => current && (repoName = r.name),
+      (r) => {
+        if (!current) return;
+        repoName = r.name;
+        repoKey = r.name;
+        // Once per page: a live refresh must not undo what the reader chose since.
+        if (restored) return;
+        restored = true;
+        // A link or an early choice wins; otherwise the repository's last choice.
+        if (linked) savePersona(r.name, linked);
+        else {
+          const saved = loadPersona(r.name);
+          if (saved) applyPersona(ws, saved);
+        }
+        linked = null;
+      },
       () => {},
     );
     return () => (current = false);
@@ -172,16 +210,24 @@
     onsearch={() => void palette?.show()}
     onhelp={() => (helpOpen = true)}
     onwelcome={() => (welcomeOpen = true)}
-  />
+  >
+    {#snippet controls()}
+      <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
+    {/snippet}
+  </Toolbar>
+  <FilterBar {data} />
   <Breadcrumb trail={ws.trail} onjump={jump} />
   <div class="body">
-    <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id}>
+    <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id} data-persona={ws.persona}>
       {#key live.version}
         <!-- Sigma reads its colours once: draw the map again when the theme changes. -->
         {#key view.id === "map" ? theme.resolved : ""}
           <View workspace={ws} />
         {/key}
       {/key}
+      {#if ws.tool === "path" && view.id === "explore"}
+        <PathPanel workspace={ws} />
+      {/if}
     </main>
     <SidePanel {data} />
   </div>
@@ -198,7 +244,7 @@
   .shell {
     height: 100vh;
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
     overflow: hidden;
   }
   .body {
