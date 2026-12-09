@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Windows is out of scope until after M1; add it to the matrix then.
+
+jobs:
+  rust:
+    name: rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml pins stable plus rustfmt and clippy.
+      - name: Install toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Tests that need graphify are #[ignore]d, so this runs with no graphify,
+      # no agent CLI and no network. The graphify job below runs them.
+      - run: cargo test --workspace
+
+  graphify:
+    name: rust + graphify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v5
+      - name: Install graphify
+        run: |
+          uv tool install graphifyy==0.9.128
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+      - name: Print graphify version
+        run: graphify --version
+      # Convention for later tasks: mark a test that needs a real graphify with
+      # #[ignore = "needs graphify"]. This job runs the whole suite including
+      # ignored tests; the rust job above skips them.
+      - run: cargo test --workspace -- --include-ignored
+
+  ui:
+    name: ui
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect UI
+        id: detect
+        run: |
+          if [ -f ui/package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No ui/package.json yet; skipping."; fi
+      - uses: actions/setup-node@v4
+        if: steps.detect.outputs.present == 'true'
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install, check, lint, test, build
+        if: steps.detect.outputs.present == 'true'
+        working-directory: ui
+        run: |
+          npm ci
+          npm run check
+          npm run lint
+          npm test
+          npm run build
