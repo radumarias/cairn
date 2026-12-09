@@ -13,14 +13,18 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+cairn-agent.workspace = true
 cairn-core.workspace = true
 cairn-enrich.workspace = true
 cairn-graph.workspace = true
+cairn-narrate.workspace = true
 cairn-paths.workspace = true
 cairn-server.workspace = true
+cairn-store.workspace = true
 clap.workspace = true
 open = "5"
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tempfile = "3"
 tokio.workspace = true
@@ -28,7 +32,6 @@ toml = "0.9"
 
 [dev-dependencies]
 assert_cmd = "2"
-serde_json.workspace = true
 ureq = { version = "3", default-features = false, features = ["json"] }
 
 [lints]
