@@ -2,15 +2,19 @@
 //!
 //! Cairn never works without graphify and never calls hosted Graphify. The
 //! child process gets a scrubbed environment: only an allowlist of harmless
-//! variables is passed, so no `*_API_KEY` and no `GRAPHIFY_*` setting reaches it.
+//! variables (and `GRAPHIFY_OUT`, the output directory) is passed, so no
+//! `*_API_KEY` and no other `GRAPHIFY_*` setting reaches it.
 
+mod proc;
 mod run;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::time::Duration;
 
 use cairn_core::{Error, Result};
+use proc::RunError;
 
 pub use run::{DEFAULT_TIMEOUT, GraphOutcome, ensure_graph, extract, update};
 
@@ -35,18 +39,29 @@ impl std::fmt::Display for Version {
 }
 
 impl Version {
-    /// Parses `graphify 0.9.128` (or just `0.9.128`); trailing text after the
-    /// patch digits, such as `rc1`, is ignored.
+    /// Parses the first `major.minor.patch` token on the first line, so
+    /// `graphify 0.9.128 (Python 3.12.1)` is 0.9.128. Text after the patch
+    /// digits, such as `rc1` or `-dev`, is ignored.
     pub fn parse(output: &str) -> Option<Version> {
-        let token = output.split_whitespace().last()?;
-        let mut parts = token.trim_start_matches('v').splitn(3, '.');
-        let major = parts.next()?.parse().ok()?;
-        let minor = parts.next()?.parse().ok()?;
-        let patch_text = parts.next()?;
-        let digits: String = patch_text
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .collect();
+        output
+            .lines()
+            .next()?
+            .split_whitespace()
+            .find_map(Self::parse_token)
+    }
+
+    fn parse_token(token: &str) -> Option<Version> {
+        let token = token.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        let mut parts = token.strip_prefix('v').unwrap_or(token).splitn(3, '.');
+        let number = |s: &str| {
+            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse().ok())
+                .flatten()
+        };
+        let major = number(parts.next()?)?;
+        let minor = number(parts.next()?)?;
+        let patch = parts.next()?;
+        let digits: String = patch.chars().take_while(char::is_ascii_digit).collect();
         Some(Version(major, minor, digits.parse().ok()?))
     }
 }
@@ -72,20 +87,76 @@ pub fn locate() -> Result<PathBuf> {
 }
 
 /// [`locate`] with the two inputs passed in, so tests need not touch the process environment.
+///
+/// A candidate must be an executable file. A file that exists but may not be
+/// executed is reported as such, not as a missing engine.
 pub fn locate_in(bin_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Result<PathBuf> {
     if let Some(bin) = bin_env.filter(|b| !b.is_empty()) {
         let bin = PathBuf::from(bin);
-        return if bin.is_file() {
-            Ok(bin)
-        } else {
-            Err(Error::EngineMissing)
+        return match probe(&bin) {
+            Probe::Executable => Ok(bin),
+            Probe::Denied => Err(denied(&bin)),
+            Probe::No => Err(Error::EngineMissing),
         };
     }
     let path = path_env.ok_or(Error::EngineMissing)?;
-    std::env::split_paths(path)
-        .map(|dir| dir.join("graphify"))
-        .find(|candidate| candidate.is_file())
-        .ok_or(Error::EngineMissing)
+    let mut denied_at = None;
+    for dir in std::env::split_paths(path) {
+        for candidate in candidates(&dir) {
+            match probe(&candidate) {
+                Probe::Executable => return Ok(candidate),
+                Probe::Denied => denied_at = denied_at.or(Some(candidate)),
+                Probe::No => {}
+            }
+        }
+    }
+    Err(denied_at.map_or(Error::EngineMissing, |p| denied(&p)))
+}
+
+fn denied(bin: &Path) -> Error {
+    Error::Internal(format!(
+        "permission denied running {}; it must be an executable file",
+        bin.display()
+    ))
+}
+
+enum Probe {
+    Executable,
+    Denied,
+    No,
+}
+
+fn probe(path: &Path) -> Probe {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            #[cfg(unix)]
+            if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 == 0 {
+                return Probe::Denied;
+            }
+            Probe::Executable
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Probe::Denied,
+        _ => Probe::No,
+    }
+}
+
+/// File names to try for `graphify` in one directory. On Windows that means
+/// each `PATHEXT` extension.
+#[cfg(not(windows))]
+fn candidates(dir: &Path) -> Vec<PathBuf> {
+    vec![dir.join("graphify")]
+}
+
+#[cfg(windows)]
+fn candidates(dir: &Path) -> Vec<PathBuf> {
+    let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    let mut found = vec![dir.join("graphify")];
+    found.extend(
+        exts.split(';')
+            .filter(|e| !e.is_empty())
+            .map(|e| dir.join(format!("graphify{}", e.to_ascii_lowercase()))),
+    );
+    found
 }
 
 /// Locates graphify and checks its version.
@@ -93,18 +164,23 @@ pub fn detect() -> Result<Engine> {
     detect_at(&locate()?)
 }
 
+/// How long `graphify --version` may take.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Runs `<bin> --version` and applies the version policy.
 pub fn detect_at(bin: &Path) -> Result<Engine> {
-    let output = scrubbed_command(bin)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-                Error::EngineMissing
-            }
-            _ => Error::Internal(format!("could not run {}: {e}", bin.display())),
-        })?;
+    let mut cmd = scrubbed_command(bin);
+    cmd.arg("--version");
+    let output = proc::run_capture(cmd, VERSION_TIMEOUT).map_err(|e| match e {
+        RunError::NotFound => Error::EngineMissing,
+        RunError::PermissionDenied => denied(bin),
+        RunError::TimedOut => Error::Internal(format!(
+            "`{} --version` did not finish in {}s",
+            bin.display(),
+            VERSION_TIMEOUT.as_secs()
+        )),
+        RunError::Io(e) => Error::Internal(format!("could not run {}: {e}", bin.display())),
+    })?;
     if !output.status.success() {
         return Err(Error::Internal(format!(
             "`{} --version` failed with {}",
@@ -112,7 +188,7 @@ pub fn detect_at(bin: &Path) -> Result<Engine> {
             output.status
         )));
     }
-    let text = String::from_utf8_lossy(&output.stdout);
+    let text = output.stdout;
     let version = Version::parse(&text).ok_or_else(|| {
         Error::Internal(format!("unrecognised graphify version output: {text:?}"))
     })?;
@@ -120,6 +196,11 @@ pub fn detect_at(bin: &Path) -> Result<Engine> {
 }
 
 fn check_version(bin: &Path, version: Version) -> Result<Engine> {
+    if version.0 > MIN_VERSION.0 {
+        return Err(Error::Internal(format!(
+            "unsupported graphify version {version}; Cairn supports {SUPPORTED_RANGE}"
+        )));
+    }
     if version < MIN_VERSION {
         return Err(Error::EngineTooOld {
             found: version.to_string(),
@@ -139,8 +220,12 @@ fn check_version(bin: &Path, version: Version) -> Result<Engine> {
     })
 }
 
+/// Names the output directory of graphify; passed through so Cairn and graphify agree on it.
+pub const OUT_ENV: &str = "GRAPHIFY_OUT";
+
 /// Variables passed through to graphify. Everything else is dropped, which
 /// removes `*_API_KEY`, `GRAPHIFY_*` and proxy settings in one rule.
+/// `GRAPHIFY_OUT` is the one exception, see [`OUT_ENV`].
 const ENV_ALLOWLIST: &[&str] = &[
     "PATH",
     "HOME",
@@ -165,7 +250,10 @@ fn scrubbed_command_from(bin: &Path, vars: impl Iterator<Item = (OsString, OsStr
     cmd.env_clear();
     for (key, value) in vars {
         let name = key.to_string_lossy();
-        if ENV_ALLOWLIST.contains(&name.as_ref()) || name.starts_with("LC_") {
+        // Windows variable names are case-insensitive.
+        #[cfg(windows)]
+        let name = name.to_ascii_uppercase();
+        if ENV_ALLOWLIST.contains(&name.as_ref()) || name == OUT_ENV || name.starts_with("LC_") {
             cmd.env(key, value);
         }
     }
@@ -176,13 +264,16 @@ fn scrubbed_command_from(bin: &Path, vars: impl Iterator<Item = (OsString, OsStr
 pub(crate) mod testutil {
     use std::path::{Path, PathBuf};
 
-    /// Writes an executable shell script named `graphify` into `dir`.
+    /// Writes an executable shell script named `graphify` into `dir`: written
+    /// and closed under a temporary name, made executable, then renamed.
     #[cfg(unix)]
     pub fn fake_graphify(dir: &Path, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
+        let tmp = dir.join(".graphify.tmp");
+        std::fs::write(&tmp, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = dir.join("graphify");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
         path
     }
 }
@@ -199,6 +290,15 @@ mod tests {
             Some(Version(0, 9, 128))
         );
         assert_eq!(Version::parse("0.10.0rc1"), Some(Version(0, 10, 0)));
+        assert_eq!(
+            Version::parse("graphify 0.9.128 (Python 3.12.1)"),
+            Some(Version(0, 9, 128))
+        );
+        assert_eq!(
+            Version::parse("graphify v0.9.130-dev"),
+            Some(Version(0, 9, 130))
+        );
+        assert_eq!(Version::parse("graphify\n0.9.128"), None);
         assert_eq!(Version::parse("garbage"), None);
     }
 
@@ -252,6 +352,49 @@ mod tests {
     }
 
     #[test]
+    fn major_above_zero_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = fake_graphify(dir.path(), "echo graphify 1.0.0");
+        let err = detect_at(&bin).unwrap_err();
+        assert!(matches!(err, Error::Internal(_)));
+        assert!(
+            err.to_string()
+                .contains("unsupported graphify version 1.0.0")
+        );
+    }
+
+    #[test]
+    fn non_executable_is_skipped_or_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = fake_graphify(dir.path(), "echo graphify 0.9.128");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let err = locate_in(None, Some(dir.path().as_os_str())).unwrap_err();
+        assert!(err.to_string().contains("permission denied"), "{err}");
+        let err = locate_in(Some(bin.as_os_str()), None).unwrap_err();
+        assert!(err.to_string().contains("permission denied"), "{err}");
+        // A later executable candidate still wins.
+        let good = tempfile::tempdir().unwrap();
+        let good_bin = fake_graphify(good.path(), "echo graphify 0.9.128");
+        let path = std::env::join_paths([dir.path(), good.path()]).unwrap();
+        assert_eq!(locate_in(None, Some(&path)).unwrap(), good_bin);
+    }
+
+    #[test]
+    fn version_probe_times_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = fake_graphify(dir.path(), "exec sleep 30");
+        let mut cmd = scrubbed_command(&bin);
+        cmd.arg("--version");
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            proc::run_capture(cmd, Duration::from_millis(200)),
+            Err(RunError::TimedOut)
+        ));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
     fn newer_minor_is_a_warning() {
         let dir = tempfile::tempdir().unwrap();
         let bin = fake_graphify(dir.path(), "echo graphify 0.10.1");
@@ -279,12 +422,14 @@ mod tests {
         .map(|(k, v)| (OsString::from(k), OsString::from(v)));
         let dir = tempfile::tempdir().unwrap();
         let bin = fake_graphify(dir.path(), "env");
-        let out = scrubbed_command_from(&bin, vars.into_iter())
-            .output()
-            .unwrap();
-        let env = String::from_utf8_lossy(&out.stdout);
+        let cmd = scrubbed_command_from(&bin, vars.into_iter());
+        let env = proc::run_capture(cmd, Duration::from_secs(30))
+            .ok()
+            .unwrap()
+            .stdout;
         assert!(!env.contains("_API_KEY"), "{env}");
-        assert!(!env.contains("GRAPHIFY_"), "{env}");
+        assert!(!env.contains("GRAPHIFY_BACKEND"), "{env}");
+        assert!(env.contains("GRAPHIFY_OUT=x"), "{env}");
         assert!(env.contains("LC_ALL=C"));
         assert!(env.contains("PATH="));
     }
@@ -292,23 +437,32 @@ mod tests {
     #[test]
     fn no_hosted_graphify_url_in_sources() {
         let needle = concat!("api.graphify", ".com");
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut hits = Vec::new();
-        scan(&root, needle, &mut hits);
+        scan(&root, &root, needle, &mut hits);
         assert!(hits.is_empty(), "hosted Graphify referenced in {hits:?}");
     }
 
-    fn scan(dir: &Path, needle: &str, hits: &mut Vec<PathBuf>) {
+    fn scan(root: &Path, dir: &Path, needle: &str, hits: &mut Vec<PathBuf>) {
+        const SKIP_DIRS: &[&str] = &["target", "node_modules", ".git"];
+        const EXTS: &[&str] = &[
+            "rs", "toml", "yaml", "yml", "ts", "svelte", "js", "json", "html",
+        ];
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
-            if path.is_dir() {
-                if path.file_name().is_some_and(|n| n == "target") {
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                let name = entry.file_name();
+                let rel = path.strip_prefix(root).unwrap();
+                if SKIP_DIRS.iter().any(|d| name == *d) || rel == Path::new("docs/plan") {
                     continue;
                 }
-                scan(&path, needle, hits);
-            } else if path
-                .extension()
-                .is_some_and(|e| e == "rs" || e == "toml" || e == "yaml")
+                scan(root, &path, needle, hits);
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| EXTS.contains(&e))
                 && std::fs::read_to_string(&path).is_ok_and(|t| t.contains(needle))
             {
                 hits.push(path);

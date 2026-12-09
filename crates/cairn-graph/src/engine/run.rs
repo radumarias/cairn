@@ -1,13 +1,13 @@
 //! Runs `graphify extract` and `graphify update` as child processes.
 
-use std::io::Read;
-use std::path::Path;
-use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use cairn_core::{Error, Result};
 
-use super::{Engine, scrubbed_command};
+use super::proc::{RunError, run_capture};
+use super::{Engine, OUT_ENV, scrubbed_command};
 
 /// How long one graphify run may take before it is killed.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -24,11 +24,8 @@ pub enum GraphOutcome {
 /// Builds a graph with `graphify extract <repo> --code-only` (plus `--cargo`
 /// when the repo has a `Cargo.toml`). No LLM, no backend.
 pub fn extract(engine: &Engine, repo: &Path, timeout: Duration) -> Result<()> {
-    let mut args = vec![
-        "extract".to_string(),
-        repo.display().to_string(),
-        "--code-only".to_string(),
-    ];
+    let repo = absolute(repo)?;
+    let mut args: Vec<OsString> = vec!["extract".into(), repo.clone().into(), "--code-only".into()];
     if repo.join("Cargo.toml").is_file() {
         args.push("--cargo".into());
     }
@@ -37,100 +34,71 @@ pub fn extract(engine: &Engine, repo: &Path, timeout: Duration) -> Result<()> {
 
 /// Refreshes an existing graph incrementally with `graphify update <repo>`.
 pub fn update(engine: &Engine, repo: &Path, timeout: Duration) -> Result<()> {
-    run(
-        engine,
-        &["update".to_string(), repo.display().to_string()],
-        timeout,
-    )
+    let repo = absolute(repo)?;
+    run(engine, &["update".into(), repo.into()], timeout)
 }
 
-/// Makes sure `<repo>/graphify-out/graph.json` exists. An existing graph is
-/// reused and only refreshed incrementally; extraction runs only when it is missing.
+/// Makes sure the graph (`graphify-out/graph.json`, or under `GRAPHIFY_OUT`
+/// when that is set) exists. An existing graph is reused and only refreshed
+/// incrementally; extraction runs only when it is missing.
 pub fn ensure_graph(engine: &Engine, repo: &Path, timeout: Duration) -> Result<GraphOutcome> {
-    let graph = repo.join("graphify-out").join("graph.json");
+    let repo = absolute(repo)?;
+    let graph = out_dir(&repo, std::env::var_os(OUT_ENV).as_deref()).join("graph.json");
     let outcome = if graph.is_file() {
-        update(engine, repo, timeout)?;
+        update(engine, &repo, timeout)?;
         GraphOutcome::Updated
     } else {
-        extract(engine, repo, timeout)?;
+        extract(engine, &repo, timeout)?;
         GraphOutcome::Extracted
     };
     if !graph.is_file() {
-        return Err(Error::Internal(
-            "graphify finished but wrote no graphify-out/graph.json".into(),
-        ));
+        return Err(Error::Internal(format!(
+            "graphify finished but wrote no {}",
+            graph.display()
+        )));
     }
     Ok(outcome)
 }
 
-fn run(engine: &Engine, args: &[String], timeout: Duration) -> Result<()> {
-    let mut cmd = scrubbed_command(&engine.bin);
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = spawn_retrying(&mut cmd)?;
-    let stderr = drain(child.stderr.take());
-    let stdout = drain(child.stdout.take());
+/// Where graphify writes: `GRAPHIFY_OUT` (relative to the repo) or `graphify-out`.
+fn out_dir(repo: &Path, out_env: Option<&OsStr>) -> PathBuf {
+    repo.join(
+        out_env
+            .filter(|o| !o.is_empty())
+            .unwrap_or(OsStr::new("graphify-out")),
+    )
+}
 
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(Error::Internal(format!(
-                    "graphify {} timed out after {}s",
-                    args[0],
-                    timeout.as_secs()
-                )));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(e) => return Err(Error::Internal(format!("waiting for graphify: {e}"))),
-        }
-    };
-    let _ = stdout.join();
-    let stderr = stderr.join().unwrap_or_default();
-    if status.success() {
+fn absolute(repo: &Path) -> Result<PathBuf> {
+    repo.canonicalize()
+        .map_err(|e| Error::Internal(format!("cannot resolve repo {}: {e}", repo.display())))
+}
+
+fn run(engine: &Engine, args: &[OsString], timeout: Duration) -> Result<()> {
+    let name = args[0].to_string_lossy().into_owned();
+    let mut cmd = scrubbed_command(&engine.bin);
+    cmd.args(args);
+    let out = run_capture(cmd, timeout).map_err(|e| match e {
+        RunError::NotFound => Error::EngineMissing,
+        RunError::PermissionDenied => Error::Internal(format!(
+            "permission denied running {}",
+            engine.bin.display()
+        )),
+        RunError::TimedOut => Error::Internal(format!(
+            "graphify {name} timed out after {}s",
+            timeout.as_secs()
+        )),
+        RunError::Io(e) => Error::Internal(format!("could not run graphify {name}: {e}")),
+    })?;
+    if out.status.success() {
         Ok(())
     } else {
         Err(Error::Internal(format!(
-            "graphify {} failed with {status}: {}",
-            args[0],
-            stderr.trim()
+            "graphify {name} failed with {}: {}",
+            out.status,
+            out.stderr.trim()
         )))
     }
-}
-
-/// Spawns, retrying briefly on "text file busy", which happens when a script
-/// was written moments ago while another thread forked.
-fn spawn_retrying(cmd: &mut std::process::Command) -> Result<std::process::Child> {
-    let mut attempts = 0;
-    loop {
-        match cmd.spawn() {
-            Ok(child) => return Ok(child),
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 20 => {
-                attempts += 1;
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::EngineMissing),
-            Err(e) => return Err(Error::Internal(format!("could not start graphify: {e}"))),
-        }
-    }
-}
-
-/// Reads a pipe to the end on its own thread so a full pipe cannot stall the child.
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(mut pipe) = pipe {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            text = String::from_utf8_lossy(&bytes).into_owned();
-        }
-        text
-    })
 }
 
 #[cfg(all(test, unix))]
@@ -226,6 +194,66 @@ esac"#;
         let env = std::fs::read_to_string(repo.path().join("env.txt")).unwrap();
         assert!(!env.contains("_API_KEY"), "{env}");
         assert!(!env.contains("GRAPHIFY_"), "{env}");
+    }
+
+    #[test]
+    fn timeout_kills_the_group_and_bounds_pipe_draining() {
+        // A background grandchild keeps the pipes open after the script exits.
+        let bin = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let e = engine(
+            bin.path(),
+            r#"[ "$1" = --version ] && { echo graphify 0.9.128; exit 0; }; sleep 30 & echo $! > "$2/pid.txt"; exit 0"#,
+        );
+        let started = std::time::Instant::now();
+        let err = update(&e, repo.path(), Duration::from_millis(500)).unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let pid = std::fs::read_to_string(repo.path().join("pid.txt")).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        // A killed process nobody reaped is a zombie ("Z"); that counts as dead.
+        let alive = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()))
+            .is_ok_and(|stat| !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'));
+        assert!(!alive, "grandchild {pid} survived");
+    }
+
+    #[test]
+    fn huge_timeout_means_no_deadline() {
+        let bin = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let e = engine(bin.path(), WRITE_GRAPH);
+        update(&e, repo.path(), Duration::MAX).unwrap();
+    }
+
+    #[test]
+    fn output_dir_follows_graphify_out() {
+        let repo = Path::new("/r");
+        assert_eq!(out_dir(repo, None), Path::new("/r/graphify-out"));
+        assert_eq!(
+            out_dir(repo, Some("".as_ref())),
+            Path::new("/r/graphify-out")
+        );
+        assert_eq!(
+            out_dir(repo, Some("custom".as_ref())),
+            Path::new("/r/custom")
+        );
+        assert_eq!(
+            out_dir(repo, Some("/abs/out".as_ref())),
+            Path::new("/abs/out")
+        );
+    }
+
+    #[test]
+    fn repo_is_passed_as_an_absolute_path() {
+        let bin = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let e = engine(bin.path(), WRITE_GRAPH);
+        let dotted = repo.path().join(".");
+        extract(&e, &dotted, DEFAULT_TIMEOUT).unwrap();
+        let args = std::fs::read_to_string(repo.path().join("args.txt")).unwrap();
+        let canon = repo.path().canonicalize().unwrap();
+        assert!(args.contains(canon.to_str().unwrap()), "{args}");
+        assert!(!args.contains("/./") && !args.contains("/. "), "{args}");
     }
 
     #[test]
