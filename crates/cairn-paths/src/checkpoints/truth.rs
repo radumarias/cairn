@@ -78,14 +78,15 @@ impl Generator<'_> {
                     return None;
                 }
                 let all = of(&self.incoming, &[Relation::CONTAINS]);
+                let all: Vec<Edge> = all
+                    .into_iter()
+                    .filter(|e| self.graph.node(&e.source).is_some_and(is_file_node))
+                    .collect();
+                let excluded = all.iter().map(|e| e.source.clone()).collect();
                 let edges: Vec<Edge> = all
                     .into_iter()
-                    .filter(|e| {
-                        self.usable(e, template)
-                            && self.graph.node(&e.source).is_some_and(is_file_node)
-                    })
+                    .filter(|e| self.usable(e, template))
                     .collect();
-                let excluded = edges.iter().map(|e| e.source.clone()).collect();
                 Some(pack(edges, excluded, |e| &e.source))
             }
             QuestionTemplate::AffectedByChange => self.affected(id),

@@ -37,6 +37,9 @@ pub const TEMPLATES: [QuestionTemplate; 4] = [
     QuestionTemplate::AffectedByChange,
 ];
 
+/// The fewest wrong choices a question may have.
+const MIN_DISTRACTORS: usize = 2;
+
 /// Settings for question generation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
@@ -46,7 +49,8 @@ pub struct Options {
     /// The most nodes the right answer may hold; a subject with a larger answer
     /// gets no question. Default 3.
     pub max_expected: usize,
-    /// How many wrong choices to offer. Default 3.
+    /// How many wrong choices to offer, at most. A question with fewer than 2
+    /// is not made. Default 3.
     pub distractors: usize,
     /// How far `AffectedByChange` follows callers. If the answer is too large
     /// at this depth, shallower depths are tried. Default 2.
@@ -128,12 +132,19 @@ impl<'g> Generator<'g> {
         let subject_node = self.graph.node(subject)?;
         let truth = self.truth(subject_node, template)?;
         let expected = truth.expected;
+        let mut excluded = truth.excluded;
+        excluded.extend(self.linked(&subject_node.id));
         if expected.is_empty() || expected.len() > self.opts.max_expected {
             return None;
         }
-        let mut rng = Rng::new(seed ^ fnv(subject.as_str()) ^ fnv(&format!("{template:?}")));
-        let wrong =
-            self.distractors(subject_node, template, &expected, &truth.excluded, &mut rng)?;
+        let tag = match template {
+            QuestionTemplate::WhoCalls => 1,
+            QuestionTemplate::Implements => 2,
+            QuestionTemplate::DefinedIn => 3,
+            QuestionTemplate::AffectedByChange => 4,
+        };
+        let mut rng = Rng::new(seed ^ fnv(subject.as_str()) ^ (tag * 0x9E37_79B9));
+        let wrong = self.distractors(subject_node, template, &expected, &excluded, &mut rng)?;
         let mut choices: Vec<NodeId> = expected.iter().cloned().chain(wrong).collect();
         rng.shuffle(&mut choices);
         Some(Checkpoint {
@@ -187,13 +198,48 @@ impl<'g> Generator<'g> {
         }
         rng.shuffle(&mut same);
         rng.shuffle(&mut other);
-        let picked: Vec<NodeId> = same
-            .into_iter()
-            .chain(other)
-            .take(self.opts.distractors)
-            .cloned()
-            .collect();
-        (picked.len() >= self.opts.distractors.min(2)).then_some(picked)
+        // Choices carry ids only, so two with one label cannot be told apart.
+        let mut labels: HashSet<&str> = HashSet::from([subject.label.as_str()]);
+        labels.extend(exp_nodes.iter().map(|n| n.label.as_str()));
+        let mut picked: Vec<NodeId> = Vec::new();
+        for id in same.into_iter().chain(other) {
+            if picked.len() == self.opts.distractors {
+                break;
+            }
+            let label = self.graph.node(id)?.label.as_str();
+            if labels.insert(label) {
+                picked.push(id.clone());
+            }
+        }
+        (picked.len() >= MIN_DISTRACTORS).then_some(picked)
+    }
+
+    /// Every node joined to `id` by any edge, either way, at any confidence,
+    /// and every type it implements or inherits from, however far. None of
+    /// these can be a wrong choice: the graph says they are related.
+    fn linked(&self, id: &NodeId) -> HashSet<NodeId> {
+        let mut out = HashSet::new();
+        for e in self.incoming.get(id).into_iter().flatten() {
+            out.insert(e.source.clone());
+        }
+        for e in self.outgoing.get(id).into_iter().flatten() {
+            out.insert(e.target.clone());
+        }
+        let mut stack = vec![id];
+        let mut seen = HashSet::from([id]);
+        while let Some(u) = stack.pop() {
+            for e in self.outgoing.get(u).into_iter().flatten() {
+                if matches!(
+                    e.relation.as_str(),
+                    Relation::IMPLEMENTS | Relation::INHERITS
+                ) && seen.insert(&e.target)
+                {
+                    out.insert(e.target.clone());
+                    stack.push(&e.target);
+                }
+            }
+        }
+        out
     }
 
     /// Whether `n` is the same sort of thing as the right answers, so a
@@ -204,8 +250,19 @@ impl<'g> Generator<'g> {
         }
         match template {
             QuestionTemplate::DefinedIn => truth::is_file_node(n),
+            // An unmatched node (`Unknown`) says nothing about its kind, so it
+            // only qualifies as something other nodes implement or inherit.
             QuestionTemplate::Implements => {
-                !truth::is_file_node(n) && expected.iter().any(|e| e.kind == n.kind)
+                !truth::is_file_node(n)
+                    && ((n.kind != NodeKind::Unknown && expected.iter().any(|e| e.kind == n.kind))
+                        || self.incoming.get(&n.id).is_some_and(|v| {
+                            v.iter().any(|e| {
+                                matches!(
+                                    e.relation.as_str(),
+                                    Relation::IMPLEMENTS | Relation::INHERITS
+                                )
+                            })
+                        }))
             }
             // Something that takes part in calls, so it could be a caller.
             QuestionTemplate::WhoCalls | QuestionTemplate::AffectedByChange => {

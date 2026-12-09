@@ -16,7 +16,7 @@ pub struct Verdict {
     /// The graph edges that justify the expected set, with their confidence
     /// and score.
     pub edges: Vec<Edge>,
-    /// The weakest confidence among `edges` and its lowest score, to show with
+    /// The weakest confidence among `edges` and the lowest score at that level, to show with
     /// the answer. `None` when there are no edges.
     pub confidence: Option<(Confidence, Option<f64>)>,
 }
@@ -37,8 +37,8 @@ pub fn grade(checkpoint: &Checkpoint, answer: &[NodeId]) -> Verdict {
     }
 }
 
-/// The weakest confidence among `edges` and the lowest score of any edge, or
-/// `None` for no edges. An `INFERRED` answer shows both, for example
+/// The weakest confidence among `edges` and the lowest score among the edges at
+/// that confidence that have one, or `None` for no edges. An `INFERRED` answer shows both, for example
 /// "inferred, 0.85".
 pub fn weakest_confidence(edges: &[Edge]) -> Option<(Confidence, Option<f64>)> {
     let weakest = edges.iter().map(|e| e.confidence).min()?;

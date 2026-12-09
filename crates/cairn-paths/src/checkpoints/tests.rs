@@ -23,6 +23,9 @@ fn synthetic() -> Graph {
         file("a.rs"),
         file("b.rs"),
         file("c.rs"),
+        file("d.rs"),
+        file("e.rs"),
+        file("f.rs"),
         sym("target", "a.rs"),
         sym("c_ext", "a.rs"),
         sym("c_hi", "b.rs"),
@@ -36,7 +39,10 @@ fn synthetic() -> Graph {
         sym("trait_u", "a.rs"),
         sym("trait_v", "a.rs"),
         sym("trait_w", "a.rs"),
+        sym("trait_x", "a.rs"),
         sym("imp", "b.rs"),
+        sym("imp2", "b.rs"),
+        sym("imp3", "b.rs"),
     ];
     let e = |s: &str, t: &str, rel: &str, conf: &str, score: Option<f64>| {
         let mut v = json!({"source": s, "target": t, "relation": rel, "confidence": conf,
@@ -58,6 +64,12 @@ fn synthetic() -> Graph {
         e("other3", "other2", "calls", "EXTRACTED", Some(1.0)),
         e("imp", "trait_t", "implements", "EXTRACTED", Some(1.0)),
         e("imp", "trait_u", "implements", "INFERRED", Some(0.9)),
+        e("trait_t", "trait_w", "implements", "EXTRACTED", Some(1.0)),
+        e("imp2", "trait_v", "implements", "EXTRACTED", Some(1.0)),
+        e("imp3", "trait_x", "implements", "EXTRACTED", Some(1.0)),
+        e("b_rs", "target", "contains", "AMBIGUOUS", Some(0.2)),
+        e("c_rs", "target", "contains", "INFERRED", Some(0.9)),
+        e("other1", "target", "references", "EXTRACTED", Some(1.0)),
     ];
     let mut nodes: Vec<Value> = nodes;
     nodes.iter_mut().for_each(|n| {
@@ -156,6 +168,70 @@ fn implements_ignores_inferred_edges() {
         .unwrap();
     assert_eq!(set(&c.expected), set(&[id("trait_t")]));
     assert!(!c.choices.contains(&id("trait_u")));
+    // A supertype of the answer is related too, so it is never a wrong choice.
+    for seed in 0..50 {
+        let c = Generator::new(&g, None, Options::default())
+            .generate(&id("imp"), T::Implements, seed)
+            .unwrap();
+        assert!(!c.choices.contains(&id("trait_w")) && !c.choices.contains(&id("trait_u")));
+    }
+}
+
+#[test]
+fn a_node_related_in_any_way_is_never_a_wrong_choice() {
+    let g = synthetic();
+    let gen_ = Generator::new(&g, None, Options::default());
+    for seed in 0..50 {
+        for t in [T::WhoCalls, T::AffectedByChange] {
+            let c = gen_.generate(&id("target"), t, seed).unwrap();
+            assert!(!c.choices.contains(&id("other1")), "references target");
+        }
+        // A weak or ambiguous `contains` still says the file may define it.
+        let c = gen_.generate(&id("target"), T::DefinedIn, seed).unwrap();
+        assert!(!c.choices.contains(&id("b_rs")) && !c.choices.contains(&id("c_rs")));
+    }
+}
+
+#[test]
+fn choices_have_distinct_labels() {
+    let g = fixture("py-inventory");
+    let gen_ = Generator::new(&g, None, Options::default());
+    for n in g.nodes() {
+        for t in TEMPLATES {
+            if let Some(c) = gen_.generate(&n.id, t, 7) {
+                let label = |i: &NodeId| g.node(i).unwrap().label.clone();
+                let mut seen: HashSet<String> =
+                    c.expected.iter().chain([&c.subject]).map(label).collect();
+                for w in c.choices.iter().filter(|n| !c.expected.contains(n)) {
+                    assert!(seen.insert(label(w)), "{t:?} {} {w}", n.id);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn too_few_distractors_gives_no_question() {
+    let g = synthetic();
+    let opts = Options {
+        distractors: 0,
+        ..Options::default()
+    };
+    assert!(
+        Generator::new(&g, None, opts)
+            .generate(&id("target"), T::DefinedIn, 1)
+            .is_none()
+    );
+    // Only two files besides the answer and its related ones: still asked.
+    let opts = Options {
+        distractors: 3,
+        ..Options::default()
+    };
+    assert!(
+        Generator::new(&g, None, opts)
+            .generate(&id("target"), T::DefinedIn, 1)
+            .is_some()
+    );
 }
 
 #[test]
@@ -166,7 +242,7 @@ fn defined_in_names_the_file() {
         .unwrap();
     assert_eq!(c.expected, vec![id("a_rs")]);
     assert!(c.choices.iter().all(|n| n.as_str().ends_with("_rs")));
-    assert_eq!(c.choices.len(), 3);
+    assert_eq!(c.choices.len(), 4);
 }
 
 #[test]
@@ -232,7 +308,9 @@ fn grader_accepts_expected_and_rejects_distractors() {
 /// Every generated question on a real graph has one answer set the grader
 /// accepts, distractors it rejects, and no `AMBIGUOUS` or weak edge.
 fn check_all(g: &Graph, min: f64) -> usize {
-    let gen_ = Generator::new(g, None, Options::default());
+    let tree = crate::hierarchy::Hierarchy::build(g, None);
+    let areas = Areas::build(g, &tree);
+    let gen_ = Generator::new(g, Some(&areas), Options::default());
     let mut made = 0;
     for n in g.nodes() {
         for t in TEMPLATES {
@@ -248,6 +326,21 @@ fn check_all(g: &Graph, min: f64) -> usize {
             for w in wrong {
                 assert!(!grade(&c, std::slice::from_ref(w)).correct);
                 assert!(!c.expected.contains(w));
+            }
+            // Independent of `expected`: no wrong choice is joined to the
+            // subject by any edge, at any confidence.
+            let wrong_ids: HashSet<_> = c
+                .choices
+                .iter()
+                .filter(|n| !c.expected.contains(n))
+                .collect();
+            for e in g.edges() {
+                if e.source == c.subject {
+                    assert!(!wrong_ids.contains(&e.target), "{t:?} {e:?}");
+                }
+                if e.target == c.subject {
+                    assert!(!wrong_ids.contains(&e.source), "{t:?} {e:?}");
+                }
             }
             let uniq: HashSet<_> = c.choices.iter().collect();
             assert_eq!(uniq.len(), c.choices.len());
