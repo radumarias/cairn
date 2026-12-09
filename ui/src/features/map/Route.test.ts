@@ -184,6 +184,64 @@ describe("map", () => {
     expect(screen.getByLabelText("Edge confidence legend")).toHaveTextContent(/Extracted.*Inferred.*Ambiguous/);
   });
 
+  it("clears the hover when the frame changes", async () => {
+    const fake = mount();
+    await waitFor(() => expect(fake.shown).toHaveLength(1));
+    fake.events().hoverNode("area:a00", { x: 1, y: 1 });
+    expect(await screen.findByRole("tooltip")).toBeInTheDocument();
+    fake.events().open("area:a00");
+    await waitFor(() => expect(level()).toMatch(/Modules/));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("restyles instead of redrawing when a link lands in the frame on screen", async () => {
+    at("#/map?in=mod%3Am03");
+    const fake = mount();
+    await waitFor(() => expect(fake.shown).toHaveLength(1));
+    at("#/map?node=m03_f4");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(selected()).toHaveTextContent("f4.rs"));
+    expect(fake.shown).toHaveLength(1);
+    expect(fake.restyled.at(-1)!.nodes.get("file:m03/f4.rs")!.highlighted).toBe(true);
+  });
+
+  it("prepares an active overlay for every frame it styles", async () => {
+    const prepare = vi.fn();
+    const probe = { id: "probe", label: "Probe", description: "", prepare };
+    const fake = fakeRenderer();
+    render(Route, { api: syntheticApi(synthetic()), renderer: fake.factory, overlays: [probe] });
+    await waitFor(() => expect(fake.shown).toHaveLength(1));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Probe" }));
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+    fake.events().open("area:a01");
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    expect(prepare.mock.calls[1]![0].id).toBe("area:a01");
+  });
+
+  it("turns an overlay back off when it cannot prepare", async () => {
+    const probe = { id: "probe", label: "Probe", description: "", prepare: async () => Promise.reject(new Error("no data")) };
+    const fake = fakeRenderer();
+    render(Route, { api: syntheticApi(synthetic()), renderer: fake.factory, overlays: [probe] });
+    await waitFor(() => expect(fake.shown).toHaveLength(1));
+    const box = screen.getByRole("checkbox", { name: "Probe" });
+    await fireEvent.click(box);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Probe: no data");
+    expect(box).not.toBeChecked();
+  });
+
+  it("keeps the URL on the frame on screen when opening another fails", async () => {
+    const api = syntheticApi(synthetic());
+    const real = api.hierarchy;
+    api.hierarchy = async (id) => (id === "mod:m01" ? Promise.reject(new Error("gone")) : real(id));
+    at("#/map?in=mod%3Am00");
+    const fake = mount(api);
+    await waitFor(() => expect(fake.shown).toHaveLength(1));
+    at("#/map?in=mod%3Am01");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("gone");
+    expect(here().frame).toBe("mod:m00");
+  });
+
   it("says when the map cannot load", async () => {
     const api = syntheticApi(synthetic());
     api.repo = vi.fn(async () => Promise.reject(new Error("boom")));

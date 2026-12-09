@@ -5,7 +5,7 @@ import Graph from "graphology";
 import Sigma from "sigma";
 import { DEFAULT_EDGE_ARROW_HEAD_PROGRAM_OPTIONS, EdgeArrowProgram, EdgeLineProgram } from "sigma/rendering";
 import type { MapRenderer, RendererEvents, Transition } from "./renderer";
-import { withOpacity, type StyledEdge, type StyledNode } from "./style";
+import { withOpacity, type StyledEdge, type StyledFrame, type StyledNode } from "./style";
 
 /** Zoomed in past this camera ratio, the item nearest the centre opens. */
 export const OPEN_RATIO = 0.4;
@@ -71,41 +71,68 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
   let generation = 0;
   let cooldown = 0;
   let canGoUp = false;
+  let dead = false;
+  /** The newest style for the frame being shown, so a restyle during a transition is not lost. */
+  let current: StyledFrame | null = null;
 
-  sigma.on("clickNode", ({ node }) => events.select(node));
-  sigma.on("clickStage", () => events.select(null));
+  // Nothing reaches the view once it is gone, even from an animation in flight.
+  const emit: RendererEvents = {
+    select: (k) => !dead && events.select(k),
+    open: (k) => !dead && events.open(k),
+    up: () => !dead && events.up(),
+    hoverNode: (k, at) => !dead && events.hoverNode(k, at),
+    hoverEdge: (k, at) => !dead && events.hoverEdge(k, at),
+  };
+
+  sigma.on("clickNode", ({ node }) => emit.select(node));
+  sigma.on("clickStage", () => emit.select(null));
   sigma.on("doubleClickNode", (e) => {
     e.preventSigmaDefault();
-    if (graph.getNodeAttribute(e.node, "openable")) events.open(e.node);
+    if (graph.getNodeAttribute(e.node, "openable")) emit.open(e.node);
   });
-  sigma.on("enterNode", ({ node, event }) => events.hoverNode(node, { x: event.x, y: event.y }));
-  sigma.on("leaveNode", () => events.hoverNode(null, null));
-  sigma.on("enterEdge", ({ edge, event }) => events.hoverEdge(edge, { x: event.x, y: event.y }));
-  sigma.on("leaveEdge", () => events.hoverEdge(null, null));
+  sigma.on("enterNode", ({ node, event }) => emit.hoverNode(node, { x: event.x, y: event.y }));
+  sigma.on("leaveNode", () => emit.hoverNode(null, null));
+  sigma.on("enterEdge", ({ edge, event }) => emit.hoverEdge(edge, { x: event.x, y: event.y }));
+  sigma.on("leaveEdge", () => emit.hoverEdge(null, null));
 
   // Semantic zoom: past a threshold, zooming becomes opening or closing a frame.
-  camera.on("updated", (state) => {
-    if (running > 0 || performance.now() < cooldown) return;
+  // Sigma zooms towards the pointer, so the item to open is the one nearest the
+  // pointer of the last wheel turn; with no pointer (keys, buttons), the centre.
+  let pointer: { x: number; y: number } | null = null;
+  const onWheel = (e: WheelEvent) => {
+    const r = container.getBoundingClientRect();
+    pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  container.addEventListener("wheel", onWheel, { passive: true, capture: true });
+
+  const onCamera = (state: { x: number; y: number; ratio: number }) => {
+    if (dead || running > 0 || performance.now() < cooldown) return;
     if (state.ratio < OPEN_RATIO) {
-      const key = nearestOpenable(state.x, state.y);
+      const key = nearestOpenable();
       if (key) {
         cooldown = performance.now() + COOLDOWN;
-        events.open(key);
+        emit.open(key);
       }
     } else if (state.ratio > CLOSE_RATIO && canGoUp) {
       cooldown = performance.now() + COOLDOWN;
-      events.up();
+      emit.up();
     }
-  });
+  };
+  camera.on("updated", onCamera);
 
-  function nearestOpenable(cx: number, cy: number): string | null {
+  /** The openable item on screen nearest the pointer (or the centre), if any. */
+  function nearestOpenable(): string | null {
+    const { width, height } = sigma.getDimensions();
+    const { x: cx, y: cy } = pointer ?? { x: width / 2, y: height / 2 };
     let best: string | null = null;
     let bestD = Infinity;
     graph.forEachNode((key, attrs) => {
-      if (!attrs.openable) return;
+      if (!attrs.openable || attrs.hidden) return;
       const d = sigma.getNodeDisplayData(key);
       if (!d) return;
-      const dist = (d.x - cx) ** 2 + (d.y - cy) ** 2;
+      const p = sigma.framedGraphToViewport({ x: d.x, y: d.y });
+      if (p.x < 0 || p.y < 0 || p.x > width || p.y > height) return;
+      const dist = (p.x - cx) ** 2 + (p.y - cy) ** 2;
       if (dist < bestD) [best, bestD] = [key, dist];
     });
     return best;
@@ -116,7 +143,7 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
     else await camera.animate(state, { duration, easing });
   }
 
-  function load(nodes: Map<string, StyledNode>, edges: Map<string, StyledEdge>) {
+  function load({ nodes, edges }: StyledFrame) {
     graph.clear();
     for (const [key, n] of nodes) graph.addNode(key, nodeAttributes(n));
     for (const [key, e] of edges) graph.addDirectedEdgeWithKey(key, e.source, e.target, edgeAttributes(e));
@@ -127,6 +154,7 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
     async show(frame, transition: Transition, focus, up) {
       const gen = ++generation;
       const live = () => gen === generation;
+      current = frame;
       running++;
       canGoUp = up;
       try {
@@ -138,7 +166,10 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
         }
         // A newer frame arrived meanwhile: it draws itself.
         if (!live()) return;
-        load(frame.nodes, frame.edges);
+        // Sigma does not report leaving a node it clears.
+        emit.hoverNode(null, null);
+        emit.hoverEdge(null, null);
+        load(current ?? frame);
         if (transition === "in") {
           camera.setState({ x: 0.5, y: 0.5, ratio: 3, angle: 0 });
           await animate({ x: 0.5, y: 0.5, ratio: 1 }, "quadraticOut");
@@ -154,6 +185,7 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
       }
     },
     restyle(frame) {
+      current = frame;
       for (const [key, n] of frame.nodes) if (graph.hasNode(key)) graph.mergeNodeAttributes(key, nodeAttributes(n));
       for (const [key, e] of frame.edges) if (graph.hasEdge(key)) graph.mergeEdgeAttributes(key, edgeAttributes(e));
     },
@@ -168,6 +200,9 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
       }
     },
     destroy() {
+      dead = true;
+      camera.removeListener("updated", onCamera);
+      container.removeEventListener("wheel", onWheel, { capture: true });
       sigma.kill();
     },
   };

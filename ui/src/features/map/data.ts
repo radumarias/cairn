@@ -152,21 +152,17 @@ export class MapData {
     if (id === null) return rootFrame(repo);
     const area = this.areas.get(id);
     if (area) return this.openArea(area);
-    return hierarchyFrame(await this.view(id), await this.areaOf(id));
+    const [view, inside] = await Promise.all([this.view(id), this.areaOf(id)]);
+    return hierarchyFrame(view, (child) => inside ?? this.memberArea.get(child) ?? null);
   }
 
   private async openArea(area: Area): Promise<Frame> {
-    const members = await Promise.all(
-      area.members.map((m) =>
-        this.item(m).catch(
-          (): HierarchyItem => ({ id: m, level: "module", label: m, parent: null, children: [], node: null }),
-        ),
-      ),
-    );
-    // Links between members live in their parents' views.
+    const members = await Promise.all(area.members.map((m) => this.item(m)));
+    // Links between members live in their parents' views. Members under
+    // different parents have no rolled-up link between them in the API.
     const parents = [...new Set(members.map((m) => m.parent).filter((p): p is string => p !== null))];
-    const views = await Promise.all(parents.map((p) => this.view(p).catch(() => null)));
-    const links: Link[] = views.flatMap((v) => v?.links ?? []);
+    const views = await Promise.all(parents.map((p) => this.view(p)));
+    const links: Link[] = views.flatMap((v) => v.links);
     return areaFrame(area, members, links);
   }
 

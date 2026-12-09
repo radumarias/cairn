@@ -1,5 +1,6 @@
 // The map against a synthetic repository of about 1,600 nodes, served by
 // intercepting the API. Saves one screenshot per level and measures frame timing.
+import { writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { synthetic, syntheticResponse } from "../src/features/map/testing/synthetic.ts";
 
@@ -18,10 +19,19 @@ const level = (page: Page) => page.getByTestId("map-level");
 const options = (page: Page) => page.getByRole("listbox").getByRole("option");
 const selected = (page: Page) => page.getByRole("listbox").getByRole("option", { selected: true });
 
-/** Zoom with the wheel over the middle of the canvas until the level changes. */
-async function wheelUntil(page: Page, deltaY: number, text: RegExp) {
+/**
+ * Where the first item of a frame sits: the layout puts it at the top of its
+ * circle, so on every level here the pointer is over an item that opens.
+ */
+async function firstItem(page: Page) {
   const box = (await page.locator(".canvas").boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  return { x: box.x + box.width / 2, y: box.y + 64 };
+}
+
+/** Zoom with the wheel over the first item until the level changes. */
+async function wheelUntil(page: Page, deltaY: number, text: RegExp) {
+  const p = await firstItem(page);
+  await page.mouse.move(p.x, p.y);
   for (let i = 0; i < 12; i++) {
     if (text.test((await level(page).textContent()) ?? "")) return;
     await page.mouse.wheel(0, deltaY);
@@ -147,8 +157,8 @@ async function sample(page: Page, action: () => Promise<void>): Promise<Timing> 
 }
 
 async function wheel(page: Page, steps: number[]) {
-  const box = (await page.locator(".canvas").boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const p = await firstItem(page);
+  await page.mouse.move(p.x, p.y);
   for (const dy of steps) {
     await page.mouse.wheel(0, dy);
     await page.waitForTimeout(200);
@@ -193,6 +203,7 @@ test("frame timing while zooming", async ({ page }, info) => {
   await page.screenshot({ path: info.outputPath("dense-400-files.png") });
 
   console.log(`map frame timing (ms between frames):\n${JSON.stringify(results, null, 2)}`);
+  writeFileSync(info.outputPath("frame-timing.json"), JSON.stringify(results, null, 2));
   await info.attach("frame-timing.json", { body: JSON.stringify(results, null, 2), contentType: "application/json" });
   for (const t of Object.values(results)) expect(t.frames).toBeGreaterThan(30);
 });

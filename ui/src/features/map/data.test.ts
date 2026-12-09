@@ -42,6 +42,19 @@ describe("MapData on the synthetic repository", () => {
     expect(await d.parentOf("mod:m13")).toBe(OTHER_AREAS);
   });
 
+  it("colours each child by its own area above the areas", async () => {
+    const d = new MapData(api());
+    const f = await d.frame("pkg:core");
+    expect(f.items.map((i) => i.area)).toEqual(["area:a00", "area:a00", "area:a01", "area:a01", "area:a02", OTHER_AREAS, "area:a04"]);
+  });
+
+  it("reports a member that fails to load instead of drawing a stand-in", async () => {
+    const a = api();
+    const real = a.hierarchy;
+    a.hierarchy = async (id) => (id === "mod:m01" ? Promise.reject(new Error("boom")) : real(id));
+    await expect(new MapData(a).frame("area:a00")).rejects.toThrow("boom");
+  });
+
   it("caches views: going back to a frame asks the server once", async () => {
     const a = api();
     const spy = vi.spyOn(a, "hierarchy");

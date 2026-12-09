@@ -5,7 +5,7 @@ import { collectOverlays, overlays } from "./overlay-registry";
 import confidence, { CONFIDENCE_COLORS } from "./overlays/confidence";
 import { CURVED_MAX, defineOverlay, EDGE_COLOR, styleFrame, withOpacity } from "./style";
 
-const frame = hierarchyFrame(moduleFixture as HierarchyView, "area:serving");
+const frame = hierarchyFrame(moduleFixture as HierarchyView, () => "area:serving");
 const ctx = { selected: null, overlays: [], areaColor: () => "#2563eb" };
 const edge = (s: ReturnType<typeof styleFrame>, from: string, to: string) =>
   [...s.edges.values()].find((e) => e.source === from && e.target === to)!;

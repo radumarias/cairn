@@ -201,10 +201,13 @@ export function areaFrame(area: Area, members: readonly HierarchyItem[], links: 
   };
 }
 
-/** One hierarchy item opened: its children and the links between them. */
-export function hierarchyFrame(view: HierarchyView, area: string | null): Frame {
+/**
+ * One hierarchy item opened: its children and the links between them. `areaOf`
+ * gives a child's area; above the areas, children can lie in different ones.
+ */
+export function hierarchyFrame(view: HierarchyView, areaOf: (child: string) => string | null): Frame {
   const kinds = new Map(view.nodes.map((n) => [n.id, n.kind]));
-  const items = view.children.map((c) => hierarchyItem(c, area, c.node ? kinds.get(c.node) : undefined));
+  const items = view.children.map((c) => hierarchyItem(c, areaOf(c.id), c.node ? kinds.get(c.node) : undefined));
   const fallback: Level = view.item.level === "file" || view.item.level === "symbol" ? 3 : 2;
   return {
     id: view.item.id,

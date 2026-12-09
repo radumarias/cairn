@@ -44,10 +44,10 @@ export function defineOverlay(o: Overlay): Overlay {
   return o;
 }
 
-/** Categorical colours for areas, readable on light and dark backgrounds. */
+/** Categorical colours for areas, readable on light and dark backgrounds. None is `NO_AREA_COLOR`. */
 export const PALETTE = ["#2563eb", "#d97706", "#059669", "#db2777", "#7c3aed", "#0891b2", "#65a30d", "#dc2626", "#78716c"];
 export const EDGE_COLOR = "#8a8580";
-export const NO_AREA_COLOR = "#78716c";
+export const NO_AREA_COLOR = "#a8a29e";
 
 export const SHAPE_OF: Record<Confidence, { shape: EdgeShape; arrow: boolean }> = {
   EXTRACTED: { shape: "straight", arrow: true },

@@ -29,6 +29,10 @@
   let view: MapRenderer | null = null;
   let viewReady: Promise<MapRenderer | null> = Promise.resolve(null);
   let seq = 0;
+  let destroyed = false;
+  /** For each overlay, the frame its `prepare` last ran for; styling uses only overlays prepared for the frame. */
+  const prepared: Record<string, string> = {};
+  const frameKey = (f: Frame) => f.id ?? "";
   /** The last fragment the map wrote itself, so its own writes are not applied twice. */
   let written = "";
 
@@ -38,7 +42,26 @@
   const selectedIndex = $derived(frame && selected ? frame.items.findIndex((i) => i.key === selected) : -1);
 
   function styled(f: Frame) {
-    return styleFrame(f, { selected, overlays: activeOverlays, areaColor: (a) => data.colorOf(a) });
+    const ready = activeOverlays.filter((o) => prepared[o.id] === frameKey(f));
+    return styleFrame(f, { selected, overlays: ready, areaColor: (a) => data.colorOf(a) });
+  }
+
+  /** Run `prepare` of every active overlay not yet prepared for `f`, until none is left. */
+  async function prepareFor(f: Frame) {
+    for (;;) {
+      const todo = activeOverlays.filter((o) => prepared[o.id] !== frameKey(f));
+      if (todo.length === 0) return;
+      await Promise.all(
+        todo.map(async (o) => {
+          await o.prepare?.(f);
+          prepared[o.id] = frameKey(f);
+        }),
+      );
+    }
+  }
+
+  function message(e: unknown) {
+    return e instanceof Error ? e.message : String(e);
   }
 
   function locationOf(frameId: string | null, item: MapItem | null): MapLocation {
@@ -66,7 +89,7 @@
       const next = await data.frame(frameId);
       if (loc.node && loc.frame) key = next.items.find((i) => i.node === loc.node)?.key ?? null;
       const crumbs = await data.trail(frameId);
-      await Promise.all(activeOverlays.map((o) => o.prepare?.(next)));
+      await prepareFor(next);
       if (my !== seq) return;
 
       const prev = frame;
@@ -76,16 +99,24 @@
         if (prev.items.some((i) => i.key === next.id)) [transition, focus] = ["in", next.id];
         else if (next.items.some((i) => i.key === prev.id)) [transition, focus] = ["out", prev.id];
       }
+      const sameFrame = prev !== null && prev.id === next.id;
       error = null;
+      if (!sameFrame) hover = null;
       frame = next;
       trail = crumbs;
       selected = key && next.items.some((i) => i.key === key) ? key : null;
       write(locationOf(frameId, selectedItem), false);
       const r = await viewReady;
-      if (r && my === seq) await r.show(styled(next), transition, focus, next.id !== null);
-      if (selected && my === seq) r?.reveal(selected);
+      if (!r || my !== seq) return;
+      // A link into the frame on screen keeps the camera where the reader left it.
+      if (sameFrame) r.restyle(styled(next));
+      else await r.show(styled(next), transition, focus, next.id !== null);
+      if (selected && my === seq) r.reveal(selected);
     } catch (e) {
-      if (my === seq) error = e instanceof Error ? e.message : String(e);
+      if (my !== seq) return;
+      error = message(e);
+      // Keep the URL on the frame still on screen.
+      if (frame) write(locationOf(frame.id, selectedItem), false);
     }
   }
 
@@ -117,8 +148,12 @@
   async function up() {
     if (!frame || frame.id === null) return;
     const from = frame.id;
-    const [parent, node] = await Promise.all([data.parentOf(from), data.nodeOf(from)]);
-    navigate({ frame: parent, node, item: node ? null : from });
+    try {
+      const [parent, node] = await Promise.all([data.parentOf(from), data.nodeOf(from)]);
+      if (!destroyed && frame?.id === from) navigate({ frame: parent, node, item: node ? null : from });
+    } catch (e) {
+      error = message(e);
+    }
   }
 
   function onKey(e: KeyboardEvent) {
@@ -160,8 +195,13 @@
 
   async function toggleOverlay(o: Overlay) {
     const on = !active.includes(o.id);
-    if (on && frame) await o.prepare?.(frame);
     active = on ? [...active, o.id] : active.filter((id) => id !== o.id);
+    try {
+      if (on && frame) await prepareFor(frame);
+    } catch (e) {
+      error = `${o.label}: ${message(e)}`;
+      active = active.filter((id) => id !== o.id);
+    }
     restyle();
   }
 
@@ -176,15 +216,15 @@
     viewReady = (async () => {
       try {
         view = await renderer(container, {
-          select: (key) => select(key),
-          open: (key) => open(key),
-          up: () => void up(),
+          select: (key) => !destroyed && select(key),
+          open: (key) => !destroyed && open(key),
+          up: () => !destroyed && void up(),
           hoverNode: (key, at) => (hover = key && at ? { kind: "node", key, at } : null),
           hoverEdge: (key, at) => (hover = key && at ? { kind: "edge", key, at } : null),
         });
         return view;
       } catch (e) {
-        drawError = e instanceof Error ? e.message : String(e);
+        drawError = message(e);
         return null;
       }
     })();
@@ -193,6 +233,7 @@
   });
 
   onDestroy(() => {
+    destroyed = true;
     seq++;
     view?.destroy();
   });
@@ -225,7 +266,7 @@
       <button type="button" onclick={() => void up()} disabled={!frame || frame.id === null} title="Go up a level (Escape)">Zoom out</button>
       {#each overlays as o (o.id)}
         <label title={o.description}>
-          <input type="checkbox" checked={active.includes(o.id)} onchange={() => toggleOverlay(o)} />
+          <input type="checkbox" checked={active.includes(o.id)} onchange={() => void toggleOverlay(o)} />
           {o.label}
         </label>
       {/each}
@@ -249,7 +290,7 @@
       {#if drawError}
         <p class="muted overlay-msg">The map cannot draw here ({drawError}). The list beside it still works.</p>
       {/if}
-      {#if hover}
+      {#if hover && (hoveredItem || hoveredEdge)}
         <div class="tip" role="tooltip" style:left="{hover.at.x + 12}px" style:top="{hover.at.y + 12}px">
           {#if hoveredItem}
             <strong>{hoveredItem.label}</strong> <span class="muted">{hoveredItem.detail}</span>

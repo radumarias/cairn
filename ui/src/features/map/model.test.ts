@@ -58,7 +58,7 @@ describe("aggregate", () => {
 
 describe("relationCounts", () => {
   it("splits counts by relation into out and in", () => {
-    const f = hierarchyFrame(moduleFixture as HierarchyView, null);
+    const f = hierarchyFrame(moduleFixture as HierarchyView, () => null);
     expect(relationCounts("file:src/router.rs", f.edges)).toEqual([
       { relation: "calls", out: 2, in: 1 },
       { relation: "imports_from", out: 1, in: 1 },
