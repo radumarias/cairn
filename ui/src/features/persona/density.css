@@ -1,7 +1,7 @@
 /* Card density by mode. The shell sets data-persona on the canvas host. */
 
 /* Overview: summaries and sizes, no paths or signatures. */
-[data-persona="overview"] .card:not(.compact) .detail { visibility: hidden; }
+[data-persona="overview"] .card:not(.compact) .detail { display: none; }
 [data-persona="overview"] .card:not(.compact) .summary { font-size: var(--text-md); color: var(--text); opacity: 0.85; }
 
 /* Deep dive: tighter cards, one line of prose. */

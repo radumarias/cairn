@@ -408,3 +408,17 @@ describe("modes", () => {
     for (const t of ["Overview", "Learn", "Deep dive"]) expect(within(help).getByRole("rowheader", { name: new RegExp(t), hidden: true })).toBeInTheDocument();
   });
 });
+
+describe("mode help", () => {
+  it("Esc closes the sheet without going up the breadcrumb", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await waitFor(() => expect(crumbs()).toHaveLength(6));
+    const summary = document.querySelector<HTMLElement>(".help summary")!;
+    await fireEvent.click(summary);
+    expect(document.querySelector<HTMLDetailsElement>(".help")!.open).toBe(true);
+    await fireEvent.keyDown(summary, { key: "Escape" });
+    expect(document.querySelector<HTMLDetailsElement>(".help")!.open).toBe(false);
+    expect(crumbs()).toHaveLength(6);
+  });
+});

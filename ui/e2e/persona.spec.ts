@@ -18,7 +18,7 @@ for (const [id, label, tab] of MODES) {
     await expect(radio).toBeChecked();
     await expect(page.getByRole("tab", { selected: true })).toHaveText(tab);
     await expect(page.getByTestId("canvas-level")).toBeVisible();
-    await page.waitForTimeout(600);
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("cairn.persona.pebble"))).toBe(id);
     if (shots) await page.screenshot({ path: `${shots}/ux6-${id}-dark.png` });
     await page.goto("/#/explore");
     await page.reload();

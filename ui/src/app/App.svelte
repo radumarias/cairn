@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { DEFAULT_PERSONA, applyPersona, forcePersona, loadPersona, personaFromHash, savePersona } from "../features/persona/modes";
+  import { DEFAULT_PERSONA, applyPersona, loadPersona, modeOf, personaFromHash, savePersona } from "../features/persona/modes";
   import PersonaSwitch from "../features/persona/PersonaSwitch.svelte";
   import "../features/persona/density.css";
   import Palette from "../features/search/Palette.svelte";
@@ -36,7 +36,7 @@
   /** The canvas view of this tab's last visit, for fragments that name none. */
   const VIEW_KEY = "cairn.view";
 
-  const ws = provideWorkspace(new Workspace({ view: DEFAULT_VIEW }));
+  const ws = provideWorkspace(new Workspace({ view: DEFAULT_VIEW, persona: DEFAULT_PERSONA, tab: modeOf(DEFAULT_PERSONA).tab, granularity: modeOf(DEFAULT_PERSONA).granularity }));
   // A new graph (live refresh) starts with a fresh cache.
   const data = $derived.by(() => {
     void live.version;
@@ -53,7 +53,12 @@
 
   function applyHash() {
     const asked = personaFromHash(location.hash);
-    if (asked) choosePersona(asked);
+    if (asked) {
+      linked = asked;
+      choosePersona(asked);
+      // The link has done its work: the fragment no longer repeats it, so later fragments cannot undo a choice.
+      history.replaceState(null, "", location.hash.replace(/([?&])persona=[^&]*&?/, "$1").replace(/[?&]$/, ""));
+    }
     const loc = parseLocation(location.hash);
     if (loc.view !== undefined && !viewById(loc.view)) loc.view = DEFAULT_VIEW;
     ws.applyLocation(loc);
@@ -88,9 +93,13 @@
   $effect(() => session("set", ws.view));
 
   let repoKey: string | null = null;
+  /** The mode a link asked for, or a choice made before the repository name is known; saved once it is. */
+  let linked: Persona | null = null;
+  let restored = false;
   /** Switch mode (with its defaults) and remember it for this repository. */
   function choosePersona(p: Persona) {
     applyPersona(ws, p);
+    linked = repoKey ? null : p;
     if (repoKey) savePersona(repoKey, p);
   }
 
@@ -166,13 +175,16 @@
         if (!current) return;
         repoName = r.name;
         repoKey = r.name;
-        // A link that names a mode wins; otherwise the repository's last choice.
-        const asked = personaFromHash(location.hash);
-        if (asked) savePersona(r.name, asked);
+        // Once per page: a live refresh must not undo what the reader chose since.
+        if (restored) return;
+        restored = true;
+        // A link or an early choice wins; otherwise the repository's last choice.
+        if (linked) savePersona(r.name, linked);
         else {
           const saved = loadPersona(r.name);
           if (saved) applyPersona(ws, saved);
         }
+        linked = null;
       },
       () => {},
     );
@@ -180,8 +192,6 @@
   });
 
   onMount(() => {
-    // The mode's defaults first: a selection in the fragment then opens the Info tab.
-    forcePersona(ws, DEFAULT_PERSONA);
     applyHash();
     if (welcome && !welcomeSeen()) welcomeOpen = true;
   });

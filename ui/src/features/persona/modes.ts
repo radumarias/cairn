@@ -70,11 +70,6 @@ export function tabOrder(id: Persona): PanelTab[] {
 /** Switch mode and set that mode's defaults. The same mode again changes nothing. */
 export function applyPersona(ws: Workspace, id: Persona): void {
   if (id === ws.persona) return;
-  forcePersona(ws, id);
-}
-
-/** As `applyPersona`, also when the mode is already current (the first load). */
-export function forcePersona(ws: Workspace, id: Persona): void {
   const m = modeOf(id);
   ws.setPersona(id);
   ws.setGranularity(m.granularity);

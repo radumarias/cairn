@@ -18,9 +18,19 @@
   };
   const DENSITY = { roomy: "Roomy", normal: "Normal", compact: "Compact" } as const;
 
+  function onHelpKey(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !help?.open) return;
+    // Esc closes the sheet only; the shell's Esc would also go up a breadcrumb level.
+    e.preventDefault();
+    help.open = false;
+    help.querySelector("summary")?.focus();
+  }
+
   function onKey(e: KeyboardEvent, i: number) {
     const n = MODES.length;
-    const to = e.key === "ArrowRight" ? (i + 1) % n : e.key === "ArrowLeft" ? (i - 1 + n) % n : -1;
+    const next = e.key === "ArrowRight" || e.key === "ArrowDown";
+    const prev = e.key === "ArrowLeft" || e.key === "ArrowUp";
+    const to = next ? (i + 1) % n : prev ? (i - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
     if (to < 0) return;
     e.preventDefault();
     const id = MODES[to]!.id;
@@ -49,7 +59,7 @@
     {/each}
   </div>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <details class="help" bind:this={help} onkeydown={(e) => e.key === "Escape" && help && (help.open = false)}>
+  <details class="help" bind:this={help} onkeydown={onHelpKey}>
     <summary aria-label="What the modes change" title="What the modes change">
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M6.4 6.3a1.7 1.7 0 1 1 2.4 1.5c-.5.3-.8.6-.8 1.2M8 11.4v.1" /></svg>
     </summary>
@@ -96,7 +106,8 @@
     white-space: nowrap;
   }
   .seg button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
-  .seg button[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-line); }
+  .seg button[aria-checked="true"],
+  .seg button[aria-checked="true"]:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-line); }
   .help summary {
     list-style: none;
     display: inline-flex;

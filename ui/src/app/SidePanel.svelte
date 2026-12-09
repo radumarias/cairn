@@ -126,6 +126,7 @@
   .empty h2 { font-size: var(--text-lg); margin-top: var(--space-3); }
   .empty p { max-width: 22rem; margin: 0 auto var(--space-2); }
   .link { all: unset; color: var(--accent); cursor: pointer; text-decoration: underline; }
+  .link:hover:not(:disabled) { background: transparent; border-color: transparent; }
   .link:focus-visible { box-shadow: var(--focus-ring); border-radius: 2px; }
   .art { width: 3rem; height: 3rem; fill: none; stroke: var(--accent); stroke-width: 1.6; }
   .art circle { fill: var(--surface); }
