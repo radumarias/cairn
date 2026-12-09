@@ -351,6 +351,7 @@ dependencies = [
  "cairn-graph",
  "serde_json",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]
