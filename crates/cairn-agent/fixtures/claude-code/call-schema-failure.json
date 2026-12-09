@@ -1,0 +1,17 @@
+{
+  "type": "result",
+  "subtype": "error_max_structured_output_retries",
+  "is_error": true,
+  "duration_ms": 9050,
+  "duration_api_ms": 8800,
+  "num_turns": 4,
+  "stop_reason": "end_turn",
+  "session_id": "00000000-0000-4000-8000-000000000003",
+  "total_cost_usd": 0.041,
+  "usage": {"input_tokens": 2400, "output_tokens": 310, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+  "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 2400, "outputTokens": 310, "costUSD": 0.041}},
+  "permission_denials": [],
+  "errors": ["Structured output did not match the schema after the retry limit"],
+  "terminal_reason": "structured_output_retry_exhausted",
+  "uuid": "00000000-0000-4000-8000-000000000004"
+}
