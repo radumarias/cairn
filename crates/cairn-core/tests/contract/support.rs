@@ -110,9 +110,9 @@ pub(crate) fn collect_refs(value: &Value, at: &str, out: &mut Vec<(String, Strin
     }
 }
 
-/// The names of the component schemas a value reaches, through any number of
-/// references.
-pub(crate) fn schema_closure(spec: &Value, start: &Value) -> BTreeSet<String> {
+/// Every local reference a value reaches, through any number of references.
+/// A component that only other unused components refer to is not reached.
+pub(crate) fn reachable_refs(spec: &Value, start: &Value) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
     let mut queue = Vec::new();
     collect_refs(start, "", &mut queue);
@@ -123,7 +123,14 @@ pub(crate) fn schema_closure(spec: &Value, start: &Value) -> BTreeSet<String> {
         let target = resolve(spec, &reference).expect("references resolve");
         collect_refs(target, "", &mut queue);
     }
-    seen.iter()
+    seen
+}
+
+/// The names of the component schemas a value reaches, through any number of
+/// references.
+pub(crate) fn schema_closure(spec: &Value, start: &Value) -> BTreeSet<String> {
+    reachable_refs(spec, start)
+        .iter()
         .filter_map(|reference| reference.strip_prefix("#/components/schemas/"))
         .map(str::to_owned)
         .collect()
