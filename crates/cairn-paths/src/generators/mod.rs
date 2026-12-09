@@ -26,7 +26,7 @@
 //! | Orientation | `orientation` | here |
 //! | Core abstractions | `core_abstractions` | here |
 //! | Area deep dive | `deep_dive` | here |
-//! | Follow a request | [`follow_request`] | T21, not implemented yet |
+//! | Follow a request | [`follow_request`] | here |
 //! | Task | `crate::change` | T35, not implemented yet |
 
 mod core_abstractions;
@@ -73,7 +73,7 @@ pub const GENERATORS: [GeneratorInfo; 5] = [
     },
     GeneratorInfo {
         kind: PathKind::FollowRequest,
-        implemented: false,
+        implemented: true,
     },
     GeneratorInfo {
         kind: PathKind::AreaDeepDive,
@@ -201,10 +201,11 @@ impl<'a> Curriculum<'a> {
     }
 
     /// Every path Cairn can generate today, in the order they are suggested:
-    /// Orientation, Core abstractions, then an Area deep dive per area in
-    /// Orientation's order. A path with no step is left out.
+    /// Orientation, Core abstractions, Follow a request, then an Area deep
+    /// dive per area in Orientation's order. A path with no step is left out.
     pub fn paths(&self) -> Vec<GeneratedPath> {
         let mut out = vec![self.orientation(), self.core_abstractions()];
+        out.extend(self.follow_request().map(|f| f.path));
         out.extend(
             self.area_order
                 .entries()
