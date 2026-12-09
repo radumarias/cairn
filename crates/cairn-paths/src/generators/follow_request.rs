@@ -273,8 +273,8 @@ impl<'g> Calls<'g> {
         for e in graph.edges() {
             if e.relation.as_str() == Relation::METHOD {
                 if let Some(o) = graph.node(&e.source) {
-                    // Two owners (an `impl` and its type) read the same once
-                    // generics are cut; keep the first by id.
+                    // A method with two owners (an `impl` block and its
+                    // type) keeps the smaller name, whatever the edge order.
                     let name = type_name(&o.label);
                     owner
                         .entry(&e.target)
@@ -298,7 +298,7 @@ impl<'g> Calls<'g> {
             let hop = Hop::new(e);
             let slot = out.entry(&e.source).or_default();
             match slot.get(&e.target) {
-                Some(have) if stronger(have, &hop) != Ordering::Less => {}
+                Some(have) if same_pair_order(have, &hop) != Ordering::Less => {}
                 _ => {
                     slot.insert(&e.target, hop);
                 }
@@ -470,8 +470,13 @@ impl<'g> Calls<'g> {
                             .map_or_else(|| s.node.to_string(), |n| self.display(n))
                     })
                     .collect();
+                let what = if names.len() == 1 {
+                    "a side step"
+                } else {
+                    "side steps"
+                };
                 line.push_str(&format!(
-                    " Also calls {}, offered as side steps.",
+                    " It also calls {}, offered as {what}.",
                     super::step::list(&names)
                 ));
             }
@@ -479,7 +484,7 @@ impl<'g> Calls<'g> {
                 line.push_str(if truncated {
                     " The chain goes on; the path stops here to stay short."
                 } else if self.out.get(id).is_some_and(|m| !m.is_empty()) {
-                    " The request ends here: what it calls further is a utility or a guess."
+                    " The request ends here: what else it calls is already on the path, a utility or a guess."
                 } else {
                     " It calls nothing else in the repository, so the request ends here."
                 });
@@ -600,9 +605,493 @@ fn type_name(label: &str) -> &str {
     label.split('<').next().unwrap_or(label).trim()
 }
 
+/// Of two edges between the same caller and callee, the one to keep is the
+/// greater: the stronger, then the earlier call site, so the choice does not
+/// depend on the order of the edges in `graph.json`.
+fn same_pair_order(a: &Hop, b: &Hop) -> Ordering {
+    stronger(a, b)
+        .then_with(|| b.file.cmp(&a.file))
+        .then_with(|| b.line.cmp(&a.line))
+}
+
 /// Orders two hops by how much they can be trusted: confidence, then score.
 fn stronger(a: &Hop, b: &Hop) -> Ordering {
     a.confidence
         .cmp(&b.confidence)
         .then_with(|| a.score.unwrap_or(0.0).total_cmp(&b.score.unwrap_or(0.0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use cairn_core::{Node, NodeId, PathKind};
+    use cairn_graph::load::{Graph, parse_graph};
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::areas::Areas;
+    use crate::entry::EntryKind;
+    use crate::hierarchy::Hierarchy;
+    use crate::order::testing::{TREES, graph, repo, shuffled};
+
+    /// A fixture's graph with Cairn's additions (#69), as `Snapshot::build`
+    /// makes it, and its enriched nodes.
+    fn augmented(tree: &str, g: Graph) -> (Graph, HashMap<NodeId, Node>) {
+        let mut g = g;
+        g.resolve_crate_imports();
+        let mut nodes: Vec<Node> = g.nodes().cloned().collect();
+        cairn_enrich::enrich(&repo(tree), &mut nodes);
+        g.add_inferred_edges(cairn_enrich::calls::infer(&repo(tree), &nodes, g.edges()));
+        (g, nodes.into_iter().map(|n| (n.id.clone(), n)).collect())
+    }
+
+    fn follow(g: &Graph, enriched: Option<&HashMap<NodeId, Node>>) -> Option<FollowRequest> {
+        let tree = Hierarchy::build(g, None);
+        let areas = Areas::build(g, &tree);
+        let lookup = |id: &NodeId| enriched.and_then(|m| m.get(id));
+        let c = Curriculum::new(g, &tree, &areas);
+        match enriched {
+            Some(_) => c.with_nodes(&lookup).follow_request(),
+            None => c.follow_request(),
+        }
+    }
+
+    fn render(f: &FollowRequest) -> String {
+        let mut out = String::new();
+        for (s, why) in f.path.path.steps.iter().zip(&f.path.why) {
+            out.push_str(&format!("{} [{}]: {why}\n", s.title, s.focus[0]));
+        }
+        out
+    }
+
+    const DESIGNED: [&str; 7] = [
+        "src_main_main",
+        "src_app_handle_request",
+        "src_router_dispatch",
+        "src_handler_create_note",
+        "src_service_noteservice_s_create",
+        "src_store_memorystore_save",
+        "src_validate_check_title",
+    ];
+
+    #[test]
+    fn rust_notes_follows_the_designed_flow() {
+        let (g, enriched) = augmented("rust-notes", graph("rust-notes"));
+        let f = follow(&g, Some(&enriched)).expect("a path");
+        println!("{}", render(&f));
+        let ids: Vec<&str> = f
+            .path
+            .path
+            .steps
+            .iter()
+            .map(|s| s.focus[0].as_str())
+            .collect();
+        assert_eq!(ids, DESIGNED);
+        assert_eq!(f.entry.kind, EntryKind::Binary);
+        assert_eq!(f.path.path.kind, PathKind::FollowRequest);
+        assert_eq!(f.path.path.id.as_str(), FOLLOW_REQUEST_ID);
+        assert!(!f.truncated);
+        let titles: Vec<&str> = f.path.path.steps.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Execution starts in main",
+                "main calls handle_request (inferred, 0.85)",
+                "handle_request calls dispatch (inferred, 0.85)",
+                "dispatch calls create_note (inferred, 0.85)",
+                "create_note calls NoteService::create (inferred, 0.80)",
+                "NoteService::create calls MemoryStore::save (inferred, 0.80)",
+                "MemoryStore::save calls check_title (inferred, 0.85)",
+            ]
+        );
+    }
+
+    #[test]
+    fn rust_notes_offers_the_other_calls_as_side_steps() {
+        let (g, enriched) = augmented("rust-notes", graph("rust-notes"));
+        let f = follow(&g, Some(&enriched)).unwrap();
+        let side =
+            |k: usize| -> Vec<&str> { f.steps[k].side.iter().map(|s| s.node.as_str()).collect() };
+        assert_eq!(side(0), ["src_model_request_build"]);
+        assert_eq!(
+            side(1),
+            [
+                "src_service_noteservice_s_with_store",
+                "src_store_memorystore_empty"
+            ]
+        );
+        assert_eq!(side(2), ["src_handler_show_note"]);
+        assert!(
+            f.steps[2]
+                .side
+                .iter()
+                .all(|s| s.reason == SideReason::Shorter)
+        );
+        assert!(f.path.why[2].contains("show_note, offered as a side step."));
+        assert!(f.path.why[6].ends_with("so the request ends here."));
+        let ids: Vec<&str> = f.path.path.steps.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids[0], "follow-request/src_main_main");
+        assert_eq!(ids[6], "follow-request/src_validate_check_title");
+    }
+
+    #[test]
+    fn without_cairn_calls_the_chain_stops_at_the_handler() {
+        // graphify alone has no edge for `svc.create(..)`: #69 is what lets
+        // the path reach the store and the leaf.
+        let g = graph("rust-notes");
+        let f = follow(&g, None).unwrap();
+        let ids: Vec<&str> = f
+            .path
+            .path
+            .steps
+            .iter()
+            .map(|s| s.focus[0].as_str())
+            .collect();
+        assert_eq!(ids, DESIGNED[..4]);
+    }
+
+    /// Checks what must hold on any path: hops are trusted `calls` edges of
+    /// the graph, never ambiguous, and an inferred hop shows its confidence.
+    fn assert_sound(g: &Graph, f: &FollowRequest) {
+        let p = &f.path.path;
+        assert_eq!(p.steps.len(), f.steps.len());
+        assert_eq!(p.steps.len(), f.path.why.len());
+        assert!(p.steps.len() >= 2 && p.steps.len() <= MAX_FOLLOW_STEPS);
+        assert!(f.steps[0].via.is_none());
+        assert_eq!(p.steps[0].focus[0], f.entry.node);
+        let mut seen = BTreeSet::new();
+        for (k, (s, at)) in p.steps.iter().zip(&f.steps).enumerate() {
+            assert!(seen.insert(s.focus[0].clone()), "{} twice", s.focus[0]);
+            assert_eq!(s.id.as_str(), follow_request_step_id(&s.focus[0]));
+            assert!(!f.path.why[k].contains('\n'));
+            for side in &at.side {
+                assert_ne!(side.hop.confidence, Confidence::Ambiguous);
+            }
+            let Some(hop) = &at.via else { continue };
+            assert_eq!(hop.from, p.steps[k - 1].focus[0]);
+            assert_eq!(hop.to, s.focus[0]);
+            assert!(hop.is_trusted());
+            assert_ne!(hop.confidence, Confidence::Ambiguous);
+            assert!(g.edges().any(|e| e.source == hop.from
+                && e.target == hop.to
+                && e.relation.as_str() == Relation::CALLS
+                && e.confidence == hop.confidence
+                && e.score == hop.score));
+            if hop.is_inferred() {
+                let label = hop.confidence_label().unwrap();
+                assert!(s.title.ends_with(&label), "{}", s.title);
+                assert!(f.path.why[k].contains("INFERRED"), "{}", f.path.why[k]);
+                if let Some(score) = hop.score {
+                    assert!(f.path.why[k].contains(&format!("confidence {score:.2}")));
+                }
+            } else {
+                assert!(!s.title.contains("inferred"), "{}", s.title);
+            }
+        }
+    }
+
+    #[test]
+    fn every_fixture_has_a_sound_request_path() {
+        for tree in TREES {
+            let (g, enriched) = augmented(tree, graph(tree));
+            for f in [follow(&graph(tree), None), follow(&g, Some(&enriched))] {
+                let f = f.unwrap_or_else(|| panic!("{tree}: no path"));
+                println!("{tree}:\n{}", render(&f));
+                assert_sound(&g, &f);
+            }
+        }
+    }
+
+    #[test]
+    fn fixture_entries_are_the_designed_ones() {
+        let first = |tree: &str| {
+            let (g, enriched) = augmented(tree, graph(tree));
+            let f = follow(&g, Some(&enriched)).unwrap();
+            (f.entry.node.to_string(), f.entry.kind)
+        };
+        assert_eq!(
+            first("rust-notes"),
+            ("src_main_main".to_owned(), EntryKind::Binary)
+        );
+        // `python -m inventory` runs `cli.main` through `__main__.py`.
+        assert_eq!(
+            first("py-inventory"),
+            ("inventory_cli_main".to_owned(), EntryKind::Binary)
+        );
+        assert_eq!(
+            first("ts-shapes"),
+            ("src_index_report".to_owned(), EntryKind::LibraryApi)
+        );
+    }
+
+    #[test]
+    fn the_path_is_the_same_whatever_the_input_order() {
+        for tree in TREES {
+            let (g, enriched) = augmented(tree, graph(tree));
+            let want = follow(&g, Some(&enriched));
+            for seed in 1..=6 {
+                let (g, enriched) = augmented(tree, shuffled(tree, seed));
+                assert_eq!(want, follow(&g, Some(&enriched)), "{tree} seed {seed}");
+            }
+        }
+    }
+
+    /// A small graph: `(id, file)` nodes, each a function, and
+    /// `(source, target, confidence, score)` calls.
+    fn synthetic(nodes: &[(&str, &str)], calls: &[(&str, &str, &str, f64)]) -> Graph {
+        let nodes: Vec<Value> = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, (id, file))| {
+                json!({
+                    "id": id, "label": format!("{id}()"), "file_type": "code",
+                    "source_file": file, "source_location": format!("L{}", i + 1),
+                })
+            })
+            .collect();
+        let links: Vec<Value> = calls
+            .iter()
+            .map(|(s, t, c, score)| {
+                json!({
+                    "source": s, "target": t, "relation": "calls",
+                    "confidence": c, "confidence_score": score, "weight": 1.0,
+                })
+            })
+            .collect();
+        let doc = json!({
+            "directed": true, "multigraph": false,
+            "graph": {"schema_version": 1, "graphify_version": "0.9.128"},
+            "nodes": nodes, "links": links,
+        });
+        parse_graph(doc.to_string().as_bytes()).unwrap()
+    }
+
+    fn chain(f: &FollowRequest) -> Vec<&str> {
+        f.path
+            .path
+            .steps
+            .iter()
+            .map(|s| s.focus[0].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn an_ambiguous_edge_is_never_a_step() {
+        // The ambiguous edge leads further, and is still not taken.
+        let g = synthetic(
+            &[
+                ("main", "src/main.rs"),
+                ("a", "src/a.rs"),
+                ("b", "src/b.rs"),
+                ("c", "src/c.rs"),
+                ("d", "src/d.rs"),
+            ],
+            &[
+                ("main", "a", "AMBIGUOUS", 0.2),
+                ("a", "b", "EXTRACTED", 1.0),
+                ("b", "c", "EXTRACTED", 1.0),
+                ("main", "d", "EXTRACTED", 1.0),
+            ],
+        );
+        let f = follow(&g, None).unwrap();
+        assert_eq!(chain(&f), ["main", "d"]);
+        assert!(f.steps.iter().all(|s| s.side.is_empty()));
+    }
+
+    #[test]
+    fn a_guess_is_a_flagged_side_step_not_a_hop() {
+        let g = synthetic(
+            &[
+                ("main", "src/main.rs"),
+                ("a", "src/a.rs"),
+                ("b", "src/b.rs"),
+                ("c", "src/c.rs"),
+            ],
+            &[
+                ("main", "a", "INFERRED", 0.5),
+                ("a", "b", "EXTRACTED", 1.0),
+                ("main", "c", "INFERRED", 0.85),
+            ],
+        );
+        let f = follow(&g, None).unwrap();
+        assert_eq!(chain(&f), ["main", "c"]);
+        assert_eq!(f.path.path.steps[1].title, "main calls c (inferred, 0.85)");
+        let side = &f.steps[0].side;
+        assert_eq!(side.len(), 1);
+        assert_eq!(side[0].node.as_str(), "a");
+        assert_eq!(side[0].reason, SideReason::Guess);
+        assert_eq!(side[0].hop.confidence_label().unwrap(), "(inferred, 0.50)");
+        // With nothing but a guess to follow, there is no path at all.
+        let g = synthetic(
+            &[("main", "src/main.rs"), ("a", "src/a.rs")],
+            &[("main", "a", "INFERRED", 0.5)],
+        );
+        assert!(follow(&g, None).is_none());
+    }
+
+    #[test]
+    fn the_walk_goes_furthest_and_prefers_extracted_edges() {
+        let g = synthetic(
+            &[
+                ("main", "src/main.rs"),
+                ("short", "src/s.rs"),
+                ("long", "src/l.rs"),
+                ("deep", "src/d.rs"),
+                ("x", "src/x.rs"),
+                ("y", "src/y.rs"),
+            ],
+            &[
+                ("main", "short", "EXTRACTED", 1.0),
+                ("main", "long", "INFERRED", 0.85),
+                ("long", "deep", "INFERRED", 0.85),
+                // Two equally long ways on: the extracted one wins over a
+                // lower id reached by inference.
+                ("deep", "x", "INFERRED", 0.85),
+                ("deep", "y", "EXTRACTED", 1.0),
+            ],
+        );
+        let f = follow(&g, None).unwrap();
+        assert_eq!(chain(&f), ["main", "long", "deep", "y"]);
+        assert_eq!(f.steps[0].side[0].node.as_str(), "short");
+        assert_eq!(f.path.path.steps[3].title, "deep calls y");
+    }
+
+    #[test]
+    fn a_utility_hub_is_a_side_step() {
+        // `log` is called from five functions in five files: a hub, even
+        // though it leads to the deepest chain.
+        let mut nodes = vec![
+            ("main", "src/main.rs"),
+            ("work", "src/work.rs"),
+            ("done", "src/done.rs"),
+            ("log", "src/log.rs"),
+            ("fmt", "src/fmt.rs"),
+            ("io", "src/io.rs"),
+        ];
+        let users = [
+            ("u1", "src/u1.rs"),
+            ("u2", "src/u2.rs"),
+            ("u3", "src/u3.rs"),
+            ("u4", "src/u4.rs"),
+        ];
+        nodes.extend(users);
+        let mut calls = vec![
+            ("main", "work", "EXTRACTED", 1.0),
+            ("main", "log", "EXTRACTED", 1.0),
+            ("work", "done", "EXTRACTED", 1.0),
+            ("log", "fmt", "EXTRACTED", 1.0),
+            ("fmt", "io", "EXTRACTED", 1.0),
+        ];
+        calls.extend(users.iter().map(|(u, _)| (*u, "log", "EXTRACTED", 1.0)));
+        let g = synthetic(&nodes, &calls);
+        let f = follow(&g, None).unwrap();
+        assert_eq!(chain(&f), ["main", "work", "done"]);
+        let side = &f.steps[0].side;
+        assert_eq!(side[0].node.as_str(), "log");
+        assert_eq!(side[0].reason, SideReason::Hub { callers: 5 });
+    }
+
+    #[test]
+    fn a_long_chain_is_cut_and_a_cycle_is_walked_once() {
+        let names: Vec<String> = (0..MAX_FOLLOW_STEPS + 3)
+            .map(|i| format!("f{i:02}"))
+            .collect();
+        let files: Vec<String> = names.iter().map(|n| format!("src/{n}.rs")).collect();
+        let mut nodes: Vec<(&str, &str)> = vec![("main", "src/main.rs")];
+        nodes.extend(
+            names
+                .iter()
+                .map(String::as_str)
+                .zip(files.iter().map(String::as_str)),
+        );
+        let mut calls = vec![("main", names[0].as_str(), "EXTRACTED", 1.0)];
+        for w in names.windows(2) {
+            calls.push((w[0].as_str(), w[1].as_str(), "EXTRACTED", 1.0));
+        }
+        // A call back to the start closes a cycle.
+        calls.push((
+            names[names.len() - 1].as_str(),
+            names[0].as_str(),
+            "EXTRACTED",
+            1.0,
+        ));
+        let g = synthetic(&nodes, &calls);
+        let f = follow(&g, None).unwrap();
+        assert_eq!(f.path.path.steps.len(), MAX_FOLLOW_STEPS);
+        assert!(f.truncated);
+        assert!(f.path.why.last().unwrap().contains("The chain goes on"));
+        assert_sound(&g, &f);
+    }
+
+    #[test]
+    fn a_binary_beats_a_test_and_a_custom_detector_plugs_in() {
+        let g = synthetic(
+            &[
+                ("main", "src/main.rs"),
+                ("a", "src/a.rs"),
+                ("test_it", "tests/it.rs"),
+                ("b", "src/b.rs"),
+                ("c", "src/c.rs"),
+                ("route", "src/routes.rs"),
+            ],
+            &[
+                ("main", "a", "EXTRACTED", 1.0),
+                ("test_it", "b", "EXTRACTED", 1.0),
+                ("b", "c", "EXTRACTED", 1.0),
+                ("route", "c", "EXTRACTED", 1.0),
+            ],
+        );
+        let f = follow(&g, None).unwrap();
+        assert_eq!(f.entry.kind, EntryKind::Binary);
+        assert_eq!(chain(&f), ["main", "a"]);
+
+        struct Routes;
+        impl crate::entry::Detector for Routes {
+            fn name(&self) -> &'static str {
+                "routes"
+            }
+            fn detect(&self, _: &Context<'_>) -> Vec<EntryPoint> {
+                vec![EntryPoint {
+                    node: NodeId::new("route"),
+                    kind: EntryKind::Main,
+                    why: "`route` answers GET /.".to_owned(),
+                }]
+            }
+        }
+        let tree = Hierarchy::build(&g, None);
+        let areas = Areas::build(&g, &tree);
+        let c = Curriculum::new(&g, &tree, &areas);
+        let f = c
+            .follow_request_with(&Detectors::empty().with(Routes))
+            .unwrap();
+        assert_eq!(chain(&f), ["route", "c"]);
+        assert_eq!(f.path.why[0], "`route` answers GET /.");
+        // A reader can start from any node.
+        let f = c
+            .follow_request_from(EntryPoint {
+                node: NodeId::new("test_it"),
+                kind: EntryKind::Test,
+                why: "A test.".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(chain(&f), ["test_it", "b", "c"]);
+        assert!(
+            c.follow_request_from(EntryPoint {
+                node: NodeId::new("nowhere"),
+                kind: EntryKind::Test,
+                why: String::new(),
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn no_entry_point_means_no_path() {
+        let g = synthetic(
+            &[("a", "src/a.rs"), ("b", "src/b.rs")],
+            &[("a", "b", "EXTRACTED", 1.0)],
+        );
+        assert!(follow(&g, None).is_none());
+    }
 }
