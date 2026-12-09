@@ -38,6 +38,8 @@
   const edgeTypes = { link: LinkEdge };
   /** Edge labels are always drawn up to this many edges; above it, on hover. */
   const LABELS_UP_TO = 14;
+  /** Deep dive labels more edges, with their confidence; above this still on hover. */
+  const DEEP_LABELS_UP_TO = 40;
 
   let nodes = $state.raw<Node[]>([]);
   let edges = $state.raw<Edge[]>([]);
@@ -185,7 +187,7 @@
       zIndex: 0,
       selectable: false,
       focusable: false,
-      data: { edge: e, mark: canvasHooks.edgeMark(e), label: total <= LABELS_UP_TO, width: edgeWidth(e.count) },
+      data: { edge: e, mark: canvasHooks.edgeMark(e), label: ws.persona !== "overview" && total <= (ws.persona === "deep" ? DEEP_LABELS_UP_TO : LABELS_UP_TO), full: ws.persona === "deep", width: edgeWidth(e.count) },
     });
     const card = (c: Card, container: Block | null): Node => {
       const p = res.placed[c.id]!;

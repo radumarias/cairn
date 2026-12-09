@@ -1,7 +1,8 @@
 <script lang="ts">
   import NodeView from "../features/node/Route.svelte";
   import { live } from "../lib/live";
-  import { PANEL_TABS, useWorkspace, type PanelTab, type WorkspaceData } from "../lib/workspace";
+  import { tabOrder } from "../features/persona/modes";
+  import { useWorkspace, type PanelTab, type WorkspaceData } from "../lib/workspace";
   import FilesTab from "./FilesTab.svelte";
   import ScopeInfo from "./ScopeInfo.svelte";
 
@@ -9,14 +10,15 @@
   const ws = useWorkspace();
 
   const LABEL: Record<PanelTab, string> = { info: "Info", files: "Files", tour: "Tour" };
+  const order = $derived(tabOrder(ws.persona));
   const tabs = $state<Record<string, HTMLButtonElement>>({});
 
   function onTabKey(e: KeyboardEvent, i: number) {
-    const n = PANEL_TABS.length;
+    const n = order.length;
     const to = e.key === "ArrowRight" ? (i + 1) % n : e.key === "ArrowLeft" ? (i - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
     if (to < 0) return;
     e.preventDefault();
-    const tab = PANEL_TABS[to]!;
+    const tab = order[to]!;
     ws.setTab(tab);
     tabs[tab]?.focus();
   }
@@ -24,7 +26,7 @@
 
 <aside class="panel" aria-label="Side panel">
   <div class="tabs" role="tablist" aria-label="Side panel">
-    {#each PANEL_TABS as t, i (t)}
+    {#each order as t, i (t)}
       <button
         type="button"
         role="tab"
@@ -60,11 +62,17 @@
           <path d="M8 38c6-10 12-4 18-12s10-14 14-16" />
           <circle cx="8" cy="38" r="3" /><circle cx="26" cy="26" r="3" /><circle cx="40" cy="10" r="3" />
         </svg>
-        <h2>No tour yet</h2>
+        <h2>{ws.persona === "learn" ? "Your tour will appear here" : "No tour yet"}</h2>
         <p class="muted">
           A tour walks you through the code one step at a time: each step moves the canvas, opens the code
           it talks about and asks a short question. Tours for this repository will be listed here.
         </p>
+        {#if ws.persona === "learn"}
+          <p class="muted">
+            Nothing to walk through yet. Click a card on the canvas to read it in the Info tab, or
+            <button type="button" class="link" onclick={() => ws.setTab("files")}>browse the files</button>.
+          </p>
+        {/if}
       </div>
     {/if}
   </div>
@@ -116,7 +124,10 @@
   .body:focus-visible { outline-offset: -2px; }
   .empty { text-align: center; padding: var(--space-6) var(--space-3); }
   .empty h2 { font-size: var(--text-lg); margin-top: var(--space-3); }
-  .empty p { max-width: 22rem; margin: 0 auto; }
+  .empty p { max-width: 22rem; margin: 0 auto var(--space-2); }
+  .link { all: unset; color: var(--accent); cursor: pointer; text-decoration: underline; }
+  .link:hover:not(:disabled) { background: transparent; border-color: transparent; }
+  .link:focus-visible { box-shadow: var(--focus-ring); border-radius: 2px; }
   .art { width: 3rem; height: 3rem; fill: none; stroke: var(--accent); stroke-width: 1.6; }
   .art circle { fill: var(--surface); }
 
