@@ -61,9 +61,10 @@ pub(super) fn is_test(node: &Node) -> bool {
 const MAX_COUNTED_BYTES: u64 = 10 * 1024 * 1024;
 
 /// How many lines the file at `file` under `root` has, counting a last line
-/// with no line break. `None` when the path is not a plain relative path
-/// inside `root` (absolute, `..`, a link that leads out), or the file cannot
-/// be read or is too large.
+/// with no line break. `root` must be canonical. `None` when the path is not
+/// a plain relative path with `/` separators inside `root` (absolute, `..`,
+/// a backslash, a link that leads out), or the file cannot be read or is
+/// too large.
 pub(super) fn count_lines(root: &std::path::Path, file: &str) -> Option<u32> {
     if file.is_empty() || file.starts_with('/') || file.contains(['\\', '\0']) {
         return None;
@@ -76,9 +77,8 @@ pub(super) fn count_lines(root: &std::path::Path, file: &str) -> Option<u32> {
             p => path.push(p),
         }
     }
-    let root = root.canonicalize().ok()?;
     let path = path.canonicalize().ok()?;
-    if !path.starts_with(&root) || !path.is_file() {
+    if !path.starts_with(root) || !path.is_file() {
         return None;
     }
     if path.metadata().ok()?.len() > MAX_COUNTED_BYTES {
@@ -200,9 +200,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
         std::fs::create_dir_all(root.join("src")).unwrap();
+        let root = root.canonicalize().unwrap();
         std::fs::write(root.join("src/a.rs"), "one\ntwo\nthree").unwrap();
         std::fs::write(root.join("src/b.rs"), "one\ntwo\n").unwrap();
-        std::fs::write(dir.path().join("secret.txt"), "x\n").unwrap();
+        let outside = root.parent().unwrap().join("secret.txt");
+        std::fs::write(&outside, "x\n").unwrap();
         assert_eq!(count_lines(&root, "src/a.rs"), Some(3));
         assert_eq!(count_lines(&root, "./src//b.rs"), Some(2));
         assert_eq!(count_lines(&root, "src/missing.rs"), None);
@@ -211,7 +213,7 @@ mod tests {
         assert_eq!(count_lines(&root, "src"), None);
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("link")).unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
             assert_eq!(count_lines(&root, "link"), None);
         }
     }

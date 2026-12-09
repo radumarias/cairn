@@ -3,17 +3,22 @@
 //! A hub is a top-level symbol (a type with its methods, a trait, a free
 //! function) that other code depends on, picked by PageRank over the
 //! dependency edges: it ranks what many things, and important things, depend
-//! on. About a third of the symbols, between 3 and [`MAX_CORE_STEPS`], are
-//! picked, then read in learning order. Test code and symbols nothing depends
-//! on are never hubs.
+//! on. Test code is left out of that order altogether, so neither a test nor
+//! a symbol only tests use is a hub, and tests do not lift what they call.
+//! About half of the symbols, between 3 and [`MAX_CORE_STEPS`], are
+//! picked, then read in learning order. A step shows the symbol with
+//! everything nested in it in the same file, such as a type's methods.
 
 use std::collections::HashSet;
 
 use cairn_core::{
-    HierarchyId, NarrationSlot, NodeKind, Path, PathId, PathKind, SlotKind, Step, StepId,
+    HierarchyId, NarrationSlot, Node, NodeKind, Path, PathId, PathKind, SlotKind, SourceSpan, Step,
+    StepId,
 };
 
-use super::step::{is_test, lines, minutes_for_lines, name, placement, source_of, step_id};
+use super::step::{
+    is_test, lines, minutes_for_lines, name, placement, source_of, step_id, well_formed,
+};
 use super::{CORE_ABSTRACTIONS_ID, Curriculum, GeneratedPath};
 use crate::order::Order;
 
@@ -22,6 +27,26 @@ pub const MAX_CORE_STEPS: usize = 8;
 
 /// The fewest steps it aims for, when there are that many hubs.
 const MIN_CORE_STEPS: usize = 3;
+
+/// The code of a unit: the top-level node's span widened to every node
+/// nested in it in the same file, so a type is shown with its methods.
+fn unit_source(c: &Curriculum<'_>, unit: &HierarchyId, node: &Node) -> Option<SourceSpan> {
+    let mut source = source_of(node)?;
+    for n in c
+        .tree
+        .nodes_under(unit)
+        .into_iter()
+        .filter_map(|n| c.node(n))
+    {
+        if n.file.as_deref() == Some(source.file.as_str())
+            && let Some(span) = n.span.map(well_formed)
+        {
+            source.span.start = source.span.start.min(span.start);
+            source.span.end = source.span.end.max(span.end);
+        }
+    }
+    Some(source)
+}
 
 /// The units `from` depends on through any chain, in reading order.
 fn reachable<'o>(order: &'o Order<HierarchyId>, from: &HierarchyId) -> Vec<&'o HierarchyId> {
@@ -53,7 +78,7 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
             eligible.then_some((e, node))
         })
         .collect();
-    let want = (order.len() / 3).clamp(MIN_CORE_STEPS, MAX_CORE_STEPS);
+    let want = (order.len() / 2).clamp(MIN_CORE_STEPS, MAX_CORE_STEPS);
     candidates.sort_by(|(a, _), (b, _)| b.rank.total_cmp(&a.rank).then_with(|| a.id.cmp(&b.id)));
     candidates.truncate(want);
     // Rank of each pick among all symbols, for the explanation.
@@ -85,11 +110,11 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
     let mut steps = Vec::with_capacity(candidates.len());
     let mut why = Vec::with_capacity(candidates.len());
     for (entry, node) in &candidates {
-        let source = source_of(node);
+        let source = unit_source(c, &entry.id, node);
         let minutes = minutes_for_lines(source.as_ref().map_or(1, |s| lines(s.span)));
         steps.push(Step {
             id: StepId::new(step_id(CORE_ABSTRACTIONS_ID, node.id.as_str())),
-            title: name(node).to_owned(),
+            title: label_of(&entry.id),
             focus: vec![node.id.clone()],
             source,
             slot: NarrationSlot {

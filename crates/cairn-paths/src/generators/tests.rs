@@ -10,8 +10,8 @@ use cairn_graph::load::Graph;
 use super::*;
 use crate::areas::Areas;
 use crate::hierarchy::Hierarchy;
+use crate::order::is_dependency;
 use crate::order::testing::{TREES, graph, repo, shuffled};
-use crate::order::{Granularity, LearningOrder, is_dependency};
 
 /// The graph, hierarchy and areas of one fixture, and its enriched nodes.
 struct Fixture {
@@ -135,18 +135,28 @@ fn assert_ordered(f: &Fixture, c: &Curriculum<'_>, paths: &[GeneratedPath]) {
                 Box::new(|a, b| symbols.order().same_component(&a.into(), &b.into())),
             ),
             PathKind::AreaDeepDive => {
-                let files = LearningOrder::build(&f.graph, &f.tree, Granularity::File);
+                let files = c.file_order();
                 let ids: Vec<String> = p
                     .steps
                     .iter()
                     .map(|s| files.unit_of(&s.focus[0]).unwrap().to_string())
                     .collect();
-                // The steps' own order: one cycle where the generator saw one.
-                let inner =
-                    LearningOrder::build_within(&f.graph, &f.tree, Granularity::File, |i| {
-                        ids.contains(&i.id.to_string())
-                    });
-                let o = inner.order().clone();
+                // The generator's own order of the area.
+                let area_id = p.id.as_str().strip_prefix("area-deep-dive/").unwrap();
+                let area = f.areas.get(&area_id.into()).unwrap();
+                let o = deep_dive::area_files_order(c, area);
+                // Each step comes after the files it reaches through other
+                // areas too.
+                for (k, s) in ids.iter().enumerate() {
+                    for d in o.depends_on(&s.as_str().into()) {
+                        let at = ids.iter().position(|x| x == d.as_str()).unwrap();
+                        assert!(
+                            at < k || o.same_component(&s.as_str().into(), d),
+                            "{}: {s} before {d}",
+                            p.id
+                        );
+                    }
+                }
                 (
                     ids,
                     Box::new(move |n| files.unit_of(n).map(|u| u.to_string())),
@@ -184,12 +194,15 @@ fn assert_ordered(f: &Fixture, c: &Curriculum<'_>, paths: &[GeneratedPath]) {
 #[test]
 fn every_fixture_has_sound_paths() {
     for f in fixtures() {
-        for (paths, c) in [
-            (f.plain(), Curriculum::new(&f.graph, &f.tree, &f.areas)),
-            (f.enriched(), Curriculum::new(&f.graph, &f.tree, &f.areas)),
-        ] {
+        let lookup = |id: &NodeId| f.enriched.get(id);
+        let plain = Curriculum::new(&f.graph, &f.tree, &f.areas);
+        let rich = Curriculum::new(&f.graph, &f.tree, &f.areas)
+            .with_nodes(&lookup)
+            .with_repo(&repo(f.name));
+        for c in [&plain, &rich] {
+            let paths = c.paths();
             assert_cites(&f, &paths);
-            assert_ordered(&f, &c, &paths);
+            assert_ordered(&f, c, &paths);
             let kinds: Vec<PathKind> = paths.iter().map(|g| g.path.kind).collect();
             assert_eq!(kinds[0], PathKind::Orientation, "{}", f.name);
             assert_eq!(kinds[1], PathKind::CoreAbstractions, "{}", f.name);
@@ -298,6 +311,11 @@ fn a_test_helper_is_never_a_core_abstraction() {
         j.edge(&tests, &t, "contains", "EXTRACTED");
         j.edge(&t, &helper, "calls", "EXTRACTED");
     }
+    // Production code that uses the store, so it is a hub for real.
+    let app = j.file("src/app.py", Some(0));
+    let main = j.sym("app_main", "main()", "src/app.py", 1, Some(0));
+    j.edge(&app, &main, "contains", "EXTRACTED");
+    j.edge(&main, &store, "calls", "EXTRACTED");
     let g = j.graph();
     let tree = Hierarchy::build(&g, None);
     let areas = Areas::build(&g, &tree);
@@ -309,6 +327,11 @@ fn a_test_helper_is_never_a_core_abstraction() {
         .map(|s| s.focus[0].as_str())
         .collect();
     assert_eq!(ids, ["store_store"]);
+    assert!(
+        core.why[0].starts_with("Used directly by 1 symbol,"),
+        "{}",
+        core.why[0]
+    );
 }
 
 #[test]
@@ -375,25 +398,32 @@ fn render(paths: &[GeneratedPath]) -> String {
 fn rust_notes_core_abstractions() {
     let f = Fixture::load("rust-notes", graph("rust-notes"));
     let paths = f.enriched();
-    println!("{}", render(&paths));
     let core = &paths[1].path;
     let ids: Vec<&str> = core.steps.iter().map(|s| s.focus[0].as_str()).collect();
+    println!("{}", render(&paths));
     let at = |id: &str| {
         ids.iter()
             .position(|x| *x == id)
             .unwrap_or_else(|| panic!("{id} in {ids:?}"))
     };
-    // The error type and the request and response types come before the
-    // functions that use them, and the call chain reads from its leaf up.
+    // The error, request and response types come before the functions that
+    // use them, the service before the handler that calls it, and the call
+    // chain reads from its leaf up.
     for user in [
-        "src_validate_check_title",
+        "src_handler_create_note",
         "src_router_dispatch",
         "src_app_handle_request",
     ] {
         assert!(at("src_error_noteserror") < at(user), "{user}");
+        assert!(at("src_model_request") < at(user), "{user}");
     }
-    assert!(at("src_model_request") < at("src_router_dispatch"));
-    assert!(at("src_model_response") < at("src_app_handle_request"));
+    assert!(at("src_service_noteservice") < at("src_handler_create_note"));
+    assert!(at("src_handler_create_note") < at("src_router_dispatch"));
     assert!(at("src_router_dispatch") < at("src_app_handle_request"));
     assert!(ids.contains(&"src_model_note"));
+    // No test code, and the error type is shown with its `impl` blocks.
+    assert!(!ids.iter().any(|i| i.starts_with("tests_")));
+    let error = &core.steps[at("src_error_noteserror")];
+    assert_eq!(error.source.as_ref().unwrap().span.start, 4);
+    assert!(error.source.as_ref().unwrap().span.end > 10);
 }

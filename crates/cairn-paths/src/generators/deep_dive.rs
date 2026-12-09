@@ -3,7 +3,8 @@
 //!
 //! The order is computed over the area alone, so an edge that leaves the area
 //! does not push a file back: the reader is already past the other areas by
-//! Orientation. A step shows the whole file and names the file node, then its
+//! Orientation. A chain that leaves the area and comes back still orders its
+//! two ends. A step shows the whole file and names the file node, then its
 //! most depended-on top-level symbols that are not test code.
 //!
 //! A step's id names the file only, not the area, so progress on a file
@@ -12,16 +13,55 @@
 use std::collections::HashSet;
 
 use cairn_core::{
-    AreaId, HierarchyId, HierarchyLevel, NarrationSlot, NodeId, Path, PathId, PathKind, SlotKind,
-    SourceSpan, Span, Step, StepId,
+    Area, AreaId, HierarchyId, HierarchyLevel, NarrationSlot, NodeId, Path, PathId, PathKind,
+    SlotKind, SourceSpan, Span, Step, StepId,
 };
 
 use super::step::{dedup, is_test, minutes_for_lines, placement, well_formed};
 use super::{Curriculum, GeneratedPath, area_deep_dive_id, deep_dive_step_id};
-use crate::order::{Granularity, LearningOrder};
+use crate::order::Order;
 
 /// How many symbols one step names after its file.
 const SYMBOLS_PER_FILE: usize = 3;
+
+/// The order of an area's files. A file depends on another file of the area
+/// when it uses it directly or through files of other areas, so a chain that
+/// leaves the area and comes back still orders the two ends.
+pub(super) fn area_files_order(c: &Curriculum<'_>, area: &Area) -> Order<HierarchyId> {
+    let mut files: HashSet<&HierarchyId> = HashSet::new();
+    for m in &area.members {
+        let Some(i) = c.tree.index_of(m) else {
+            continue;
+        };
+        for j in i..c.tree.subtree_end(i) {
+            let item = c.tree.item_at(j);
+            if item.level == HierarchyLevel::File {
+                files.insert(&item.id);
+            }
+        }
+    }
+    let global = c.file_order().order();
+    let mut deps: Vec<(HierarchyId, HierarchyId)> = Vec::new();
+    for &a in &files {
+        let mut seen: HashSet<&HierarchyId> = HashSet::new();
+        let mut todo = global.depends_on(a);
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            if files.contains(x) {
+                if x != a {
+                    for _ in 0..global.weight(a, x).max(1) {
+                        deps.push((a.clone(), x.clone()));
+                    }
+                }
+            } else {
+                todo.extend(global.depends_on(x));
+            }
+        }
+    }
+    Order::new(files.into_iter().cloned(), deps)
+}
 
 /// The repository path of a file item: its id without the `file:` prefix.
 fn file_path(id: &HierarchyId) -> &str {
@@ -32,22 +72,8 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
     let area = c.areas.get(area)?;
     let path_id = area_deep_dive_id(&area.id);
 
-    let mut files: HashSet<HierarchyId> = HashSet::new();
-    for m in &area.members {
-        let Some(i) = c.tree.index_of(m) else {
-            continue;
-        };
-        for j in i..c.tree.subtree_end(i) {
-            let item = c.tree.item_at(j);
-            if item.level == HierarchyLevel::File {
-                files.insert(item.id.clone());
-            }
-        }
-    }
-    let order = LearningOrder::build_within(c.graph, c.tree, Granularity::File, |item| {
-        files.contains(&item.id)
-    });
-    let order = order.order();
+    let order = area_files_order(c, area);
+    let order = &order;
     let symbols = c.symbol_order().order();
 
     let mut steps = Vec::with_capacity(order.len());

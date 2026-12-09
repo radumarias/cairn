@@ -124,6 +124,7 @@ pub struct Curriculum<'a> {
     lookup: Option<NodeLookup<'a>>,
     file_lines: HashMap<String, u32>,
     symbols: LearningOrder,
+    files: LearningOrder,
     area_order: Order<AreaId>,
 }
 
@@ -141,22 +142,40 @@ impl fmt::Debug for Curriculum<'_> {
 impl<'a> Curriculum<'a> {
     /// Computes the learning orders of `graph` over its hierarchy and areas.
     pub fn new(graph: &'a Graph, tree: &'a Hierarchy, areas: &'a Areas) -> Self {
-        Self {
+        let mut c = Self {
             graph,
             tree,
             areas,
             lookup: None,
             file_lines: HashMap::new(),
-            symbols: LearningOrder::build(graph, tree, Granularity::Symbol),
+            symbols: LearningOrder::build_within(graph, tree, Granularity::Symbol, |_| false),
+            files: LearningOrder::build(graph, tree, Granularity::File),
             area_order: area_order(graph, areas),
-        }
+        };
+        c.symbols = c.production_symbols();
+        c
+    }
+
+    /// The order of the top-level symbols outside test code. Tests depend on
+    /// much of the code they test, so counting them would make whatever the
+    /// tests call most look like a hub.
+    fn production_symbols(&self) -> LearningOrder {
+        LearningOrder::build_within(self.graph, self.tree, Granularity::Symbol, |item| {
+            item.node
+                .as_ref()
+                .and_then(|n| self.node(n))
+                .is_some_and(|n| !step::is_test(n))
+        })
     }
 
     /// Reads nodes through `lookup` first, for their enriched spans, kinds and
-    /// categories, and falls back to the graph's own node. The order does not
-    /// change: it comes from the graph's edges only.
+    /// categories, and falls back to the graph's own node. The order still
+    /// comes from the graph's edges only; enriched kinds and categories only
+    /// tell more test code apart.
     pub fn with_nodes(mut self, lookup: NodeLookup<'a>) -> Self {
         self.lookup = Some(lookup);
+        // Enrichment can tell more test code apart.
+        self.symbols = self.production_symbols();
         self
     }
 
@@ -171,9 +190,12 @@ impl<'a> Curriculum<'a> {
             .nodes()
             .filter_map(|n| n.file.as_deref())
             .collect();
+        let Ok(root) = repo_root.canonicalize() else {
+            return self;
+        };
         self.file_lines = files
             .into_iter()
-            .filter_map(|f| Some((f.to_owned(), step::count_lines(repo_root, f)?)))
+            .filter_map(|f| Some((f.to_owned(), step::count_lines(&root, f)?)))
             .collect();
         self
     }
@@ -211,9 +233,14 @@ impl<'a> Curriculum<'a> {
         deep_dive::generate(self, area)
     }
 
-    /// The learning order of the top-level symbols.
+    /// The learning order of the top-level symbols outside test code.
     pub fn symbol_order(&self) -> &LearningOrder {
         &self.symbols
+    }
+
+    /// The learning order of every file, tests included.
+    pub fn file_order(&self) -> &LearningOrder {
+        &self.files
     }
 
     /// The learning order of the areas.
