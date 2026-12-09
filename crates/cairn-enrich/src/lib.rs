@@ -3,7 +3,9 @@
 //! graphify gives each code node an id, a label, a file and a start line.
 //! Enrichment reads the file and fills in what graphify leaves out: the
 //! node's [`NodeKind`], its full line range, its signature, its leading doc
-//! comment and a hash of its text. It never changes a node's id, label, file or
+//! comment and a hash of its text. It also sets each node's `category` from its
+//! file path ([`classify`]) and names a file graphify lists without a kind
+//! ([`NodeKind::File`]). It never changes a node's id, label, file or
 //! community.
 //!
 //! ```no_run
@@ -63,7 +65,8 @@ pub struct EnrichReport {
     pub code_nodes: usize,
     /// Code nodes that got a kind other than [`NodeKind::Unknown`].
     pub matched: usize,
-    /// Nodes left alone: external, without a file, or not in a code file.
+    /// Nodes whose kind and span were left alone: external, without a file, or not
+    /// in a code file. Their `category` is still set when they have a file.
     pub skipped: usize,
     /// Distinct file contents parsed in this run.
     pub files_parsed: usize,

@@ -6,9 +6,12 @@
   const ws = useWorkspace();
 
   let counts = $state<Schemas["CategoryCount"][]>([]);
+  // The chips count the scope on screen: the open item, or the whole repository.
+  const scopeId = $derived(ws.scope && ws.scope.level !== "area" && ws.scope.level !== "repo" ? ws.scope.id : undefined);
   $effect(() => {
     let live = true;
-    data.hierarchy().then(
+    const id = scopeId;
+    data.hierarchy(id).catch(() => data.hierarchy()).then(
       (v) => live && (counts = v.item.counts ?? []),
       () => {},
     );

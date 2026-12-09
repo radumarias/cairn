@@ -4,7 +4,7 @@
 //! repository path to a [`NodeCategory`] by rule, with no file read. The rules
 //! are tried in this order: infrastructure by name or folder, then
 //! documentation, data and configuration by name or extension, then tests by
-//! name or folder (source files only), and anything else is code.
+//! name or folder, and anything else is code.
 
 use cairn_core::NodeCategory;
 
@@ -18,15 +18,14 @@ pub fn classify(path: &str) -> NodeCategory {
     };
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     let stem = name.rsplit_once('.').map_or(*name, |(s, _)| s);
+    let orig_name = path.rsplit(['/', '\\']).next().unwrap_or("");
 
-    if is_infra(name, stem, ext, dirs) {
+    if is_infra(name, ext, dirs) {
         return NodeCategory::Infra;
     }
-    if matches!(ext, "md" | "mdx" | "markdown" | "rst" | "adoc" | "txt")
-        || matches!(
-            stem,
-            "license" | "licence" | "copying" | "notice" | "authors" | "changelog" | "readme"
-        ) && ext.is_empty()
+    if matches!(ext, "md" | "mdx" | "markdown" | "rst" | "adoc")
+        || matches!(*name, "robots.txt" | "license.txt" | "licence.txt")
+        || ext.is_empty() && is_docs_stem(stem)
     {
         return NodeCategory::Docs;
     }
@@ -51,28 +50,55 @@ pub fn classify(path: &str) -> NodeCategory {
     if is_config(name, ext) {
         return NodeCategory::Config;
     }
-    if is_test(name, stem, dirs) {
+    if is_test(name, stem, orig_name, dirs) {
         return NodeCategory::Test;
     }
     NodeCategory::Code
 }
 
-fn is_infra(name: &str, stem: &str, ext: &str, dirs: &[&str]) -> bool {
+/// Extensionless notice files and their usual variants (`LICENSE-MIT`).
+fn is_docs_stem(stem: &str) -> bool {
+    ["license", "licence", "copying", "notice"]
+        .iter()
+        .any(|p| stem.starts_with(p))
+        || matches!(
+            stem,
+            "authors"
+                | "changelog"
+                | "readme"
+                | "contributing"
+                | "code_of_conduct"
+                | "security"
+                | "codeowners"
+        )
+}
+
+fn is_infra(name: &str, ext: &str, dirs: &[&str]) -> bool {
     let in_dir = |d: &[&str]| dirs.iter().any(|s| d.contains(s));
+    // Source code in a folder with an infra name (`internal/k8s/client.go`) stays code.
+    let manifest = matches!(
+        ext,
+        "yaml" | "yml" | "json" | "tf" | "tfvars" | "hcl" | "tpl" | "toml"
+    );
     if dirs.windows(2).any(|w| w == [".github", "workflows"])
-        || in_dir(&[
-            ".circleci",
-            ".buildkite",
-            ".azure-pipelines",
-            "terraform",
-            "k8s",
-            "helm",
-        ])
+        || manifest
+            && in_dir(&[
+                ".circleci",
+                ".buildkite",
+                ".azure-pipelines",
+                "terraform",
+                "k8s",
+                "helm",
+            ])
     {
         return true;
     }
-    stem == "dockerfile"
-        || name.starts_with("dockerfile.")
+    name == "dockerfile"
+        || (name.starts_with("dockerfile.")
+            && !matches!(
+                ext,
+                "rs" | "py" | "ts" | "js" | "go" | "java" | "cs" | "svelte" | "md"
+            ))
         || name.ends_with(".dockerfile")
         || matches!(
             name,
@@ -133,10 +159,28 @@ fn is_config(name: &str, ext: &str) -> bool {
             | ".env"
             | "cargo.lock"
     ) || name.starts_with(".env.")
-        || (name.contains("config") && matches!(ext, "js" | "ts" | "mjs" | "cjs"))
+        || name.starts_with("requirements") && ext == "txt"
+        || name == "cmakelists.txt"
+        || (name.contains(".config.") && matches!(ext, "js" | "ts" | "mjs" | "cjs"))
 }
 
-fn is_test(name: &str, stem: &str, dirs: &[&str]) -> bool {
+fn is_test(name: &str, stem: &str, orig_name: &str, dirs: &[&str]) -> bool {
+    // `FooTest.cs`, `UserTests.php`, `FooSpec.scala`: a capitalised suffix after a lowercase letter.
+    let pascal = orig_name
+        .rsplit_once('.')
+        .filter(|(_, e)| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "java" | "cs" | "kt" | "php" | "scala" | "swift"
+            )
+        })
+        .is_some_and(|(s, _)| {
+            ["Tests", "Test", "Spec"].iter().any(|suf| {
+                s.strip_suffix(suf)
+                    .and_then(|r| r.chars().last())
+                    .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            })
+        });
     dirs.iter().any(|d| {
         matches!(
             *d,
@@ -147,10 +191,9 @@ fn is_test(name: &str, stem: &str, dirs: &[&str]) -> bool {
         || stem.ends_with(".test")
         || stem.ends_with(".spec")
         || stem.ends_with("_spec")
-        || stem.ends_with("tests")
-        || (stem.ends_with("test")
-            && stem.chars().next().is_some_and(char::is_alphabetic)
-            && name.ends_with(".java"))
+        || stem.ends_with("_tests")
+        || stem == "tests"
+        || pascal
         || name == "conftest.py"
 }
 
@@ -197,6 +240,20 @@ mod tests {
             ("src/Foo.spec.ts", Test),
             ("src/test/java/FooTest.java", Test),
             ("Tests/FooTests.cs", Test),
+            ("src/FooTest.cs", Test),
+            ("src/UserTests.php", Test),
+            ("src/Latest.java", Code),
+            ("src/contests.rs", Code),
+            ("internal/k8s/client.go", Code),
+            ("terraform/README.md", Docs),
+            ("k8s/deploy.yaml", Infra),
+            ("src/configureStore.ts", Code),
+            ("jest.config.js", Config),
+            ("src/dockerfile.rs", Code),
+            ("requirements.txt", Config),
+            ("CMakeLists.txt", Config),
+            ("LICENSE-MIT", Docs),
+            ("CONTRIBUTING", Docs),
             ("SRC/MAIN.RS", Code),
             ("", Code),
         ];

@@ -483,7 +483,10 @@ fn count_categories(items: &mut [HierarchyItem], parent: &[Option<usize>], graph
             _ => None,
         };
         let Some(path) = path else { continue };
-        let at = cairn_enrich::classify(&path) as usize;
+        let category = cairn_enrich::classify(&path);
+        let Some(at) = CATEGORIES.iter().position(|c| *c == category) else {
+            continue;
+        };
         let slot = &mut totals[i][at];
         if item.level == HierarchyLevel::File {
             slot.0 = 1;
