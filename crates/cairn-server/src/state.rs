@@ -48,10 +48,13 @@ impl Snapshot {
         }
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
         cairn_enrich::enrich(repo_root, &mut nodes);
+        cairn_enrich::complexity::grade_nodes(repo_root, &mut nodes, graph.edges());
+        cairn_enrich::summary::summarise_nodes(&mut nodes, graph.edges());
         let nodes: HashMap<NodeId, Node> = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 
         let hierarchy = Hierarchy::build(&graph, Some(repo_root));
-        let areas = Areas::build(&graph, &hierarchy);
+        let mut areas = Areas::build(&graph, &hierarchy);
+        areas.describe(&nodes);
 
         let mut files: HashSet<String> = graph
             .nodes()

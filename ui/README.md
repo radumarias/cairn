@@ -18,7 +18,8 @@ Svelte 5 + TypeScript single-page app. Built to `ui/dist/` for `rust-embed`.
   `#/trace?from=&to=`) and the selection (`#/node?id=<id>` or `#/node/<id>`).
 - Shared state lives in `src/lib/workspace/`: a pure reducer (`model.ts`) behind the `Workspace`
   store (`useWorkspace()` in components). A canvas view is a `CanvasView` (`canvas.ts`) listed in
-  `src/app/views.ts`; it gets `{ workspace }` as props.
+  `src/app/views.ts`; it gets `{ workspace }` as props. The first entry is the default: the
+  card canvas (`src/features/canvas/`, `#/explore`); the Sigma map stays as "Overview graph".
 - Feature tasks own `src/features/<name>/` and replace `Route.svelte` there; `src/lib/registry.ts`
   maps route ids to those components.
 - Styling uses the design tokens in `src/lib/theme/tokens.css` (dark by default, light by

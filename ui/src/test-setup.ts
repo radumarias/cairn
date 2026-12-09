@@ -1,1 +1,19 @@
 import "@testing-library/jest-dom/vitest";
+
+// jsdom has no layout: Svelte Flow (the card canvas) needs these to mount.
+if (typeof globalThis.ResizeObserver === "undefined") {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+}
+if (typeof globalThis.DOMMatrixReadOnly === "undefined") {
+  globalThis.DOMMatrixReadOnly = class {
+    m22: number;
+    constructor(transform?: string) {
+      const scale = /scale\(([\d.]+)/.exec(transform ?? "");
+      this.m22 = scale ? Number(scale[1]) : 1;
+    }
+  } as unknown as typeof DOMMatrixReadOnly;
+}

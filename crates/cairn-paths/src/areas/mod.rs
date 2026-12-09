@@ -28,6 +28,7 @@
 
 mod group;
 mod name;
+mod summary;
 
 #[cfg(test)]
 mod tests;

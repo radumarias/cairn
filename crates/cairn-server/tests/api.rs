@@ -464,3 +464,20 @@ async fn dev_proxy_serves_vite_root_paths_without_cors_headers() {
     let (s, _, _) = send(&r, "/other", Some(&host)).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn nodes_and_areas_carry_grades_and_summaries() {
+    let f = fixture(vec![]);
+    let n = ok(&f.router, "/api/node?id=router_dispatch", "NodeDetail").await;
+    let node = &n["node"];
+    assert!(node["complexity"].is_string(), "{node}");
+    assert!(node["summary"]["text"].is_string(), "{node}");
+    assert!(
+        ["doc_comment", "graph"].contains(&node["summary"]["source"].as_str().unwrap()),
+        "{node}"
+    );
+    let snap = f.state.snapshot();
+    let areas = snap.areas();
+    assert!(areas.areas.iter().all(|a| a.summary.is_some()));
+    assert!(areas.areas.iter().any(|a| a.complexity.is_some()));
+}

@@ -382,3 +382,41 @@ fn a_huge_directory_or_many_packages_stay_fast_and_bounded() {
     assert!((MIN_AREAS..=MAX_AREAS).contains(&areas.areas.len()));
     assert!(group::cut(&g, &tree).len() <= group::MAX_UNITS);
 }
+
+#[test]
+fn describe_fills_summary_and_grade() {
+    use cairn_core::{Complexity, Node, SummarySource};
+    let g = rust_notes().graph();
+    let (_, mut areas) = build(&g, &BTreeSet::new());
+    let mut nodes: HashMap<NodeId, Node> = g.nodes().map(|n| (n.id.clone(), n.clone())).collect();
+    areas.describe(&nodes);
+    // Nothing graded: a summary, no grade.
+    for a in &areas.areas {
+        let s = a.summary.as_ref().expect("summary");
+        assert_eq!(s.source, SummarySource::Graph);
+        assert!(
+            s.text.starts_with(&a.name) && s.text.contains(" in "),
+            "{}",
+            s.text
+        );
+        assert_eq!(a.complexity, None);
+    }
+    for n in nodes.values_mut() {
+        n.complexity = Some(Complexity::Complex);
+    }
+    areas.describe(&nodes);
+    assert!(
+        areas
+            .areas
+            .iter()
+            .all(|a| a.complexity == Some(Complexity::Complex))
+    );
+    // No known nodes: nothing to say.
+    areas.describe(&HashMap::new());
+    assert!(
+        areas
+            .areas
+            .iter()
+            .all(|a| a.summary.is_none() && a.complexity.is_none())
+    );
+}

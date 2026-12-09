@@ -72,12 +72,13 @@ afterEach(() => vi.unstubAllGlobals());
 describe("shell", () => {
   it("renders the toolbar, the canvas and the side panel on one route", async () => {
     render(App);
-    for (const label of ["Start here", "Map", "Trace"]) expect(viewTab(label)).toBeInTheDocument();
-    expect(viewTab("Start here")).toHaveAttribute("aria-current", "page");
+    for (const label of ["Explore", "Start here", "Overview graph", "Trace"]) expect(viewTab(label)).toBeInTheDocument();
+    // The card canvas is the default view.
+    expect(viewTab("Explore")).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: /Search symbols and files/ })).toBeInTheDocument();
-    expect(screen.getByRole("main", { name: "Start here canvas" })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Explore canvas" })).toBeInTheDocument();
     expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Info", "Files", "Tour"]);
-    expect(await screen.findByRole("heading", { name: "pebble" })).toBeInTheDocument();
+    expect(await screen.findByTestId("canvas-level")).toHaveTextContent("pebble");
     expect(screen.getByText("Nothing selected")).toBeInTheDocument();
     await waitFor(() => expect(crumbs()).toEqual(["pebble"]));
   });
@@ -93,10 +94,10 @@ describe("shell", () => {
     expect(within(nav).getByText("Paths", { selector: "summary" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("falls back to Start here for an unknown view", async () => {
+  it("falls back to the card canvas for an unknown view", async () => {
     at("#/nowhere");
     render(App);
-    expect(await screen.findByRole("main", { name: "Start here canvas" })).toBeInTheDocument();
+    expect(await screen.findByRole("main", { name: "Explore canvas" })).toBeInTheDocument();
   });
 });
 
@@ -110,15 +111,15 @@ describe("deep links", () => {
         expect(crumbs()).toEqual(["pebble", "server and router", "src", "router.rs", "Router<S>", ".route()"]),
       );
       // The canvas keeps its view.
-      expect(screen.getByRole("main", { name: "Start here canvas" })).toBeInTheDocument();
+      expect(screen.getByRole("main", { name: "Explore canvas" })).toBeInTheDocument();
     });
   }
 
   it("#/map?node= shows the map and selects the node", async () => {
     at("#/map?node=router_router_route");
     render(App);
-    expect(await screen.findByRole("main", { name: "Map canvas" })).toBeInTheDocument();
-    expect(viewTab("Map")).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("main", { name: "Overview graph canvas" })).toBeInTheDocument();
+    expect(viewTab("Overview graph")).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ })).toBeInTheDocument();
   });
 
@@ -139,10 +140,11 @@ describe("deep links", () => {
     await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ });
     await go("#/map?item=area%3Aserving");
     await waitFor(() => expect(screen.queryByRole("heading", { level: 2, name: /\.route\(\)/ })).not.toBeInTheDocument());
-    expect(screen.getByRole("main", { name: "Map canvas" })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Overview graph canvas" })).toBeInTheDocument();
   });
 
   it("an area on Start here selects the area on the map, not a node", async () => {
+    at("#/start");
     render(App);
     const area = await screen.findByRole("link", { name: "server and router" });
     expect(area).toHaveAttribute("href", "#/map?item=area%3Aserving");
@@ -174,7 +176,7 @@ describe("deep links", () => {
     sessionStorage.setItem("cairn.view", "map");
     at("#/node?id=router_router_route");
     render(App);
-    expect(await screen.findByRole("main", { name: "Map canvas" })).toBeInTheDocument();
+    expect(await screen.findByRole("main", { name: "Overview graph canvas" })).toBeInTheDocument();
     expect(location.hash).toMatch(/^#\/map\?.*node=router_router_route/);
     expect(await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ })).toBeInTheDocument();
   });
@@ -192,7 +194,7 @@ describe("deep links", () => {
     at("#/node?id=router_router_route");
     render(App);
     await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ });
-    expect(viewTab("Map")).toHaveAttribute("href", "#/map?node=router_router_route");
+    expect(viewTab("Overview graph")).toHaveAttribute("href", "#/map?node=router_router_route");
   });
 });
 
@@ -207,9 +209,10 @@ describe("keyboard", () => {
     await fireEvent.keyDown(document.body, { key: "Escape" });
     expect(location.hash).toBe("#/node?id=router_rs");
     await fireEvent.keyDown(document.body, { key: "Escape" });
-    // The module stands for no node: nothing is selected and the module is the scope.
+    // The module stands for no node: nothing is selected and the module is the scope,
+    // which the card canvas keeps in the fragment.
     expect(crumbs()).toEqual(["pebble", "server and router", "src"]);
-    expect(location.hash).toBe("#/node");
+    expect(location.hash).toBe("#/explore?in=mod%3Asrc");
     expect(await screen.findByRole("heading", { name: "src" })).toBeInTheDocument();
     // The URL no longer names the old node, so a link to it selects it again.
     await go("#/node?id=router_rs");
@@ -326,7 +329,7 @@ describe("theme and welcome", () => {
     expect(localStorage.getItem(WELCOME_KEY)).toBe("seen");
     first.unmount();
     render(App);
-    await screen.findByRole("heading", { name: "pebble" });
+    expect(await screen.findByTestId("canvas-level")).toHaveTextContent("pebble");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     // It can still be opened from the toolbar.
     await fireEvent.click(screen.getByRole("button", { name: "Show the welcome" }));
