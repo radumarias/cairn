@@ -1,0 +1,15 @@
+{
+  "kinds": [
+    "function",
+    "method"
+  ],
+  "categories": [
+    "code"
+  ],
+  "complexities": [],
+  "areas": [],
+  "confidences": [
+    "EXTRACTED",
+    "INFERRED"
+  ]
+}

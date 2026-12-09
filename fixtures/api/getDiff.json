@@ -1,0 +1,223 @@
+{
+  "status": "ready",
+  "base": "5f3c1e0a9b7d42c68e1f0a3b5c7d9e2f4a6b8c0d",
+  "changed": [
+    "store_rs",
+    "store_memorystore_get"
+  ],
+  "affected": [
+    "router_router_route",
+    "roundtrip_put_then_get",
+    "router_rs",
+    "server_rs",
+    "server_handle",
+    "server_run",
+    "main_main"
+  ],
+  "changed_items": [
+    "repo",
+    "pkg:pebble",
+    "mod:src",
+    "file:src/store.rs",
+    "sym:store_memorystore",
+    "sym:store_memorystore_get"
+  ],
+  "affected_items": [
+    "repo",
+    "pkg:pebble",
+    "mod:src",
+    "file:src/main.rs",
+    "sym:main_main",
+    "file:src/router.rs",
+    "sym:router_router",
+    "sym:router_router_route",
+    "file:src/server.rs",
+    "sym:server_run",
+    "sym:server_handle",
+    "mod:tests",
+    "file:tests/roundtrip.rs",
+    "sym:roundtrip_put_then_get"
+  ],
+  "nodes": [
+    {
+      "id": "store_rs",
+      "label": "store.rs",
+      "kind": "file",
+      "file": "src/store.rs",
+      "span": {
+        "start": 1,
+        "end": 25
+      },
+      "signature": null,
+      "doc": null,
+      "community": 1,
+      "content_hash": "c0c9c5adadb6e3eb",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "File with 1 trait, 1 struct and 2 methods.",
+        "source": "graph"
+      }
+    },
+    {
+      "id": "store_memorystore_get",
+      "label": ".get()",
+      "kind": "method",
+      "file": "src/store.rs",
+      "span": {
+        "start": 17,
+        "end": 19
+      },
+      "signature": "fn get(&self, key: &str) -> Option<String>",
+      "doc": null,
+      "community": 1,
+      "content_hash": "56b9094ca3bf31ac",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Method of MemoryStore in store.rs; called by .route() in router.rs.",
+        "source": "graph"
+      }
+    },
+    {
+      "id": "router_router_route",
+      "label": ".route()",
+      "kind": "method",
+      "file": "src/router.rs",
+      "span": {
+        "start": 13,
+        "end": 21
+      },
+      "signature": "pub fn route(&self, request: &Request) -> Response",
+      "doc": "Picks the store call that answers a request.",
+      "community": 0,
+      "content_hash": "168a30ae90b12880",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "Picks the store call that answers a request.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "roundtrip_put_then_get",
+      "label": "put_then_get()",
+      "kind": "test",
+      "file": "tests/roundtrip.rs",
+      "span": {
+        "start": 4,
+        "end": 9
+      },
+      "signature": "fn put_then_get()",
+      "doc": null,
+      "community": 1,
+      "content_hash": "ebeab3b845892c76",
+      "category": "test",
+      "complexity": "simple",
+      "summary": {
+        "text": "Test in roundtrip.rs.",
+        "source": "graph"
+      }
+    },
+    {
+      "id": "router_rs",
+      "label": "router.rs",
+      "kind": "file",
+      "file": "src/router.rs",
+      "span": {
+        "start": 1,
+        "end": 23
+      },
+      "signature": null,
+      "doc": null,
+      "community": 0,
+      "content_hash": "612103ba4c1c28e7",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "File with 1 struct and 1 method; imports from store.rs.",
+        "source": "graph"
+      }
+    },
+    {
+      "id": "server_rs",
+      "label": "server.rs",
+      "kind": "file",
+      "file": "src/server.rs",
+      "span": {
+        "start": 1,
+        "end": 24
+      },
+      "signature": null,
+      "doc": null,
+      "community": 0,
+      "content_hash": "05654402bceac6ce",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "File with 2 functions; imports from router.rs and store.rs.",
+        "source": "graph"
+      }
+    },
+    {
+      "id": "server_handle",
+      "label": "handle()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 18,
+        "end": 23
+      },
+      "signature": "fn handle(router: &Router<MemoryStore>, line: &str) -> Response",
+      "doc": "Parses one line and hands the request to the router.",
+      "community": 0,
+      "content_hash": "14b20c7c2b9e6ee3",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Parses one line and hands the request to the router.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "server_run",
+      "label": "run()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 8,
+        "end": 15
+      },
+      "signature": "pub fn run()",
+      "doc": "Reads requests from standard input until it closes.",
+      "community": 0,
+      "content_hash": "a49d4ac770e3e274",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "Reads requests from standard input until it closes.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "main_main",
+      "label": "main()",
+      "kind": "function",
+      "file": "src/main.rs",
+      "span": {
+        "start": 3,
+        "end": 5
+      },
+      "signature": "fn main()",
+      "doc": null,
+      "community": 0,
+      "content_hash": "f910ce1acb41936c",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Function in main.rs; calls run() in server.rs.",
+        "source": "graph"
+      }
+    }
+  ]
+}

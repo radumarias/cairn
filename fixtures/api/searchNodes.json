@@ -12,7 +12,13 @@
       "signature": "pub trait Store",
       "doc": "Where values are kept.",
       "community": 1,
-      "content_hash": "8c4bb06ff03cff3d"
+      "content_hash": "8c4bb06ff03cff3d",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Where values are kept.",
+        "source": "doc_comment"
+      }
     },
     {
       "id": "store_rs",
@@ -26,7 +32,13 @@
       "signature": null,
       "doc": null,
       "community": 1,
-      "content_hash": "c0c9c5adadb6e3eb"
+      "content_hash": "c0c9c5adadb6e3eb",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "File with 1 trait, 1 struct and 2 methods.",
+        "source": "graph"
+      }
     },
     {
       "id": "store_memorystore",
@@ -40,7 +52,13 @@
       "signature": "pub struct MemoryStore",
       "doc": "A store that keeps everything in a map.",
       "community": 1,
-      "content_hash": "960212f70a681ef0"
+      "content_hash": "960212f70a681ef0",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "A store that keeps everything in a map.",
+        "source": "doc_comment"
+      }
     },
     {
       "id": "store_memorystore_get",
@@ -54,7 +72,13 @@
       "signature": "fn get(&self, key: &str) -> Option<String>",
       "doc": null,
       "community": 1,
-      "content_hash": "56b9094ca3bf31ac"
+      "content_hash": "56b9094ca3bf31ac",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Method of MemoryStore in store.rs; called by .route() in router.rs.",
+        "source": "graph"
+      }
     },
     {
       "id": "store_memorystore_put",
@@ -68,7 +92,13 @@
       "signature": "fn put(&self, key: &str, value: &str)",
       "doc": null,
       "community": 1,
-      "content_hash": "8887bae0c080269a"
+      "content_hash": "8887bae0c080269a",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Method of MemoryStore in store.rs; called by .route() in router.rs.",
+        "source": "graph"
+      }
     }
   ]
 }

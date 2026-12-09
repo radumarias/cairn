@@ -138,6 +138,8 @@ export function foldAreas(repo: Pick<RepoSummary, "areas" | "area_links">): Fold
     size: folded.reduce((n, a) => n + a.size, 0),
     cohesion: 0,
     hubs: [],
+    summary: null,
+    complexity: null,
   };
   for (const a of folded) shownAs.set(a.id, OTHER_AREAS);
   const links = repo.area_links.map((l) => ({

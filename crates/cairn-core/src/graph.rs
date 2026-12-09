@@ -51,12 +51,83 @@ pub enum NodeKind {
     Unknown,
 }
 
+/// What the file a node lives in is for. A symbol has the category of its
+/// file, so hiding a category hides whole files.
+///
+/// graphify does not say; enrichment works it out from the file's path and
+/// extension. A node that was never classified, and an external name with no
+/// file, is [`NodeCategory::Code`].
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeCategory {
+    /// Source code that ships: the program itself.
+    #[default]
+    Code,
+    /// Settings for the build, the tools or the program, such as a manifest
+    /// or a lock file.
+    Config,
+    /// Prose for people, such as a README.
+    Docs,
+    /// What builds, ships or runs the program, such as a container file or a
+    /// CI workflow.
+    Infra,
+    /// Stored data and its shape, such as SQL or a data file.
+    Data,
+    /// Code that tests other code.
+    Test,
+}
+
+/// How much there is to hold in mind to read a node, as a grade.
+///
+/// The variants are ordered from least to most, so the grade of a file or an
+/// area can be taken from the grades of its members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Complexity {
+    /// Short and straight: read it in one pass.
+    Simple,
+    /// Some branching or some dependencies to follow.
+    Moderate,
+    /// Long, branching or widely connected: plan time for it.
+    Complex,
+}
+
+/// Where the text of a [`Summary`] came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SummarySource {
+    /// The first sentence of the doc comment in the source.
+    DocComment,
+    /// Built from the graph with no model, for example `Struct in store.rs;
+    /// used by 4 functions in service.rs`.
+    Graph,
+    /// Written by the developer's local agent.
+    Agent,
+}
+
+/// One line that says what a node or an area is, and where the line came from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Summary {
+    /// The line, as plain text with no line break. Never empty, and never
+    /// rendered as HTML.
+    pub text: String,
+    /// Where the line came from, so the reader can tell the author's words
+    /// from a derived line and from a model's.
+    pub source: SummarySource,
+}
+
 /// One node of the graph.
 ///
 /// The adapter fills `id`, `label`, `file`, the start of `span` and
 /// `community` from `graph.json`, and sets `kind` to [`NodeKind::External`]
 /// for a name graphify marks as external. Enrichment fills the rest and widens
 /// `span`. Neither changes `id`.
+///
+/// `category`, `complexity` and `summary` came with the workspace. A node
+/// written before them still reads: a missing `category` is
+/// [`NodeCategory::Code`] and the other two are `None`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
     /// graphify's id for the node, verbatim.
@@ -80,6 +151,18 @@ pub struct Node {
     /// A hash of the text inside `span`. Equal hashes mean unchanged text;
     /// compare for equality and nothing else. `None` until enrichment has run.
     pub content_hash: Option<String>,
+    /// What the node's file is for. [`NodeCategory::Code`] until enrichment
+    /// has classified the file, and for an external name.
+    #[serde(default)]
+    pub category: NodeCategory,
+    /// How much there is to hold in mind to read the node. `None` until it is
+    /// graded, and for a node with no source to grade, such as an external name.
+    #[serde(default)]
+    pub complexity: Option<Complexity>,
+    /// One line that says what the node is. `None` until one is written, and
+    /// for a node nothing can be said about.
+    #[serde(default)]
+    pub summary: Option<Summary>,
 }
 
 string_newtype! {

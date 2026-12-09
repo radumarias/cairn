@@ -179,6 +179,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Domain view
+         * @description What the product does, as domains and the flows through them. The view
+         *     is built by the developer's local agent and kept; every domain and
+         *     every step cites nodes of the graph, and a claim that cites none is
+         *     dropped. This operation never starts an agent and never waits for
+         *     one: it answers with what is kept. When the graph changes, the kept
+         *     view stays and `status` turns to `stale` until an agent builds the
+         *     view again.
+         */
+        get: operations["getDomains"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Diff overlay
+         * @description The nodes that changed since a git commit and the nodes that depend on
+         *     them. The files are compared as they are on disk, which is the state
+         *     the graph describes, so uncommitted edits count as changes, and a
+         *     file git does not track yet, unless it is ignored, counts as changed
+         *     in whole. A changed line belongs to every node whose `span` holds it;
+         *     lines that were removed belong to every node whose `span` holds the
+         *     place they were removed from. No agent is involved.
+         */
+        get: operations["getDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export the graph
+         * @description The graph, or the part of it a filter keeps, in a JSON format of
+         *     Cairn's own, for another tool to read. It changes nothing; it is a
+         *     `POST` so that the filter, which holds ids, travels in the body. A
+         *     body that leaves a list out, or holds a property the filter does not
+         *     have, gets `400`. The format is not graphify's `graph.json`, and
+         *     Cairn does not read an export back.
+         */
+        post: operations["exportGraph"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/paths": {
         parameters: {
             query?: never;
@@ -368,6 +445,16 @@ export interface components {
          */
         AreaId: string;
         /**
+         * @description The id of a domain, minted by Cairn. Opaque.
+         * @example domain:requests
+         */
+        DomainId: string;
+        /**
+         * @description The id of a flow of the domain view, minted by Cairn. Opaque.
+         * @example flow:answer-a-read
+         */
+        FlowId: string;
+        /**
          * @description The id of a learning path, minted by Cairn. Opaque.
          * @example follow-request
          */
@@ -399,6 +486,56 @@ export interface components {
          */
         NodeKind: "file" | "module" | "struct" | "enum" | "variant" | "trait" | "impl" | "function" | "method" | "const" | "type" | "macro" | "test" | "external" | "unknown";
         /**
+         * @description What the file a node lives in is for. A symbol has the category of its
+         *     file, so hiding a category hides whole files. graphify does not say;
+         *     enrichment works it out from the file's path and extension.
+         *
+         *     | Category | Holds |
+         *     | --- | --- |
+         *     | `code` | Source code that ships: the program itself. Also a node that was never classified, and an external name. |
+         *     | `config` | Settings for the build, the tools or the program, such as a manifest or a lock file. |
+         *     | `docs` | Prose for people, such as a README. |
+         *     | `infra` | What builds, ships or runs the program, such as a container file or a CI workflow. |
+         *     | `data` | Stored data and its shape, such as SQL or a data file. |
+         *     | `test` | Code that tests other code. |
+         * @example code
+         * @enum {string}
+         */
+        NodeCategory: "code" | "config" | "docs" | "infra" | "data" | "test";
+        /**
+         * @description How much there is to hold in mind to read a node, as a grade. From
+         *     least to most: `simple`, `moderate`, `complex`. It is worked out from
+         *     the source and the graph with no model.
+         * @example moderate
+         * @enum {string}
+         */
+        Complexity: "simple" | "moderate" | "complex";
+        /**
+         * @description Where the text of a summary came from. `doc_comment`: the first
+         *     sentence of the doc comment in the source. `graph`: built from the
+         *     graph with no model. `agent`: written by the developer's local agent.
+         * @example doc_comment
+         * @enum {string}
+         */
+        SummarySource: "doc_comment" | "graph" | "agent";
+        /**
+         * @description One line that says what a node or an area is, and where the line came from.
+         * @example {
+         *       "text": "Picks the store call that answers a request.",
+         *       "source": "doc_comment"
+         *     }
+         * @example {
+         *       "text": "Method of MemoryStore in store.rs; called by .route() in router.rs.",
+         *       "source": "graph"
+         *     }
+         */
+        Summary: {
+            /** @description The line, as plain text with no line break. */
+            text: string;
+            /** @description Where the line came from. A client shows it beside the line. */
+            source: components["schemas"]["SummarySource"];
+        };
+        /**
          * @description One node of the graph, as graphify extracted it and Cairn enriched it.
          * @example {
          *       "id": "router_router_route",
@@ -412,7 +549,13 @@ export interface components {
          *       "signature": "pub fn route(&self, request: &Request) -> Response",
          *       "doc": "Picks the store call that answers a request.",
          *       "community": 0,
-         *       "content_hash": "168a30ae90b12880"
+         *       "content_hash": "168a30ae90b12880",
+         *       "category": "code",
+         *       "complexity": "moderate",
+         *       "summary": {
+         *         "text": "Picks the store call that answers a request.",
+         *         "source": "doc_comment"
+         *       }
          *     }
          * @example {
          *       "id": "std_collections_hashmap",
@@ -423,7 +566,10 @@ export interface components {
          *       "signature": null,
          *       "doc": null,
          *       "community": null,
-         *       "content_hash": null
+         *       "content_hash": null,
+         *       "category": "code",
+         *       "complexity": null,
+         *       "summary": null
          *     }
          */
         Node: {
@@ -451,6 +597,22 @@ export interface components {
              *     compare for equality and nothing else. `null` until enrichment has run.
              */
             content_hash: string | null;
+            /**
+             * @description What the node's file is for. `code` until enrichment has classified
+             *     the file, and for an external name.
+             */
+            category: components["schemas"]["NodeCategory"];
+            /**
+             * @description How much there is to hold in mind to read the node. `null` until it
+             *     is graded, and for a node with no source to grade, such as an
+             *     external name.
+             */
+            complexity: components["schemas"]["Complexity"] | null;
+            /**
+             * @description One line that says what the node is. `null` until one is written,
+             *     and for a node nothing can be said about.
+             */
+            summary: components["schemas"]["Summary"] | null;
         };
         /**
          * @description How an edge relates its source to its target, in graphify's own word.
@@ -510,6 +672,25 @@ export interface components {
          */
         HierarchyLevel: "repo" | "package" | "module" | "file" | "symbol";
         /**
+         * @description How many files and symbols of one category lie in a hierarchy item.
+         * @example {
+         *       "category": "code",
+         *       "files": 5,
+         *       "symbols": 9
+         *     }
+         */
+        CategoryCount: {
+            /** @description The category that was counted. */
+            category: components["schemas"]["NodeCategory"];
+            /** @description How many files of the category the item holds. A file item counts itself. */
+            files: number;
+            /**
+             * @description How many symbols of the category the item holds, at any depth. A
+             *     symbol item counts itself.
+             */
+            symbols: number;
+        };
+        /**
          * @description One item of the readable tree Cairn builds over the graph.
          * @example {
          *       "id": "file:src/router.rs",
@@ -519,7 +700,14 @@ export interface components {
          *       "children": [
          *         "sym:router_router"
          *       ],
-         *       "node": "router_rs"
+         *       "node": "router_rs",
+         *       "counts": [
+         *         {
+         *           "category": "code",
+         *           "files": 1,
+         *           "symbols": 2
+         *         }
+         *       ]
          *     }
          */
         HierarchyItem: {
@@ -538,6 +726,13 @@ export interface components {
              *     of its own, such as a directory.
              */
             node: components["schemas"]["NodeId"] | null;
+            /**
+             * @description The files and symbols in the item's subtree, the item itself
+             *     included, by category. There is one entry for each category that
+             *     has a file or a symbol there, in the order of `NodeCategory`.
+             *     `[]` until the hierarchy has been counted.
+             */
+            counts: components["schemas"]["CategoryCount"][];
         };
         /**
          * @description A named part of the codebase: graphify's communities rolled up along the
@@ -556,7 +751,12 @@ export interface components {
          *       "hubs": [
          *         "router_router_route",
          *         "server_handle"
-         *       ]
+         *       ],
+         *       "summary": {
+         *         "text": "Holds main.rs, server.rs and router.rs; most used: .route() and handle().",
+         *         "source": "graph"
+         *       },
+         *       "complexity": "moderate"
          *     }
          */
         Area: {
@@ -579,6 +779,13 @@ export interface components {
             cohesion: number;
             /** @description The area's most connected nodes, most connected first. */
             hubs: components["schemas"]["NodeId"][];
+            /** @description One line that says what the area holds. `null` until one is written. */
+            summary: components["schemas"]["Summary"] | null;
+            /**
+             * @description The grade of the area as a whole, worked out from the grades of the
+             *     nodes it holds. `null` until they are graded.
+             */
+            complexity: components["schemas"]["Complexity"] | null;
         };
         /**
          * @description The graph edges between two items shown side by side on the map, rolled
@@ -669,7 +876,14 @@ export interface components {
          *         "label": "lib.rs",
          *         "parent": "mod:src",
          *         "children": [],
-         *         "node": "lib_rs"
+         *         "node": "lib_rs",
+         *         "counts": [
+         *           {
+         *             "category": "code",
+         *             "files": 1,
+         *             "symbols": 0
+         *           }
+         *         ]
          *       },
          *       "children": [],
          *       "links": [],
@@ -686,7 +900,13 @@ export interface components {
          *           "signature": null,
          *           "doc": "pebble: a tiny key-value service.",
          *           "community": 0,
-         *           "content_hash": "c1d02880de240dec"
+         *           "content_hash": "c1d02880de240dec",
+         *           "category": "code",
+         *           "complexity": "simple",
+         *           "summary": {
+         *             "text": "pebble: a tiny key-value service.",
+         *             "source": "doc_comment"
+         *           }
          *         }
          *       ]
          *     }
@@ -716,7 +936,10 @@ export interface components {
          *         "signature": null,
          *         "doc": null,
          *         "community": null,
-         *         "content_hash": null
+         *         "content_hash": null,
+         *         "category": "code",
+         *         "complexity": null,
+         *         "summary": null
          *       },
          *       "ancestors": []
          *     }
@@ -816,6 +1039,255 @@ export interface components {
          * @enum {string}
          */
         Direction: "in" | "out" | "both";
+        /**
+         * @description One part of what the product does, such as "Checkout", and the code
+         *     that models it. A local agent proposes it; Cairn keeps it only while
+         *     it cites nodes that exist.
+         * @example {
+         *       "id": "domain:storage",
+         *       "name": "Storage",
+         *       "summary": {
+         *         "text": "Keeps the values and gives them back by name.",
+         *         "source": "agent"
+         *       },
+         *       "entities": [
+         *         "store_store",
+         *         "store_memorystore"
+         *       ]
+         *     }
+         */
+        Domain: {
+            /** @description The domain's id. */
+            id: components["schemas"]["DomainId"];
+            /** @description The domain's name, in the product's own words. */
+            name: string;
+            /**
+             * @description One line that says what the domain is responsible for. Its source
+             *     is always `agent`.
+             */
+            summary: components["schemas"]["Summary"];
+            /**
+             * @description The nodes that model the domain, most central first. The name and
+             *     the summary rest on them. Never empty.
+             */
+            entities: components["schemas"]["NodeId"][];
+        };
+        /**
+         * @description One thing that happens in a flow, and the code that does it.
+         * @example {
+         *       "text": "The store looks the name up and returns its value.",
+         *       "within": "domain:storage",
+         *       "cites": [
+         *         "store_memorystore_get"
+         *       ]
+         *     }
+         */
+        FlowStep: {
+            /** @description What happens, in one sentence of plain text. */
+            text: string;
+            /**
+             * @description The domain the step happens in; one of the response's domains. A
+             *     step is dropped with its domain. Two steps in a row in different
+             *     domains are where the flow crosses from one domain to the other.
+             */
+            within: components["schemas"]["DomainId"];
+            /** @description The nodes the sentence rests on, most important first. Never empty. */
+            cites: components["schemas"]["NodeId"][];
+        };
+        /**
+         * @description Something the product does from start to end, such as "Place an
+         *     order", as steps through the domains.
+         * @example {
+         *       "id": "flow:answer-a-read",
+         *       "name": "Answer a read",
+         *       "steps": [
+         *         {
+         *           "text": "The store looks the name up and returns its value.",
+         *           "within": "domain:storage",
+         *           "cites": [
+         *             "store_memorystore_get"
+         *           ]
+         *         }
+         *       ]
+         *     }
+         */
+        DomainFlow: {
+            /** @description The flow's id. */
+            id: components["schemas"]["FlowId"];
+            /** @description The flow's name. */
+            name: string;
+            /** @description The steps, in the order they happen. Never empty. */
+            steps: components["schemas"]["FlowStep"][];
+        };
+        /**
+         * @description Whether there is a domain view to show, and whether it is current.
+         *     `ready`: a local agent built the view for the graph being served.
+         *     `stale`: a view is kept, but it was built for an earlier graph; it is
+         *     still shown, what cited a node that is gone has been dropped, and code
+         *     added since is not in it. `agent_required`: no view is kept and only
+         *     a local agent can build one; it does not say whether an agent is
+         *     installed. Everything else in the workspace works without the view.
+         * @example ready
+         * @enum {string}
+         */
+        DomainStatus: "ready" | "stale" | "agent_required";
+        /**
+         * @description What the product does, as domains and the flows through them, each
+         *     tied to the code it rests on.
+         * @example {
+         *       "status": "agent_required",
+         *       "domains": [],
+         *       "flows": [],
+         *       "nodes": []
+         *     }
+         */
+        DomainView: {
+            /** @description Whether there is a view. With `agent_required` the three lists are empty. */
+            status: components["schemas"]["DomainStatus"];
+            /** @description The domains, in display order. */
+            domains: components["schemas"]["Domain"][];
+            /** @description The flows, in display order. Every step is within one of `domains`. */
+            flows: components["schemas"]["DomainFlow"][];
+            /** @description Each node named by the domains' `entities` and the steps' `cites`, once. */
+            nodes: components["schemas"]["Node"][];
+        };
+        /**
+         * @description Whether the repository could be compared with a commit. `ready`: the
+         *     comparison was made. `git_required`: the repository is not a git work
+         *     tree with a commit in it, or git is not installed, so there is
+         *     nothing to compare with.
+         * @example ready
+         * @enum {string}
+         */
+        DiffStatus: "ready" | "git_required";
+        /**
+         * @description What changed in the repository since a commit, and what the change
+         *     touches, for the canvas to mark.
+         * @example {
+         *       "status": "git_required",
+         *       "base": null,
+         *       "changed": [],
+         *       "affected": [],
+         *       "changed_items": [],
+         *       "affected_items": [],
+         *       "nodes": []
+         *     }
+         */
+        DiffOverlay: {
+            /**
+             * @description Whether the comparison was made. With `git_required`, `base` is
+             *     `null` and every list is empty.
+             */
+            status: components["schemas"]["DiffStatus"];
+            /** @description The commit the files on disk were compared with, as its full hash. */
+            base: string | null;
+            /**
+             * @description The nodes with a changed line inside their span, or a place inside
+             *     it where lines were removed, in the order of their files and
+             *     lines. A node that was removed is not in the graph, so it is not
+             *     listed.
+             */
+            changed: components["schemas"]["NodeId"][];
+            /**
+             * @description The blast radius: the nodes that depend on a changed node, directly
+             *     or through other nodes, nearest first. A node depends on another
+             *     when an edge leads from it to the other and the edge is not one of
+             *     containment (`contains`, `method`, `case_of`), so callers,
+             *     importers and implementers count, the tests among them. A changed
+             *     node is not repeated here.
+             */
+            affected: components["schemas"]["NodeId"][];
+            /**
+             * @description Every hierarchy item with a changed node in its subtree, the item
+             *     of the node itself included, a parent before its children. It is
+             *     what marks a card that stands for no node, such as a directory; an
+             *     area is marked when one of its `members` is listed.
+             */
+            changed_items: components["schemas"]["HierarchyId"][];
+            /** @description The same for `affected`. An item can be in both lists. */
+            affected_items: components["schemas"]["HierarchyId"][];
+            /** @description Each node named by `changed` and `affected`, once. */
+            nodes: components["schemas"]["Node"][];
+        };
+        /**
+         * @description Which part of the graph to keep. An empty list does not filter. A node
+         *     is kept when it passes every list about nodes (`kinds`, `categories`,
+         *     `complexities`, `areas`). An edge is kept when both its ends are kept
+         *     and it passes `confidences`. Every list is written, also an empty one.
+         * @example {
+         *       "kinds": [
+         *         "function",
+         *         "method"
+         *       ],
+         *       "categories": [
+         *         "code"
+         *       ],
+         *       "complexities": [],
+         *       "areas": [],
+         *       "confidences": [
+         *         "EXTRACTED",
+         *         "INFERRED"
+         *       ]
+         *     }
+         */
+        GraphFilter: {
+            /** @description Keep nodes of these kinds. */
+            kinds: components["schemas"]["NodeKind"][];
+            /** @description Keep nodes of these categories. */
+            categories: components["schemas"]["NodeCategory"][];
+            /**
+             * @description Keep nodes with these grades. A node with no grade passes only
+             *     when the list is empty.
+             */
+            complexities: components["schemas"]["Complexity"][];
+            /**
+             * @description Keep nodes inside these areas. A node in no area, such as an
+             *     external name, passes only when the list is empty. An id that
+             *     names no area matches no node.
+             */
+            areas: components["schemas"]["AreaId"][];
+            /** @description Keep edges with these confidences. */
+            confidences: components["schemas"]["Confidence"][];
+        };
+        /**
+         * @description The graph, or the part of it a filter keeps, as a file of Cairn's own
+         *     to hand to another tool. It is not graphify's `graph.json`, and Cairn
+         *     does not read it back.
+         * @example {
+         *       "schema_version": 1,
+         *       "name": "pebble",
+         *       "graphify_version": "0.9.128",
+         *       "filter": {
+         *         "kinds": [],
+         *         "categories": [],
+         *         "complexities": [],
+         *         "areas": [],
+         *         "confidences": []
+         *       },
+         *       "nodes": [],
+         *       "edges": []
+         *     }
+         */
+        GraphExport: {
+            /**
+             * @description The version of this format, `1` today. It goes up when a reader of
+             *     the previous version would misread the file.
+             */
+            schema_version: number;
+            /** @description The repository's name, taken from its directory. */
+            name: string;
+            /** @description The version of the local graphify CLI that wrote the graph. */
+            graphify_version: string;
+            /** @description The filter that was applied. All lists empty means the whole graph. */
+            filter: components["schemas"]["GraphFilter"];
+            /** @description The nodes that passed the filter, in the order of the graph. */
+            nodes: components["schemas"]["Node"][];
+            /**
+             * @description The edges that passed the filter, in the order of the graph. Both
+             *     ends of each are in `nodes`.
+             */
+            edges: components["schemas"]["Edge"][];
+        };
         /**
          * @description One live-refresh event. `type` says which.
          * @example {
@@ -1533,6 +2005,95 @@ export interface operations {
                     "text/event-stream": components["schemas"]["Event"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    getDomains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The view. When none is kept, `status` is `agent_required` and the
+             *     lists are empty; that is an answer, not an error.
+             */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    getDiff: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The git revision to compare with: a branch, a tag or a commit.
+                 *     Omitted, the merge base of `HEAD` and the repository's default
+                 *     branch is used, or `HEAD` itself when no default branch is found,
+                 *     so that only uncommitted edits count. The server hands the value
+                 *     to git as a revision and never as an option: one that starts with
+                 *     `-`, or that git cannot resolve to a commit, gets `400`.
+                 */
+                base?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The overlay. Outside a git work tree, in one with no commit yet,
+             *     or with no git on the machine, `status` is `git_required` and the
+             *     lists are empty; that is an answer, not an error.
+             */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiffOverlay"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    exportGraph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphFilter"];
+            };
+        };
+        responses: {
+            /** @description The export. A filter that keeps nothing gives empty `nodes` and `edges`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphExport"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             default: components["responses"]["Failure"];
         };

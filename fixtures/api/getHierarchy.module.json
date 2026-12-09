@@ -11,7 +11,14 @@
       "file:src/server.rs",
       "file:src/store.rs"
     ],
-    "node": null
+    "node": null,
+    "counts": [
+      {
+        "category": "code",
+        "files": 5,
+        "symbols": 9
+      }
+    ]
   },
   "children": [
     {
@@ -20,7 +27,14 @@
       "label": "lib.rs",
       "parent": "mod:src",
       "children": [],
-      "node": "lib_rs"
+      "node": "lib_rs",
+      "counts": [
+        {
+          "category": "code",
+          "files": 1,
+          "symbols": 0
+        }
+      ]
     },
     {
       "id": "file:src/main.rs",
@@ -30,7 +44,14 @@
       "children": [
         "sym:main_main"
       ],
-      "node": "main_rs"
+      "node": "main_rs",
+      "counts": [
+        {
+          "category": "code",
+          "files": 1,
+          "symbols": 1
+        }
+      ]
     },
     {
       "id": "file:src/router.rs",
@@ -40,7 +61,14 @@
       "children": [
         "sym:router_router"
       ],
-      "node": "router_rs"
+      "node": "router_rs",
+      "counts": [
+        {
+          "category": "code",
+          "files": 1,
+          "symbols": 2
+        }
+      ]
     },
     {
       "id": "file:src/server.rs",
@@ -51,7 +79,14 @@
         "sym:server_run",
         "sym:server_handle"
       ],
-      "node": "server_rs"
+      "node": "server_rs",
+      "counts": [
+        {
+          "category": "code",
+          "files": 1,
+          "symbols": 2
+        }
+      ]
     },
     {
       "id": "file:src/store.rs",
@@ -62,7 +97,14 @@
         "sym:store_store",
         "sym:store_memorystore"
       ],
-      "node": "store_rs"
+      "node": "store_rs",
+      "counts": [
+        {
+          "category": "code",
+          "files": 1,
+          "symbols": 4
+        }
+      ]
     }
   ],
   "links": [
@@ -129,7 +171,13 @@
       "signature": null,
       "doc": "pebble: a tiny key-value service.",
       "community": 0,
-      "content_hash": "c1d02880de240dec"
+      "content_hash": "c1d02880de240dec",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "pebble: a tiny key-value service.",
+        "source": "doc_comment"
+      }
     },
     {
       "id": "main_rs",
@@ -143,7 +191,13 @@
       "signature": null,
       "doc": null,
       "community": 0,
-      "content_hash": "23c43e6e64a36c33"
+      "content_hash": "23c43e6e64a36c33",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "File with 1 function: main().",
+        "source": "graph"
+      }
     },
     {
       "id": "router_rs",
@@ -157,7 +211,13 @@
       "signature": null,
       "doc": null,
       "community": 0,
-      "content_hash": "612103ba4c1c28e7"
+      "content_hash": "612103ba4c1c28e7",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "File with 1 struct and 1 method; imports from store.rs.",
+        "source": "graph"
+      }
     },
     {
       "id": "server_rs",
@@ -171,7 +231,13 @@
       "signature": null,
       "doc": null,
       "community": 0,
-      "content_hash": "05654402bceac6ce"
+      "content_hash": "05654402bceac6ce",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "File with 2 functions; imports from router.rs and store.rs.",
+        "source": "graph"
+      }
     },
     {
       "id": "store_rs",
@@ -185,7 +251,13 @@
       "signature": null,
       "doc": null,
       "community": 1,
-      "content_hash": "c0c9c5adadb6e3eb"
+      "content_hash": "c0c9c5adadb6e3eb",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "File with 1 trait, 1 struct and 2 methods.",
+        "source": "graph"
+      }
     }
   ]
 }

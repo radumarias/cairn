@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use cairn_core::{Node, NodeId, NodeKind, Span};
+use cairn_core::{Node, NodeCategory, NodeId, NodeKind, Span};
 use cairn_enrich::EnrichReport;
 use serde_json::{Value, json};
 
@@ -18,6 +18,9 @@ pub fn node(id: &str, label: &str, file: Option<&str>, line: Option<u32>) -> Nod
         doc: None,
         community: Some(0),
         content_hash: None,
+        category: NodeCategory::default(),
+        complexity: None,
+        summary: None,
     }
 }
 

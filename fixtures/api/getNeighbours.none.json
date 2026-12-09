@@ -12,7 +12,13 @@
       "signature": null,
       "doc": "pebble: a tiny key-value service.",
       "community": 0,
-      "content_hash": "c1d02880de240dec"
+      "content_hash": "c1d02880de240dec",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "pebble: a tiny key-value service.",
+        "source": "doc_comment"
+      }
     }
   ],
   "edges": []

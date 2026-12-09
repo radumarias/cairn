@@ -14,7 +14,13 @@
         "signature": "pub fn route(&self, request: &Request) -> Response",
         "doc": "Picks the store call that answers a request.",
         "community": 0,
-        "content_hash": "168a30ae90b12880"
+        "content_hash": "168a30ae90b12880",
+        "category": "code",
+        "complexity": "moderate",
+        "summary": {
+          "text": "Picks the store call that answers a request.",
+          "source": "doc_comment"
+        }
       },
       {
         "id": "store_memorystore_put",
@@ -28,7 +34,13 @@
         "signature": "fn put(&self, key: &str, value: &str)",
         "doc": null,
         "community": 1,
-        "content_hash": "8887bae0c080269a"
+        "content_hash": "8887bae0c080269a",
+        "category": "code",
+        "complexity": "simple",
+        "summary": {
+          "text": "Method of MemoryStore in store.rs; called by .route() in router.rs.",
+          "source": "graph"
+        }
       },
       {
         "id": "store_memorystore",
@@ -42,7 +54,13 @@
         "signature": "pub struct MemoryStore",
         "doc": "A store that keeps everything in a map.",
         "community": 1,
-        "content_hash": "960212f70a681ef0"
+        "content_hash": "960212f70a681ef0",
+        "category": "code",
+        "complexity": "simple",
+        "summary": {
+          "text": "A store that keeps everything in a map.",
+          "source": "doc_comment"
+        }
       }
     ],
     "edges": [
