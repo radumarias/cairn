@@ -198,6 +198,12 @@ version = "0.1.0"
 [[package]]
 name = "cairn-paths"
 version = "0.1.0"
+dependencies = [
+ "cairn-core",
+ "cairn-graph",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "cairn-server"
