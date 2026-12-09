@@ -222,7 +222,7 @@ fn too_few_distractors_gives_no_question() {
             .generate(&id("target"), T::DefinedIn, 1)
             .is_none()
     );
-    // Only two files besides the answer and its related ones: still asked.
+    // Three eligible files besides the answer and its related ones: asked.
     let opts = Options {
         distractors: 3,
         ..Options::default()

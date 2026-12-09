@@ -141,6 +141,21 @@ impl Generator<'_> {
 
 /// Collects the answer nodes from `edges` once each, in edge order.
 fn pack(edges: Vec<Edge>, excluded: HashSet<NodeId>, answer: fn(&Edge) -> &NodeId) -> Truth {
+    // One edge per answer node, the strongest, so the confidence shown for the
+    // answer is not weaker than the evidence behind it.
+    let mut best: Vec<Edge> = Vec::new();
+    for e in edges {
+        match best.iter().position(|b| answer(b) == answer(&e)) {
+            Some(i) => {
+                let rank = |e: &Edge| (e.confidence, e.score.map(f64::to_bits));
+                if rank(&e) > rank(&best[i]) {
+                    best[i] = e;
+                }
+            }
+            None => best.push(e),
+        }
+    }
+    let edges = best;
     let mut seen = HashSet::new();
     let expected = edges
         .iter()

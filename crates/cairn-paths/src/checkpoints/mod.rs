@@ -50,9 +50,9 @@ pub struct Options {
     /// gets no question. Default 3.
     pub max_expected: usize,
     /// How many wrong choices to offer, at most. A question with fewer than 2
-    /// is not made. Default 3.
+    /// is not made, so a value below 2 gives no questions. Default 3.
     pub distractors: usize,
-    /// How far `AffectedByChange` follows callers. If the answer is too large
+    /// How far `AffectedByChange` follows callers (at least 1). If the answer is too large
     /// at this depth, shallower depths are tried. Default 2.
     pub max_depth: u32,
 }
@@ -132,11 +132,11 @@ impl<'g> Generator<'g> {
         let subject_node = self.graph.node(subject)?;
         let truth = self.truth(subject_node, template)?;
         let expected = truth.expected;
-        let mut excluded = truth.excluded;
-        excluded.extend(self.linked(&subject_node.id));
         if expected.is_empty() || expected.len() > self.opts.max_expected {
             return None;
         }
+        let mut excluded = truth.excluded;
+        excluded.extend(self.linked(&subject_node.id));
         let tag = match template {
             QuestionTemplate::WhoCalls => 1,
             QuestionTemplate::Implements => 2,
@@ -245,7 +245,11 @@ impl<'g> Generator<'g> {
     /// Whether `n` is the same sort of thing as the right answers, so a
     /// distractor is not told apart by its kind.
     fn fits(&self, n: &Node, template: QuestionTemplate, expected: &[&Node]) -> bool {
-        if n.kind == NodeKind::External {
+        // An external answer (a library trait) must not stand out as the only one.
+        if (n.kind == NodeKind::External) != expected.iter().any(|e| e.kind == NodeKind::External)
+            && template == QuestionTemplate::Implements
+            || (n.kind == NodeKind::External && template != QuestionTemplate::Implements)
+        {
             return false;
         }
         match template {
