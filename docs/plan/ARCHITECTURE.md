@@ -112,19 +112,98 @@ comment, a readable hierarchy, named areas, learning order, explanations.
 
 ## Core model (`cairn-core`)
 
-| Type | Fields that matter |
+`cairn-core` holds the types every crate compiles against, and `api/openapi.yaml`
+holds the same shapes as the HTTP contract. A test in `cairn-core` keeps the two
+equal. The table below is a summary; the field-by-field reference is the
+documentation of the Rust types and of the schemas.
+
+| Type | Fields |
 | --- | --- |
 | `Node` | `id`, `label`, `kind` (file, module, struct, enum, trait, impl, function, method, const, type, macro, test, external, unknown), `file`, `span` (start and end line), `signature`, `doc`, `community`, `content_hash` |
-| `Edge` | `source`, `target`, `relation`, `confidence`, `score`, `file`, `line`, `context` |
-| `HierarchyItem` | `id`, `level` (repo, package, module, file, symbol), `parent`, `children`, `node` |
-| `Area` | `id`, `name`, `members`, `cohesion`, `hubs` |
-| `Path` / `Step` | path kind, ordered steps; a step has focus nodes, a source span, a narration slot and an optional checkpoint |
-| `Checkpoint` | question template, expected node ids, the edges that justify the answer |
-| `Narration` | text broken into sentences, each with at least one citation (`file`, `line`) |
-| `Progress` | learner, step id, state, `content_hash` seen |
+| `Edge` | `source`, `target`, `relation`, `confidence` (`EXTRACTED`, `INFERRED`, `AMBIGUOUS`), `score`, `file`, `line`, `context` |
+| `HierarchyItem` | `id`, `level` (repo, package, module, file, symbol), `label`, `parent`, `children`, `node` |
+| `Area` | `id`, `name`, `members`, `size`, `cohesion`, `hubs` |
+| `Link` | `source`, `target`, `relation`, `count`, `confidence`: the edges between two areas, or between two hierarchy items, rolled up for the map |
+| `Path` | `id`, `kind` (orientation, core_abstractions, follow_request, area_deep_dive, task), `title`, `steps` |
+| `Step` | `id`, `title`, `focus` (nodes), `source` (file and span), `slot` (narration slot), `checkpoint`, `minutes` |
+| `Checkpoint` | `template` (who_calls, implements, defined_in, affected_by_change), `subject`, `choices`, `expected`, `edges` (the edges that justify the answer) |
+| `Narration` | `sentences`; a `Sentence` has `text` and at least one `Citation` (`file`, `line`) |
+| `NarrationSlot` | `kind` (node, step, area, path_intro), `id` |
+| `Progress` | `learner`, `step`, `state` (read, passed, failed, stale), `content_hash` seen |
+| `Error` | one enum: engine missing, engine too old, graph schema unsupported, invalid graph, not found, invalid request, unauthorized, internal |
 
 Ids from graphify are kept verbatim so a coding agent using graphify's own tools
 and Cairn talk about the same nodes.
+
+Each type has one path: the model is at the crate root (`cairn_core::Node`) and
+the response bodies of the M1 operations are in `cairn_core::api`. The crate
+depends on `serde` and `thiserror` and on nothing else, and it holds data only:
+no I/O, no graph algorithms, no petgraph. The indexed graph that queries run on
+belongs to `cairn-graph`.
+
+### Decisions
+
+Taken in T03 on 2026-12-09. Each one is a rule for the tasks that follow.
+
+| Decision | Reason |
+| --- | --- |
+| Ids are opaque strings behind a type each: `NodeId`, `HierarchyId`, `AreaId`, `PathId`, `StepId`. Nothing parses an id. | graphify's ids stay verbatim, and a node id cannot be passed where a step id is wanted. |
+| `Relation` is an open string with constants for the relations known today. | graphify's list of relations is open-ended; an unknown one is passed through, not rejected. |
+| `Confidence` keeps graphify's spelling and orders `AMBIGUOUS` < `INFERRED` < `EXTRACTED`. | The weakest of a set is its minimum, which is what a `Link` and a trace report. |
+| `Span` is two line numbers, from 1, both included. The adapter sets `end = start`; enrichment widens it. | graphify gives only the start line. |
+| `content_hash` is opaque: compare it for equality only. | The enrichment task picks the algorithm; progress and the narration cache only ask whether the text changed. |
+| `Area.members` are the topmost hierarchy items wholly inside the area, not node ids, and `Area.size` counts the nodes beneath them. | The summary stays small on a large graph, and an area leads straight into the hierarchy for semantic zoom. |
+| `Link` carries one row for each source, target and relation, with a count and the weakest confidence. | The map draws rolled-up edges at every level without loading the whole graph. |
+| A `Step` names a `NarrationSlot` instead of holding prose. | Two steps about the same node share one narration, and a path is complete with no agent (R4). |
+| A `Checkpoint` carries its `expected` answer and justifying `edges`. Grading still goes through the server's grader only. | One model serves the generator, the grader and the player. The contract pull request of T24 confirms whether the answer is sent before it is graded. |
+| `Progress.learner` is `local` (`LOCAL_LEARNER`) in a single-user build. | The store and the progress logic write the same value until team features exist. |
+| A crate may keep a richer error of its own. What crosses a crate boundary towards the HTTP API is `cairn_core::Error`, which maps to one `ErrorCode` and one HTTP status. | One error enum, and one table of codes in the spec. |
+| The too-old error names `uv tool upgrade graphifyy` (`GRAPHIFY_UPGRADE_COMMAND`); the missing error names `uv tool install graphifyy` (`GRAPHIFY_INSTALL_COMMAND`). | Running the install command again leaves an installed old version in place. This refines the "Missing or too old" row of the graphify table above. |
+| No type has a field for a credential or for the address of a service. A test fails on such a field name. | R2 and R3. |
+
+### HTTP contract (`api/openapi.yaml`)
+
+The spec is OpenAPI 3.1, so its schemas are JSON Schema and the test validates
+with them directly. Its opening description is the reference; in short:
+
+- **Token.** The random token of a run is the first path segment of every URL:
+  `http://127.0.0.1:{port}/{token}/` is the UI and
+  `http://127.0.0.1:{port}/{token}/api/...` is the API. Anything else gets `401`,
+  and so does a request whose `Host` is not the server's own. The UI uses
+  relative URLs, so it never handles the token, and `EventSource` needs no
+  header. For relative URLs to resolve, the UI keeps its routes in the URL
+  fragment (`/{token}/#/map`). A cookie was ruled out because cookies on `127.0.0.1` are
+  shared across ports; a header was ruled out because `EventSource` cannot send one.
+- **Ids travel as query parameters or in a JSON body**, never as a path segment,
+  because a graphify id can contain any character.
+- **Every property is always present.** A value that does not exist is `null`.
+  Rust `Option` fields are never skipped when serialising.
+- **A `nodes` list resolves ids.** `getRepo`, `getHierarchy`, `getNeighbours` and
+  `getTrace` name nodes by id and carry each of those nodes once in `nodes`.
+- **A trace is a path between two nodes.** "Path" alone always means a learning path.
+- **Errors** are an `ErrorBody` with a stable `code` and a message for the reader.
+- **`x-unstable: true`** marks the M2 and M3 operations and the schemas only they
+  use. They are sketches: the server does not implement them yet, and T24 (M2) and
+  T36 (M3) each start with a contract pull request that settles and promotes them.
+- **Mock responses** live in `fixtures/api/`, one per operation and named after
+  the `operationId`; the naming table is in the spec. The UI is built against them.
+
+The M1 operations are `getRepo`, `getHierarchy`, `getNode`, `getSource`,
+`searchNodes`, `getNeighbours`, `getTrace` and `streamEvents`.
+
+### Changing the contract
+
+`crates/cairn-core`, `api/openapi.yaml` and `fixtures/api/` are the contract.
+
+1. A change to any of them is its own pull request. It carries the label
+   `contract` and contains nothing else.
+2. It is reviewed at tier T4 (`claude-fable-5-2`, effort high) before it merges.
+3. It changes the Rust type, the schema, its example and the fixtures together;
+   `cargo test -p cairn-core` fails when they disagree.
+4. Adding a field or an operation is a small change. Removing or renaming one
+   breaks every task that compiled against it, so prefer adding.
+5. The contract is frozen inside a wave. A task that needs a change stops, opens
+   the contract pull request, and continues once it is merged.
 
 ## Enrichment (`cairn-enrich`)
 

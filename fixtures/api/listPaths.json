@@ -1,0 +1,132 @@
+{
+  "paths": [
+    {
+      "id": "orientation",
+      "kind": "orientation",
+      "title": "Orientation",
+      "steps": [
+        {
+          "id": "orientation/1",
+          "title": "server and router",
+          "focus": [
+            "router_router_route",
+            "server_handle"
+          ],
+          "source": null,
+          "slot": {
+            "kind": "area",
+            "id": "area:serving"
+          },
+          "checkpoint": null,
+          "minutes": 3
+        },
+        {
+          "id": "orientation/2",
+          "title": "store and tests",
+          "focus": [
+            "store_memorystore_get",
+            "store_memorystore_put"
+          ],
+          "source": null,
+          "slot": {
+            "kind": "area",
+            "id": "area:storage"
+          },
+          "checkpoint": null,
+          "minutes": 2
+        }
+      ]
+    },
+    {
+      "id": "follow-request",
+      "kind": "follow_request",
+      "title": "Follow a request",
+      "steps": [
+        {
+          "id": "follow-request/1",
+          "title": "Execution starts in main",
+          "focus": [
+            "main_main"
+          ],
+          "source": {
+            "file": "src/main.rs",
+            "span": {
+              "start": 3,
+              "end": 5
+            }
+          },
+          "slot": {
+            "kind": "node",
+            "id": "main_main"
+          },
+          "checkpoint": null,
+          "minutes": 1
+        },
+        {
+          "id": "follow-request/2",
+          "title": "The server reads a request",
+          "focus": [
+            "server_run",
+            "server_handle"
+          ],
+          "source": {
+            "file": "src/server.rs",
+            "span": {
+              "start": 8,
+              "end": 23
+            }
+          },
+          "slot": {
+            "kind": "step",
+            "id": "follow-request/2"
+          },
+          "checkpoint": null,
+          "minutes": 2
+        },
+        {
+          "id": "follow-request/3",
+          "title": "The router picks a store call",
+          "focus": [
+            "router_router_route"
+          ],
+          "source": {
+            "file": "src/router.rs",
+            "span": {
+              "start": 13,
+              "end": 21
+            }
+          },
+          "slot": {
+            "kind": "node",
+            "id": "router_router_route"
+          },
+          "checkpoint": {
+            "template": "who_calls",
+            "subject": "router_router_route",
+            "choices": [
+              "main_main",
+              "server_handle",
+              "store_memorystore_get"
+            ],
+            "expected": [
+              "server_handle"
+            ],
+            "edges": [
+              {
+                "source": "server_handle",
+                "target": "router_router_route",
+                "relation": "calls",
+                "confidence": "EXTRACTED",
+                "score": 1.0,
+                "file": "src/server.rs",
+                "line": 21,
+                "context": null
+              }
+            ]
+          },
+          "minutes": 2
+        }
+      ]
+    }
+  ]
+}

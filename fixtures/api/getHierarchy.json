@@ -1,0 +1,27 @@
+{
+  "item": {
+    "id": "repo",
+    "level": "repo",
+    "label": "pebble",
+    "parent": null,
+    "children": [
+      "pkg:pebble"
+    ],
+    "node": null
+  },
+  "children": [
+    {
+      "id": "pkg:pebble",
+      "level": "package",
+      "label": "pebble",
+      "parent": "repo",
+      "children": [
+        "mod:src",
+        "mod:tests"
+      ],
+      "node": null
+    }
+  ],
+  "links": [],
+  "nodes": []
+}

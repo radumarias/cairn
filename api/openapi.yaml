@@ -1,0 +1,1825 @@
+openapi: 3.1.0
+info:
+  title: Cairn local API
+  version: 0.1.0
+  summary: The HTTP contract between the cairn server and its browser UI.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+  description: |
+    Cairn serves this API on the loopback interface only, to its own browser UI.
+    The UI client is generated from this file, and the Rust types in
+    `crates/cairn-core` serialise to exactly these shapes. Both change only in a
+    pull request labelled `contract` (see docs/plan/ARCHITECTURE.md).
+
+    ## Access token
+
+    `cairn serve` binds `127.0.0.1` on a free port and mints a random token for
+    the run: at least 128 bits from the operating system's random source, written
+    with the characters `A-Z a-z 0-9 - _`. The token is the first path segment of
+    every URL the server answers:
+
+        http://127.0.0.1:{port}/{token}/            the UI
+        http://127.0.0.1:{port}/{token}/api/repo    this API
+
+    Any request whose first path segment is not the token gets `401` with an
+    `ErrorBody` whose code is `unauthorized`. So does any request whose `Host`
+    header is not `127.0.0.1` or `localhost` with the server's own port,
+    whatever its path. There is no cookie and no `Authorization` header.
+
+    The UI is served at `/{token}/`; a request for `/{token}` without the
+    final `/` is redirected there. The UI addresses the API with relative URLs
+    such as `api/repo`, so it never reads, stores or forwards the token
+    itself, and `EventSource` works without custom headers. For those URLs to
+    resolve, the path of the page must stay `/{token}/`: the UI keeps its
+    client-side routes in the URL fragment, as in `/{token}/#/map`.
+
+    The server compares the token in constant time. It sends
+    `Referrer-Policy: no-referrer` on every response and never sends an
+    `Access-Control-Allow-Origin` header, so no other origin can read a
+    response.
+
+    ## Conventions
+
+    - Ids are opaque strings. Node ids are graphify's ids, verbatim. They can
+      contain any character, so an id always travels as a query parameter or in a
+      JSON body, never as a path segment.
+    - Every property is always present. A value that does not exist is `null`;
+      a list that has no entries is `[]`.
+    - Where a response has a `nodes` list, the list holds each node the
+      response names by id, once, so no second request is needed to label
+      them. `getRepo`, `getHierarchy`, `getNeighbours` and `getTrace` have one.
+      `getNode` names nodes only inside hierarchy items, which carry their own
+      label, so it has none.
+    - File paths are relative to the repository root and use `/`. Line numbers
+      start at 1 and ranges include both ends.
+    - Text taken from the repository or from an agent (labels, signatures, doc
+      comments, source, narration) is plain text. A client must never render it
+      as HTML.
+    - An error is an `ErrorBody` with a stable `code`; the HTTP status follows
+      from the code.
+
+    ## Unstable operations
+
+    An operation or schema marked `x-unstable: true` is a sketch for milestone M2
+    or M3. The server does not implement it yet and its shape can change in the
+    contract pull request that promotes it (T24 for M2, T36 for M3). Everything
+    without the marker is the M1 contract.
+
+    ## Mock responses
+
+    `fixtures/api/` holds one hand-written response per operation, named after
+    the `operationId`. A test in `crates/cairn-core` validates every file there
+    against this spec.
+
+    | File | Validated against |
+    | --- | --- |
+    | `<operationId>.json` | the operation's `200` response; the one a mock server returns |
+    | `<operationId>.<variant>.json` | the same `200` response, for another state |
+    | `<operationId>.request.json` | the operation's request body |
+    | `<operationId>.sse` | each `data:` line, against the `200` response schema |
+    | `error.<code>.json` | `ErrorBody`, with that code |
+servers:
+  - url: http://127.0.0.1:{port}/{token}
+    description: The local cairn server. Port and token are printed by `cairn serve`.
+    variables:
+      port:
+        default: "8000"
+        description: The free port picked when the server started.
+      token:
+        default: token
+        description: The random access token of this run. See "Access token".
+tags:
+  - name: explorer
+    description: M1. Read-only views of the graph, the hierarchy and the source.
+  - name: paths
+    description: M2 sketch. Learning paths, checkpoints and progress.
+  - name: prose
+    description: M3 sketch. Narration, Ask, change prep and local agents.
+security: []
+paths:
+  /api/repo:
+    get:
+      operationId: getRepo
+      tags: [explorer]
+      summary: Repository summary
+      description: Everything the Start here page and the top level of the map need, in one call.
+      responses:
+        "200":
+          description: The summary of the analysed repository.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepoSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/hierarchy:
+    get:
+      operationId: getHierarchy
+      tags: [explorer]
+      summary: One level of the hierarchy
+      description: |
+        One hierarchy item, its direct children, and the edges between those
+        children rolled up for the map.
+      parameters:
+        - name: id
+          in: query
+          required: false
+          description: The hierarchy item to open. Omitted, the repository root is used.
+          schema:
+            $ref: "#/components/schemas/HierarchyId"
+      responses:
+        "200":
+          description: The item and its children.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HierarchyView"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/node:
+    get:
+      operationId: getNode
+      tags: [explorer]
+      summary: Node detail
+      description: One graph node and its place in the hierarchy.
+      parameters:
+        - $ref: "#/components/parameters/NodeIdQuery"
+      responses:
+        "200":
+          description: The node.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NodeDetail"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/source:
+    get:
+      operationId: getSource
+      tags: [explorer]
+      summary: Source slice
+      description: |
+        Lines of one source file. Only files named in the graph or in graphify's
+        manifest are served; any other path, including one that leaves the
+        repository, gets `404`. A file with no text counts as one empty line. A
+        `start` after the last line of the file, or an `end` before `start`,
+        gets `400`.
+      parameters:
+        - name: file
+          in: query
+          required: true
+          description: The file, relative to the repository root, as written in `Node.file`.
+          schema:
+            type: string
+        - name: start
+          in: query
+          required: false
+          description: First line wanted. Omitted, the slice starts at line 1.
+          schema:
+            type: integer
+            minimum: 1
+        - name: end
+          in: query
+          required: false
+          description: Last line wanted. Omitted, the slice runs to the end of the file.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: |
+            The lines. The server caps the size of a slice, so `span` can end
+            before the line that was asked for.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceSlice"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/search:
+    get:
+      operationId: searchNodes
+      tags: [explorer]
+      summary: Search
+      description: |
+        Fuzzy search over node labels and file paths. An ambiguous name returns
+        every candidate; the server never picks one on the reader's behalf.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: What the reader typed.
+          schema:
+            type: string
+            minLength: 1
+        - name: kind
+          in: query
+          required: false
+          description: Keep only nodes of this kind.
+          schema:
+            $ref: "#/components/schemas/NodeKind"
+        - name: limit
+          in: query
+          required: false
+          description: The most nodes to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: The matches, best first. No match is an empty list, not an error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResults"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/neighbours:
+    get:
+      operationId: getNeighbours
+      tags: [explorer]
+      summary: Neighbours
+      description: The edges that touch one node, and the nodes at their other ends.
+      parameters:
+        - $ref: "#/components/parameters/NodeIdQuery"
+        - name: direction
+          in: query
+          required: false
+          description: Which edges to follow, seen from the node.
+          schema:
+            $ref: "#/components/schemas/Direction"
+        - name: relation
+          in: query
+          required: false
+          description: Keep only edges with this relation.
+          schema:
+            $ref: "#/components/schemas/Relation"
+      responses:
+        "200":
+          description: |
+            Every matching edge and each node those edges name. The requested
+            node is always in `nodes`, also when no edge matches.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subgraph"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/trace:
+    get:
+      operationId: getTrace
+      tags: [explorer]
+      summary: Path between two nodes
+      description: |
+        The shortest chain of edges from one node to another. It is called a
+        trace so that "path" keeps meaning a learning path.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: The node the trace starts at.
+          schema:
+            $ref: "#/components/schemas/NodeId"
+        - name: to
+          in: query
+          required: true
+          description: The node the trace ends at.
+          schema:
+            $ref: "#/components/schemas/NodeId"
+        - name: directed
+          in: query
+          required: false
+          description: |
+            `true` follows edges from source to target only. `false` also walks
+            them backwards.
+          schema:
+            type: boolean
+            default: true
+      responses:
+        "200":
+          description: |
+            The trace. Two nodes with no connection give `200` with empty
+            `nodes` and `edges`; that is an answer, not an error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Trace"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/events:
+    get:
+      operationId: streamEvents
+      tags: [explorer]
+      summary: Event stream
+      description: |
+        Server-sent events for live refresh. Each event's `event` field is the
+        `type` of the JSON object in its `data` field. The server sends a comment
+        line as a keep-alive; clients ignore it.
+      responses:
+        "200":
+          description: |
+            An open `text/event-stream`. The schema describes the JSON object in
+            each event's `data` field, not the stream as a whole.
+          content:
+            text/event-stream:
+              schema:
+                $ref: "#/components/schemas/Event"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/paths:
+    get:
+      operationId: listPaths
+      x-unstable: true
+      tags: [paths]
+      summary: Learning paths
+      description: Every learning path generated for the repository.
+      responses:
+        "200":
+          description: The paths, in the order they are suggested.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PathList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/path:
+    get:
+      operationId: getPath
+      x-unstable: true
+      tags: [paths]
+      summary: One learning path
+      description: One path with the nodes its steps name.
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: The path to open.
+          schema:
+            $ref: "#/components/schemas/PathId"
+      responses:
+        "200":
+          description: The path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PathView"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/checkpoint:
+    post:
+      operationId: answerCheckpoint
+      x-unstable: true
+      tags: [paths]
+      summary: Answer a checkpoint
+      description: |
+        Grades an answer by graph lookup and records the result as progress. The
+        server's grader is the only judge; a client does not grade on its own.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckpointAnswer"
+      responses:
+        "200":
+          description: The verdict.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckpointResult"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/progress:
+    get:
+      operationId: getProgress
+      x-unstable: true
+      tags: [paths]
+      summary: Progress and coverage
+      description: What the learner has read, what went stale, and coverage per area.
+      responses:
+        "200":
+          description: The learner's progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProgressReport"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+    post:
+      operationId: markProgress
+      x-unstable: true
+      tags: [paths]
+      summary: Mark a step read
+      description: Records that the learner has read a step, with the content hash seen.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProgressMark"
+      responses:
+        "200":
+          description: The stored record.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Progress"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/narration:
+    get:
+      operationId: getNarration
+      x-unstable: true
+      tags: [prose]
+      summary: Narration for a slot
+      description: |
+        The cached narration for a slot. With no agent, or before one has
+        answered, `narration` is `null` and the client shows the node's
+        signature and doc comment instead.
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          description: The kind of slot.
+          schema:
+            $ref: "#/components/schemas/SlotKind"
+        - name: id
+          in: query
+          required: true
+          description: The id of the node, step, area or path the slot belongs to.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The slot and what fills it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NarrationView"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/ask:
+    post:
+      operationId: askQuestion
+      x-unstable: true
+      tags: [prose]
+      summary: Ask a question
+      description: |
+        Retrieves the part of the graph that bears on a question and, when a
+        local agent is available, answers from it with citations.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Question"
+      responses:
+        "200":
+          description: The retrieved subgraph, and the answer when an agent gave one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Answer"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/change:
+    get:
+      operationId: getChangePrep
+      x-unstable: true
+      tags: [prose]
+      summary: Change prep
+      description: What depends on a symbol, which tests cover it, and what to read first.
+      parameters:
+        - $ref: "#/components/parameters/NodeIdQuery"
+      responses:
+        "200":
+          description: The preparation for a change to the node.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangePrep"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/agents:
+    get:
+      operationId: listAgents
+      x-unstable: true
+      tags: [prose]
+      summary: Local agents
+      description: |
+        The agent CLIs found on this machine. Cairn uses whatever sign-in the
+        developer set up in that CLI; this API never carries a credential.
+      responses:
+        "200":
+          description: The detected agents and the one in use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+components:
+  parameters:
+    NodeIdQuery:
+      name: id
+      in: query
+      required: true
+      description: A graphify node id, verbatim.
+      schema:
+        $ref: "#/components/schemas/NodeId"
+  responses:
+    InvalidRequest:
+      description: A parameter or body is missing or malformed. Code `invalid_request`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    Unauthorized:
+      description: The first path segment is not this run's token, or the `Host` is not the server's own. Code `unauthorized`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    NotFound:
+      description: The id or file is not known. Code `not_found`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    Failure:
+      description: Any other failure. The status follows from the code; see `ErrorCode`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+  schemas:
+    NodeId:
+      description: The id of a graph node, exactly as graphify wrote it. Opaque.
+      type: string
+      minLength: 1
+      examples:
+        - router_router_route
+    HierarchyId:
+      description: The id of a hierarchy item, minted by Cairn. Opaque.
+      type: string
+      minLength: 1
+      examples:
+        - file:src/router.rs
+    AreaId:
+      description: The id of an area, minted by Cairn. Opaque, and stable while the code is unchanged.
+      type: string
+      minLength: 1
+      examples:
+        - area:serving
+    PathId:
+      x-unstable: true
+      description: The id of a learning path, minted by Cairn. Opaque.
+      type: string
+      minLength: 1
+      examples:
+        - follow-request
+    StepId:
+      x-unstable: true
+      description: The id of a step, minted by Cairn. Opaque, and unique across all paths.
+      type: string
+      minLength: 1
+      examples:
+        - follow-request/2
+    Span:
+      description: A range of lines in one file. Lines start at 1 and both ends are included.
+      type: object
+      additionalProperties: false
+      required: [start, end]
+      properties:
+        start:
+          description: The first line.
+          type: integer
+          minimum: 1
+        end:
+          description: The last line. Never less than `start`.
+          type: integer
+          minimum: 1
+      examples:
+        - start: 13
+          end: 21
+    NodeKind:
+      description: |
+        What a node is. graphify does not say; enrichment works it out from the
+        source. `external` is a name defined outside the repository. `unknown`
+        is a node enrichment could not match; it is still shown.
+      type: string
+      enum:
+        - file
+        - module
+        - struct
+        - enum
+        - trait
+        - impl
+        - function
+        - method
+        - const
+        - type
+        - macro
+        - test
+        - external
+        - unknown
+      examples:
+        - method
+    Node:
+      description: One node of the graph, as graphify extracted it and Cairn enriched it.
+      type: object
+      additionalProperties: false
+      required: [id, label, kind, file, span, signature, doc, community, content_hash]
+      properties:
+        id:
+          description: graphify's id for the node, verbatim.
+          $ref: "#/components/schemas/NodeId"
+        label:
+          description: The name graphify shows for the node, for example `Router<S>`.
+          type: string
+        kind:
+          description: What the node is.
+          $ref: "#/components/schemas/NodeKind"
+        file:
+          description: The file that defines the node. `null` for an external name.
+          type: [string, "null"]
+        span:
+          description: |
+            The lines the node covers in `file`. Before enrichment only the start
+            line is known and `end` equals `start`. `null` when graphify gave no line.
+          oneOf:
+            - $ref: "#/components/schemas/Span"
+            - type: "null"
+        signature:
+          description: The declaration without its body. `null` until enrichment finds one.
+          type: [string, "null"]
+        doc:
+          description: The leading doc comment, without comment markers. `null` when there is none.
+          type: [string, "null"]
+        community:
+          description: graphify's community number for the node. `null` when it gave none.
+          type: [integer, "null"]
+          minimum: 0
+        content_hash:
+          description: |
+            A hash of the text inside `span`. Equal hashes mean unchanged text;
+            compare for equality and nothing else. `null` until enrichment has run.
+          type: [string, "null"]
+      examples:
+        - id: router_router_route
+          label: .route()
+          kind: method
+          file: src/router.rs
+          span:
+            start: 13
+            end: 21
+          signature: "pub fn route(&self, request: &Request) -> Response"
+          doc: Picks the store call that answers a request.
+          community: 0
+          content_hash: "168a30ae90b12880"
+        - id: std_collections_hashmap
+          label: HashMap
+          kind: external
+          file: null
+          span: null
+          signature: null
+          doc: null
+          community: null
+          content_hash: null
+    Relation:
+      description: |
+        How an edge relates its source to its target, in graphify's own word.
+        The set is open: `contains`, `method`, `calls`, `imports_from`,
+        `references`, `implements`, `inherits` and `case_of` are known today, and
+        a relation Cairn has not seen before is passed through unchanged.
+      type: string
+      minLength: 1
+      examples:
+        - calls
+    Confidence:
+      description: |
+        How graphify came by an edge, in graphify's spelling. `EXTRACTED` was
+        read from the syntax, `INFERRED` was deduced, and `AMBIGUOUS` could not
+        be resolved to one target. From weakest to strongest: `AMBIGUOUS`,
+        `INFERRED`, `EXTRACTED`.
+      type: string
+      enum: [EXTRACTED, INFERRED, AMBIGUOUS]
+      examples:
+        - EXTRACTED
+    Edge:
+      description: One directed edge of the graph, as graphify extracted it.
+      type: object
+      additionalProperties: false
+      required: [source, target, relation, confidence, score, file, line, context]
+      properties:
+        source:
+          description: The node the edge leaves.
+          $ref: "#/components/schemas/NodeId"
+        target:
+          description: The node the edge reaches.
+          $ref: "#/components/schemas/NodeId"
+        relation:
+          description: How the source relates to the target.
+          $ref: "#/components/schemas/Relation"
+        confidence:
+          description: How graphify came by the edge.
+          $ref: "#/components/schemas/Confidence"
+        score:
+          description: graphify's confidence score, from 0 to 1. `null` when it gave none.
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        file:
+          description: The file where the relation appears. `null` when graphify gave none.
+          type: [string, "null"]
+        line:
+          description: The line in `file` where the relation appears. `null` when graphify gave none.
+          type: [integer, "null"]
+          minimum: 1
+        context:
+          description: graphify's note on the edge, if it wrote one.
+          type: [string, "null"]
+      examples:
+        - source: server_handle
+          target: router_router_route
+          relation: calls
+          confidence: EXTRACTED
+          score: 1.0
+          file: src/server.rs
+          line: 21
+          context: null
+    HierarchyLevel:
+      description: |
+        How deep a hierarchy item sits, from the top down: the repository, a
+        package in it, a module or directory, a file, or a symbol inside a
+        file. A child sits at its parent's level or below it; a method is a
+        symbol under a symbol.
+      type: string
+      enum: [repo, package, module, file, symbol]
+      examples:
+        - file
+    HierarchyItem:
+      description: One item of the readable tree Cairn builds over the graph.
+      type: object
+      additionalProperties: false
+      required: [id, level, label, parent, children, node]
+      properties:
+        id:
+          description: The item's id.
+          $ref: "#/components/schemas/HierarchyId"
+        level:
+          description: How deep the item sits.
+          $ref: "#/components/schemas/HierarchyLevel"
+        label:
+          description: The name to show, for example a directory name or a symbol name.
+          type: string
+        parent:
+          description: The item above this one. `null` for the repository root.
+          oneOf:
+            - $ref: "#/components/schemas/HierarchyId"
+            - type: "null"
+        children:
+          description: The items directly below this one, in display order.
+          type: array
+          items:
+            $ref: "#/components/schemas/HierarchyId"
+        node:
+          description: |
+            The graph node this item stands for. `null` for an item with no node
+            of its own, such as a directory.
+          oneOf:
+            - $ref: "#/components/schemas/NodeId"
+            - type: "null"
+      examples:
+        - id: file:src/router.rs
+          level: file
+          label: router.rs
+          parent: mod:src
+          children: ["sym:router_router"]
+          node: router_rs
+    Area:
+      description: |
+        A named part of the codebase: graphify's communities rolled up along the
+        module tree. A repository has five to nine areas where its size allows.
+      type: object
+      additionalProperties: false
+      required: [id, name, members, size, cohesion, hubs]
+      properties:
+        id:
+          description: The area's id.
+          $ref: "#/components/schemas/AreaId"
+        name:
+          description: A readable name built from the module paths the area covers.
+          type: string
+        members:
+          description: |
+            The topmost hierarchy items that lie wholly inside the area.
+            Everything below a member belongs to the area too. An item belongs
+            to one area at most; external nodes belong to none.
+          type: array
+          items:
+            $ref: "#/components/schemas/HierarchyId"
+        size:
+          description: How many graph nodes the area holds.
+          type: integer
+          minimum: 0
+        cohesion:
+          description: |
+            The share of the area's edges that stay inside it, from 0 to 1. `0`
+            for an area with no edges.
+          type: number
+          minimum: 0
+          maximum: 1
+        hubs:
+          description: The area's most connected nodes, most connected first.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+      examples:
+        - id: area:serving
+          name: server and router
+          members: ["file:src/lib.rs", "file:src/main.rs", "file:src/router.rs", "file:src/server.rs"]
+          size: 9
+          cohesion: 0.71
+          hubs: [router_router_route, server_handle]
+    Link:
+      description: |
+        The graph edges between two items shown side by side on the map, rolled
+        up. There is one link for each source, target and relation.
+      type: object
+      additionalProperties: false
+      required: [source, target, relation, count, confidence]
+      properties:
+        source:
+          description: The id of the item the edges leave. An item of the same response.
+          type: string
+        target:
+          description: The id of the item the edges reach. An item of the same response.
+          type: string
+        relation:
+          description: The relation the edges share.
+          $ref: "#/components/schemas/Relation"
+        count:
+          description: How many graph edges the link stands for.
+          type: integer
+          minimum: 1
+        confidence:
+          description: The weakest confidence among those edges.
+          $ref: "#/components/schemas/Confidence"
+      examples:
+        - source: area:serving
+          target: area:storage
+          relation: calls
+          count: 2
+          confidence: INFERRED
+    GraphStats:
+      description: The size of the loaded graph.
+      type: object
+      additionalProperties: false
+      required: [nodes, edges, files]
+      properties:
+        nodes:
+          description: The number of nodes.
+          type: integer
+          minimum: 0
+        edges:
+          description: The number of edges.
+          type: integer
+          minimum: 0
+        files:
+          description: The number of source files the graph names.
+          type: integer
+          minimum: 0
+      examples:
+        - nodes: 17
+          edges: 24
+          files: 6
+    RepoSummary:
+      description: What the analysed repository is, for the Start here page and the top of the map.
+      type: object
+      additionalProperties: false
+      required: [name, readme, graphify_version, stats, root, areas, area_links, entry_points, hubs, nodes]
+      properties:
+        name:
+          description: The repository's name, taken from its directory.
+          type: string
+        readme:
+          description: The opening of the repository's README, as plain text. `null` when there is none.
+          type: [string, "null"]
+        graphify_version:
+          description: The version of the local graphify CLI that wrote the graph.
+          type: string
+        stats:
+          description: The size of the graph.
+          $ref: "#/components/schemas/GraphStats"
+        root:
+          description: The hierarchy item for the repository itself.
+          $ref: "#/components/schemas/HierarchyId"
+        areas:
+          description: The areas, in display order.
+          type: array
+          items:
+            $ref: "#/components/schemas/Area"
+        area_links:
+          description: The edges between areas, rolled up. `source` and `target` are area ids.
+          type: array
+          items:
+            $ref: "#/components/schemas/Link"
+        entry_points:
+          description: The nodes where execution starts, such as `main`.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        hubs:
+          description: The most connected nodes of the whole graph, most connected first.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        nodes:
+          description: Each node named by `entry_points`, `hubs` and the areas' `hubs`, once.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+      examples:
+        - name: pebble
+          readme: null
+          graphify_version: "0.9.128"
+          stats:
+            nodes: 17
+            edges: 24
+            files: 6
+          root: repo
+          areas: []
+          area_links: []
+          entry_points: []
+          hubs: []
+          nodes: []
+    HierarchyView:
+      description: "One hierarchy item opened one level: the item, its children and how they connect."
+      type: object
+      additionalProperties: false
+      required: [item, children, links, nodes]
+      properties:
+        item:
+          description: The item that was asked for.
+          $ref: "#/components/schemas/HierarchyItem"
+        children:
+          description: The item's direct children, in the order of `item.children`.
+          type: array
+          items:
+            $ref: "#/components/schemas/HierarchyItem"
+        links:
+          description: |
+            The edges between the children, rolled up. `source` and `target` are
+            hierarchy ids from `children`.
+          type: array
+          items:
+            $ref: "#/components/schemas/Link"
+        nodes:
+          description: Each node named by `item.node` and the children's `node`, once.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+      examples:
+        - item:
+            id: file:src/lib.rs
+            level: file
+            label: lib.rs
+            parent: mod:src
+            children: []
+            node: lib_rs
+          children: []
+          links: []
+          nodes:
+            - id: lib_rs
+              label: lib.rs
+              kind: file
+              file: src/lib.rs
+              span:
+                start: 1
+                end: 5
+              signature: null
+              doc: "pebble: a tiny key-value service."
+              community: 0
+              content_hash: "c1d02880de240dec"
+    NodeDetail:
+      description: One node and where it sits in the hierarchy.
+      type: object
+      additionalProperties: false
+      required: [node, ancestors]
+      properties:
+        node:
+          description: The node.
+          $ref: "#/components/schemas/Node"
+        ancestors:
+          description: |
+            The hierarchy items from the repository root down to the item that
+            stands for this node, which comes last. Empty for a node outside the
+            hierarchy, such as an external name.
+          type: array
+          items:
+            $ref: "#/components/schemas/HierarchyItem"
+      examples:
+        - node:
+            id: std_collections_hashmap
+            label: HashMap
+            kind: external
+            file: null
+            span: null
+            signature: null
+            doc: null
+            community: null
+            content_hash: null
+          ancestors: []
+    SourceSlice:
+      description: Lines of one source file.
+      type: object
+      additionalProperties: false
+      required: [file, span, total_lines, text]
+      properties:
+        file:
+          description: The file the lines come from.
+          type: string
+        span:
+          description: The lines actually returned.
+          $ref: "#/components/schemas/Span"
+        total_lines:
+          description: |
+            How many lines the whole file has. A line feed at the very end of
+            the file does not start another line, so `a\nb\n` has two. A file
+            with no text counts as one empty line, so this is never 0 and `span`
+            always lies inside the file.
+          type: integer
+          minimum: 1
+        text:
+          description: The lines, joined with a line feed and with no line feed after the last.
+          type: string
+      examples:
+        - file: src/main.rs
+          span:
+            start: 3
+            end: 5
+          total_lines: 5
+          text: "fn main() {\n    pebble::server::run();\n}"
+    SearchResults:
+      description: The answer to a search.
+      type: object
+      additionalProperties: false
+      required: [nodes]
+      properties:
+        nodes:
+          description: The matching nodes, best match first.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+      examples:
+        - nodes: []
+    Subgraph:
+      description: "A piece of the graph: some edges and the nodes they name."
+      type: object
+      additionalProperties: false
+      required: [nodes, edges]
+      properties:
+        nodes:
+          description: Each node the response is about, once. Every endpoint of `edges` is among them.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+        edges:
+          description: The edges.
+          type: array
+          items:
+            $ref: "#/components/schemas/Edge"
+      examples:
+        - nodes: []
+          edges: []
+    Trace:
+      description: |
+        The shortest chain of edges between two nodes. With n edges there are
+        n + 1 nodes, and edge i joins node i to node i + 1. No connection gives
+        empty `nodes` and `edges`; a trace from a node to itself gives that one
+        node and no edge.
+      type: object
+      additionalProperties: false
+      required: [nodes, edges, weakest]
+      properties:
+        nodes:
+          description: The nodes along the trace, from the start node to the end node.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+        edges:
+          description: |
+            The edges along the trace, in order. In an undirected trace an edge
+            can point against the direction of travel.
+          type: array
+          items:
+            $ref: "#/components/schemas/Edge"
+        weakest:
+          description: |
+            The position in `edges`, counted from 0, of the hop to trust least:
+            the weakest confidence, then the lowest score, then the earliest.
+            An edge with no score counts as a score of 0. `null` when there is
+            no edge.
+          type: [integer, "null"]
+          minimum: 0
+      examples:
+        - nodes: []
+          edges: []
+          weakest: null
+    Direction:
+      description: |
+        Which edges of a node to follow: `in` for edges that reach it, `out` for
+        edges that leave it, `both` for all of them.
+      type: string
+      enum: [in, out, both]
+      default: both
+      examples:
+        - both
+    Event:
+      description: One live-refresh event. `type` says which.
+      oneOf:
+        - $ref: "#/components/schemas/UpdateStarted"
+        - $ref: "#/components/schemas/GraphUpdated"
+        - $ref: "#/components/schemas/UpdateFailed"
+      discriminator:
+        propertyName: type
+        mapping:
+          update_started: "#/components/schemas/UpdateStarted"
+          graph_updated: "#/components/schemas/GraphUpdated"
+          update_failed: "#/components/schemas/UpdateFailed"
+      examples:
+        - type: graph_updated
+          changed: [router_router_route]
+    UpdateStarted:
+      description: Files changed on disk and `graphify update` is running.
+      type: object
+      additionalProperties: false
+      required: [type, files]
+      properties:
+        type:
+          description: Always `update_started`.
+          const: update_started
+        files:
+          description: The files that changed.
+          type: array
+          items:
+            type: string
+      examples:
+        - type: update_started
+          files: [src/router.rs]
+    GraphUpdated:
+      description: A new graph is being served. Open views should load their data again.
+      type: object
+      additionalProperties: false
+      required: [type, changed]
+      properties:
+        type:
+          description: Always `graph_updated`.
+          const: graph_updated
+        changed:
+          description: The nodes that were added, changed or removed.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+      examples:
+        - type: graph_updated
+          changed: [router_router_route]
+    UpdateFailed:
+      description: The update failed. The previous graph is still being served.
+      type: object
+      additionalProperties: false
+      required: [type, message]
+      properties:
+        type:
+          description: Always `update_failed`.
+          const: update_failed
+        message:
+          description: What went wrong, for the reader.
+          type: string
+      examples:
+        - type: update_failed
+          message: graphify update exited with status 1
+    ErrorCode:
+      description: |
+        What kind of failure an error is. Each code has one HTTP status.
+
+        | Code | Status | Meaning |
+        | --- | --- | --- |
+        | `invalid_request` | 400 | A parameter or body is missing or malformed. |
+        | `unauthorized` | 401 | The request does not carry this run's token, or its `Host` is not the server's own. |
+        | `not_found` | 404 | The id or file is not known. |
+        | `internal` | 500 | Anything else. |
+        | `engine_missing` | 503 | The local graphify CLI was not found. |
+        | `engine_too_old` | 503 | The local graphify CLI is older than Cairn supports. |
+        | `graph_schema_unsupported` | 503 | `graph.json` has a schema version Cairn does not read. |
+        | `invalid_graph` | 503 | `graph.json` or `manifest.json` could not be read as a graph. |
+      type: string
+      enum:
+        - invalid_request
+        - unauthorized
+        - not_found
+        - internal
+        - engine_missing
+        - engine_too_old
+        - graph_schema_unsupported
+        - invalid_graph
+      examples:
+        - not_found
+    ErrorBody:
+      description: The body of every response that is not a success.
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          description: What kind of failure this is. Stable; safe to branch on.
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          description: An explanation for the reader. Not stable; do not parse it.
+          type: string
+      examples:
+        - code: not_found
+          message: "not found: node `router_missing`"
+    PathKind:
+      x-unstable: true
+      description: |
+        Which generator made a path: a tour of the areas, the hubs in dependency
+        order, one call chain from an entry point, the files of one area, or
+        the reading list for a planned change.
+      type: string
+      enum: [orientation, core_abstractions, follow_request, area_deep_dive, task]
+      examples:
+        - follow_request
+    SourceSpan:
+      x-unstable: true
+      description: A range of lines in a named file.
+      type: object
+      additionalProperties: false
+      required: [file, span]
+      properties:
+        file:
+          description: The file.
+          type: string
+        span:
+          description: The lines.
+          $ref: "#/components/schemas/Span"
+      examples:
+        - file: src/router.rs
+          span:
+            start: 13
+            end: 21
+    SlotKind:
+      x-unstable: true
+      description: "What a narration slot explains: a node, a step, an area, or the opening of a path."
+      type: string
+      enum: [node, step, area, path_intro]
+      examples:
+        - node
+    NarrationSlot:
+      x-unstable: true
+      description: A place where narration can appear, named by what it explains.
+      type: object
+      additionalProperties: false
+      required: [kind, id]
+      properties:
+        kind:
+          description: What the slot explains.
+          $ref: "#/components/schemas/SlotKind"
+        id:
+          description: The id of that node, step, area or path.
+          type: string
+      examples:
+        - kind: node
+          id: router_router_route
+    QuestionTemplate:
+      x-unstable: true
+      description: |
+        The question a checkpoint asks about its subject. `who_calls`: which
+        nodes call it. `implements`: what it implements. `defined_in`: which
+        file defines it. `affected_by_change`: what is affected if it changes.
+        The client turns the template and the subject into the sentence shown.
+      type: string
+      enum: [who_calls, implements, defined_in, affected_by_change]
+      examples:
+        - who_calls
+    Checkpoint:
+      x-unstable: true
+      description: |
+        A question whose answer the graph already holds, so no model is needed
+        to grade it. It is built from `EXTRACTED` edges only.
+      type: object
+      additionalProperties: false
+      required: [template, subject, choices, expected, edges]
+      properties:
+        template:
+          description: The question asked.
+          $ref: "#/components/schemas/QuestionTemplate"
+        subject:
+          description: The node the question is about.
+          $ref: "#/components/schemas/NodeId"
+        choices:
+          description: The nodes offered as answers, right and wrong, in display order.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        expected:
+          description: The set of nodes that is the one right answer.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        edges:
+          description: The graph edges that justify `expected`.
+          type: array
+          items:
+            $ref: "#/components/schemas/Edge"
+      examples:
+        - template: who_calls
+          subject: router_router_route
+          choices: [main_main, server_handle, store_memorystore_get]
+          expected: [server_handle]
+          edges:
+            - source: server_handle
+              target: router_router_route
+              relation: calls
+              confidence: EXTRACTED
+              score: 1.0
+              file: src/server.rs
+              line: 21
+              context: null
+    Step:
+      x-unstable: true
+      description: One stop on a learning path.
+      type: object
+      additionalProperties: false
+      required: [id, title, focus, source, slot, checkpoint, minutes]
+      properties:
+        id:
+          description: The step's id.
+          $ref: "#/components/schemas/StepId"
+        title:
+          description: A short heading for the step.
+          type: string
+        focus:
+          description: The nodes the step is about, most important first.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        source:
+          description: The code to show beside the lesson. `null` for a step with no code.
+          oneOf:
+            - $ref: "#/components/schemas/SourceSpan"
+            - type: "null"
+        slot:
+          description: The narration slot that holds this step's lesson.
+          $ref: "#/components/schemas/NarrationSlot"
+        checkpoint:
+          description: The question that closes the step, if it has one.
+          oneOf:
+            - $ref: "#/components/schemas/Checkpoint"
+            - type: "null"
+        minutes:
+          description: An estimate of the reading time, in minutes.
+          type: integer
+          minimum: 0
+      examples:
+        - id: follow-request/1
+          title: Execution starts in main
+          focus: [main_main]
+          source:
+            file: src/main.rs
+            span:
+              start: 3
+              end: 5
+          slot:
+            kind: node
+            id: main_main
+          checkpoint: null
+          minutes: 1
+    Path:
+      x-unstable: true
+      description: "A learning path: steps in the order they should be read."
+      type: object
+      additionalProperties: false
+      required: [id, kind, title, steps]
+      properties:
+        id:
+          description: The path's id.
+          $ref: "#/components/schemas/PathId"
+        kind:
+          description: Which generator made the path.
+          $ref: "#/components/schemas/PathKind"
+        title:
+          description: The path's name.
+          type: string
+        steps:
+          description: The steps, in reading order.
+          type: array
+          items:
+            $ref: "#/components/schemas/Step"
+      examples:
+        - id: follow-request
+          kind: follow_request
+          title: Follow a request
+          steps: []
+    Citation:
+      x-unstable: true
+      description: A pointer from a sentence to the code that supports it.
+      type: object
+      additionalProperties: false
+      required: [file, line]
+      properties:
+        file:
+          description: The file.
+          type: string
+        line:
+          description: The line in that file.
+          type: integer
+          minimum: 1
+      examples:
+        - file: src/router.rs
+          line: 15
+    Sentence:
+      x-unstable: true
+      description: One sentence of narration and the code that supports it.
+      type: object
+      additionalProperties: false
+      required: [text, citations]
+      properties:
+        text:
+          description: The sentence, as plain text.
+          type: string
+        citations:
+          description: Where the sentence is supported. Never empty.
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/Citation"
+      examples:
+        - text: The router answers a read by asking the store for the key.
+          citations:
+            - file: src/router.rs
+              line: 15
+    Narration:
+      x-unstable: true
+      description: |
+        An explanation written by a local agent, kept only as sentences that
+        each cite a file and line that exist.
+      type: object
+      additionalProperties: false
+      required: [sentences]
+      properties:
+        sentences:
+          description: The sentences, in reading order. Never empty.
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/Sentence"
+      examples:
+        - sentences:
+            - text: The router answers a read by asking the store for the key.
+              citations:
+                - file: src/router.rs
+                  line: 15
+    ProgressState:
+      x-unstable: true
+      description: |
+        Where a learner stands on a step. `read`: the step was read. `passed`
+        and `failed`: its checkpoint was answered right or wrong. `stale`: the
+        code behind the step changed after it was read. A step never opened has
+        no record at all.
+      type: string
+      enum: [read, passed, failed, stale]
+      examples:
+        - read
+    Progress:
+      x-unstable: true
+      description: What one learner has done with one step.
+      type: object
+      additionalProperties: false
+      required: [learner, step, state, content_hash]
+      properties:
+        learner:
+          description: Who the record belongs to. A single-user build always writes `local`.
+          type: string
+        step:
+          description: The step.
+          $ref: "#/components/schemas/StepId"
+        state:
+          description: Where the learner stands on the step.
+          $ref: "#/components/schemas/ProgressState"
+        content_hash:
+          description: |
+            The hash of the step's source when the learner last saw it. `null`
+            for a step with no source.
+          type: [string, "null"]
+      examples:
+        - learner: local
+          step: follow-request/1
+          state: read
+          content_hash: "f910ce1acb41936c"
+    PathList:
+      x-unstable: true
+      description: The learning paths on offer.
+      type: object
+      additionalProperties: false
+      required: [paths]
+      properties:
+        paths:
+          description: The paths, in the order they are suggested.
+          type: array
+          items:
+            $ref: "#/components/schemas/Path"
+    PathView:
+      x-unstable: true
+      description: One learning path, ready to play.
+      type: object
+      additionalProperties: false
+      required: [path, nodes]
+      properties:
+        path:
+          description: The path.
+          $ref: "#/components/schemas/Path"
+        nodes:
+          description: Each node named by the path's steps and checkpoints, once.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+    CheckpointAnswer:
+      x-unstable: true
+      description: A learner's answer to the checkpoint of a step.
+      type: object
+      additionalProperties: false
+      required: [step, answer]
+      properties:
+        step:
+          description: The step whose checkpoint is answered.
+          $ref: "#/components/schemas/StepId"
+        answer:
+          description: The nodes the learner chose.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+    CheckpointResult:
+      x-unstable: true
+      description: The grader's verdict on an answer.
+      type: object
+      additionalProperties: false
+      required: [correct, expected, edges]
+      properties:
+        correct:
+          description: Whether the answer is exactly the expected set.
+          type: boolean
+        expected:
+          description: The right answer.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        edges:
+          description: The graph edges that justify the right answer.
+          type: array
+          items:
+            $ref: "#/components/schemas/Edge"
+    AreaCoverage:
+      x-unstable: true
+      description: How much of one area a learner has covered. `read` and `stale` never sum to more than `size`.
+      type: object
+      additionalProperties: false
+      required: [area, size, read, stale]
+      properties:
+        area:
+          description: The area.
+          $ref: "#/components/schemas/AreaId"
+        size:
+          description: How many graph nodes the area holds.
+          type: integer
+          minimum: 0
+        read:
+          description: How many of them the learner has read in a step that is still current.
+          type: integer
+          minimum: 0
+        stale:
+          description: How many of them the learner read before their code changed.
+          type: integer
+          minimum: 0
+    ProgressReport:
+      x-unstable: true
+      description: Everything the progress page shows.
+      type: object
+      additionalProperties: false
+      required: [progress, coverage]
+      properties:
+        progress:
+          description: One record for each step the learner has opened.
+          type: array
+          items:
+            $ref: "#/components/schemas/Progress"
+        coverage:
+          description: Coverage for each area, in the display order of the areas.
+          type: array
+          items:
+            $ref: "#/components/schemas/AreaCoverage"
+    ProgressMark:
+      x-unstable: true
+      description: A request to record that a step was read.
+      type: object
+      additionalProperties: false
+      required: [step]
+      properties:
+        step:
+          description: The step that was read.
+          $ref: "#/components/schemas/StepId"
+    NarrationView:
+      x-unstable: true
+      description: A narration slot and what fills it.
+      type: object
+      additionalProperties: false
+      required: [slot, narration, stale]
+      properties:
+        slot:
+          description: The slot that was asked for.
+          $ref: "#/components/schemas/NarrationSlot"
+        narration:
+          description: |
+            The narration. `null` when none is cached; the client then shows the
+            signature and doc comment of the node instead.
+          oneOf:
+            - $ref: "#/components/schemas/Narration"
+            - type: "null"
+        stale:
+          description: Whether the code changed after the narration was written.
+          type: boolean
+    Question:
+      x-unstable: true
+      description: A free-form question about the repository.
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question:
+          description: The question, as the reader typed it.
+          type: string
+          minLength: 1
+    Answer:
+      x-unstable: true
+      description: What Cairn found for a question, and what a local agent made of it.
+      type: object
+      additionalProperties: false
+      required: [answer, subgraph]
+      properties:
+        answer:
+          description: |
+            The answer, citing only code inside `subgraph`. `null` when no agent
+            is available or the graph does not hold the answer.
+          oneOf:
+            - $ref: "#/components/schemas/Narration"
+            - type: "null"
+        subgraph:
+          description: The part of the graph retrieved for the question.
+          $ref: "#/components/schemas/Subgraph"
+    ChangePrep:
+      x-unstable: true
+      description: What to know before changing a node.
+      type: object
+      additionalProperties: false
+      required: [target, affected, tests, reading, nodes]
+      properties:
+        target:
+          description: The node to be changed.
+          $ref: "#/components/schemas/NodeId"
+        affected:
+          description: The nodes that depend on the target, nearest first.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        tests:
+          description: The tests that exercise the target.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        reading:
+          description: What to read first, as a path of kind `task`.
+          $ref: "#/components/schemas/Path"
+        nodes:
+          description: Each node named above, once.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+    Agent:
+      x-unstable: true
+      description: An agent CLI on the developer's machine, as Cairn detected it.
+      type: object
+      additionalProperties: false
+      required: [id, installed, signed_in, version, sign_in_command]
+      properties:
+        id:
+          description: The provider's id, for example `claude-code`.
+          type: string
+        installed:
+          description: Whether the CLI was found.
+          type: boolean
+        signed_in:
+          description: Whether the CLI reports that the developer is signed in.
+          type: boolean
+        version:
+          description: The version the CLI reports. `null` when it is not installed.
+          type: [string, "null"]
+        sign_in_command:
+          description: The CLI's own command for signing in, to show when `signed_in` is false.
+          type: [string, "null"]
+    AgentList:
+      x-unstable: true
+      description: The local agents and the one Cairn uses.
+      type: object
+      additionalProperties: false
+      required: [agents, selected]
+      properties:
+        agents:
+          description: Every provider Cairn knows, detected or not.
+          type: array
+          items:
+            $ref: "#/components/schemas/Agent"
+        selected:
+          description: The id of the provider in use. `null` when none is usable.
+          type: [string, "null"]

@@ -1,0 +1,179 @@
+{
+  "target": "store_memorystore_get",
+  "affected": [
+    "router_router_route",
+    "server_handle",
+    "server_run",
+    "main_main"
+  ],
+  "tests": [
+    "roundtrip_put_then_get"
+  ],
+  "reading": {
+    "id": "task:store_memorystore_get",
+    "kind": "task",
+    "title": "Before changing .get()",
+    "steps": [
+      {
+        "id": "task:store_memorystore_get/1",
+        "title": "The contract: Store",
+        "focus": [
+          "store_store"
+        ],
+        "source": {
+          "file": "src/store.rs",
+          "span": {
+            "start": 4,
+            "end": 9
+          }
+        },
+        "slot": {
+          "kind": "node",
+          "id": "store_store"
+        },
+        "checkpoint": null,
+        "minutes": 1
+      },
+      {
+        "id": "task:store_memorystore_get/2",
+        "title": "The caller: .route()",
+        "focus": [
+          "router_router_route"
+        ],
+        "source": {
+          "file": "src/router.rs",
+          "span": {
+            "start": 13,
+            "end": 21
+          }
+        },
+        "slot": {
+          "kind": "node",
+          "id": "router_router_route"
+        },
+        "checkpoint": null,
+        "minutes": 2
+      },
+      {
+        "id": "task:store_memorystore_get/3",
+        "title": "The test: put_then_get()",
+        "focus": [
+          "roundtrip_put_then_get"
+        ],
+        "source": {
+          "file": "tests/roundtrip.rs",
+          "span": {
+            "start": 4,
+            "end": 9
+          }
+        },
+        "slot": {
+          "kind": "node",
+          "id": "roundtrip_put_then_get"
+        },
+        "checkpoint": null,
+        "minutes": 1
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "store_memorystore_get",
+      "label": ".get()",
+      "kind": "method",
+      "file": "src/store.rs",
+      "span": {
+        "start": 17,
+        "end": 19
+      },
+      "signature": "fn get(&self, key: &str) -> Option<String>",
+      "doc": null,
+      "community": 1,
+      "content_hash": "56b9094ca3bf31ac"
+    },
+    {
+      "id": "router_router_route",
+      "label": ".route()",
+      "kind": "method",
+      "file": "src/router.rs",
+      "span": {
+        "start": 13,
+        "end": 21
+      },
+      "signature": "pub fn route(&self, request: &Request) -> Response",
+      "doc": "Picks the store call that answers a request.",
+      "community": 0,
+      "content_hash": "168a30ae90b12880"
+    },
+    {
+      "id": "server_handle",
+      "label": "handle()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 18,
+        "end": 23
+      },
+      "signature": "fn handle(router: &Router<MemoryStore>, line: &str) -> Response",
+      "doc": "Parses one line and hands the request to the router.",
+      "community": 0,
+      "content_hash": "14b20c7c2b9e6ee3"
+    },
+    {
+      "id": "server_run",
+      "label": "run()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 8,
+        "end": 15
+      },
+      "signature": "pub fn run()",
+      "doc": "Reads requests from standard input until it closes.",
+      "community": 0,
+      "content_hash": "a49d4ac770e3e274"
+    },
+    {
+      "id": "main_main",
+      "label": "main()",
+      "kind": "function",
+      "file": "src/main.rs",
+      "span": {
+        "start": 3,
+        "end": 5
+      },
+      "signature": "fn main()",
+      "doc": null,
+      "community": 0,
+      "content_hash": "f910ce1acb41936c"
+    },
+    {
+      "id": "roundtrip_put_then_get",
+      "label": "put_then_get()",
+      "kind": "test",
+      "file": "tests/roundtrip.rs",
+      "span": {
+        "start": 4,
+        "end": 9
+      },
+      "signature": "fn put_then_get()",
+      "doc": null,
+      "community": 1,
+      "content_hash": "ebeab3b845892c76"
+    },
+    {
+      "id": "store_store",
+      "label": "Store",
+      "kind": "trait",
+      "file": "src/store.rs",
+      "span": {
+        "start": 4,
+        "end": 9
+      },
+      "signature": "pub trait Store",
+      "doc": "Where values are kept.",
+      "community": 1,
+      "content_hash": "8c4bb06ff03cff3d"
+    }
+  ]
+}

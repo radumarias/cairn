@@ -1,0 +1,11 @@
+: keep-alive
+
+event: update_started
+data: {"type":"update_started","files":["src/router.rs"]}
+
+event: graph_updated
+data: {"type":"graph_updated","changed":["router_router_route"]}
+
+event: update_failed
+data: {"type":"update_failed","message":"graphify update exited with status 1"}
+

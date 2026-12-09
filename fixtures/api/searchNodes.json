@@ -1,0 +1,74 @@
+{
+  "nodes": [
+    {
+      "id": "store_store",
+      "label": "Store",
+      "kind": "trait",
+      "file": "src/store.rs",
+      "span": {
+        "start": 4,
+        "end": 9
+      },
+      "signature": "pub trait Store",
+      "doc": "Where values are kept.",
+      "community": 1,
+      "content_hash": "8c4bb06ff03cff3d"
+    },
+    {
+      "id": "store_rs",
+      "label": "store.rs",
+      "kind": "file",
+      "file": "src/store.rs",
+      "span": {
+        "start": 1,
+        "end": 25
+      },
+      "signature": null,
+      "doc": null,
+      "community": 1,
+      "content_hash": "c0c9c5adadb6e3eb"
+    },
+    {
+      "id": "store_memorystore",
+      "label": "MemoryStore",
+      "kind": "struct",
+      "file": "src/store.rs",
+      "span": {
+        "start": 12,
+        "end": 14
+      },
+      "signature": "pub struct MemoryStore",
+      "doc": "A store that keeps everything in a map.",
+      "community": 1,
+      "content_hash": "960212f70a681ef0"
+    },
+    {
+      "id": "store_memorystore_get",
+      "label": ".get()",
+      "kind": "method",
+      "file": "src/store.rs",
+      "span": {
+        "start": 17,
+        "end": 19
+      },
+      "signature": "fn get(&self, key: &str) -> Option<String>",
+      "doc": null,
+      "community": 1,
+      "content_hash": "56b9094ca3bf31ac"
+    },
+    {
+      "id": "store_memorystore_put",
+      "label": ".put()",
+      "kind": "method",
+      "file": "src/store.rs",
+      "span": {
+        "start": 21,
+        "end": 23
+      },
+      "signature": "fn put(&self, key: &str, value: &str)",
+      "doc": null,
+      "community": 1,
+      "content_hash": "8887bae0c080269a"
+    }
+  ]
+}
