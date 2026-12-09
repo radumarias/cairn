@@ -10,8 +10,11 @@ beforeEach(() => {
   traceBody = trace;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: URL) =>
-      new Response(String(url).includes("/api/search") ? search : traceBody, { status: 200 }),
+    vi.fn(
+      async (url: URL) =>
+        new Response(String(url).includes("/api/search") ? search : traceBody, {
+          status: 200,
+        }),
     ),
   );
 });
@@ -22,7 +25,9 @@ async function pick(label: string, name: string) {
   await fireEvent.input(box, { target: { value: "store" } });
   await fireEvent.submit(box.closest("form")!);
   const list = await screen.findByRole("list", { name: `${label} candidates` });
-  await fireEvent.click(within(list).getByRole("button", { name: new RegExp(`^${name}`) }));
+  await fireEvent.click(
+    within(list).getByRole("button", { name: new RegExp(`^${name}`) }),
+  );
 }
 
 it("draws the hops in API order, each linked to its code with file:line", async () => {
@@ -31,7 +36,13 @@ it("draws the hops in API order, each linked to its code with file:line", async 
   await pick("To", "MemoryStore");
   const chain = await screen.findByRole("list", { name: "Trace" });
   const links = within(chain).getAllByRole("link");
-  expect(links.map((a) => a.textContent)).toEqual(["main()", "run()", "handle()", ".route()", ".get()"]);
+  expect(links.map((a) => a.textContent)).toEqual([
+    "main()",
+    "run()",
+    "handle()",
+    ".route()",
+    ".get()",
+  ]);
   expect(links[0]).toHaveAttribute("href", "#/node?id=main_main");
   expect(chain).toHaveTextContent("src/main.rs:3");
   expect(chain).toHaveTextContent("calls · EXTRACTED");
@@ -39,7 +50,9 @@ it("draws the hops in API order, each linked to its code with file:line", async 
   const hops = within(chain).getAllByText("Weakest hop");
   expect(hops).toHaveLength(1);
   expect(chain.querySelectorAll(".edge")[3]).toContainElement(hops[0]!);
-  expect(String((vi.mocked(fetch).mock.calls.at(-1) as unknown[])[0])).toContain("directed=true");
+  expect(
+    String((vi.mocked(fetch).mock.calls.at(-1) as unknown[])[0]),
+  ).toContain("directed=true");
 });
 
 it("refetches undirected and says so when no path exists", async () => {
@@ -49,8 +62,12 @@ it("refetches undirected and says so when no path exists", async () => {
   await screen.findByRole("list", { name: "Trace" });
   traceBody = none;
   await fireEvent.click(screen.getByRole("checkbox"));
-  expect(await screen.findByRole("status")).toHaveTextContent("No path connects");
-  expect(String((vi.mocked(fetch).mock.calls.at(-1) as unknown[])[0])).toContain("directed=false");
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "No path connects",
+  );
+  expect(
+    String((vi.mocked(fetch).mock.calls.at(-1) as unknown[])[0]),
+  ).toContain("directed=false");
 });
 
 it("renders repository text as plain text", async () => {
