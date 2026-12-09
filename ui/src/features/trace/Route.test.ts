@@ -78,3 +78,23 @@ it("renders repository text as plain text", async () => {
   await screen.findByRole("list", { name: "Trace" });
   expect(document.querySelector("img")).toBeNull();
 });
+
+it("shows the direction of a reversed hop and the directed hint", async () => {
+  const t = JSON.parse(trace);
+  [t.edges[0].source, t.edges[0].target] = [
+    t.edges[0].target,
+    t.edges[0].source,
+  ];
+  traceBody = JSON.stringify(t);
+  render(Route);
+  await pick("From", "Store");
+  await pick("To", "MemoryStore");
+  const chain = await screen.findByRole("list", { name: "Trace" });
+  expect(chain.querySelector(".edge")).toHaveTextContent("← calls");
+  traceBody = none;
+  await fireEvent.click(screen.getByRole("checkbox"));
+  await fireEvent.click(screen.getByRole("checkbox"));
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Try the undirected view",
+  );
+});

@@ -63,7 +63,7 @@
           {#if i < trace.edges.length}
             {@const e = trace.edges[i]!}
             <div class="edge" class:weakest={trace.weakest === i}>
-              {e.relation} · {e.confidence}{e.score !== null ? ` (${e.score})` : ""}
+              {e.source === n.id ? "→" : "←"} {e.relation} · {e.confidence}{e.score !== null ? ` (${e.score.toFixed(2)})` : ""}
               {#if e.file}<span class="muted">at {e.file}{e.line !== null ? `:${e.line}` : ""}</span>{/if}
               {#if trace.weakest === i}<strong> Weakest hop</strong>{/if}
               {#if e.context}<div class="muted">{e.context}</div>{/if}

@@ -8,14 +8,22 @@
   let q = $state("");
   let results = $state<Node[] | null>(null);
   let error = $state<string | null>(null);
+  let searched = $state("");
+  let seq = 0;
 
   async function search(e: Event) {
     e.preventDefault();
     if (!q.trim()) return;
     error = null;
+    const mine = ++seq;
+    const asked = q.trim();
     try {
-      results = (await get("/api/search", { q: q.trim() })).nodes;
+      const found = (await get("/api/search", { q: asked })).nodes;
+      if (mine !== seq) return;
+      searched = asked;
+      results = found;
     } catch (err) {
+      if (mine !== seq) return;
       results = null;
       error = err instanceof Error ? err.message : "search failed";
     }
@@ -39,7 +47,7 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if results}
     {#if results.length === 0}
-      <p class="muted">Nothing matches "{q}".</p>
+      <p class="muted">Nothing matches "{searched}".</p>
     {:else}
       <ul aria-label="{label} candidates">
         {#each results as n (n.id)}
