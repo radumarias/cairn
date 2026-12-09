@@ -252,6 +252,7 @@ fn names_come_from_paths_never_say_community_and_stay_unique() {
             "file:big/y.rs",
             "file:big/z.rs",
         ]),
+        draft(&["file:c/part0.rs", "file:d/part0.rs", "file:w/mod.rs"]),
     ];
     let names = name::names(&tree, &drafts);
     assert_eq!(
