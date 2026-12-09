@@ -24,6 +24,8 @@ the local `graphify` CLI. It is not affiliated with Graphify Labs.
   Understand-Anything.
 - Rust: stable toolchain, edition 2024, no `unsafe` without a comment that justifies
   it, errors with `thiserror` in libraries and `anyhow` only in the binary.
+- The licence is Apache-2.0. Add a dependency only if its licence is compatible
+  with it; GPL, AGPL and LGPL need the owner's agreement first.
 - Tests come with the change. Use `fixtures/` and the `fake-agent` binary; tests
   must pass with no agent installed and no network.
 - Run at the model and effort your issue names. Subtasks carry their own pair; how

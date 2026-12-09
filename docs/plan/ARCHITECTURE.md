@@ -215,8 +215,9 @@ agent and no account.
 - `api/openapi.yaml` is the contract. The UI client is generated from it, and the
   UI is developed against mock responses built from `fixtures/`.
 - Live updates use server-sent events: file change, `graphify update`, reload, push.
-- The UI is Svelte and TypeScript with Sigma.js for the map and CodeMirror 6 for
-  code. It is built to static assets and embedded in the binary with `rust-embed`.
+- The UI is Svelte and TypeScript (decided by the owner on 2026-12-09) with
+  Sigma.js for the map and CodeMirror 6 for code. It is built to static assets and
+  embedded in the binary with `rust-embed`.
 
 ## Storage and sharing (`cairn-store`)
 
@@ -239,3 +240,8 @@ team can commit them; teammates then read lessons with no agent installed.
 "graphify" and its logo are marks of Graphify Labs. Cairn's README says it is built
 on graphify and is not affiliated with or endorsed by Graphify Labs. graphify is
 Apache-2.0 and is used as an external program, not vendored.
+
+Cairn is licensed under Apache-2.0, decided by the owner on 2026-12-09; the text is
+in `LICENSE` at the repository root. A new dependency must carry a licence
+compatible with Apache-2.0 (for example MIT, BSD, ISC, Zlib or Apache-2.0 itself).
+Copyleft licences such as GPL, AGPL and LGPL need the owner's agreement first.

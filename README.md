@@ -15,6 +15,10 @@ Planning. No runnable code yet. The plan and its [GitHub issues](https://github.
 - The local [graphify](https://github.com/Graphify-Labs/graphify) CLI, version 0.9.128 or newer in the 0.9 line: `uv tool install graphifyy`. It is required. Cairn does not use hosted Graphify.
 - Optional, for explanations and questions in plain language: an agent CLI you are already signed in to, such as Claude Code. Cairn uses your existing login and never asks for an API key.
 
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE).
+
 ## Relationship to other projects
 
 Cairn is built on graphify and is not affiliated with or endorsed by Graphify Labs. "graphify" is a mark of Graphify Labs. The idea of learning a codebase through a UI was inspired by Understand-Anything; Cairn shares no code with it.

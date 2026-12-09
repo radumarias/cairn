@@ -41,8 +41,9 @@ Set by the project owner on 2026-12-09. They are the hard requirements R1 to R5 
 | R5 | Understand-Anything is inspiration only. Nothing from that repository enters this one. | `AGENTS.md`, every gate review |
 
 Also from the owner: this repository is the home of the product, Rust is preferred
-where it fits, the work must be split so it can run in parallel, every task and
-subtask names a model and an effort, and Claude Fable 5.2 advises every task.
+where it fits, the UI is Svelte and TypeScript, the licence is Apache-2.0, the work
+must be split so it can run in parallel, every task and subtask names a model and
+an effort, and Claude Fable 5.2 advises every task.
 
 ## Architecture decisions
 
@@ -69,18 +70,21 @@ The reasoning and the details are in [ARCHITECTURE.md](ARCHITECTURE.md).
    before anything else and change only through pull requests labelled `contract`.
    The UI is built against mock responses, so it does not wait for the server.
 7. **UI in Svelte and TypeScript** with Sigma.js for the map and CodeMirror 6 for
-   code. This is the plan's default and an open decision below.
+   code. Decided by the owner on 2026-12-09.
 8. **State in SQLite** at `<repo>/.cairn/cairn.db`. `cairn bake` exports generated
    explanations to `.cairn/bundle/` so a team can commit and share them.
+9. **Licence: Apache-2.0**, the same as graphify. Decided by the owner on
+   2026-12-09. `LICENSE` is at the repository root, and a new dependency must
+   carry a licence compatible with it.
 
 ## Open decisions
 
-None of these blocks wave 1 or wave 2.
+None of these blocks M1 to M3. The UI stack and the licence were open when this
+plan was written and were settled by the owner on 2026-12-09; they are now
+decisions 7 and 9 above.
 
 | Decision | Default in this plan | Needed before |
 | --- | --- | --- |
-| UI stack | Svelte and TypeScript. The alternative is Leptos, all Rust, with a thinner ecosystem for graph rendering and code viewing. | T11 starts (wave 3) |
-| Licence | None chosen. Apache-2.0 would match graphify. T01 adds no licence file. | First release |
 | Product name | "Cairn" is a working name and has not been checked for trademark conflicts. | First release |
 | Windows support | After M1. CI covers Linux and macOS. | T44 |
 | Team features | Hosted or self-hosted, accounts, what is shared. | T45 |
