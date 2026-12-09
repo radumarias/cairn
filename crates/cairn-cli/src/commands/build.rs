@@ -58,18 +58,27 @@ pub fn load(engine: &Engine, path: &Path) -> Result<Prepared> {
 pub fn prepare(engine: &Engine, path: &Path) -> Result<Prepared> {
     let Prepared {
         repo,
-        graph,
+        mut graph,
         config,
     } = load(engine, path)?;
 
-    // Enrichment works on a copy of the nodes; the server's snapshot does it for real.
+    // Enrichment works on a copy of the nodes; the server's snapshot does it
+    // for real. The imports and calls Cairn adds (#69) go into the graph here,
+    // so the counts and areas match what `serve` shows; `Snapshot::build`
+    // adding them again changes nothing.
+    graph.resolve_crate_imports();
     let mut nodes: Vec<_> = graph.nodes().cloned().collect();
     let report = cairn_enrich::enrich(&repo, &mut nodes);
+    let inferred =
+        graph.add_inferred_edges(cairn_enrich::calls::infer(&repo, &nodes, graph.edges()));
     let tree = Hierarchy::build(&graph, Some(&repo));
     let areas = Areas::build(&graph, &tree);
 
     println!("nodes: {}", graph.node_count());
-    println!("edges: {}", graph.edge_count());
+    println!(
+        "edges: {} ({inferred} calls inferred by Cairn)",
+        graph.edge_count()
+    );
     println!(
         "enriched: {}/{} code nodes ({:.0}%)",
         report.matched,

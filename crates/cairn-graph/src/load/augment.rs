@@ -210,7 +210,20 @@ impl Graph {
             return Some(one);
         }
         if !symbols.is_empty() {
-            return None;
+            // A generic type has two nodes, the type `NoteService` and its
+            // impl block `NoteService<S>`; a free function may share its name
+            // with a method. The node labelled exactly so wins.
+            let exact: Vec<NodeIndex> = symbols
+                .into_iter()
+                .filter(|&i| {
+                    let l = self.graph[i].label.as_str();
+                    l == *name || l.strip_suffix("()") == Some(name)
+                })
+                .collect();
+            return match exact[..] {
+                [one] => Some(one),
+                _ => None,
+            };
         }
         // `use krate::app` names the module itself: its file node.
         let files: Vec<NodeIndex> = module_files(rest)

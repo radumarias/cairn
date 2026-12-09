@@ -749,3 +749,27 @@ fn inferred_edges_are_added_once_and_marked() {
         Some(CAIRN_ORIGIN)
     );
 }
+
+/// A generic type has a struct node and an impl-block node of one name; the
+/// one labelled exactly so is the import's target.
+#[test]
+fn a_crate_import_of_a_generic_type_resolves_to_the_type() {
+    let doc = json!({"graph": {"schema_version": 1}, "nodes": [
+        {"id": "pkg", "label": "notes-fixture", "source_file": "Cargo.toml"},
+        {"id": "flow", "label": "flow.rs", "source_file": "tests/flow.rs"},
+        {"id": "svc", "label": "NoteService", "source_file": "src/service.rs"},
+        {"id": "svc_impl", "label": "NoteService<S>", "source_file": "src/service.rs"},
+        {"id": "noteservice", "label": "noteservice", "external": true}
+    ], "links": [
+        use_edge("flow", "noteservice", &["notes_fixture", "service", "NoteService"])
+    ]});
+    let mut g = load(&doc).unwrap();
+    assert_eq!(
+        g.resolve_crate_imports(),
+        ImportResolution {
+            edges: 1,
+            stubs_removed: 1
+        }
+    );
+    assert_eq!(targets_of(&g, "flow", Relation::IMPORTS_FROM), ["svc"]);
+}

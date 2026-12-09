@@ -12,10 +12,14 @@
 //!
 //! | Receiver | Target | Score |
 //! | --- | --- | --- |
-//! | a type in the repository | that type's method of the name (or the default method of a trait it implements) | [`SCORE_TYPED`] when one method fits, [`SCORE_BY_NAME`] each when several do |
-//! | a generic or `dyn` bounded by a trait | the method of each type in the repository that implements the trait, or the trait's own method when none does | [`SCORE_TYPED`] when one method fits, [`SCORE_BY_NAME`] each when several do |
-//! | a type outside the repository (`String`, `Vec`) | none | |
+//! | a type in the repository | that type's method of the name, or else the method of a trait the type implements | [`SCORE_TYPED`] when one method fits, [`SCORE_BY_NAME`] each when several do |
+//! | a generic or `dyn` bounded by a trait | the method of each type that implements the trait, plus the trait's own method when some implementer has none of that name | as above |
+//! | `x` after `let x = T::f(..)` | as for type `T` when `T::f` returns `Self` or `T`; by name when it returns something else | as above |
+//! | a type outside the repository (`String`, `std::process::Command`) | none | |
 //! | unknown | every method of that name in the caller's own Cargo package, when there are one to [`MAX_BY_NAME`] and the name is not one std types commonly have ([`STD_METHOD_NAMES`]) | [`SCORE_BY_NAME`] |
+//!
+//! A type or trait is matched by its bare name only where the caller can mean
+//! it: it is in the caller's Cargo package, or the caller's file imports it.
 //!
 //! graphify scores its own `calls` edges 0.85, so a threshold of 0.8 (the
 //! checkpoint rule of #71) admits a typed Cairn call and refuses a name-only one.
@@ -48,8 +52,11 @@ pub const MAX_BY_NAME: usize = 3;
 /// (`map.get(..)`, `path.parent()`), so it is never matched by name.
 pub const STD_METHOD_NAMES: &[&str] = &[
     "add",
+    "all",
     "and_then",
+    "any",
     "as_bytes",
+    "as_deref",
     "as_mut",
     "as_ref",
     "as_slice",
@@ -69,13 +76,17 @@ pub const STD_METHOD_NAMES: &[&str] = &[
     "copied",
     "count",
     "default",
+    "display",
     "drain",
     "ends_with",
     "entry",
+    "enumerate",
     "eq",
     "err",
+    "exists",
     "expect",
     "extend",
+    "file_name",
     "filter",
     "filter_map",
     "find",
@@ -92,18 +103,22 @@ pub const STD_METHOD_NAMES: &[&str] = &[
     "into",
     "into_iter",
     "is_empty",
+    "is_err",
     "is_none",
+    "is_ok",
     "is_some",
     "iter",
     "iter_mut",
     "join",
     "keys",
+    "kind",
     "last",
     "len",
     "lines",
     "lock",
     "map",
     "map_err",
+    "map_or",
     "max",
     "min",
     "new",
@@ -112,10 +127,12 @@ pub const STD_METHOD_NAMES: &[&str] = &[
     "ok_or",
     "or_default",
     "or_insert",
+    "output",
     "parent",
     "parse",
     "partial_cmp",
     "pop",
+    "position",
     "push",
     "push_str",
     "read",
@@ -129,9 +146,11 @@ pub const STD_METHOD_NAMES: &[&str] = &[
     "sort_by",
     "split",
     "starts_with",
+    "status",
     "sum",
     "take",
     "to_owned",
+    "to_path_buf",
     "to_string",
     "to_vec",
     "trim",
@@ -140,6 +159,7 @@ pub const STD_METHOD_NAMES: &[&str] = &[
     "unwrap_or_default",
     "unwrap_or_else",
     "values",
+    "wait",
     "write",
     "zip",
 ];
@@ -217,22 +237,25 @@ pub fn infer<'a>(
 
 /// The graph, indexed for resolving calls.
 struct Index<'n> {
+    by_id: HashMap<&'n NodeId, &'n Node>,
     /// Callable nodes (functions, methods, tests) by file, for finding callers.
     callers: HashMap<&'n str, Vec<&'n Node>>,
-    /// Methods by owner name, then method name.
-    methods: HashMap<String, BTreeMap<String, Vec<&'n NodeId>>>,
+    /// Types and traits that own methods, by name.
+    owners: HashMap<String, Vec<&'n NodeId>>,
+    /// Each owner's methods, by method name.
+    owned: HashMap<&'n NodeId, BTreeMap<String, Vec<&'n NodeId>>>,
     /// Every method by name.
     by_name: HashMap<String, Vec<&'n NodeId>>,
-    /// Owner names that are traits.
-    traits: HashSet<String>,
+    /// Trait nodes, by name.
+    traits: HashMap<String, Vec<&'n NodeId>>,
     /// Trait name to the names of the types that implement it.
     implementers: HashMap<String, BTreeSet<String>>,
     /// Type name to the names of the traits it implements.
     implemented: HashMap<String, BTreeSet<String>>,
+    /// What each file imports from the repository: the target's file and name.
+    imports: HashMap<&'n str, HashSet<(&'n str, String)>>,
     /// `calls` edges already in the graph.
     existing: HashSet<(NodeId, NodeId)>,
-    /// Each method's file.
-    file_of: HashMap<&'n NodeId, &'n str>,
     /// The directories of the Cargo packages in the graph, each `""` or
     /// ending in `/`, longest first.
     packages: Vec<String>,
@@ -266,6 +289,15 @@ fn key(label: &str) -> Option<String> {
     match_keys(label).pop()
 }
 
+/// Whether a signature's return type is `Self` or the type `ty`.
+fn returns_type(signature: &str, ty: &str) -> bool {
+    let Some((_, ret)) = signature.rsplit_once("->") else {
+        return false;
+    };
+    let ret = ret.split("where").next().unwrap_or("").trim();
+    ret == "Self" || ret == ty || ret.starts_with(&format!("{ty}<"))
+}
+
 impl<'n> Index<'n> {
     fn build<'a>(nodes: &'n [Node], edges: impl IntoIterator<Item = &'a Edge>) -> Self {
         let by_id: HashMap<&NodeId, &Node> = nodes.iter().map(|n| (&n.id, n)).collect();
@@ -280,60 +312,63 @@ impl<'n> Index<'n> {
             }
         }
         let mut index = Index {
+            by_id,
             callers,
-            methods: HashMap::new(),
+            owners: HashMap::new(),
+            owned: HashMap::new(),
             by_name: HashMap::new(),
-            traits: HashSet::new(),
+            traits: HashMap::new(),
             implementers: HashMap::new(),
             implemented: HashMap::new(),
+            imports: HashMap::new(),
             existing: HashSet::new(),
-            file_of: nodes
-                .iter()
-                .filter_map(|n| Some((&n.id, n.file.as_deref()?)))
-                .collect(),
             packages: package_dirs(nodes),
         };
         let mut seen_methods: HashSet<&NodeId> = HashSet::new();
         for e in edges {
+            let (Some(&src), Some(&tgt)) = (index.by_id.get(&e.source), index.by_id.get(&e.target))
+            else {
+                continue;
+            };
             match e.relation.as_str() {
                 Relation::METHOD => {
-                    let (Some(owner), Some(method)) = (by_id.get(&e.source), by_id.get(&e.target))
-                    else {
+                    let (Some(o), Some(m)) = (key(&src.label), key(&tgt.label)) else {
                         continue;
                     };
-                    let (Some(o), Some(m)) = (key(&owner.label), key(&method.label)) else {
-                        continue;
-                    };
-                    if owner.kind == NodeKind::Trait {
-                        index.traits.insert(o.clone());
+                    if src.kind == NodeKind::Trait {
+                        add_once(index.traits.entry(o.clone()).or_default(), &src.id);
                     }
+                    add_once(index.owners.entry(o).or_default(), &src.id);
                     let list = index
-                        .methods
-                        .entry(o)
+                        .owned
+                        .entry(&src.id)
                         .or_default()
                         .entry(m.clone())
                         .or_default();
-                    if !list.contains(&&method.id) {
-                        list.push(&method.id);
-                    }
-                    if seen_methods.insert(&method.id) {
-                        index.by_name.entry(m).or_default().push(&method.id);
+                    add_once(list, &tgt.id);
+                    if seen_methods.insert(&tgt.id) {
+                        index.by_name.entry(m).or_default().push(&tgt.id);
                     }
                 }
                 Relation::IMPLEMENTS => {
-                    let (Some(ty), Some(tr)) = (by_id.get(&e.source), by_id.get(&e.target)) else {
+                    let (Some(ty), Some(tr)) = (key(&src.label), key(&tgt.label)) else {
                         continue;
                     };
-                    let (Some(ty), Some(tr)) = (key(&ty.label), key(&tr.label)) else {
-                        continue;
-                    };
-                    index.traits.insert(tr.clone());
+                    add_once(index.traits.entry(tr.clone()).or_default(), &tgt.id);
                     index
                         .implementers
                         .entry(tr.clone())
                         .or_default()
                         .insert(ty.clone());
                     index.implemented.entry(ty).or_default().insert(tr);
+                }
+                Relation::IMPORTS_FROM => {
+                    if let (Some(from), Some(to), Some(name)) =
+                        (src.file.as_deref(), tgt.file.as_deref(), key(&tgt.label))
+                        && tgt.kind != NodeKind::External
+                    {
+                        index.imports.entry(from).or_default().insert((to, name));
+                    }
                 }
                 Relation::CALLS => {
                     index.existing.insert((e.source.clone(), e.target.clone()));
@@ -366,72 +401,151 @@ impl<'n> Index<'n> {
             .map(String::as_str)
     }
 
-    /// The methods named `name` on the type or trait `owner`.
-    fn methods_of(&self, owner: &str, name: &str) -> &[&'n NodeId] {
-        self.methods
-            .get(owner)
-            .and_then(|m| m.get(name))
-            .map_or(&[], Vec::as_slice)
+    fn file_of(&self, id: &NodeId) -> Option<&'n str> {
+        self.by_id.get(id).and_then(|n| n.file.as_deref())
     }
 
-    /// The methods a call to `name` on a value bounded by `traits` can reach.
-    fn through_traits(&self, traits: &[String], name: &str) -> Vec<&'n NodeId> {
+    /// Whether code in `file` can mean `owner` by its bare name: the owner is
+    /// in the same Cargo package, or the file imports a node of that name
+    /// from the owner's file. Without it, `Command::new()` in one crate would
+    /// resolve to another crate's unrelated `Command`.
+    fn visible(&self, file: &str, owner: &NodeId) -> bool {
+        let Some(owner_file) = self.file_of(owner) else {
+            return false;
+        };
+        if self.package_of(file) == self.package_of(owner_file) {
+            return true;
+        }
+        let name = self.by_id.get(owner).and_then(|n| key(&n.label));
+        name.is_some_and(|name| {
+            self.imports
+                .get(file)
+                .is_some_and(|i| i.contains(&(owner_file, name)))
+        })
+    }
+
+    /// The methods named `name` of the owners called `owner` that `file` can
+    /// see.
+    fn methods_of(&self, file: &str, owner: &str, name: &str) -> Vec<&'n NodeId> {
+        self.owners
+            .get(owner)
+            .into_iter()
+            .flatten()
+            .filter(|o| self.visible(file, o))
+            .flat_map(|o| self.methods_of_node(o, name))
+            .collect()
+    }
+
+    /// The methods named `name` of one owner node.
+    fn methods_of_node(&self, owner: &NodeId, name: &str) -> Vec<&'n NodeId> {
+        self.owned
+            .get(owner)
+            .and_then(|m| m.get(name))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Whether `file` can see a trait called `name`.
+    fn is_trait(&self, file: &str, name: &str) -> bool {
+        self.traits
+            .get(name)
+            .is_some_and(|ts| ts.iter().any(|t| self.visible(file, t)))
+    }
+
+    /// The methods a call to `name` on a value bounded by `traits` can reach:
+    /// each implementer's own method, and the trait's method (its default
+    /// body, or its declaration) when some implementer has none of its own
+    /// or no type implements the trait.
+    fn through_traits(&self, file: &str, traits: &[String], name: &str) -> Vec<&'n NodeId> {
         let mut out = Vec::new();
-        for tr in traits {
-            let mut from_impls: Vec<&NodeId> = self
-                .implementers
-                .get(tr)
-                .into_iter()
-                .flatten()
-                .flat_map(|ty| self.methods_of(ty, name).iter().copied())
-                .collect();
-            if from_impls.is_empty() {
-                from_impls = self.methods_of(tr, name).to_vec();
+        for tr in traits.iter().filter(|t| self.is_trait(file, t)) {
+            let mut needs_trait_method = true;
+            if let Some(types) = self.implementers.get(tr) {
+                needs_trait_method = false;
+                for ty in types {
+                    let own: Vec<&NodeId> = self
+                        .owners
+                        .get(ty)
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|o| self.methods_of_node(o, name))
+                        .collect();
+                    needs_trait_method |= own.is_empty();
+                    out.extend(own);
+                }
             }
-            out.extend(from_impls);
+            if needs_trait_method {
+                out.extend(self.methods_of(file, tr, name));
+            }
         }
         out
     }
 
-    /// The targets of one call and how the call was resolved.
-    fn targets(&self, caller_file: &str, site: &CallSite) -> (Vec<&'n NodeId>, bool) {
+    /// The targets of a call on a value of type `ty`, and whether they were
+    /// resolved through the type.
+    fn on_type(&self, file: &str, ty: &str, name: &str) -> Vec<&'n NodeId> {
+        if self.is_trait(file, ty) {
+            return self.through_traits(file, std::slice::from_ref(&ty.to_owned()), name);
+        }
+        let mut found = self.methods_of(file, ty, name);
+        if found.is_empty() {
+            // A default method of a trait the type implements.
+            for tr in self.implemented.get(ty).into_iter().flatten() {
+                found.extend(self.methods_of(file, tr, name));
+            }
+        }
+        found
+    }
+
+    /// The targets of a call on a value whose type is unknown: the methods of
+    /// that name in the caller's package, when few enough and not a std name.
+    fn by_name(&self, file: &str, name: &str) -> Vec<&'n NodeId> {
+        if STD_METHOD_NAMES.contains(&name) {
+            return Vec::new();
+        }
+        let home = self.package_of(file);
+        let found: Vec<&NodeId> = self
+            .by_name
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|m| self.file_of(m).is_some_and(|f| self.package_of(f) == home))
+            .collect();
+        if found.len() > MAX_BY_NAME {
+            Vec::new()
+        } else {
+            found
+        }
+    }
+
+    /// The targets of one call and whether they were resolved through the
+    /// receiver's type.
+    fn targets(&self, file: &str, site: &CallSite) -> (Vec<&'n NodeId>, bool) {
         let name = site.name.as_str();
         let mut out = match &site.receiver {
-            Receiver::Type(ty) if self.traits.contains(ty) => {
-                (self.through_traits(std::slice::from_ref(ty), name), true)
-            }
-            Receiver::Type(ty) => {
-                let mut found = self.methods_of(ty, name).to_vec();
-                if found.is_empty() {
-                    // A default method of a trait the type implements.
-                    for tr in self.implemented.get(ty).into_iter().flatten() {
-                        found.extend(self.methods_of(tr, name).iter().copied());
-                    }
-                }
-                (found, true)
-            }
-            Receiver::Bounds(traits) => (self.through_traits(traits, name), true),
-            Receiver::Unknown if STD_METHOD_NAMES.contains(&name) => (Vec::new(), false),
-            Receiver::Unknown => {
-                let home = self.package_of(caller_file);
-                let found: Vec<&NodeId> = self
-                    .by_name
-                    .get(name)
-                    .into_iter()
-                    .flatten()
-                    .copied()
-                    .filter(|m| {
-                        self.file_of
+            Receiver::Type(ty) => (self.on_type(file, ty, name), true),
+            Receiver::Bounds(traits) => (self.through_traits(file, traits, name), true),
+            Receiver::Returned { ty, func } => {
+                let makers = self.methods_of(file, ty, func);
+                let returns_ty = !makers.is_empty()
+                    && makers.iter().all(|m| {
+                        self.by_id
                             .get(m)
-                            .is_some_and(|f| self.package_of(f) == home)
-                    })
-                    .collect();
-                if found.len() > MAX_BY_NAME {
-                    (Vec::new(), false)
+                            .and_then(|n| n.signature.as_deref())
+                            .is_some_and(|s| returns_type(s, ty))
+                    });
+                if returns_ty {
+                    (self.on_type(file, ty, name), true)
+                } else if makers.is_empty() {
+                    // Made by a type outside the repository.
+                    (Vec::new(), true)
                 } else {
-                    (found, false)
+                    (self.by_name(file, name), false)
                 }
             }
+            Receiver::External => (Vec::new(), true),
+            Receiver::Unknown => (self.by_name(file, name), false),
         };
         out.0.sort();
         out.0.dedup();
@@ -463,6 +577,12 @@ impl<'n> Index<'n> {
                 context: Some(context.to_owned()),
             })
             .collect()
+    }
+}
+
+fn add_once<'n>(list: &mut Vec<&'n NodeId>, id: &'n NodeId) {
+    if !list.contains(&id) {
+        list.push(id);
     }
 }
 
@@ -704,5 +824,124 @@ fn guess(x: Thing) -> u32 { x.len(); y().area() }
             found(&infer(dir.path(), &nodes, &edges)),
             [("inner", "sq_area", SCORE_TYPED)]
         );
+    }
+
+    #[test]
+    fn a_type_of_another_crate_is_matched_only_when_imported() {
+        let a = "pub struct Command;\nimpl Command { pub fn new() -> Self { Command } }\n";
+        let b = "use std::process::Command;\nfn run() { Command::new(); }\n";
+        let c = "use a::Command;\nfn go() { Command::new(); }\n";
+        let mut nodes = vec![
+            node("pa", "a", NodeKind::Unknown, "a/Cargo.toml", (1, 1)),
+            node("pb", "b", NodeKind::Unknown, "b/Cargo.toml", (1, 1)),
+            node("pc", "c", NodeKind::Unknown, "c/Cargo.toml", (1, 1)),
+            node("cmd", "Command", NodeKind::Struct, "a/src/lib.rs", (1, 1)),
+            node(
+                "cmd_new",
+                ".new()",
+                NodeKind::Method,
+                "a/src/lib.rs",
+                (2, 2),
+            ),
+            node("run", "run()", NodeKind::Function, "b/src/lib.rs", (2, 2)),
+            node("go", "go()", NodeKind::Function, "c/src/lib.rs", (2, 2)),
+            node("c_file", "lib.rs", NodeKind::File, "c/src/lib.rs", (1, 1)),
+        ];
+        nodes[4].signature = Some("pub fn new() -> Self".into());
+        let edges = vec![
+            edge("cmd", "cmd_new", "method"),
+            edge("c_file", "cmd", "imports_from"),
+        ];
+        let dir = repo(&[
+            ("a/src/lib.rs", a),
+            ("b/src/lib.rs", b),
+            ("c/src/lib.rs", c),
+        ]);
+        assert_eq!(
+            found(&infer(dir.path(), &nodes, &edges)),
+            [("go", "cmd_new", SCORE_TYPED)]
+        );
+    }
+
+    #[test]
+    fn a_default_method_some_implementer_keeps_is_a_target() {
+        let src = "\
+trait Shape { fn twice(&self) {} }
+struct Sq;
+impl Shape for Sq { fn twice(&self) {} }
+struct Ci;
+impl Shape for Ci {}
+fn many<T: Shape>(t: T) { t.twice() }
+";
+        let f = "src/lib.rs";
+        let nodes = vec![
+            node("shape", "Shape", NodeKind::Trait, f, (1, 1)),
+            node("shape_twice", ".twice()", NodeKind::Method, f, (1, 1)),
+            node("sq", "Sq", NodeKind::Struct, f, (2, 2)),
+            node("sq_twice", ".twice()", NodeKind::Method, f, (3, 3)),
+            node("ci", "Ci", NodeKind::Struct, f, (4, 4)),
+            node("many", "many()", NodeKind::Function, f, (6, 6)),
+        ];
+        let edges = vec![
+            edge("shape", "shape_twice", "method"),
+            edge("sq", "sq_twice", "method"),
+            edge("sq", "shape", "implements"),
+            edge("ci", "shape", "implements"),
+        ];
+        let dir = repo(&[(f, src)]);
+        assert_eq!(
+            found(&infer(dir.path(), &nodes, &edges)),
+            [
+                ("many", "shape_twice", SCORE_BY_NAME),
+                ("many", "sq_twice", SCORE_BY_NAME)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_value_from_a_function_is_typed_only_when_it_returns_the_type() {
+        let src = "\
+struct Client;
+impl Client { fn new() -> Self { Client } fn builder() -> Builder { Builder } fn timeout(&self) {} fn go(&self) {} }
+fn a() { let c = Client::new(); c.timeout(); }
+fn b() { let k = Client::builder(); k.timeout(); }
+";
+        let f = "src/lib.rs";
+        let mut nodes = vec![
+            node("client", "Client", NodeKind::Struct, f, (1, 1)),
+            node("new", ".new()", NodeKind::Method, f, (2, 2)),
+            node("builder", ".builder()", NodeKind::Method, f, (2, 2)),
+            node("timeout", ".timeout()", NodeKind::Method, f, (2, 2)),
+            node("a", "a()", NodeKind::Function, f, (3, 3)),
+            node("b", "b()", NodeKind::Function, f, (4, 4)),
+        ];
+        nodes[1].signature = Some("fn new() -> Self".into());
+        nodes[2].signature = Some("fn builder() -> Builder".into());
+        let edges = vec![
+            edge("client", "new", "method"),
+            edge("client", "builder", "method"),
+            edge("client", "timeout", "method"),
+        ];
+        let dir = repo(&[(f, src)]);
+        let got = infer(dir.path(), &nodes, &edges);
+        let typed: Vec<_> = got
+            .iter()
+            .filter(|e| e.context.as_deref() == Some(CONTEXT_TYPED))
+            .map(|e| (e.source.as_str(), e.target.as_str()))
+            .collect();
+        assert_eq!(typed, [("a", "new"), ("a", "timeout"), ("b", "builder")]);
+        // `k` is a `Builder`: its `timeout` is only a guess by name.
+        let guessed: Vec<_> = got
+            .iter()
+            .filter(|e| e.context.as_deref() == Some(CONTEXT_BY_NAME))
+            .map(|e| (e.source.as_str(), e.target.as_str(), e.score.unwrap()))
+            .collect();
+        assert_eq!(guessed, [("b", "timeout", SCORE_BY_NAME)]);
+        assert!(returns_type(
+            "pub fn new(x: u8) -> Self\nwhere\n    X: Y",
+            "Client"
+        ));
+        assert!(returns_type("fn make() -> Client<T>", "Client"));
+        assert!(!returns_type("fn make() -> Result<Self, E>", "Client"));
     }
 }
