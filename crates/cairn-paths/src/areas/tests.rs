@@ -181,6 +181,11 @@ fn rust_notes_areas() {
             "tests"
         ]
     );
+    // A root manifest adds the root package, which changes no name.
+    let (tree2, areas2) = build(&g, &[String::new()].into());
+    assert_sound(&g, &tree2, &areas2);
+    let names2: Vec<_> = areas2.areas.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, names2);
     let tests = areas.get(&AreaId::new("area:mod:tests")).unwrap();
     assert_eq!(tests.members, [HierarchyId::new("mod:tests")]);
     assert!(areas.area_of(&NodeId::new("std_string")).is_none());
@@ -271,6 +276,10 @@ fn names_come_from_paths_never_say_community_and_stay_unique() {
             "c/part0.rs, d/part0.rs and 1 more",
         ]
     );
+    // Numbering never lands on a name another area already has.
+    let names = ["a", "a", "a (2)", "a"].map(String::from).to_vec();
+    assert_eq!(name::unique(names), ["a", "a (3)", "a (2)", "a (4)"]);
+
     // The largest member gives the id.
     assert_eq!(drafts[4].id.as_str(), "area:file:big/x.rs");
 }

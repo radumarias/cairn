@@ -1,11 +1,11 @@
 //! Readable area names from the module paths an area covers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cairn_core::{HierarchyId, HierarchyItem, HierarchyLevel};
 
 use super::Draft;
-use crate::hierarchy::Hierarchy;
+use crate::hierarchy::{Hierarchy, ROOT_PACKAGE_ID};
 
 /// File stems that say nothing about their file; the directory names it.
 const GENERIC_STEMS: [&str; 5] = ["mod", "lib", "index", "__init__", "__main__"];
@@ -31,16 +31,26 @@ pub(crate) fn names(tree: &Hierarchy, drafts: &[Draft]) -> Vec<String> {
             *n = name(tree, d, true);
         }
     }
-    // Still equal after qualifying: number the later ones.
-    let mut used: HashMap<String, usize> = HashMap::new();
-    for n in &mut names {
-        let k = used.entry(n.clone()).or_insert(0);
-        *k += 1;
-        if *k > 1 {
-            *n = format!("{n} ({k})");
+    unique(names)
+}
+
+/// The names, the first of equal ones kept and the others numbered with the
+/// smallest number that makes a name no other area has.
+pub(crate) fn unique(names: Vec<String>) -> Vec<String> {
+    let originals: HashSet<String> = names.iter().cloned().collect();
+    let mut taken: HashSet<String> = HashSet::new();
+    let mut out = Vec::with_capacity(names.len());
+    for n in names {
+        let mut candidate = n.clone();
+        let mut k = 1;
+        while taken.contains(&candidate) || (k > 1 && originals.contains(&candidate)) {
+            k += 1;
+            candidate = format!("{n} ({k})");
         }
+        taken.insert(candidate.clone());
+        out.push(candidate);
     }
-    names
+    out
 }
 
 /// The largest one or two members, then how many more: `a`, `a and b`,
@@ -90,12 +100,13 @@ fn piece(tree: &Hierarchy, item: &HierarchyItem) -> String {
 /// The label of the package that holds every member of the area, when the
 /// area is only part of it.
 fn shared_package(tree: &Hierarchy, draft: &Draft) -> Option<String> {
+    // The root package covers everything, so it tells nothing apart.
     let package_of = |m: &HierarchyId| {
         tree.ancestors(m)
             .into_iter()
             .rev()
             .skip(1)
-            .find(|i| i.level == HierarchyLevel::Package)
+            .find(|i| i.level == HierarchyLevel::Package && i.id.as_str() != ROOT_PACKAGE_ID)
             .map(|i| i.id.clone())
     };
     let first = package_of(draft.members.first()?)?;

@@ -16,8 +16,8 @@ pub const PACKAGE_MANIFESTS: [&str; 3] = ["Cargo.toml", "pyproject.toml", "packa
 /// A directory counts when a graph node's `file` is a manifest in it, or, when
 /// `repo_root` is given, when a manifest exists on disk in a directory that
 /// holds a code file or one of its ancestors. Nothing else is read: there is no
-/// directory walk, and a path that is absolute or climbs out with `..` is not
-/// looked up on disk.
+/// directory walk, and a path that is absolute, names a drive (`C:`) or climbs
+/// out with `..` is not looked up on disk.
 pub fn detect_packages(graph: &Graph, repo_root: Option<&Path>) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let mut checked = BTreeSet::new();
@@ -35,7 +35,10 @@ pub fn detect_packages(graph: &Graph, repo_root: Option<&Path>) -> BTreeSet<Stri
         let Some(root) = repo_root else {
             continue;
         };
-        if !is_code(node) || file.starts_with('/') || segs.contains(&"..") {
+        let outside = file.starts_with('/')
+            || Path::new(file).is_absolute()
+            || segs.iter().any(|s| *s == ".." || s.contains(':'));
+        if !is_code(node) || outside {
             continue;
         }
         for depth in 0..=dir.len() {

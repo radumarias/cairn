@@ -15,8 +15,12 @@
 //! so exactly one path from the root. External names have none.
 //!
 //! Ids are built from paths and graphify's node ids only, so they stay the same
-//! while the code is unchanged: `repo`, `pkg:<dir>`, `mod:<dir>`,
-//! `file:<path>` and `sym:<node id>`. The output never depends on the order of
+//! while the code is unchanged: `repo`, `pkg:<dir>` (`pkg:.` for a manifest at
+//! the root), `mod:<dir>`, `file:<path>` and `sym:<node id>`.
+//!
+//! Packages sit under the repository or under the package that holds them,
+//! never under a module, labelled with their path from there
+//! (`crates/cairn-core`). The output never depends on the order of
 //! the nodes and edges in `graph.json`.
 
 mod build;
@@ -40,6 +44,9 @@ pub(crate) use rollup::Rollup;
 
 /// The id of the repository root item.
 pub const ROOT_ID: &str = "repo";
+
+/// The id of the package item for a manifest at the repository root.
+pub const ROOT_PACKAGE_ID: &str = "pkg:.";
 
 /// The label of the root when the repository's directory name is unknown.
 pub const DEFAULT_ROOT_LABEL: &str = "repository";
@@ -76,7 +83,7 @@ impl Hierarchy {
 
     /// Builds the hierarchy of `graph` with the package directories given:
     /// repo-relative paths with `/` between segments, `""` for the root.
-    /// `root_label` is the label of the root item.
+    /// `root_label` is the label of the root item, and of the root package.
     pub fn build_with_packages(
         graph: &Graph,
         root_label: &str,

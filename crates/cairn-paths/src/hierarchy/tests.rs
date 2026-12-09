@@ -272,8 +272,15 @@ fn packages_and_collapsed_directories() {
         .into();
     let tree = Hierarchy::build_with_packages(&g, "ws", &packages);
     assert_well_formed(&tree, &g);
-    // A manifest at the root makes no item: the repo is the package. Packages
-    // come first and never sit under a module; `crates` keeps its own file.
+    // A manifest at the root makes the root package, labelled like the repo.
+    // Packages come first and never sit under a module; `crates` keeps its
+    // own file.
+    assert_eq!(tree.root().children, [id(ROOT_PACKAGE_ID)]);
+    let top = tree.get(&id(ROOT_PACKAGE_ID)).unwrap();
+    assert_eq!(
+        (top.level, top.label.as_str()),
+        (HierarchyLevel::Package, "ws")
+    );
     let ids = |i: &HierarchyItem| {
         i.children
             .iter()
@@ -282,7 +289,7 @@ fn packages_and_collapsed_directories() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        ids(tree.root()),
+        ids(top),
         [
             "pkg:crates/a",
             "pkg:crates/b",
@@ -300,7 +307,7 @@ fn packages_and_collapsed_directories() {
         (a.level, a.label.as_str()),
         (HierarchyLevel::Package, "crates/a")
     );
-    assert_eq!(a.parent, Some(id("repo")));
+    assert_eq!(a.parent, Some(id(ROOT_PACKAGE_ID)));
     assert_eq!(ids(a), ["pkg:crates/a/nested", "mod:crates/a/src"]);
     // A nested package is labelled from its package.
     assert_eq!(
@@ -364,11 +371,27 @@ fn odd_paths_still_get_one_item() {
     j.sym("b", "b", "src/x.rs", 2, None);
     j.sym("c", "c", "/abs/y.rs", 1, None);
     j.sym("d", "d", "../up/z.rs", 1, None);
+    j.sym("e", "e", "abs/y.rs", 1, None);
     let g = j.graph();
     let tree = tree_of(&g);
     assert_well_formed(&tree, &g);
     // `./src//x.rs` and `src/x.rs` are one file.
     assert_eq!(tree.children(&id("file:src/x.rs")).len(), 2);
+    // Paths outside the repository keep their form, so they never merge with
+    // a repository file of the same relative text.
+    assert_eq!(
+        tree.parent(&id("sym:c")).unwrap().id.as_str(),
+        "file:/abs/y.rs"
+    );
+    assert_eq!(
+        tree.parent(&id("file:/abs/y.rs")).unwrap().id.as_str(),
+        "mod:/abs"
+    );
+    assert_eq!(
+        tree.parent(&id("sym:e")).unwrap().id.as_str(),
+        "file:abs/y.rs"
+    );
+    assert_eq!(tree.parent(&id("file:../up/z.rs")).unwrap().label, "../up");
 }
 
 #[test]
@@ -411,6 +434,7 @@ fn detects_packages_from_graph_paths_and_disk() {
     let mut j = GraphJson::new();
     j.file("../m/x.rs", None);
     j.file("/abs/y.rs", None);
+    j.file("C:/m/x.rs", None);
     assert!(detect_packages(&j.graph(), Some(&repo)).is_empty());
     // Without a root, only manifests the graph names.
     let expected: BTreeSet<String> = ["web", "../outside"].map(String::from).into();
@@ -434,8 +458,14 @@ fn names_the_root_after_a_fixture_repo() {
     let g = j.graph();
     let tree = Hierarchy::build(&g, Some(&repo));
     assert_eq!(tree.root().label, "ts-shapes");
-    // Its package.json is at the root, so there is no package item.
-    assert!(tree.items().all(|i| i.level != HierarchyLevel::Package));
+    // Its package.json is at the root: the root package, as in the contract's
+    // examples (`repo` > `pkg:...` > `mod:src`).
+    assert_eq!(tree.root().children, [id(ROOT_PACKAGE_ID)]);
+    assert_eq!(tree.get(&id(ROOT_PACKAGE_ID)).unwrap().label, "ts-shapes");
+    assert_eq!(
+        tree.parent(&id("mod:src")).unwrap().id.as_str(),
+        ROOT_PACKAGE_ID
+    );
     assert_eq!(detect_packages(&g, Some(&repo)), [String::new()].into());
 
     let tree = Hierarchy::build(&g, None);

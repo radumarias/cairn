@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cairn_core::{HierarchyId, HierarchyItem, HierarchyLevel, Node, NodeId, NodeKind, Relation};
 use cairn_graph::load::Graph;
 
-use super::{Hierarchy, ROOT_ID, Rollup};
+use super::{Hierarchy, ROOT_ID, ROOT_PACKAGE_ID, Rollup};
 
 /// A node that gets a hierarchy item: it has a file and is not external.
 pub(crate) fn is_code(node: &Node) -> bool {
@@ -13,10 +13,24 @@ pub(crate) fn is_code(node: &Node) -> bool {
 }
 
 /// The segments of a `/` path, without empty and `.` segments.
+///
+/// An absolute path keeps its leading `/` on its first segment (`/abs`), so a
+/// file outside the repository never shares an item with a repository file of
+/// the same relative text. `..` segments are kept as they are, for the same
+/// reason.
 pub(crate) fn segments(path: &str) -> Vec<&str> {
-    path.split('/')
+    let mut segs: Vec<&str> = path
+        .split('/')
         .filter(|s| !s.is_empty() && *s != ".")
-        .collect()
+        .collect();
+    if path.starts_with('/') {
+        if let Some(first) = segs.first_mut() {
+            // `first` is a slice of `path`; widen it back to the path's start.
+            let end = first.as_ptr() as usize - path.as_ptr() as usize + first.len();
+            *first = &path[..end];
+        }
+    }
+    segs
 }
 
 /// The line a node starts on, for ordering; unknown lines sort last.
@@ -100,7 +114,20 @@ pub(super) fn build(graph: &Graph, root_label: &str, packages: &BTreeSet<String>
         None,
         None,
     );
-    b.emit_contents(&tree, "", root, Some(""));
+    // A manifest at the root makes the whole repository one package, as the
+    // contract's examples show: `repo` > `pkg:.` > `mod:src`.
+    let top = if packages.contains("") {
+        b.push(
+            HierarchyId::new(ROOT_PACKAGE_ID),
+            HierarchyLevel::Package,
+            root_label.to_owned(),
+            Some(root),
+            None,
+        )
+    } else {
+        root
+    };
+    b.emit_contents(&tree, "", top, Some(""));
     b.finish()
 }
 
