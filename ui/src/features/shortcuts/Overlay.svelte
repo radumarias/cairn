@@ -82,7 +82,7 @@
     box-shadow: var(--shadow);
     padding: var(--space-5);
   }
-  .sheet:focus-visible { outline: none; box-shadow: var(--shadow), var(--focus-ring); }
+  .sheet:focus-visible { outline: none; }
   header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-3); }
   h2 { margin: 0; font-size: var(--text-xl); }
   h3 {
