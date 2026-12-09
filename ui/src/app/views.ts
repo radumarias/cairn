@@ -1,6 +1,7 @@
 // The views the canvas can show. The first entry is the default: the card
 // canvas. The Sigma map stays reachable as "Overview graph".
 import CardCanvas from "../features/canvas/Route.svelte";
+import DomainView from "../features/domain/Route.svelte";
 import { VIEW_ID as EXPLORE, crumbHash } from "../features/canvas/url";
 import { mapHash, mapHref } from "../features/map/url";
 import { views as registry } from "../lib/registry";
@@ -34,6 +35,7 @@ export const canvasViews: CanvasView[] = [
     primary: PRIMARY.has(r.id),
     ...extra[r.id],
   })),
+  { id: "domain", label: "Domains", component: DomainView, primary: false },
 ];
 
 export const DEFAULT_VIEW = canvasViews[0]!.id;
