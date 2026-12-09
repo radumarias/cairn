@@ -89,10 +89,11 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) {
         let name = entry.file_name();
         if ty.is_dir() && name != "target" && name != ".git" {
             collect(root, &path, out);
-        } else if ty.is_file() && path.extension().is_some_and(|e| e == "rs") {
-            if let Ok(rel) = path.strip_prefix(root) {
-                out.push(rel.to_string_lossy().replace('\\', "/"));
-            }
+        } else if ty.is_file()
+            && path.extension().is_some_and(|e| e == "rs")
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
         }
     }
 }

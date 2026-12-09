@@ -23,12 +23,12 @@ pub struct ServeOptions {
 pub fn run(engine: &Engine, path: &Path, options: &ServeOptions) -> Result<()> {
     // `Snapshot::build` enriches, so serve skips the enrichment `build` does.
     let prepared = load(engine, path)?;
-    run_serve(prepared, options)
+    run_serve(engine.clone(), prepared, options)
 }
 
-/// Builds the snapshot, binds, prints the URL, opens the browser and serves
-/// until Ctrl-C.
-fn run_serve(prepared: Prepared, options: &ServeOptions) -> Result<()> {
+/// Builds the snapshot, binds, starts live refresh, prints the URL, opens the
+/// browser and serves until Ctrl-C.
+fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Result<()> {
     let Prepared {
         repo,
         graph,
@@ -46,7 +46,9 @@ fn run_serve(prepared: Prepared, options: &ServeOptions) -> Result<()> {
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
     runtime.block_on(async move {
         let running = bind(serve_config, state.clone()).await?;
-        // live refresh (T18): cairn_server::watch::spawn(...)
+        // Live refresh: keep the handle alive for as long as the server runs.
+        let _watch = cairn_server::watch::spawn(state.clone(), engine)
+            .context("cannot watch the repository for changes")?;
         println!("Cairn is running. Open this address (it contains your access token):");
         println!("{}", running.url);
         println!("Press Ctrl-C to stop.");

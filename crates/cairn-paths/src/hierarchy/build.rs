@@ -23,12 +23,12 @@ pub(crate) fn segments(path: &str) -> Vec<&str> {
         .split('/')
         .filter(|s| !s.is_empty() && *s != ".")
         .collect();
-    if path.starts_with('/') {
-        if let Some(first) = segs.first_mut() {
-            // `first` is a slice of `path`; widen it back to the path's start.
-            let end = first.as_ptr() as usize - path.as_ptr() as usize + first.len();
-            *first = &path[..end];
-        }
+    if path.starts_with('/')
+        && let Some(first) = segs.first_mut()
+    {
+        // `first` is a slice of `path`; widen it back to the path's start.
+        let end = first.as_ptr() as usize - path.as_ptr() as usize + first.len();
+        *first = &path[..end];
     }
     segs
 }

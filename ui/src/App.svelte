@@ -2,6 +2,7 @@
   import { views } from "./lib/registry";
   import { routeFor, routes } from "./lib/routes";
   import Palette from "./features/search/Palette.svelte";
+  import { LiveNotice, live } from "./lib/live";
 
   let hash = $state(location.hash);
   const route = $derived(routeFor(hash));
@@ -19,10 +20,15 @@
   </nav>
 </header>
 
-<Palette />
+{#key live.version}
+  <Palette />
+{/key}
+<LiveNotice />
 
 <main>
-  <View />
+  {#key live.version}
+    <View />
+  {/key}
 </main>
 
 <style>
