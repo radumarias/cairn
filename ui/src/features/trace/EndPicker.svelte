@@ -23,6 +23,7 @@
 
   function input() {
     clearTimeout(timer);
+    seq++;
     const asked = q.trim();
     if (!asked) {
       results = [];
@@ -44,6 +45,8 @@
   }
 
   function pick(n: Schemas["Node"]) {
+    clearTimeout(timer);
+    seq++;
     onpick({ id: n.id, label: n.label });
     q = "";
     results = [];

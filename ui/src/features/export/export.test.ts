@@ -35,6 +35,10 @@ describe("export helpers", () => {
     const el = (cls: string) => Object.assign(document.createElement("div"), { className: cls });
     expect(keep(el("svelte-flow__minimap"))).toBe(false);
     expect(keep(el("svelte-flow__controls"))).toBe(false);
+    const zoom = el("svelte-flow__panel bottom left");
+    zoom.append(el("zoom"));
+    expect(keep(zoom)).toBe(false);
+    expect(keep(el("svelte-flow__panel top left"))).toBe(true);
     expect(keep(el("card"))).toBe(true);
     expect(keep(document.createTextNode("x"))).toBe(true);
   });

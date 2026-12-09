@@ -18,6 +18,9 @@ export interface FilterValues {
   confidences: Confidence[];
 }
 
+export const NODE_KINDS: readonly NodeKind[] = [
+  "file", "module", "struct", "enum", "variant", "trait", "impl", "function", "method", "const", "type", "macro", "test", "external", "unknown",
+];
 export const COMPLEXITIES: readonly Complexity[] = ["simple", "moderate", "complex"];
 export const CONFIDENCES: readonly Confidence[] = ["EXTRACTED", "INFERRED", "AMBIGUOUS"];
 
@@ -49,7 +52,8 @@ export function toggled<T>(list: readonly T[], value: T): T[] {
 const KEYS = { kind: "kinds", cx: "complexities", area: "areas", conf: "confidences" } as const;
 const HIDE = "hide";
 
-const csv = (v: string | null) => (v ? v.split(",").filter(Boolean) : []);
+// One parameter per value (`kind=a&kind=b`), so a value with a comma survives. A comma list is read too.
+const many = (p: URLSearchParams, key: string) => p.getAll(key).flatMap((v) => (key === "area" ? [v] : v.split(","))).filter(Boolean);
 
 /** Read the filter from a query string (`?kind=function,method&hide=docs`). Unknown values are dropped. */
 export function parseQuery(search: string): { filter: FilterValues; hidden: Category[] } {
@@ -57,12 +61,13 @@ export function parseQuery(search: string): { filter: FilterValues; hidden: Cate
   const keep = <T extends string>(list: string[], ok: readonly T[]): T[] => list.filter((x): x is T => (ok as readonly string[]).includes(x));
   return {
     filter: {
-      kinds: csv(p.get("kind")) as NodeKind[],
-      complexities: keep(csv(p.get("cx")), COMPLEXITIES),
-      areas: csv(p.get("area")),
-      confidences: keep(csv(p.get("conf")), CONFIDENCES),
+      kinds: keep(many(p, "kind"), NODE_KINDS),
+      complexities: keep(many(p, "cx"), COMPLEXITIES),
+      areas: many(p, "area"),
+      confidences: keep(many(p, "conf"), CONFIDENCES),
     },
-    hidden: keep(csv(p.get(HIDE)), CATEGORIES),
+    // Hiding every category leaves nothing to look at, and `exportGraph` cannot ask for nothing: ignore it.
+    hidden: ((h) => (h.length === CATEGORIES.length ? [] : h))(keep(many(p, HIDE), CATEGORIES)),
   };
 }
 
@@ -72,9 +77,9 @@ export function writeQuery(search: string, f: FilterValues, hidden: readonly Cat
   for (const k of [...Object.keys(KEYS), HIDE]) p.delete(k);
   for (const [k, field] of Object.entries(KEYS)) {
     const list = f[field as keyof typeof f] as string[];
-    if (list.length) p.set(k, list.join(","));
+    for (const v of list) p.append(k, v);
   }
-  if (hidden.length) p.set(HIDE, hidden.join(","));
+  for (const c of hidden) p.append(HIDE, c);
   const s = p.toString();
   return s ? `?${s}` : "";
 }
@@ -95,7 +100,8 @@ export interface CardLike {
 export function keepsCard(f: FilterValues, c: CardLike): boolean {
   if (c.folded !== undefined) return true;
   const symbolic = c.level === "symbol" || c.level === "file";
-  if (f.kinds.length && symbolic && !f.kinds.includes(c.kind as NodeKind)) return false;
+  // Files and containers are not kinds of symbol: only symbol cards answer to the kind filter.
+  if (f.kinds.length && c.level === "symbol" && !f.kinds.includes(c.kind as NodeKind)) return false;
   if (f.complexities.length && (symbolic || c.level === "area") && !(c.complexity && f.complexities.includes(c.complexity))) return false;
   if (f.areas.length && c.level === "area" && !f.areas.includes(c.id)) return false;
   return true;

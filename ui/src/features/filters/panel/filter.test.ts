@@ -26,7 +26,7 @@ describe("filter", () => {
     const f = { kinds: ["function", "method"] as const, complexities: ["complex"] as const, areas: ["area:x"], confidences: ["EXTRACTED"] as const };
     const q = writeQuery("?mock=a&kind=old", { kinds: [...f.kinds], complexities: [...f.complexities], areas: f.areas, confidences: [...f.confidences] }, ["docs"]);
     expect(new URLSearchParams(q).get("mock")).toBe("a");
-    expect(new URLSearchParams(q).get("kind")).toBe("function,method");
+    expect(new URLSearchParams(q).getAll("kind")).toEqual(["function", "method"]);
     const back = parseQuery(q);
     expect(back.filter).toEqual({ kinds: ["function", "method"], complexities: ["complex"], areas: ["area:x"], confidences: ["EXTRACTED"] });
     expect(back.hidden).toEqual(["docs"]);
@@ -39,6 +39,14 @@ describe("filter", () => {
     expect(filter.complexities).toEqual(["simple"]);
     expect(filter.confidences).toEqual([]);
     expect(hidden).toEqual(["docs"]);
+    expect(parseQuery("?kind=function,bogus&kind=nope").filter.kinds).toEqual(["function"]);
+    // Every category hidden is ignored.
+    expect(parseQuery("?hide=code,config,docs,infra,data,test").hidden).toEqual([]);
+  });
+
+  it("keeps a value with a comma whole", () => {
+    const q = writeQuery("", { ...emptyFilter(), areas: ["area:mod:a,b"] }, []);
+    expect(parseQuery(q).filter.areas).toEqual(["area:mod:a,b"]);
   });
 
   it("keeps and fades cards by what the filter says about them", () => {
@@ -50,6 +58,8 @@ describe("filter", () => {
     // A module is not graded and has no kind: the filter says nothing about it.
     expect(keepsCard(f, { id: "m", level: "module", kind: "module", complexity: null })).toBe(true);
     expect(keepsCard(f, { ...sym, folded: [] })).toBe(true);
+    // A file is not a kind of symbol: the kind filter leaves it alone.
+    expect(keepsCard({ ...emptyFilter(), kinds: ["function"] }, { id: "f", level: "file", kind: "file", complexity: null })).toBe(true);
     const a = { ...emptyFilter(), areas: ["area:1"] };
     expect(keepsCard(a, { id: "area:2", level: "area", kind: "area", complexity: null })).toBe(false);
     expect(keepsCard(a, { id: "area:1", level: "area", kind: "area", complexity: null })).toBe(true);

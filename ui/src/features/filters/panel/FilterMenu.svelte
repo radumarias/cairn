@@ -54,7 +54,7 @@
       areas = repo.areas;
       loadError = null;
     } catch (e) {
-      loadedFor = -1;
+      if (mine === loadedFor) loadedFor = -1;
       loadError = e instanceof Error ? e.message : "could not read the graph";
     }
   }
@@ -94,6 +94,8 @@
     ws.showAllCategories();
   }
   const shown = (c: Category) => !ws.hidden.includes(c);
+  // Hiding every category leaves nothing, which `exportGraph` cannot ask for: the last one stays.
+  const lastShown = (c: Category) => shown(c) && ws.hidden.length === CATEGORIES.length - 1;
 </script>
 
 {#snippet icon()}
@@ -122,7 +124,7 @@
     <h3 id="f-cat">Category</h3>
     <div class="chips">
       {#each CATEGORIES as c (c)}
-        {@render chip(c, categoryCounts.get(c), shown(c), () => ws.toggleCategory(c), "Category")}
+        {@render chip(c, categoryCounts.get(c), shown(c), () => lastShown(c) || ws.toggleCategory(c), "Category")}
       {/each}
     </div>
   </section>

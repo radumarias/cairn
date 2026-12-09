@@ -26,14 +26,15 @@ export class PathTool {
 
   /** The end a click or a search would set next. */
   get next(): "from" | "to" {
-    return this.from && !this.to ? "to" : "from";
+    if (!this.from) return "from";
+    return this.to ? "from" : "to";
   }
 
   /** A click on a card of the canvas: the first sets the start, the second the end, a third starts over. */
   pick(card: Card): boolean {
     if (isMore(card)) return false;
     if (!card.node) {
-      this.hint = `${card.label} is a ${card.kind}, not a file or symbol. Open it, then pick inside.`;
+      this.hint = `${card.label} (${card.kind}) is not a file or symbol. Open it, then pick inside.`;
       return card.children === 0;
     }
     this.hint = null;
@@ -46,6 +47,10 @@ export class PathTool {
     if (this.next === "to") {
       if (this.from?.id === end.id) return;
       this.to = end;
+    } else if (!this.from) {
+      // The start was cleared: the end stays.
+      if (this.to?.id === end.id) return;
+      this.from = end;
     } else {
       this.from = end;
       this.to = null;
@@ -90,8 +95,11 @@ export class PathTool {
     try {
       const trace = await get("/api/trace", { from: from.id, to: to.id, directed });
       if (mine !== this.#seq) return;
+      const route = trace.nodes.length ? await this.#places(trace) : null;
+      // Cleared or asked again while the hops' places were loading.
+      if (mine !== this.#seq) return;
       this.trace = trace;
-      this.route = trace.nodes.length ? await this.#places(trace) : null;
+      this.route = route;
     } catch (e) {
       if (mine === this.#seq) this.error = e instanceof Error ? e.message : "trace failed";
     } finally {

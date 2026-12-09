@@ -9,10 +9,12 @@ export function canvasElement(root: ParentNode = document): HTMLElement | null {
   return root.querySelector<HTMLElement>('[data-testid="card-canvas"]');
 }
 
-/** Leave out the minimap and the zoom controls. */
+/** Leave out the minimap and the zoom buttons. */
 export function keep(node: Node): boolean {
   if (!(node instanceof Element)) return true;
-  return !node.matches(".svelte-flow__minimap, .svelte-flow__controls, .svelte-flow__attribution");
+  if (node.matches(".svelte-flow__minimap, .svelte-flow__controls, .svelte-flow__attribution")) return false;
+  // The canvas's own zoom buttons sit in a panel of their own.
+  return !(node.classList.contains("svelte-flow__panel") && node.querySelector(".zoom"));
 }
 
 /** The canvas as a data URL, in the colours of the current theme. */

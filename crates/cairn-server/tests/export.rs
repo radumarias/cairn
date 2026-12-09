@@ -79,3 +79,31 @@ async fn export_refuses_a_misspelt_filter() {
     validate("ErrorBody", &v);
     assert_eq!(v["code"], "invalid_request");
 }
+
+#[tokio::test]
+async fn each_list_filters_on_its_own() {
+    let f = fixture(vec![]);
+    let total = f.state.snapshot().graph().node_count();
+
+    // Every fixture node is code: all of them pass, and any other category keeps none.
+    let mut code = empty();
+    code["categories"] = json!(["code"]);
+    let (_, v) = export(&f, &code.to_string()).await;
+    assert_eq!(v["nodes"].as_array().unwrap().len(), total);
+    let mut docs = empty();
+    docs["categories"] = json!(["docs"]);
+    let (_, v) = export(&f, &docs.to_string()).await;
+    assert!(v["nodes"].as_array().unwrap().is_empty());
+
+    // An unknown area keeps nothing, however the other lists read.
+    let mut area = empty();
+    area["areas"] = json!(["no-such-area"]);
+    let (_, v) = export(&f, &area.to_string()).await;
+    assert!(v["nodes"].as_array().unwrap().is_empty());
+
+    // Only the ungraded nodes fail a complexity list; an empty list keeps them.
+    let mut cx = empty();
+    cx["complexities"] = json!(["simple", "moderate", "complex"]);
+    let (_, v) = export(&f, &cx.to_string()).await;
+    assert!(v["nodes"].as_array().unwrap().len() < total);
+}
