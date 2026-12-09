@@ -33,8 +33,9 @@ fn say(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
 }
 
-/// Accepts `http://host:port` (an optional trailing `/`) and nothing else.
-fn validate_dev(url: &str) -> Result<()> {
+/// Accepts `http://host:port` (an optional trailing `/`) and nothing else;
+/// returns it without the trailing `/`.
+fn validate_dev(url: &str) -> Result<String> {
     let bad = || anyhow::anyhow!("--dev must look like http://localhost:5173, got `{url}`");
     let rest = url.strip_prefix("http://").ok_or_else(bad)?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
@@ -43,8 +44,8 @@ fn validate_dev(url: &str) -> Result<()> {
         && host
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':'));
-    if host_ok && port.parse::<u16>().is_ok() {
-        Ok(())
+    if host_ok && port.parse::<u16>().is_ok_and(|p| p > 0) {
+        Ok(format!("http://{rest}"))
     } else {
         Err(bad())
     }
@@ -90,9 +91,9 @@ fn redirect_file(url: &str) -> Result<(tempfile::TempDir, std::path::PathBuf)> {
 
 /// Runs `serve`.
 pub fn run(engine: &Engine, path: &Path, options: &ServeOptions) -> Result<()> {
-    if let Some(dev) = &options.dev {
-        validate_dev(dev)?;
-    }
+    let mut options = options.clone();
+    options.dev = options.dev.as_deref().map(validate_dev).transpose()?;
+    let options = &options;
     // `Snapshot::build` enriches, so serve skips the enrichment `build` does.
     let prepared = load(engine, path)?;
     run_serve(engine.clone(), prepared, options)
