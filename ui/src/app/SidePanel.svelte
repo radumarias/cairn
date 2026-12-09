@@ -1,6 +1,7 @@
 <script lang="ts">
   import DiffPanel from "../features/diff/DiffPanel.svelte";
   import NodeView from "../features/node/Route.svelte";
+  import TourTab from "../features/tour/TourTab.svelte";
   import { live } from "../lib/live";
   import { tabOrder } from "../features/persona/modes";
   import { useWorkspace, type PanelTab, type WorkspaceData } from "../lib/workspace";
@@ -59,23 +60,7 @@
         <FilesTab {data} />
       {/key}
     {:else}
-      <div class="empty">
-        <svg viewBox="0 0 48 48" aria-hidden="true" class="art">
-          <path d="M8 38c6-10 12-4 18-12s10-14 14-16" />
-          <circle cx="8" cy="38" r="3" /><circle cx="26" cy="26" r="3" /><circle cx="40" cy="10" r="3" />
-        </svg>
-        <h2>{ws.persona === "learn" ? "Your tour will appear here" : "No tour yet"}</h2>
-        <p class="muted">
-          A tour walks you through the code one step at a time: each step moves the canvas, opens the code
-          it talks about and asks a short question. Tours for this repository will be listed here.
-        </p>
-        {#if ws.persona === "learn"}
-          <p class="muted">
-            Nothing to walk through yet. Click a card on the canvas to read it in the Info tab, or
-            <button type="button" class="link" onclick={() => ws.setTab("files")}>browse the files</button>.
-          </p>
-        {/if}
-      </div>
+      <TourTab />
     {/if}
   </div>
 </aside>
@@ -124,14 +109,6 @@
     padding: var(--space-4) var(--space-5) var(--space-6);
   }
   .body:focus-visible { outline-offset: -2px; }
-  .empty { text-align: center; padding: var(--space-6) var(--space-3); }
-  .empty h2 { font-size: var(--text-lg); margin-top: var(--space-3); }
-  .empty p { max-width: 22rem; margin: 0 auto var(--space-2); }
-  .link { all: unset; color: var(--accent); cursor: pointer; text-decoration: underline; }
-  .link:hover:not(:disabled) { background: transparent; border-color: transparent; }
-  .link:focus-visible { box-shadow: var(--focus-ring); border-radius: 2px; }
-  .art { width: 3rem; height: 3rem; fill: none; stroke: var(--accent); stroke-width: 1.6; }
-  .art circle { fill: var(--surface); }
 
   /* The node view, fitted to the panel. */
   .body :global(section.node h2) { font-size: 1.25rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); overflow-wrap: anywhere; }
