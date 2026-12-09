@@ -29,13 +29,18 @@ pub fn extract(engine: &Engine, repo: &Path, timeout: Duration) -> Result<()> {
     if repo.join("Cargo.toml").is_file() {
         args.push("--cargo".into());
     }
-    run(engine, &args, timeout)
+    run(engine, &repo, &args, timeout)
 }
 
 /// Refreshes an existing graph incrementally with `graphify update <repo>`.
 pub fn update(engine: &Engine, repo: &Path, timeout: Duration) -> Result<()> {
     let repo = absolute(repo)?;
-    run(engine, &["update".into(), repo.into()], timeout)
+    run(
+        engine,
+        &repo,
+        &["update".into(), repo.clone().into()],
+        timeout,
+    )
 }
 
 /// Makes sure the graph (`graphify-out/graph.json`, or under `GRAPHIFY_OUT`
@@ -74,10 +79,11 @@ fn absolute(repo: &Path) -> Result<PathBuf> {
         .map_err(|e| Error::Internal(format!("cannot resolve repo {}: {e}", repo.display())))
 }
 
-fn run(engine: &Engine, args: &[OsString], timeout: Duration) -> Result<()> {
+fn run(engine: &Engine, repo: &Path, args: &[OsString], timeout: Duration) -> Result<()> {
     let name = args[0].to_string_lossy().into_owned();
     let mut cmd = scrubbed_command(&engine.bin);
-    cmd.args(args);
+    // Run in the repo so a relative GRAPHIFY_OUT lands where `out_dir` looks.
+    cmd.args(args).current_dir(repo);
     let out = run_capture(cmd, timeout).map_err(|e| match e {
         RunError::NotFound => Error::EngineMissing,
         RunError::PermissionDenied => Error::Internal(format!(
@@ -96,7 +102,11 @@ fn run(engine: &Engine, args: &[OsString], timeout: Duration) -> Result<()> {
         Err(Error::Internal(format!(
             "graphify {name} failed with {}: {}",
             out.status,
-            out.stderr.trim()
+            if out.stderr.trim().is_empty() {
+                out.stdout.trim()
+            } else {
+                out.stderr.trim()
+            }
         )))
     }
 }
