@@ -1,0 +1,18 @@
+import { describe, expect, it } from "vitest";
+import { routeFor, routes } from "./routes";
+
+describe("routeFor", () => {
+  it("reads the fragment", () => {
+    expect(routeFor("#/map").id).toBe("map");
+    expect(routeFor("#/trace?from=a").id).toBe("trace");
+  });
+  it("falls back to Start here", () => {
+    expect(routeFor("").id).toBe("start");
+    expect(routeFor("#/nope").id).toBe("start");
+  });
+  it("has the seven views", () => {
+    expect(routes.map((r) => r.label)).toEqual([
+      "Start here", "Map", "Paths", "Trace", "Ask", "Change prep", "Progress",
+    ]);
+  });
+});
