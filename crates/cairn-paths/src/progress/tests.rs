@@ -143,6 +143,10 @@ fn leaving_the_graph_marks_stale_but_a_missing_hash_or_order_does_not() {
     let stale = mark_stale(std::slice::from_ref(&r), &paths, &gone);
     assert_eq!(stale.len(), 1);
 
+    // An empty map is not a change.
+    assert_eq!(step_hash(&s, &Nodes::new()), None);
+    assert!(mark_stale(std::slice::from_ref(&r), &paths, &Nodes::new()).is_empty());
+
     // A node lost its hash (enrichment failed): unknown, not stale.
     let mut unhashed = v1.clone();
     unhashed.get_mut(&NodeId::new(CHECK)).unwrap().content_hash = None;

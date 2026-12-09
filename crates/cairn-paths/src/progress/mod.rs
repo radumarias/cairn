@@ -6,10 +6,10 @@
 //!
 //! ```no_run
 //! # use cairn_paths::progress::{record_read, mark_stale, Nodes};
-//! # fn demo(step: &cairn_core::Step, graph: &Nodes) {
+//! # fn demo(step: &cairn_core::Step, path: cairn_core::Path, graph: &Nodes) {
 //! let p = record_read(None, step, graph); // store it with `set_progress`
 //! // after a graph update:
-//! let changed = mark_stale(&[p], &[], graph); // store each with `set_progress`
+//! let changed = mark_stale(&[p], &[path], graph); // store each with `set_progress`
 //! # let _ = changed; }
 //! ```
 //!
@@ -37,7 +37,7 @@ pub type Nodes = HashMap<NodeId, Node>;
 mod tests;
 
 /// The hash of a step's code in `nodes`, or `None` when it cannot be known:
-/// the step has no focus node, or a focus node is still in the graph but has
+/// none of the step's focus nodes is in `nodes`, or a focus node is still in the graph but has
 /// no `content_hash` (enrichment failed). A focus node that has left the graph
 /// is part of the hash, so its leaving changes it. The order of `focus` does
 /// not matter.
@@ -49,7 +49,8 @@ pub fn step_hash(step: &Step, nodes: &Nodes) -> Option<String> {
             None => pairs.push((id.as_str(), None)),
         }
     }
-    if pairs.is_empty() {
+    // No focus node in the map at all: the map is empty or foreign, not a change.
+    if !pairs.iter().any(|(_, h)| h.is_some()) {
         return None;
     }
     pairs.sort_unstable();
