@@ -1,0 +1,12 @@
+#!/bin/sh
+# A stand-in for graphify, for running the e2e test where graphify is not
+# installed: `CAIRN_GRAPHIFY_BIN=tests/e2e/fake-graphify/graphify`. CI uses the
+# real graphify. `extract` and `update` copy graph.json (next to this script)
+# into graphify-out/ of the current directory, which cairn sets to the repo.
+here=$(cd "$(dirname "$0")" && pwd)
+case "$1" in
+  --version) echo "graphify 0.9.128" ;;
+  extract|update)
+    mkdir -p graphify-out && cp "$here/graph.json" graphify-out/graph.json ;;
+  *) echo "fake graphify: unsupported command: $1" >&2; exit 2 ;;
+esac

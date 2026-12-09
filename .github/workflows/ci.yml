@@ -57,6 +57,87 @@ jobs:
       # ignored tests; the rust job above skips them.
       - run: cargo test --workspace -- --include-ignored
 
+  e2e:
+    # The M1 gate: the real cairn binary with the embedded UI, the real
+    # graphify, a browser, and no agent CLI.
+    name: e2e (graphify, no agent)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            tests/e2e/package-lock.json
+      - uses: astral-sh/setup-uv@v5
+      - name: Install graphify
+        run: |
+          uv tool install graphifyy==0.9.128
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+      - name: Build the UI
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+      - name: Build cairn
+        run: cargo build -p cairn-cli --bin cairn
+      - name: No agent CLI is installed
+        run: |
+          for a in claude codex gemini ollama; do
+            if command -v "$a"; then echo "::error::$a is on PATH; the M1 gate runs with no agent"; exit 1; fi
+          done
+      - name: "R1: cairn serve refuses to start without graphify"
+        run: |
+          gbin="$(uv tool dir --bin)"
+          nograph="$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$gbin" | paste -sd: -)"
+          repo="$RUNNER_TEMP/r1/rust-notes"
+          mkdir -p "$(dirname "$repo")" && cp -r fixtures/repos/rust-notes "$repo"
+          set +e
+          env -u CAIRN_GRAPHIFY_BIN PATH="$nograph" sh -c '! command -v graphify' || { echo "::error::graphify still on PATH"; exit 1; }
+          env -u CAIRN_GRAPHIFY_BIN PATH="$nograph" timeout 60 target/debug/cairn serve "$repo" --no-open --port 0 > r1.out 2> r1.err
+          code=$?
+          set -e
+          cat r1.out r1.err
+          echo "exit code: $code"
+          test "$code" -ne 0 && test "$code" -ne 124
+          grep -F "uv tool install graphifyy" r1.err
+          test ! -e "$repo/graphify-out"
+      - name: Install Playwright
+        working-directory: tests/e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: End to end with real graphify
+        working-directory: tests/e2e
+        env:
+          CAIRN_E2E_REPO: ${{ runner.temp }}/e2e/rust-notes
+        run: |
+          mkdir -p "$(dirname "$CAIRN_E2E_REPO")"
+          cp -r ../../fixtures/repos/rust-notes "$CAIRN_E2E_REPO"
+          npm run check
+          npx playwright test
+      - name: Summarise the real graph
+        if: always()
+        run: |
+          repo="$RUNNER_TEMP/e2e/rust-notes"
+          node tests/e2e/graph-summary.mjs "$repo/graphify-out/graph.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          # What cairn makes of it: node, edge, enrichment and area counts.
+          { echo '```'; target/debug/cairn build "$repo"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-results
+          path: |
+            tests/e2e/test-results/
+            tests/e2e/playwright-report/
+            ${{ runner.temp }}/e2e/rust-notes/graphify-out/
+          if-no-files-found: ignore
+
   ui:
     name: ui
     runs-on: ubuntu-latest

@@ -1,0 +1,202 @@
+{
+ "directed": false,
+ "multigraph": false,
+ "graph": {
+  "schema_version": 1,
+  "graphify_version": "0.9.128"
+ },
+ "nodes": [
+  {
+   "id": "file_main_rs",
+   "label": "main.rs",
+   "source_file": "src/main.rs",
+   "source_location": "L1",
+   "community": 0
+  },
+  {
+   "id": "main_main",
+   "label": "main()",
+   "source_file": "src/main.rs",
+   "source_location": "L4",
+   "community": 0
+  },
+  {
+   "id": "file_app_rs",
+   "label": "app.rs",
+   "source_file": "src/app.rs",
+   "source_location": "L1",
+   "community": 0
+  },
+  {
+   "id": "app_handle_request",
+   "label": "handle_request()",
+   "source_file": "src/app.rs",
+   "source_location": "L7",
+   "community": 0
+  },
+  {
+   "id": "file_router_rs",
+   "label": "router.rs",
+   "source_file": "src/router.rs",
+   "source_location": "L1",
+   "community": 0
+  },
+  {
+   "id": "router_dispatch",
+   "label": "dispatch()",
+   "source_file": "src/router.rs",
+   "source_location": "L7",
+   "community": 0
+  },
+  {
+   "id": "file_handler_rs",
+   "label": "handler.rs",
+   "source_file": "src/handler.rs",
+   "source_location": "L1",
+   "community": 0
+  },
+  {
+   "id": "handler_create_note",
+   "label": "create_note()",
+   "source_file": "src/handler.rs",
+   "source_location": "L6",
+   "community": 0
+  },
+  {
+   "id": "file_service_rs",
+   "label": "service.rs",
+   "source_file": "src/service.rs",
+   "source_location": "L1",
+   "community": 0
+  },
+  {
+   "id": "service_create",
+   "label": ".create()",
+   "source_file": "src/service.rs",
+   "source_location": "L15",
+   "community": 0
+  },
+  {
+   "id": "file_store_rs",
+   "label": "store.rs",
+   "source_file": "src/store.rs",
+   "source_location": "L1",
+   "community": 0
+  },
+  {
+   "id": "store_save",
+   "label": ".save()",
+   "source_file": "src/store.rs",
+   "source_location": "L26",
+   "community": 0
+  },
+  {
+   "id": "file_validate_rs",
+   "label": "validate.rs",
+   "source_file": "src/validate.rs",
+   "source_location": "L1",
+   "community": 0
+  },
+  {
+   "id": "validate_check_title",
+   "label": "check_title()",
+   "source_file": "src/validate.rs",
+   "source_location": "L6",
+   "community": 0
+  }
+ ],
+ "links": [
+  {
+   "source": "file_main_rs",
+   "target": "main_main",
+   "relation": "contains",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "file_app_rs",
+   "target": "app_handle_request",
+   "relation": "contains",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "file_router_rs",
+   "target": "router_dispatch",
+   "relation": "contains",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "file_handler_rs",
+   "target": "handler_create_note",
+   "relation": "contains",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "file_service_rs",
+   "target": "service_create",
+   "relation": "contains",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "file_store_rs",
+   "target": "store_save",
+   "relation": "contains",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "file_validate_rs",
+   "target": "validate_check_title",
+   "relation": "contains",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "main_main",
+   "target": "app_handle_request",
+   "relation": "calls",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "app_handle_request",
+   "target": "router_dispatch",
+   "relation": "calls",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "router_dispatch",
+   "target": "handler_create_note",
+   "relation": "calls",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "handler_create_note",
+   "target": "service_create",
+   "relation": "calls",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "service_create",
+   "target": "store_save",
+   "relation": "calls",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  },
+  {
+   "source": "store_save",
+   "target": "validate_check_title",
+   "relation": "calls",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0
+  }
+ ],
+ "hyperedges": []
+}
