@@ -58,7 +58,8 @@ async fn get_progress(State(state): State<AppState>) -> ApiResult<ProgressReport
         let store = store(&root)?;
         let mut records = store.list_progress(LOCAL_LEARNER).map_err(internal)?;
         for stale in mark_stale(&records, &built.paths, &built.nodes) {
-            store.set_progress(&stale).map_err(internal)?;
+            // Best effort: the answer below is right even if the write fails.
+            let _ = store.set_progress(&stale);
             if let Some(r) = records.iter_mut().find(|r| r.step == stale.step) {
                 *r = stale;
             }

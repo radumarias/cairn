@@ -136,7 +136,13 @@ async fn progress_is_empty_then_read_then_stale_after_the_code_changes() {
     assert!(cov.iter().all(|c| c["read"] == 0 && c["stale"] == 0));
 
     let (_, paths) = get(&f.router, "/api/paths").await;
-    let step = &paths["paths"][0]["steps"][0];
+    let step = paths["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["steps"].as_array().unwrap())
+        .find(|s| !s["source"].is_null())
+        .expect("a step with source");
     let (s, v) = post(&f, "/api/progress", &json!({"step": step["id"]})).await;
     assert_eq!(s, 200, "{v}");
     validate("Progress", &v);
@@ -157,6 +163,9 @@ async fn progress_is_empty_then_read_then_stale_after_the_code_changes() {
     // Change the body of every function, then swap in a fresh snapshot.
     for e in std::fs::read_dir(f.root.join("src")).unwrap() {
         let p = e.unwrap().path();
+        if p.extension().is_none_or(|x| x != "rs") {
+            continue;
+        }
         let text = std::fs::read_to_string(&p).unwrap();
         std::fs::write(&p, text.replace('{', "{ let _changed = 1;")).unwrap();
     }
@@ -172,6 +181,17 @@ async fn progress_is_empty_then_read_then_stale_after_the_code_changes() {
         .map(|p| p["state"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(states, ["stale"]);
+    for c in v["coverage"].as_array().unwrap() {
+        assert_eq!(c["read"], 0, "{c}");
+        assert!(c["stale"].as_u64().unwrap() <= c["size"].as_u64().unwrap());
+    }
+    assert!(
+        v["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["stale"].as_u64() > Some(0))
+    );
 }
 
 #[tokio::test]
@@ -181,4 +201,27 @@ async fn mark_progress_errors() {
     assert_eq!(s, 404);
     let (s, _) = post(&f, "/api/progress", &json!({})).await;
     assert_eq!(s, 400);
+}
+
+#[tokio::test]
+async fn unknown_body_field_and_step_without_checkpoint() {
+    let f = fixture(vec![]);
+    let (s, _) = post(&f, "/api/progress", &json!({"step": "x", "extra": 1})).await;
+    assert_eq!(s, 400);
+    let (_, v) = get(&f.router, "/api/paths").await;
+    let bare = v["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["steps"].as_array().unwrap())
+        .find(|s| s["checkpoint"].is_null());
+    if let Some(step) = bare {
+        let (s, v) = post(
+            &f,
+            "/api/checkpoint",
+            &json!({"step": step["id"], "answer": []}),
+        )
+        .await;
+        assert_eq!(s, 404, "{v}");
+    }
 }

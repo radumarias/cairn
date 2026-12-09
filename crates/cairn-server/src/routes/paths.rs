@@ -196,7 +196,12 @@ async fn get_path(State(state): State<AppState>, Q(q): Q<PathQuery>) -> ApiResul
                     .chain(&c.choices)
                     .chain(&c.expected)
             });
-            s.focus.iter().chain(cp)
+            let edges = s
+                .checkpoint
+                .iter()
+                .flat_map(|c| &c.edges)
+                .flat_map(|e| [&e.source, &e.target]);
+            s.focus.iter().chain(cp).chain(edges)
         })
         .filter(|id| seen.insert(*id))
         .filter_map(|id| built.nodes.get(id).cloned())
@@ -219,6 +224,7 @@ async fn answer_checkpoint(
         .checkpoint
         .as_ref()
         .ok_or_else(|| Error::NotFound(format!("checkpoint of step {}", req.step)))?;
+    // The latest answer wins: a retry replaces an earlier result.
     let verdict = grade(checkpoint, &req.answer);
     let record = record_checkpoint(step, verdict.correct, &built.nodes);
     let root = state.repo_root().to_owned();
