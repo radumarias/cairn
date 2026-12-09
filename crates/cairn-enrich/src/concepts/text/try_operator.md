@@ -1,1 +1,1 @@
-The `?` operator unwraps a `Result` or `Option` and, when it holds an `Err` or `None`, returns that from the function straight away. It also converts the error into the function's error type through `From`.
+The `?` operator unwraps a `Result` or `Option` and, when it holds an `Err` or `None`, returns that from the function straight away. For a `Result` it also converts the error into the function's error type through `From`.

@@ -85,17 +85,34 @@ fn each_tag_is_where_its_query_matches() {
         ("macro_rules! m { () => {}; }", Concept::MacroDefinition),
         ("fn f() { match x { _ => {} } }", Concept::Match),
         ("fn f() { if let Some(_) = x {} }", Concept::IfLet),
-        ("fn f() { let c = async |x| x; }", Concept::AsyncFn),
     ];
     for (source, want) in cases {
         let got: Vec<_> = tag_source(source)
             .unwrap()
             .into_iter()
             .map(|t| t.concept)
-            .filter(|c| *c != Concept::Closure || *want == Concept::Closure)
             .collect();
         assert_eq!(got, [*want], "{source}");
     }
+}
+
+#[test]
+fn async_closure_and_supertrait_bounds() {
+    let concepts = |s: &str| -> Vec<Concept> {
+        tag_source(s)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.concept)
+            .collect()
+    };
+    assert_eq!(
+        concepts("fn f() { let c = async |x| x; }"),
+        [Concept::AsyncFn, Concept::Closure]
+    );
+    assert_eq!(
+        concepts("trait T: Clone { type A: Copy; }"),
+        [Concept::Trait, Concept::TraitBounds]
+    );
 }
 
 #[test]
@@ -187,8 +204,7 @@ fn tags_go_to_the_narrowest_node() {
     )
     .unwrap();
     fs::write(dir.path().join("b.py"), "x = 1\n").unwrap();
-    let mut external = node("ext", "a.rs", NodeKind::External, 1, 7);
-    external.kind = NodeKind::External;
+    let external = node("ext", "a.rs", NodeKind::External, 1, 7);
     let nodes = vec![
         node("file", "a.rs", NodeKind::File, 1, 7),
         node("impl", "a.rs", NodeKind::Impl, 2, 7),

@@ -164,8 +164,9 @@ impl Concept {
 /// One place where a concept is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Tag {
-    /// The line range of the syntax that matched. It is small: a keyword, a
-    /// name or a parameter list, not a whole block.
+    /// The line range of the syntax that matched. It is small, a keyword, a
+    /// name, a parameter or bound list, never a whole block, but a long list
+    /// can still cover several lines.
     pub span: Span,
     /// What the code uses there.
     pub concept: Concept,
@@ -183,7 +184,7 @@ const QUERIES: &[(Concept, &str)] = &[
     ),
     (
         Concept::TraitBounds,
-        "(type_parameter bounds: (trait_bounds) @c) (where_clause \"where\" @c)",
+        "(type_parameter bounds: (trait_bounds) @c) (trait_item bounds: (trait_bounds) @c) (associated_type bounds: (trait_bounds) @c) (where_clause \"where\" @c)",
     ),
     (
         Concept::Lifetimes,
@@ -210,7 +211,6 @@ static COMPILED: LazyLock<Vec<(Concept, Query)>> = LazyLock::new(|| {
         .iter()
         .map(|&(concept, text)| {
             // The queries are constants; the tests compile them all.
-            #[allow(clippy::expect_used)]
             let query = Query::new(&tree_sitter_rust::LANGUAGE.into(), text)
                 .expect("a concept query is valid for the pinned tree-sitter-rust");
             (concept, query)
@@ -268,7 +268,8 @@ fn line(row: usize) -> u32 {
 /// goes to the narrowest node of its file whose span holds it, so a method's
 /// tags are on the method and not also on its `impl` block or the file. Nodes
 /// that are external or [`NodeKind::Unknown`] (enrichment found no definition,
-/// so the span is not trustworthy), have no file or span, are not in a Rust file
+/// so the span is not trustworthy; tags inside such a node then go to the
+/// enclosing node), have no file or span, are not in a Rust file
 /// or whose file cannot be read get no entry. Where nodes share a span, a node
 /// that is not a file wins.
 pub fn tag_nodes(repo: &Path, nodes: &[Node]) -> BTreeMap<NodeId, Vec<Tag>> {
