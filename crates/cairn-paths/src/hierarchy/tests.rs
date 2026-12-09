@@ -2,7 +2,9 @@ use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
 
-use cairn_core::{Confidence, HierarchyId, HierarchyLevel, NodeId, Relation};
+use cairn_core::{
+    Confidence, HierarchyId, HierarchyItem, HierarchyLevel, NodeCategory, NodeId, Relation,
+};
 use cairn_graph::load::Graph;
 
 use super::testing::{GraphJson, rust_notes, synthetic_flat, synthetic_workspace};
@@ -484,4 +486,50 @@ fn real_graph_nests_enum_variants_under_their_enum() {
         .get(&id("sym:src_error_noteserror_badid"))
         .expect("BadId item");
     assert_eq!(item.parent, Some(id("sym:src_error_noteserror")));
+}
+
+fn count(item: &HierarchyItem, category: NodeCategory) -> (u32, u32) {
+    item.counts
+        .iter()
+        .find(|c| c.category == category)
+        .map_or((0, 0), |c| (c.files, c.symbols))
+}
+
+#[test]
+fn counts_files_and_symbols_per_category_up_the_tree() {
+    let mut j = GraphJson::new();
+    j.file("src/a.rs", Some(0));
+    j.sym("a_f", "f()", "src/a.rs", 3, Some(0));
+    j.sym("a_g", "g()", "src/a.rs", 6, Some(0));
+    j.file("Cargo.toml", Some(1));
+    j.file("docs/guide.md", Some(1));
+    j.file("tests/t.rs", Some(1));
+    j.sym("t_x", "x()", "tests/t.rs", 3, Some(1));
+    let g = j.graph();
+    let tree = tree_of(&g);
+
+    let root = tree.root();
+    assert_eq!(count(root, NodeCategory::Code), (1, 2));
+    assert_eq!(count(root, NodeCategory::Config), (1, 0));
+    assert_eq!(count(root, NodeCategory::Docs), (1, 0));
+    assert_eq!(count(root, NodeCategory::Test), (1, 1));
+    assert_eq!(count(root, NodeCategory::Infra), (0, 0));
+    // One entry per category present, in the order of NodeCategory.
+    let cats: Vec<_> = root.counts.iter().map(|c| c.category).collect();
+    assert_eq!(
+        cats,
+        [
+            NodeCategory::Code,
+            NodeCategory::Config,
+            NodeCategory::Docs,
+            NodeCategory::Test
+        ]
+    );
+    // A file counts itself; a symbol counts itself.
+    let file = tree.get(&id("file:src/a.rs")).unwrap();
+    assert_eq!(count(file, NodeCategory::Code), (1, 2));
+    let sym = tree.get(&id("sym:a_f")).unwrap();
+    assert_eq!(count(sym, NodeCategory::Code), (0, 1));
+    let module = tree.get(&id("mod:src")).unwrap();
+    assert_eq!(count(module, NodeCategory::Code), (1, 2));
 }
