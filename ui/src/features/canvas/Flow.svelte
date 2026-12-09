@@ -507,7 +507,8 @@
     border-radius: 999px;
     padding: 1px 8px;
     white-space: nowrap;
-    pointer-events: none;
+    /* xyflow sets pointer-events inline; a label (above the cards when lit) must never take a card's click. */
+    pointer-events: none !important;
   }
   /* A lit label sits above the cards (its inline z-index is the edge's, under them). */
   .canvas :global(.cairn-edge-label.lit) { color: var(--accent); border-color: var(--accent-line); z-index: 1000 !important; }
