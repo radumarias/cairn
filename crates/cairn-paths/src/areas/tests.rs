@@ -223,8 +223,10 @@ fn names_come_from_paths_never_say_community_and_stay_unique() {
     let mut j = GraphJson::new();
     for path in [
         "Community/f.rs",
-        "c/part0.rs",
-        "d/part0.rs",
+        "a/util/f.rs",
+        "a/g.rs",
+        "b/util/f.rs",
+        "b/g.rs",
         "w/mod.rs",
         "src/lib.rs",
         "big/x.rs",
