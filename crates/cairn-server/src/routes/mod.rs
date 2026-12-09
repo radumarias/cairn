@@ -1,8 +1,27 @@
-//! `routes` module.
+//! The routes. `explorer` is M1. The other modules belong to later tasks and
+//! are stubs whose `router()` is empty; the task that fills one adds its
+//! routes there.
+
+use axum::Router;
+
+use crate::state::AppState;
 
 pub mod agents;
 pub mod ask;
 pub mod change;
+pub mod explorer;
 pub mod narration;
 pub mod paths;
 pub mod progress;
+
+/// Every API route, relative to the token.
+pub fn api() -> Router<AppState> {
+    Router::new()
+        .merge(explorer::router())
+        .merge(paths::router())
+        .merge(progress::router())
+        .merge(narration::router())
+        .merge(ask::router())
+        .merge(change::router())
+        .merge(agents::router())
+}
