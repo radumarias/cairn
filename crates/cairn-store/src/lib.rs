@@ -3,15 +3,18 @@
 
 pub mod bundle;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cairn_core::{Progress, ProgressState, StepId};
+use cairn_core::{NarrationSlot, NodeId, Progress, ProgressState, SlotKind, StepId};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// Embedded migrations, applied in order; the index plus one is the schema version.
 const MIGRATIONS: &[&str] = &["
 CREATE TABLE narration (
+    slot_kind      TEXT NOT NULL,
+    slot_id        TEXT NOT NULL,
     content_hash   TEXT NOT NULL,
     prompt_version TEXT NOT NULL,
     provider       TEXT NOT NULL,
@@ -19,7 +22,8 @@ CREATE TABLE narration (
     level          TEXT NOT NULL,
     language       TEXT NOT NULL,
     text           TEXT NOT NULL,
-    PRIMARY KEY (content_hash, prompt_version, provider, model, level, language)
+    touched_at     INTEGER NOT NULL,
+    PRIMARY KEY (slot_kind, slot_id, content_hash, prompt_version, provider, model, level, language)
 );
 CREATE TABLE progress (
     learner      TEXT NOT NULL,
@@ -38,29 +42,78 @@ CREATE TABLE setting (
 );
 "];
 
+/// A database failure. It carries SQLite's error text but never the SQL.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct DbError {
+    message: String,
+    busy: bool,
+}
+
+impl DbError {
+    /// True when the database was locked by another connection.
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+}
+
+impl From<rusqlite::Error> for DbError {
+    fn from(e: rusqlite::Error) -> Self {
+        use rusqlite::Error as E;
+        let (message, busy) = match &e {
+            E::SqliteFailure(f, _) | E::SqlInputError { error: f, .. } => (
+                f.to_string(),
+                f.code == rusqlite::ErrorCode::DatabaseBusy
+                    || f.code == rusqlite::ErrorCode::DatabaseLocked,
+            ),
+            E::QueryReturnedNoRows => ("query returned no rows".to_owned(), false),
+            _ => ("database error".to_owned(), false),
+        };
+        Self { message, busy }
+    }
+}
+
 /// Errors from the store.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     /// The database failed.
     #[error("store database error: {0}")]
-    Db(#[from] rusqlite::Error),
+    Db(#[from] DbError),
     /// The `.cairn` directory could not be created.
     #[error("store io error: {0}")]
     Io(#[from] std::io::Error),
+    /// The repository directory does not exist.
+    #[error("repository directory {0} does not exist")]
+    NoRepo(PathBuf),
     /// The database was written by a newer Cairn.
     #[error("database schema version {0} is newer than this build supports")]
     TooNew(usize),
+    /// The database could not be put into WAL mode.
+    #[error("could not enable WAL journal mode (got {0:?})")]
+    NoWal(String),
     /// A setting name looks like a credential; Cairn never stores those.
     #[error("setting name {0:?} looks like a credential and is refused")]
     CredentialSetting(String),
+    /// A setting value looks like a credential; Cairn never stores those.
+    #[error("value of setting {0:?} looks like a credential and is refused")]
+    CredentialValue(String),
     /// A stored progress state is not one this build knows.
     #[error("unknown progress state {0:?}")]
     BadState(String),
 }
 
-/// The full key of a cached narration. All six fields must match to hit.
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Db(e.into())
+    }
+}
+
+/// The full key of a cached narration. All seven fields must match to hit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NarrationKey {
+    /// Where the narration appears, so identical code in two places is cached
+    /// separately. For a file span use a [`SlotKind::Node`] slot with the file path.
+    pub slot: NarrationSlot,
     /// Content hash of the source span.
     pub content_hash: String,
     /// Version of the prompt.
@@ -90,6 +143,73 @@ fn state_str(s: ProgressState) -> &'static str {
     }
 }
 
+fn slot_kind_str(k: SlotKind) -> &'static str {
+    match k {
+        SlotKind::Node => "node",
+        SlotKind::Step => "step",
+        SlotKind::Area => "area",
+        SlotKind::PathIntro => "path_intro",
+    }
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Words that mark a credential wherever they appear in a name.
+const DENY_WORDS: &[&str] = &[
+    "secret",
+    "password",
+    "passwd",
+    "pwd",
+    "credential",
+    "auth",
+    "bearer",
+];
+
+/// Words that mark a credential only when they end the name, so `api_key` and
+/// `OPENAI_TOKEN` are refused but `ask_token_budget` is not.
+const DENY_LAST_WORDS: &[&str] = &["key", "apikey", "token"];
+
+/// Split a name into lowercase words on `_ - .`, whitespace and camelCase humps.
+fn name_words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut prev_lower = false;
+    for c in name.chars() {
+        if matches!(c, '_' | '-' | '.') || c.is_whitespace() {
+            words.push(String::new());
+            prev_lower = false;
+            continue;
+        }
+        if c.is_uppercase() && prev_lower {
+            words.push(String::new());
+        }
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        words.last_mut().unwrap().extend(c.to_lowercase());
+    }
+    words.retain(|w| !w.is_empty());
+    words
+}
+
+fn name_looks_secret(name: &str) -> bool {
+    let words = name_words(name);
+    words.iter().any(|w| DENY_WORDS.contains(&w.as_str()))
+        || words
+            .last()
+            .is_some_and(|w| DENY_LAST_WORDS.contains(&w.as_str()))
+}
+
+fn value_looks_secret(value: &str) -> bool {
+    let v = value.trim();
+    let lower = v.to_ascii_lowercase();
+    ["sk-", "ghp_", "github_pat_", "bearer "]
+        .iter()
+        .any(|p| lower.starts_with(p))
+        || lower.contains("api_key=")
+}
+
 fn parse_state(s: &str) -> Result<ProgressState, StoreError> {
     Ok(match s {
         "read" => ProgressState::Read,
@@ -102,16 +222,34 @@ fn parse_state(s: &str) -> Result<ProgressState, StoreError> {
 
 impl Store {
     /// Open `<repo>/.cairn/cairn.db`, creating it and migrating as needed.
+    ///
+    /// The repository directory must exist; only `.cairn` is created, with a
+    /// `.gitignore` that keeps the database out of version control.
     pub fn open(repo: &Path) -> Result<Self, StoreError> {
+        if !repo.is_dir() {
+            return Err(StoreError::NoRepo(repo.to_owned()));
+        }
         let dir = repo.join(".cairn");
-        std::fs::create_dir_all(&dir)?;
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {
+                // Best effort: a lost race means another opener wrote it.
+                let _ = std::fs::write(dir.join(".gitignore"), "cairn.db*\n");
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
         Self::open_file(&dir.join("cairn.db"))
     }
 
     fn open_file(path: &Path) -> Result<Self, StoreError> {
         let mut conn = Connection::open(path)?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        // Refuse a newer schema before any pragma that writes.
+        let version: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version > MIGRATIONS.len() {
+            return Err(StoreError::TooNew(version));
+        }
+        enable_wal(&conn)?;
         migrate(&mut conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -122,14 +260,18 @@ impl Store {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Look up a narration by its full key.
+    /// Look up a narration by its full key and mark it as used.
     pub fn get_narration(&self, k: &NarrationKey) -> Result<Option<String>, StoreError> {
         Ok(self
             .conn()
             .query_row(
-                "SELECT text FROM narration WHERE content_hash=?1 AND prompt_version=?2 \
-                 AND provider=?3 AND model=?4 AND level=?5 AND language=?6",
+                "UPDATE narration SET touched_at=?1 WHERE slot_kind=?2 AND slot_id=?3 \
+                 AND content_hash=?4 AND prompt_version=?5 AND provider=?6 AND model=?7 \
+                 AND level=?8 AND language=?9 RETURNING text",
                 params![
+                    now_secs(),
+                    slot_kind_str(k.slot.kind),
+                    k.slot.id,
                     k.content_hash,
                     k.prompt_version,
                     k.provider,
@@ -145,24 +287,58 @@ impl Store {
     /// Store a narration, replacing one with the same key.
     pub fn put_narration(&self, k: &NarrationKey, text: &str) -> Result<(), StoreError> {
         self.conn().execute(
-            "INSERT OR REPLACE INTO narration VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT OR REPLACE INTO narration (slot_kind, slot_id, content_hash, \
+             prompt_version, provider, model, level, language, text, touched_at) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
+                slot_kind_str(k.slot.kind),
+                k.slot.id,
                 k.content_hash,
                 k.prompt_version,
                 k.provider,
                 k.model,
                 k.level,
                 k.language,
-                text
+                text,
+                now_secs()
             ],
         )?;
         Ok(())
     }
 
+    /// Delete one narration. Returns whether it existed.
+    pub fn delete_narration(&self, k: &NarrationKey) -> Result<bool, StoreError> {
+        let n = self.conn().execute(
+            "DELETE FROM narration WHERE slot_kind=?1 AND slot_id=?2 AND content_hash=?3 \
+             AND prompt_version=?4 AND provider=?5 AND model=?6 AND level=?7 AND language=?8",
+            params![
+                slot_kind_str(k.slot.kind),
+                k.slot.id,
+                k.content_hash,
+                k.prompt_version,
+                k.provider,
+                k.model,
+                k.level,
+                k.language
+            ],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Delete every narration not read or written in the last `max_age`.
+    /// Returns how many were removed.
+    pub fn prune_narrations(&self, max_age: Duration) -> Result<usize, StoreError> {
+        let cutoff = now_secs().saturating_sub(max_age.as_secs() as i64);
+        Ok(self
+            .conn()
+            .execute("DELETE FROM narration WHERE touched_at < ?1", [cutoff])?)
+    }
+
     /// Record or update a learner's progress on a step.
     pub fn set_progress(&self, p: &Progress) -> Result<(), StoreError> {
         self.conn().execute(
-            "INSERT OR REPLACE INTO progress VALUES (?1,?2,?3,?4)",
+            "INSERT OR REPLACE INTO progress (learner, step, state, content_hash) \
+             VALUES (?1,?2,?3,?4)",
             params![
                 p.learner,
                 p.step.as_str(),
@@ -199,41 +375,43 @@ impl Store {
         Ok(out)
     }
 
-    /// Set the note on a node; an empty body removes it.
-    pub fn set_note(&self, node_id: &str, body: &str) -> Result<(), StoreError> {
+    /// Set the note on a node; a blank body removes it.
+    pub fn set_note(&self, node: &NodeId, body: &str) -> Result<(), StoreError> {
         let conn = self.conn();
-        if body.is_empty() {
-            conn.execute("DELETE FROM note WHERE node_id=?1", [node_id])?;
+        if body.trim().is_empty() {
+            conn.execute("DELETE FROM note WHERE node_id=?1", [node.as_str()])?;
         } else {
             conn.execute(
-                "INSERT OR REPLACE INTO note VALUES (?1,?2)",
-                params![node_id, body],
+                "INSERT OR REPLACE INTO note (node_id, body) VALUES (?1,?2)",
+                params![node.as_str(), body],
             )?;
         }
         Ok(())
     }
 
     /// The note on a node, if any.
-    pub fn get_note(&self, node_id: &str) -> Result<Option<String>, StoreError> {
+    pub fn get_note(&self, node: &NodeId) -> Result<Option<String>, StoreError> {
         Ok(self
             .conn()
-            .query_row("SELECT body FROM note WHERE node_id=?1", [node_id], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT body FROM note WHERE node_id=?1",
+                [node.as_str()],
+                |r| r.get(0),
+            )
             .optional()?)
     }
 
-    /// Set a setting. Names that look like credentials are refused (R2).
+    /// Set a setting. Cairn never stores credentials (R3), so names and values
+    /// that look like one are refused.
     pub fn set_setting(&self, name: &str, value: &str) -> Result<(), StoreError> {
-        let lower = name.to_ascii_lowercase();
-        if ["key", "token", "secret", "password", "credential"]
-            .iter()
-            .any(|w| lower.contains(w))
-        {
+        if name_looks_secret(name) {
             return Err(StoreError::CredentialSetting(name.into()));
         }
+        if value_looks_secret(value) {
+            return Err(StoreError::CredentialValue(name.into()));
+        }
         self.conn().execute(
-            "INSERT OR REPLACE INTO setting VALUES (?1,?2)",
+            "INSERT OR REPLACE INTO setting (name, value) VALUES (?1,?2)",
             params![name, value],
         )?;
         Ok(())
@@ -247,6 +425,33 @@ impl Store {
                 r.get(0)
             })
             .optional()?)
+    }
+}
+
+/// Put the database in WAL mode. Switching can fail with BUSY when another
+/// connection is doing the same on a fresh file, so check first and retry.
+fn enable_wal(conn: &Connection) -> Result<(), StoreError> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+        if mode.eq_ignore_ascii_case("wal") {
+            return Ok(());
+        }
+        let mut got = String::new();
+        match conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| {
+            got = r.get(0)?;
+            Ok(())
+        }) {
+            Ok(()) if got.eq_ignore_ascii_case("wal") => return Ok(()),
+            Ok(()) => return Err(StoreError::NoWal(got)),
+            Err(e) => {
+                let e = DbError::from(e);
+                if !e.is_busy() || Instant::now() >= deadline {
+                    return Err(e.into());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 }
 
@@ -270,6 +475,10 @@ mod tests {
 
     fn key() -> NarrationKey {
         NarrationKey {
+            slot: NarrationSlot {
+                kind: SlotKind::Node,
+                id: "n1".into(),
+            },
             content_hash: "h1".into(),
             prompt_version: "p1".into(),
             provider: "claude-code".into(),
@@ -306,7 +515,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::open(dir.path()).unwrap();
         s.put_narration(&key(), "text").unwrap();
-        let variants: [fn(&mut NarrationKey); 6] = [
+        let variants: [fn(&mut NarrationKey); 7] = [
+            |k| k.slot.id = "n2".into(),
             |k| k.content_hash = "h2".into(),
             |k| k.prompt_version = "p2".into(),
             |k| k.provider = "codex".into(),
@@ -341,17 +551,25 @@ mod tests {
         assert_eq!(s.list_progress("local").unwrap(), vec![p2]);
         assert!(s.list_progress("other").unwrap().is_empty());
 
-        s.set_note("n", "hello").unwrap();
-        assert_eq!(s.get_note("n").unwrap().as_deref(), Some("hello"));
-        s.set_note("n", "").unwrap();
-        assert_eq!(s.get_note("n").unwrap(), None);
+        let n = NodeId::new("n");
+        s.set_note(&n, "hello").unwrap();
+        assert_eq!(s.get_note(&n).unwrap().as_deref(), Some("hello"));
+        s.set_note(&n, "  \n").unwrap();
+        assert_eq!(s.get_note(&n).unwrap(), None);
     }
 
     #[test]
     fn no_credentials_stored() {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::open(dir.path()).unwrap();
-        for name in ["api_key", "OPENAI_TOKEN", "secret"] {
+        for name in [
+            "api_key",
+            "OPENAI_TOKEN",
+            "secret",
+            "apiKey",
+            "db.password",
+            "x-auth",
+        ] {
             assert!(matches!(
                 s.set_setting(name, "x"),
                 Err(StoreError::CredentialSetting(_))
@@ -401,5 +619,143 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
+    }
+
+    #[test]
+    fn setting_names_match_whole_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        for name in [
+            "max_tokens",
+            "ask_token_budget",
+            "keyboard_layout",
+            "author",
+        ] {
+            s.set_setting(name, "1")
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+
+    #[test]
+    fn credential_values_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        for v in [
+            "sk-abc",
+            "sk-ant-api03-x",
+            "ghp_abc",
+            "github_pat_x",
+            "Bearer abc",
+            "OPENAI_API_KEY=abc",
+        ] {
+            assert!(
+                matches!(
+                    s.set_setting("note", v),
+                    Err(StoreError::CredentialValue(_))
+                ),
+                "{v}"
+            );
+        }
+        s.set_setting("note", "a skeleton key-less value").unwrap();
+    }
+
+    #[test]
+    fn same_code_in_two_slots_is_cached_separately() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        let mut other = key();
+        other.slot.id = "n2".into();
+        s.put_narration(&key(), "one").unwrap();
+        s.put_narration(&other, "two").unwrap();
+        assert_eq!(s.get_narration(&key()).unwrap().as_deref(), Some("one"));
+        assert_eq!(s.get_narration(&other).unwrap().as_deref(), Some("two"));
+        assert!(s.delete_narration(&other).unwrap());
+        assert!(!s.delete_narration(&other).unwrap());
+        assert_eq!(s.get_narration(&other).unwrap(), None);
+    }
+
+    #[test]
+    fn prune_removes_untouched_narrations() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        s.put_narration(&key(), "text").unwrap();
+        s.conn()
+            .execute("UPDATE narration SET touched_at = touched_at - 1000", [])
+            .unwrap();
+        // A read refreshes it, so it survives.
+        assert!(s.get_narration(&key()).unwrap().is_some());
+        assert_eq!(s.prune_narrations(Duration::from_secs(500)).unwrap(), 0);
+        s.conn()
+            .execute("UPDATE narration SET touched_at = touched_at - 1000", [])
+            .unwrap();
+        assert_eq!(s.prune_narrations(Duration::from_secs(500)).unwrap(), 1);
+        assert_eq!(s.get_narration(&key()).unwrap(), None);
+    }
+
+    #[test]
+    fn concurrent_open_of_fresh_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(16));
+        let handles: Vec<_> = (0..16)
+            .map(|_| {
+                let path = dir.path().to_owned();
+                let b = barrier.clone();
+                std::thread::spawn(move || {
+                    b.wait();
+                    Store::open(&path).map(|_| ())
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap().unwrap();
+        }
+    }
+
+    #[test]
+    fn too_new_schema_refused_before_wal() {
+        let dir = tempfile::tempdir().unwrap();
+        let cairn = dir.path().join(".cairn");
+        std::fs::create_dir(&cairn).unwrap();
+        let db = cairn.join("cairn.db");
+        Connection::open(&db)
+            .unwrap()
+            .pragma_update(None, "user_version", 999)
+            .unwrap();
+        assert!(matches!(
+            Store::open(dir.path()),
+            Err(StoreError::TooNew(999))
+        ));
+        let mode: String = Connection::open(&db)
+            .unwrap()
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "delete");
+    }
+
+    #[test]
+    fn open_requires_repo_and_writes_gitignore() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("nope");
+        assert!(matches!(Store::open(&missing), Err(StoreError::NoRepo(_))));
+        assert!(!missing.exists());
+        Store::open(dir.path()).unwrap();
+        let ignore = std::fs::read_to_string(dir.path().join(".cairn/.gitignore")).unwrap();
+        assert!(ignore.contains("cairn.db*"));
+    }
+
+    #[test]
+    fn db_errors_carry_no_sql() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        let err = s
+            .conn()
+            .execute("INSERT INTO nope (secret_col) VALUES (1)", [])
+            .map_err(StoreError::from)
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            !msg.contains("secret_col") && !msg.contains("INSERT"),
+            "{msg}"
+        );
     }
 }
