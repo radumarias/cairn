@@ -216,7 +216,7 @@ function moreCard(owner: string, folded: Card[]): Card {
 /**
  * Fold a level to the card budget. The most connected top-level items are kept,
  * the rest fold into a `+N more` card; the cards left over are shared out among
- * the containers one at a time, in display order, and each container folds what
+ * the containers in display order (two to start, then one per round), and each container folds what
  * does not fit into its own `+N more`. A container left with fewer than two
  * cards is drawn as a plain card.
  */
@@ -256,9 +256,11 @@ export function foldLevel(src: LevelSource, opts: FoldOptions = {}): Level {
     for (const id of wanting) {
       if (left <= 0) break;
       const n = alloc.get(id)!;
-      if (n < innerOf.get(id)!.cards.length) {
-        alloc.set(id, n + 1);
-        left--;
+      // A container needs two cards to be drawn as one, so its first share is two.
+      const step = n === 0 ? 2 : 1;
+      if (n < innerOf.get(id)!.cards.length && left >= step) {
+        alloc.set(id, n + step);
+        left -= step;
         progress = true;
       }
     }

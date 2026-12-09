@@ -137,6 +137,13 @@ describe("foldLevel", () => {
     expect(open.blocks[1]!.inner).toHaveLength(30);
   });
 
+  it("gives a container its first two cards together, so none is spent on a plain card", () => {
+    const inner = (i: number) => ({ cards: Array.from({ length: 5 }, (_, k) => card(`c${i}/k${k}`)), links: [] });
+    // Three items and four cards left: two containers drawn, not one and two wasted singles.
+    const lv = foldLevel(source(3, [], inner), { budget: 7 });
+    expect(lv.blocks.map((b) => b.inner.length)).toEqual([2, 2, 0]);
+  });
+
   it("draws a container with fewer than two cards as a plain card", () => {
     const lv = foldLevel(source(1, [], () => ({ cards: [card("only")], links: [] })));
     expect(lv.blocks[0]!.inner).toEqual([]);

@@ -76,6 +76,26 @@ test("the card canvas is the default view and drills from areas to a file's symb
   await expect(level(page)).toContainText(/\d+ areas/);
 });
 
+test("Back, Forward and reload return to a level with no node (an area)", async ({ page }) => {
+  await page.goto(url(""));
+  await page.getByRole("button", { name: /^Open area .*store/ }).click();
+  await expect(page).toHaveURL(/#\/explore\?in=area/);
+  await expect(level(page)).toContainText(/\d+ parts/);
+  await page.locator('[data-card="file:src/handler.rs"]').click();
+  await expect(level(page)).toContainText(/handler\.rs\s+\d+ symbols/);
+
+  await page.goBack();
+  await expect(level(page)).toContainText(/\d+ parts/);
+  await expect(crumbs(page).locator("[aria-current=location]")).toContainText("store");
+  await page.reload();
+  await expect(level(page)).toContainText(/\d+ parts/);
+  await expect(crumbs(page).locator("[aria-current=location]")).toContainText("store");
+  await page.goBack();
+  await expect(level(page)).toContainText(/\d+ areas/);
+  await page.goForward();
+  await expect(level(page)).toContainText(/\d+ parts/);
+});
+
 test("zoom controls, and the minimap once the reader moves away from the whole level", async ({ page }) => {
   await page.goto(url("#/explore"));
   await expect(level(page)).toBeVisible();

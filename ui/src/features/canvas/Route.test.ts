@@ -76,6 +76,53 @@ describe("card canvas", () => {
     await waitFor(() => expect(level()).toHaveTextContent("pebble 2 areas"));
   });
 
+  it("keeps a level with no node in the URL, so Back returns to it", async () => {
+    const ws = setup();
+    await waitFor(() => expect(groupEl("area:serving")).not.toBeNull());
+    await fireEvent.click(groupEl("area:serving")!);
+    expect(location.hash).toBe("#/explore?in=area%3Aserving");
+    await waitFor(() => expect(level()).toHaveTextContent("server and router 4 parts"));
+    await fireEvent.click(cardEl("file:src/server.rs")!);
+    expect(location.hash).toBe("#/node?id=server_rs");
+    // What Back does: the fragment goes back to the area.
+    location.hash = "#/explore?in=area%3Aserving";
+    await waitFor(() => expect(ws.trail.map((c) => c.id)).toEqual(["repo", "area:serving"]));
+    expect(ws.selection).toBeNull();
+    await waitFor(() => expect(level()).toHaveTextContent("server and router 4 parts"));
+    // And to the top, which the first drill wrote into the entry it left.
+    location.hash = "#/explore?in=repo";
+    await waitFor(() => expect(ws.trail.map((c) => c.id)).toEqual(["repo"]));
+  });
+
+  it("opens the level a URL names on load, building the breadcrumb to it", async () => {
+    history.replaceState(null, "", "#/explore?in=mod%3Asrc");
+    const ws = setup();
+    await waitFor(() => expect(ws.trail.at(-1)?.id).toBe("mod:src"));
+    expect(ws.trail[0]!.id).toBe("repo");
+    await waitFor(() => expect(level()).toHaveTextContent("src 5 items"));
+  });
+
+  it("opens an area a URL names, and ignores one the graph does not have", async () => {
+    history.replaceState(null, "", "#/explore?in=area%3Astorage");
+    const ws = setup();
+    await waitFor(() => expect(ws.trail.map((c) => c.id)).toEqual(["repo", "area:storage"]));
+    location.hash = "#/explore?in=nowhere";
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ws.trail.map((c) => c.id)).toEqual(["repo", "area:storage"]);
+  });
+
+  it("opens a card from the level on screen even when the breadcrumb has moved on", async () => {
+    const ws = setup();
+    await waitFor(() => expect(groupEl("area:serving")).not.toBeNull());
+    await fireEvent.click(groupEl("area:serving")!);
+    await waitFor(() => expect(level()).toHaveTextContent("server and router 4 parts"));
+    // A selection whose breadcrumb is still loading cuts it to the root; the area stays on screen.
+    ws.select("somewhere_else");
+    expect(ws.trail.map((c) => c.id)).toEqual(["repo"]);
+    await fireEvent.click(cardEl("file:src/router.rs")!);
+    expect(ws.trail.map((c) => c.id)).toEqual(["repo", "area:serving", "file:src/router.rs"]);
+  });
+
   it("drills through the container when a card inside it is opened", async () => {
     const ws = setup();
     await waitFor(() => expect(cardEl("file:src/server.rs")).not.toBeNull());

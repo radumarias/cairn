@@ -51,6 +51,15 @@ describe("CanvasData", () => {
     expect(loaded.length).toBeLessThanOrEqual(2);
   });
 
+  it("does not load containers for children in hidden categories", async () => {
+    const api = fixtureApi();
+    const opts = { granularity: "symbols" as const, budget: 3 };
+    await new CanvasData(api).level({ id: "mod:src", level: "module", label: "src", node: null }, { ...opts, hidden: ["code"] });
+    expect(api.calls.filter((c) => c.startsWith("file:"))).toEqual([]);
+    await new CanvasData(api).level({ id: "mod:src", level: "module", label: "src", node: null }, { ...opts, hidden: ["test"] });
+    expect(api.calls.filter((c) => c.startsWith("file:")).length).toBeGreaterThan(0);
+  });
+
   it("draws a container whose view cannot be read as a plain card", async () => {
     const api = fixtureApi();
     const failing: CanvasApi = {
@@ -65,6 +74,14 @@ describe("CanvasData", () => {
     const api = fixtureApi();
     const lv = await new CanvasData({ ...api, repo: async () => ({ ...(await api.repo()), areas: [] }) }).level(null);
     expect(lv.items.map((i) => i.card.id)).toEqual(["pkg:pebble"]);
+  });
+
+  it("builds the breadcrumb down to an item or an area, and none for an unknown id", async () => {
+    const data = new CanvasData(fixtureApi());
+    expect((await data.trailTo("file:src/server.rs"))!.map((c) => c.id)).toEqual(["repo", "area:serving", "mod:src", "file:src/server.rs"]);
+    expect((await data.trailTo("area:storage"))!.map((c) => c.level)).toEqual(["repo", "area"]);
+    expect((await data.trailTo("repo"))!.map((c) => c.id)).toEqual(["repo"]);
+    expect(await data.trailTo("nowhere")).toBeNull();
   });
 
   it("says when an area is gone", async () => {

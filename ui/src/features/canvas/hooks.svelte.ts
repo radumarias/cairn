@@ -33,7 +33,9 @@ export interface CanvasOverlay {
 }
 
 class CanvasHooks {
-  overlays = $state<CanvasOverlay[]>([]);
+  // Raw, so the remover below can find its overlay by identity; overlays bring
+  // their own reactive state.
+  overlays = $state.raw<CanvasOverlay[]>([]);
   /** Cards to focus, by card id or node id; `seq` changes on every request so asking twice refits. */
   focus = $state<{ ids: string[]; seq: number } | null>(null);
   #seq = 0;

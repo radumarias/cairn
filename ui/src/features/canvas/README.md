@@ -22,8 +22,11 @@ the level it sits in, with that card selected.
 
 Clicking a card with children drills into it (`workspace.drill`); a leaf is
 selected and opens in the Info tab. A card inside a container drills through the
-container. The URL is written the way the shell expects (`#/node?id=` for a step
-with a node), so Back, reload, Esc and the breadcrumb need nothing from the canvas.
+container. A step with a node is a selection and uses the shell's `#/node?id=`;
+a step without one (an area, a directory) is kept as `#/explore?in=<id>` (`url.ts`,
+also the view's `crumbHref`), so Back, Forward, reload, Esc and the breadcrumb come
+back to it. On such a fragment the canvas moves the breadcrumb to that step, or
+rebuilds it from the graph (`CanvasData.trailTo`) when it is not on the breadcrumb.
 
 At most 60 cards are on a screen (`MAX_CARDS`): the most connected items are kept
 and the rest fold into a `+N more` card; what is left of the budget is shared out
@@ -56,7 +59,8 @@ The minimap appears once the reader zooms or pans away from the fitted view.
   (hierarchy or area id) to match on.
 - **Tour focus**: `focusCanvas(ids)` rings the cards (by card id or node id) and fits
   the view to them; `focusCanvas(null)` clears it. To move the canvas to another
-  level first, change the breadcrumb (`workspace.drill` / `jump`, or a `#/node?id=` link).
+  level first, change the breadcrumb (`workspace.drill` / `jump`), or link to
+  `#/node?id=<node>` or `#/explore?in=<item or area id>`.
 
 ## Files
 
@@ -69,3 +73,4 @@ The minimap appears once the reader zooms or pans away from the fitted view.
 | `data.ts` | reads a level from the API (`getRepo`, `getHierarchy`) |
 | `layout.ts`, `run-layout.ts`, `layout.worker.ts` | the layout, and where it runs |
 | `hooks.svelte.ts` | overlays and tour focus |
+| `url.ts` | the canvas's place in the fragment (`#/explore?in=`) |

@@ -12,7 +12,7 @@
     type Node,
   } from "@xyflow/svelte";
   import { tick, untrack } from "svelte";
-  import { NO_SELECTION, nodeHash, type Crumb, type Workspace } from "../../lib/workspace";
+  import { parseLocation, type Crumb, type Workspace } from "../../lib/workspace";
   import CardNode from "./CardNode.svelte";
   import type { CanvasData } from "./data";
   import GroupNode from "./GroupNode.svelte";
@@ -21,6 +21,7 @@
   import LinkEdge from "./LinkEdge.svelte";
   import { MAX_CARDS, foldLevel, isMore, neighbours, type Block, type CanvasEdge, type Card, type Level } from "./model";
   import { runLayout } from "./run-layout";
+  import { crumbHash, levelIn } from "./url";
   import { CanvasUi, provideCanvasUi } from "./ui.svelte";
   import ZoomControls from "./ZoomControls.svelte";
 
@@ -42,19 +43,19 @@
   let edges = $state.raw<Edge[]>([]);
   let level = $state.raw<Level | null>(null);
   let placed = $state.raw<LayoutResult | null>(null);
-  /** The breadcrumb step on screen, by index. */
-  let shownIndex = $state(-1);
+  /** The breadcrumb down to the level on screen (the trail it was loaded from may have moved on since). */
+  let shownTrail: readonly Crumb[] = [];
   let loading = $state(false);
   let error = $state<string | null>(null);
   /** Per level key, what the reader unfolded there. */
   let unfolded = $state.raw(new Map<string, ReadonlySet<string>>());
   let host = $state<HTMLDivElement>();
   let retry = $state(0);
-  /** Zoomed out far enough that small text is unreadable: cards show fewer, larger words. */
   /** Whether the whole level is in view (after a fit); the minimap shows once the reader zooms or pans away. */
   let fitted = $state(true);
   const FAR_BELOW = 0.72;
   const viewport = useViewport();
+  /** Zoomed out far enough that small text is unreadable: cards show fewer, larger words. */
   const far = $derived(viewport.current.zoom < FAR_BELOW);
   /** Further out still: names only. */
   const farther = $derived(viewport.current.zoom < 0.45);
@@ -98,7 +99,7 @@
     error = null;
     try {
       let i = index;
-      const opts = () => ({ granularity: ws.granularity, expanded: expandedFor(trail[i]?.id ?? trail[0]?.id) });
+      const opts = () => ({ granularity: ws.granularity, hidden: ws.hidden, expanded: expandedFor(trail[i]?.id ?? trail[0]?.id) });
       let src = await data.level(trail[i] ?? null, opts());
       // A step with nothing inside (a file with no symbols) shows the level it sits in.
       while (src.items.length === 0 && i > 0) {
@@ -112,7 +113,7 @@
       const changed = level?.key !== lv.key;
       level = lv;
       placed = result;
-      shownIndex = i;
+      shownTrail = trail.slice(0, Math.max(i, 0) + 1);
       ui.near = neighbours([...lv.edges, ...lv.blocks.flatMap((b) => b.innerEdges)]);
       ui.hover = null;
       await fit(changed);
@@ -274,14 +275,59 @@
       unfolded = new Map([...unfolded, [key, new Set([...expandedFor(key), owner])]]);
       return;
     }
-    if (ws.trail.length === 0) return;
-    // From the level on screen: cut a deeper breadcrumb (a selected symbol) back to it first.
-    if (shownIndex >= 0 && shownIndex < ws.trail.length - 1) ws.jump(shownIndex);
+    // From the level on screen: put the breadcrumb back to it first (a selected
+    // symbol below it, or a selection still loading, may have moved it on).
+    if (shownTrail.length === 0 || !goTo(shownTrail)) return;
+    // Name the level being left in the fragment, so Back returns to it.
+    const here = shownTrail.at(-1);
+    if (here && !hasPlace(location.hash)) history.replaceState(history.state, "", crumbHash(here));
     if (container) ws.drill(crumbOf(container));
     ws.drill(crumbOf(card));
-    const href = card.node ? nodeHash(card.node) : NO_SELECTION;
+    const href = crumbHash(card);
     if (location.hash !== href) location.hash = href;
   }
+
+  /** Whether a fragment already says where the reader is: a selection or a level. */
+  function hasPlace(hash: string): boolean {
+    return !!parseLocation(hash).node || levelIn(hash) !== null;
+  }
+
+  /** Move the breadcrumb to `to` by the workspace's own steps: back to the shared part, then down. */
+  function goTo(to: readonly Crumb[]): boolean {
+    let common = 0;
+    while (common < to.length && common < ws.trail.length && ws.trail[common]!.id === to[common]!.id) common++;
+    if (common === 0 && ws.trail.length > 0) return false;
+    if (common > 0) ws.jump(common - 1);
+    for (const c of to.slice(common)) ws.drill(c);
+    return true;
+  }
+
+  // A fragment that names a level (`#/explore?in=`: Back, Forward, reload, a breadcrumb
+  // link) opens it; the breadcrumb to it is rebuilt from the graph when it is not on screen.
+  let placeSeq = 0;
+  async function followHash() {
+    const id = levelIn(location.hash);
+    if (id === null) return;
+    const my = ++placeSeq;
+    const at = ws.trail.findIndex((c) => c.id === id);
+    if (at >= 0) {
+      ws.jump(at);
+      return;
+    }
+    try {
+      const trail = await data.trailTo(id);
+      if (trail && my === placeSeq && levelIn(location.hash) === id) goTo(trail);
+    } catch {
+      // An id the graph does not know: stay where the reader is.
+    }
+  }
+
+  $effect(() => {
+    untrack(() => void followHash());
+    const on = () => void followHash();
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  });
 
   function crumbOf(c: Card): Crumb {
     return { id: c.id, level: c.level, label: c.label, node: c.node };
@@ -339,7 +385,7 @@
         <div class="head" data-testid="canvas-level">
           <span class="title">{level.title}</span>
           <span class="meta">
-            {level.total.toLocaleString("en")} {level.noun}{#if level.folded}&nbsp;· {level.cards} cards shown{/if}
+            {level.total.toLocaleString("en")} {level.total === 1 ? level.noun.replace(/s$/, "") : level.noun}{#if level.folded}&nbsp;· {level.cards} cards shown{/if}
           </span>
           {#if unfoldedHere}
             <button type="button" class="fold" onclick={fold}>Fold to {MAX_CARDS} cards</button>

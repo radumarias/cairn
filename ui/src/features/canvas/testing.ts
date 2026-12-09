@@ -22,12 +22,12 @@ export function fixtureApi(extra: HierarchyView[] = []): CanvasApi & { calls: st
     if (views.has(c.id)) continue;
     views.set(c.id, { item: c, children: [], links: [], nodes: mod.nodes.filter((n) => n.id === c.node) });
   }
-  views.set("mod:tests", {
-    item: { id: "mod:tests", level: "module", label: "tests", parent: "pkg:pebble", children: [], node: null, counts: [] },
-    children: [],
-    links: [],
-    nodes: [],
-  });
+  const tests: HierarchyView["item"] = { id: "mod:tests", level: "module", label: "tests", parent: "pkg:pebble", children: [], node: null, counts: [] };
+  views.set(tests.id, { item: tests, children: [], links: [], nodes: [] });
+  // The package between the root and the modules.
+  for (const c of root.children) {
+    if (!views.has(c.id)) views.set(c.id, { item: c, children: [mod.item, tests], links: [], nodes: [] });
+  }
   for (const v of extra) views.set(v.item.id, v);
   return {
     calls,

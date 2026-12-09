@@ -209,9 +209,10 @@ describe("keyboard", () => {
     await fireEvent.keyDown(document.body, { key: "Escape" });
     expect(location.hash).toBe("#/node?id=router_rs");
     await fireEvent.keyDown(document.body, { key: "Escape" });
-    // The module stands for no node: nothing is selected and the module is the scope.
+    // The module stands for no node: nothing is selected and the module is the scope,
+    // which the card canvas keeps in the fragment.
     expect(crumbs()).toEqual(["pebble", "server and router", "src"]);
-    expect(location.hash).toBe("#/node");
+    expect(location.hash).toBe("#/explore?in=mod%3Asrc");
     expect(await screen.findByRole("heading", { name: "src" })).toBeInTheDocument();
     // The URL no longer names the old node, so a link to it selects it again.
     await go("#/node?id=router_rs");

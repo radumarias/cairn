@@ -1,6 +1,7 @@
 // The views the canvas can show. The first entry is the default: the card
 // canvas. The Sigma map stays reachable as "Overview graph".
 import CardCanvas from "../features/canvas/Route.svelte";
+import { VIEW_ID as EXPLORE, crumbHash } from "../features/canvas/url";
 import { mapHash, mapHref } from "../features/map/url";
 import { views as registry } from "../lib/registry";
 import { routes } from "../lib/routes";
@@ -24,7 +25,8 @@ const extra: Record<string, Partial<CanvasView>> = {
 };
 
 export const canvasViews: CanvasView[] = [
-  { id: "explore", label: "Explore", component: CardCanvas, primary: true },
+  // The canvas keeps a level without a node (an area, a directory) in the fragment.
+  { id: EXPLORE, label: "Explore", component: CardCanvas, primary: true, crumbHref: crumbHash },
   ...routes.map((r) => ({
     id: r.id,
     label: r.label,

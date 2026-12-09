@@ -1,12 +1,14 @@
 // Loads one level of the canvas from the API: the cards of a scope and, for
 // the containers among them, the cards they hold.
-import { WorkspaceData, type Crumb, type Granularity } from "../../lib/workspace";
+import { WorkspaceData, buildTrail, rootTrail, type Category, type Crumb, type Granularity } from "../../lib/workspace";
 import {
   MAX_CARDS,
   areaCard,
   itemCard,
+  isHidden,
   keepMostConnected,
   type Area,
+  type Card,
   type HierarchyItem,
   type HierarchyView,
   type LevelSource,
@@ -28,6 +30,8 @@ export interface LevelOptions {
   budget?: number;
   /** Keys the reader unfolded. */
   expanded?: ReadonlySet<string>;
+  /** Categories filtered out: they take no place on screen, so they do not count against the budget. */
+  hidden?: readonly Category[];
 }
 
 /** At most this many requests at once. */
@@ -61,6 +65,27 @@ export class CanvasData {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The breadcrumb down to an area or hierarchy item, for a fragment that names
+   * a level (`#/explore?in=`); null when the graph has no such item.
+   */
+  async trailTo(id: string): Promise<Crumb[] | null> {
+    const repo = await this.api.repo();
+    if (id === repo.root) return rootTrail(repo);
+    const area = repo.areas.find((a) => a.id === id);
+    if (area) return [...rootTrail(repo), { id: area.id, level: "area", label: area.name, node: null }];
+    // Up the parents to the root; a hierarchy is shallow, the bound only guards a cycle.
+    const ancestors: HierarchyItem[] = [];
+    for (let at: string | null = id; at !== null && ancestors.length < 64; ) {
+      const v = await this.view(at);
+      if (!v) return null;
+      ancestors.unshift(v.item);
+      at = v.item.parent;
+    }
+    const trail = buildTrail(repo, ancestors);
+    return trail.at(-1)?.id === id ? trail : null;
   }
 
   /** The level a breadcrumb step opens; null or the repository step is the top: the areas. */
@@ -105,14 +130,10 @@ export class CanvasData {
   /** An area opened: its members, each holding its children. */
   private async area(area: Area, opts: LevelOptions): Promise<LevelSource> {
     const { views, links } = await this.members(area);
-    const shown = this.shown(
-      area.id,
-      views.map((v) => v.item.id),
-      links,
-      opts,
-    );
-    const items: SourceItem[] = views.map((v) => ({
-      card: ownCard(v),
+    const cards = views.map(ownCard);
+    const shown = this.shown(area.id, cards, links, opts);
+    const items: SourceItem[] = views.map((v, i) => ({
+      card: cards[i]!,
       inner: shown.has(v.item.id) && holds(v.item, opts) ? innerOf(v) : null,
     }));
     return { key: area.id, title: area.name, noun: "parts", items, links };
@@ -121,26 +142,24 @@ export class CanvasData {
   /** A hierarchy item opened: its children; those with children of their own hold them. */
   private async items(view: HierarchyView, title: string, opts: LevelOptions): Promise<LevelSource> {
     const nodes = new Map(view.nodes.map((n) => [n.id, n]));
-    const shown = this.shown(
-      view.item.id,
-      view.children.map((c) => c.id),
-      view.links,
-      opts,
-    );
+    const cards = view.children.map((c) => itemCard(c, c.node ? nodes.get(c.node) : null));
+    const shown = this.shown(view.item.id, cards, view.links, opts);
     const open = view.children.filter((c) => shown.has(c.id) && holds(c, opts));
     const views = new Map<string, HierarchyView | null>();
     await inBatches(open, async (c) => views.set(c.id, await this.view(c.id)));
-    const items: SourceItem[] = view.children.map((c) => {
+    const items: SourceItem[] = view.children.map((c, i) => {
       const v = views.get(c.id);
-      return { card: itemCard(c, c.node ? nodes.get(c.node) : null), inner: v ? innerOf(v) : null };
+      return { card: cards[i]!, inner: v ? innerOf(v) : null };
     });
     const noun = view.item.level === "file" || view.item.level === "symbol" ? "symbols" : "items";
     return { key: view.item.id, title, noun, items, links: view.links };
   }
 
-  /** The children that can be on screen, so containers are loaded only for those. */
-  private shown(key: string, ids: readonly string[], links: readonly Link[], opts: LevelOptions): Set<string> {
+  /** The children that can be on screen (as `foldLevel` will choose them), so containers are loaded only for those. */
+  private shown(key: string, cards: readonly Card[], links: readonly Link[], opts: LevelOptions): Set<string> {
     const budget = opts.budget ?? MAX_CARDS;
+    const hidden = opts.hidden ?? [];
+    const ids = cards.filter((c) => !isHidden(c, hidden)).map((c) => c.id);
     if (opts.expanded?.has(key) || ids.length <= budget) return new Set(ids);
     return new Set(keepMostConnected(ids, links, budget - 1));
   }
