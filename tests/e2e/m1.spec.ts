@@ -71,7 +71,7 @@ test("Start here shows the repository, its areas and entry points", async ({ pag
   await expect(page.locator(".where code")).toHaveText("src/main.rs");
 });
 
-test("search finds a symbol and the node panel shows its code and callers", async ({ page }) => {
+test("search finds a symbol and the node panel shows its code and callers", async ({ page, request }) => {
   await page.goto(url("#/start"));
   await expect(page.getByRole("heading", { name: "rust-notes" })).toBeVisible();
   await search(page, "check_title");
@@ -87,8 +87,13 @@ test("search finds a symbol and the node panel shows its code and callers", asyn
   await expect(page.getByRole("heading", { level: 2, name: /save/ })).toBeVisible();
   await expect(page.locator(".where code")).toHaveText("src/store.rs");
 
-  // graphify also adds a file-less stub named `handle_request` for an import
-  // it does not resolve; search opens the real function first.
+  // graphify writes a file-less stub named `handle_request` for the import
+  // through the crate's name (`use notes_fixture::app::handle_request`);
+  // Cairn points the import at the real function and drops the stub (#69).
+  const found = await request.get(url("api/search?q=handle_request"));
+  expect(found.ok()).toBe(true);
+  const { nodes } = (await found.json()) as { nodes: { id: string; file: string | null }[] };
+  expect(nodes.filter((n) => n.id.includes("handle_request")).map((n) => n.file)).toEqual(["src/app.rs"]);
   await search(page, "handle_request");
   await expect(page.locator(".where code")).toHaveText("src/app.rs");
 });
@@ -215,12 +220,29 @@ test("trace reaches the leaf of the flow", async ({ page }) => {
   const chain = page.getByRole("list", { name: "Trace" });
   await expect(chain.locator("li.hop > a")).toHaveText([/save/, /^check_title/]);
 
-  // From the entry point: graphify 0.9.128 records no call for a method
-  // called on a value (`svc.create(..)`, `self.store.save(..)`), so the
-  // directed trace stops and says so; the undirected one still connects them.
+  // From the entry point, following edge direction, through the whole flow.
+  // graphify 0.9.128 records no call for a method called on a value
+  // (`svc.create(..)`, `self.store.save(..)`); Cairn infers those two hops
+  // from the source (#69) and says so under each.
   await pick(page, "From", "main", "src/main.rs");
-  await expect(page.getByRole("status")).toContainText("No path connects these two following edge direction");
-  await page.getByLabel("Follow edges in their direction only").uncheck();
-  await expect(chain.locator("li.hop > a").first()).toHaveText(/^main/);
-  await expect(chain.locator("li.hop > a").last()).toHaveText(/^check_title/);
+  await expect(chain.locator("li.hop > a")).toHaveText([
+    /^main/,
+    /^handle_request/,
+    /^dispatch/,
+    /^create_note/,
+    /create/,
+    /save/,
+    /^check_title/,
+  ]);
+  const hops = chain.locator(".edge");
+  await expect(hops).toHaveCount(6);
+  for (const i of [0, 1, 2, 5]) {
+    await expect(hops.nth(i)).toContainText("calls · INFERRED (0.85)");
+    await expect(hops.nth(i)).not.toContainText("cairn:");
+  }
+  for (const i of [3, 4]) {
+    await expect(hops.nth(i)).toContainText("calls · INFERRED (0.80)");
+    await expect(hops.nth(i)).toContainText("cairn: call inferred from the receiver's type");
+  }
+  await expect(chain.locator(".edge.weakest")).toContainText("cairn:");
 });

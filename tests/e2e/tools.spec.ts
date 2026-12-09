@@ -96,7 +96,14 @@ test("the path tool draws the route on the canvas and marks the weakest hop", as
   await panel.getByRole("searchbox", { name: /To/ }).fill("check_title");
   await panel.getByRole("list", { name: "To candidates" }).getByRole("button").first().click();
 
-  // rust-notes' graph has no directed route from main to check_title: the tool says so and offers the other way.
+  // The directed route follows the request flow; hops 4 and 5 are calls Cairn
+  // inferred (#69), scored 0.80 below graphify's 0.85, so the first is the weakest.
+  await expect(panel.getByTestId("path-summary")).toContainText("6 hops");
+  await expect(panel.getByTestId("path-summary")).toContainText("weakest is hop 4");
+  await expect(panel.getByTestId("path-hop").nth(3)).toContainText("inferred 0.80");
+
+  // Nothing calls back from check_title to main: the tool says so and offers the other way.
+  await panel.getByRole("button", { name: "Swap ends" }).click();
   await expect(panel.getByText(/No path connects these two/)).toBeVisible();
   await panel.getByRole("button", { name: "Try undirected" }).click();
 
@@ -129,7 +136,7 @@ test("the path tool takes clicks on canvas cards", async ({ page }) => {
   await page.getByRole("button", { name: "Path", exact: true }).click();
   const panel = page.getByTestId("path-panel");
   // Down to the files of an area; a click there picks instead of opening.
-  await page.getByRole("button", { name: /^Open area .*store/ }).click();
+  await page.getByRole("button", { name: /^Open area .*service/ }).click();
   await panel.getByRole("button", { name: "Undirected", exact: true }).click();
   await page.locator('[data-card="file:src/handler.rs"]').click();
   await expect(panel.locator(".picked")).toHaveCount(1);
@@ -137,8 +144,8 @@ test("the path tool takes clicks on canvas cards", async ({ page }) => {
   await expect(panel.locator(".picked")).toHaveCount(2);
   await expect(panel.getByTestId("path-summary")).toContainText(/\d+ hops?/);
   await expect(panel.getByText("weakest hop")).toBeVisible();
-  // The route leaves this level (through error.rs), so only its ends are on the canvas: badged, the rest faded.
+  // The route's ends are badged and a file off the route is faded.
   await expect(page.locator('[data-card="file:src/service.rs"] .badge', { hasText: "to" })).toBeVisible();
-  await expect(page.locator('[data-card="file:src/store.rs"].dim')).toBeAttached();
+  await expect(page.locator('[data-card="file:src/main.rs"].dim')).toBeAttached();
   await expect(page.locator('[data-card="file:src/handler.rs"] .badge', { hasText: "from" })).toBeVisible();
 });

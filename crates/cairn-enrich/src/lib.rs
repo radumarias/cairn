@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use cairn_core::{Node, NodeId, NodeKind, Span};
 use rayon::prelude::*;
 
+pub mod calls;
 pub mod category;
 pub mod complexity;
 pub mod concepts;

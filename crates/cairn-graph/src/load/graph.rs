@@ -27,8 +27,8 @@ use super::raw::{RawEdge, RawGraph, RawNode, read_edge};
 /// relative when the root is known.
 #[derive(Debug)]
 pub struct Graph {
-    graph: DiGraph<Node, Edge>,
-    index: HashMap<NodeId, NodeIndex>,
+    pub(super) graph: DiGraph<Node, Edge>,
+    pub(super) index: HashMap<NodeId, NodeIndex>,
     /// `graph.graphify_version` from the file, if present.
     pub graphify_version: Option<String>,
     /// Hash per file from `manifest.json`; `None` if there was no manifest or it
@@ -40,8 +40,8 @@ pub struct Graph {
     pub hyperedges: Vec<Value>,
     /// Graph-level attributes and top-level fields Cairn does not read.
     pub extra: Map<String, Value>,
-    node_extra: HashMap<NodeId, Map<String, Value>>,
-    edge_extra: HashMap<EdgeIndex, Map<String, Value>>,
+    pub(super) node_extra: HashMap<NodeId, Map<String, Value>>,
+    pub(super) edge_extra: HashMap<EdgeIndex, Map<String, Value>>,
     /// Node entries dropped because an earlier entry had the same id.
     pub duplicate_nodes: usize,
     /// Edges dropped because an endpoint is not a node of the graph.

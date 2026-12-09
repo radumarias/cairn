@@ -42,9 +42,9 @@ test("the card canvas is the default view and drills from areas to a file's symb
   await allInView(page);
 
   // The area that holds the request flow is a container of its files.
-  const area = page.getByRole("button", { name: /^Open area .*store/ });
+  const area = page.getByRole("button", { name: /^Open area .*service/ });
   await area.click();
-  await expect(crumbs(page).locator("[aria-current=location]")).toContainText("store");
+  await expect(crumbs(page).locator("[aria-current=location]")).toContainText("service");
   await expect(level(page)).toContainText(/\d+ parts/);
   await allInView(page);
 
@@ -78,7 +78,7 @@ test("the card canvas is the default view and drills from areas to a file's symb
 
 test("Back, Forward and reload return to a level with no node (an area)", async ({ page }) => {
   await page.goto(url(""));
-  await page.getByRole("button", { name: /^Open area .*store/ }).click();
+  await page.getByRole("button", { name: /^Open area .*service/ }).click();
   await expect(page).toHaveURL(/#\/explore\?in=area/);
   await expect(level(page)).toContainText(/\d+ parts/);
   await page.locator('[data-card="file:src/handler.rs"]').click();
@@ -86,10 +86,10 @@ test("Back, Forward and reload return to a level with no node (an area)", async 
 
   await page.goBack();
   await expect(level(page)).toContainText(/\d+ parts/);
-  await expect(crumbs(page).locator("[aria-current=location]")).toContainText("store");
+  await expect(crumbs(page).locator("[aria-current=location]")).toContainText("service");
   await page.reload();
   await expect(level(page)).toContainText(/\d+ parts/);
-  await expect(crumbs(page).locator("[aria-current=location]")).toContainText("store");
+  await expect(crumbs(page).locator("[aria-current=location]")).toContainText("service");
   await page.goBack();
   await expect(level(page)).toContainText(/\d+ areas/);
   await page.goForward();
