@@ -7,7 +7,19 @@
     "children": [
       "pkg:pebble"
     ],
-    "node": null
+    "node": null,
+    "counts": [
+      {
+        "category": "code",
+        "files": 5,
+        "symbols": 9
+      },
+      {
+        "category": "test",
+        "files": 1,
+        "symbols": 1
+      }
+    ]
   },
   "children": [
     {
@@ -19,7 +31,19 @@
         "mod:src",
         "mod:tests"
       ],
-      "node": null
+      "node": null,
+      "counts": [
+        {
+          "category": "code",
+          "files": 5,
+          "symbols": 9
+        },
+        {
+          "category": "test",
+          "files": 1,
+          "symbols": 1
+        }
+      ]
     }
   ],
   "links": [],

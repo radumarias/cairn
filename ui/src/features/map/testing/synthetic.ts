@@ -51,8 +51,8 @@ export function synthetic(shape: Shape = DEFAULT_SHAPE): Synthetic {
   const chain = new Map<string, string[]>();
   const edges: Edge[] = [];
 
-  const addItem = (item: HierarchyItem) => {
-    items.set(item.id, item);
+  const addItem = (item: Omit<HierarchyItem, "counts">) => {
+    items.set(item.id, { ...item, counts: [] });
     items.get(item.parent ?? "")?.children.push(item.id);
   };
   const addNode = (id: string, label: string, kind: Node["kind"], file: string, line: number, path: string[]) => {
@@ -66,6 +66,9 @@ export function synthetic(shape: Shape = DEFAULT_SHAPE): Synthetic {
       doc: null,
       community: 0,
       content_hash: null,
+      category: "code",
+      complexity: null,
+      summary: null,
     });
     chain.set(id, path);
   };
@@ -180,6 +183,8 @@ export function synthetic(shape: Shape = DEFAULT_SHAPE): Synthetic {
       size: sizes.get(`area:a${pad(a)}`) ?? 0,
       cohesion: 0.5,
       hubs: [],
+      summary: null,
+      complexity: null,
     })),
     area_links: areaLinks,
     entry_points: [],

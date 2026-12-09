@@ -8,7 +8,10 @@
     "signature": null,
     "doc": null,
     "community": null,
-    "content_hash": null
+    "content_hash": null,
+    "category": "code",
+    "complexity": null,
+    "summary": null
   },
   "ancestors": []
 }

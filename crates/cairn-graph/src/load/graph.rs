@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use cairn_core::{Confidence, Edge, Error, Node, NodeId, NodeKind, Relation, Result, Span};
+use cairn_core::{
+    Confidence, Edge, Error, Node, NodeCategory, NodeId, NodeKind, Relation, Result, Span,
+};
 use petgraph::graph::{DiGraph, EdgeIndex, NodeIndex};
 use serde_json::{Map, Value};
 
@@ -215,6 +217,9 @@ fn convert_node(n: RawNode, roots: &[String]) -> (Node, Map<String, Value>) {
         doc: None,
         community: n.community,
         content_hash: None,
+        category: NodeCategory::default(),
+        complexity: None,
+        summary: None,
     };
     (node, n.extra)
 }

@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use cairn_core::{Node, NodeId, NodeKind, Span};
+use cairn_core::{Node, NodeCategory, NodeId, NodeKind, Span};
 use cairn_enrich::{Enricher, Language, lang::rust::Rust};
 
 fn main() {
@@ -76,6 +76,9 @@ fn node(id: String, label: &str, file: &str, line: u32) -> Node {
         doc: None,
         community: None,
         content_hash: None,
+        category: NodeCategory::default(),
+        complexity: None,
+        summary: None,
     }
 }
 

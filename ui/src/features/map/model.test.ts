@@ -29,6 +29,8 @@ const area = (i: number, size: number): Area => ({
   size,
   cohesion: 0.5,
   hubs: [],
+  summary: null,
+  complexity: null,
 });
 const item = (key: string): MapItem => ({ key, label: key, kind: "file", detail: "file", node: null, openable: false, weight: 1, area: null });
 

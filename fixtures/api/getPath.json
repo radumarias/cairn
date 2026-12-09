@@ -103,7 +103,13 @@
       "signature": "fn main()",
       "doc": null,
       "community": 0,
-      "content_hash": "f910ce1acb41936c"
+      "content_hash": "f910ce1acb41936c",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Function in main.rs; calls run() in server.rs.",
+        "source": "graph"
+      }
     },
     {
       "id": "server_run",
@@ -117,7 +123,13 @@
       "signature": "pub fn run()",
       "doc": "Reads requests from standard input until it closes.",
       "community": 0,
-      "content_hash": "a49d4ac770e3e274"
+      "content_hash": "a49d4ac770e3e274",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "Reads requests from standard input until it closes.",
+        "source": "doc_comment"
+      }
     },
     {
       "id": "server_handle",
@@ -131,7 +143,13 @@
       "signature": "fn handle(router: &Router<MemoryStore>, line: &str) -> Response",
       "doc": "Parses one line and hands the request to the router.",
       "community": 0,
-      "content_hash": "14b20c7c2b9e6ee3"
+      "content_hash": "14b20c7c2b9e6ee3",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Parses one line and hands the request to the router.",
+        "source": "doc_comment"
+      }
     },
     {
       "id": "router_router_route",
@@ -145,7 +163,13 @@
       "signature": "pub fn route(&self, request: &Request) -> Response",
       "doc": "Picks the store call that answers a request.",
       "community": 0,
-      "content_hash": "168a30ae90b12880"
+      "content_hash": "168a30ae90b12880",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "Picks the store call that answers a request.",
+        "source": "doc_comment"
+      }
     },
     {
       "id": "store_memorystore_get",
@@ -159,7 +183,13 @@
       "signature": "fn get(&self, key: &str) -> Option<String>",
       "doc": null,
       "community": 1,
-      "content_hash": "56b9094ca3bf31ac"
+      "content_hash": "56b9094ca3bf31ac",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Method of MemoryStore in store.rs; called by .route() in router.rs.",
+        "source": "graph"
+      }
     }
   ]
 }

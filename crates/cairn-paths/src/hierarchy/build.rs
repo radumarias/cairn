@@ -172,6 +172,7 @@ impl<'g> Builder<'g> {
             parent: parent.map(|p| self.items[p].id.clone()),
             children: Vec::new(),
             node,
+            counts: Vec::new(),
         });
         self.parent.push(parent);
         i

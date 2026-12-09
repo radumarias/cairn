@@ -10,28 +10,38 @@
 //! - [`Node`] and [`Edge`], as graphify extracts and Cairn enriches them;
 //! - [`HierarchyItem`], [`Area`] and [`Link`], the readable tree and the map;
 //! - [`Path`], [`Step`], [`Checkpoint`], [`Narration`] and [`Progress`];
+//! - [`Domain`], [`DomainFlow`] and [`FlowStep`], the domain view;
 //! - the one [`Error`] enum and [`ErrorBody`], its form on the wire.
 //!
-//! The response bodies of the M1 HTTP operations are in [`api`].
+//! The bodies of the M1 and the workspace HTTP operations are in [`api`].
 //!
 //! Every `Option` serialises as `null` when empty, never as a missing key, and
 //! no type here has a field for a credential or for the address of a service.
+//!
+//! A field added after M1 reads as its empty value when a document leaves it
+//! out, so JSON written by an earlier build still loads. Writing always
+//! includes it.
 
 #![warn(missing_docs)]
 
 pub mod api;
+mod domain;
 mod error;
 mod graph;
 mod hierarchy;
 mod id;
 mod learning;
 
+pub use domain::{Domain, DomainFlow, FlowStep};
 pub use error::{
     Error, ErrorBody, ErrorCode, GRAPHIFY_INSTALL_COMMAND, GRAPHIFY_UPGRADE_COMMAND, Result,
 };
-pub use graph::{Confidence, Edge, Node, NodeKind, Relation, Span};
-pub use hierarchy::{Area, HierarchyItem, HierarchyLevel, Link};
-pub use id::{AreaId, HierarchyId, NodeId, PathId, StepId};
+pub use graph::{
+    Complexity, Confidence, Edge, Node, NodeCategory, NodeKind, Relation, Span, Summary,
+    SummarySource,
+};
+pub use hierarchy::{Area, CategoryCount, HierarchyItem, HierarchyLevel, Link};
+pub use id::{AreaId, DomainId, FlowId, HierarchyId, NodeId, PathId, StepId};
 pub use learning::{
     Checkpoint, Citation, LOCAL_LEARNER, Narration, NarrationSlot, Path, PathKind, Progress,
     ProgressState, QuestionTemplate, Sentence, SlotKind, SourceSpan, Step,

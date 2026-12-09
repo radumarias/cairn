@@ -90,3 +90,13 @@ string_newtype! {
     /// all paths, so progress can be keyed by step alone.
     StepId
 }
+
+string_newtype! {
+    /// The id of a [`Domain`](crate::Domain), minted by Cairn.
+    DomainId
+}
+
+string_newtype! {
+    /// The id of a [`DomainFlow`](crate::DomainFlow), minted by Cairn.
+    FlowId
+}

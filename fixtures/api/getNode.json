@@ -11,7 +11,13 @@
     "signature": "pub fn route(&self, request: &Request) -> Response",
     "doc": "Picks the store call that answers a request.",
     "community": 0,
-    "content_hash": "168a30ae90b12880"
+    "content_hash": "168a30ae90b12880",
+    "category": "code",
+    "complexity": "moderate",
+    "summary": {
+      "text": "Picks the store call that answers a request.",
+      "source": "doc_comment"
+    }
   },
   "ancestors": [
     {
@@ -22,7 +28,19 @@
       "children": [
         "pkg:pebble"
       ],
-      "node": null
+      "node": null,
+      "counts": [
+        {
+          "category": "code",
+          "files": 5,
+          "symbols": 9
+        },
+        {
+          "category": "test",
+          "files": 1,
+          "symbols": 1
+        }
+      ]
     },
     {
       "id": "pkg:pebble",
@@ -33,7 +51,19 @@
         "mod:src",
         "mod:tests"
       ],
-      "node": null
+      "node": null,
+      "counts": [
+        {
+          "category": "code",
+          "files": 5,
+          "symbols": 9
+        },
+        {
+          "category": "test",
+          "files": 1,
+          "symbols": 1
+        }
+      ]
     },
     {
       "id": "mod:src",
@@ -47,7 +77,14 @@
         "file:src/server.rs",
         "file:src/store.rs"
       ],
-      "node": null
+      "node": null,
+      "counts": [
+        {
+          "category": "code",
+          "files": 5,
+          "symbols": 9
+        }
+      ]
     },
     {
       "id": "file:src/router.rs",
@@ -57,7 +94,14 @@
       "children": [
         "sym:router_router"
       ],
-      "node": "router_rs"
+      "node": "router_rs",
+      "counts": [
+        {
+          "category": "code",
+          "files": 1,
+          "symbols": 2
+        }
+      ]
     },
     {
       "id": "sym:router_router",
@@ -67,7 +111,14 @@
       "children": [
         "sym:router_router_route"
       ],
-      "node": "router_router"
+      "node": "router_router",
+      "counts": [
+        {
+          "category": "code",
+          "files": 0,
+          "symbols": 2
+        }
+      ]
     },
     {
       "id": "sym:router_router_route",
@@ -75,7 +126,14 @@
       "label": ".route()",
       "parent": "sym:router_router",
       "children": [],
-      "node": "router_router_route"
+      "node": "router_router_route",
+      "counts": [
+        {
+          "category": "code",
+          "files": 0,
+          "symbols": 1
+        }
+      ]
     }
   ]
 }
