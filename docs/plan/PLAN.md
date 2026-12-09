@@ -100,7 +100,7 @@ when a task proves harder, and say so in the pull request.
 | --- | --- | --- | --- | --- |
 | T1 | `claude-haiku-5-5` | low | Mechanical work with a fully specified result. | T01 |
 | T2 | `claude-sonnet-5-5` | low to medium | Implementation against a written contract with tests. | T02, T04, T05, T06, T07, T10, T11, T12, T13, T15, T16, T17, T18, T22, T23, T24, T25, T26, T29, T30, T31, T33, T35, T36, T37, T38, T39, T41, T42, T44 |
-| T3 | `claude-opus-5-5` | high | Design latitude or subtle correctness. | T08, T09, T14, T19, T20, T21, T27, T28, T32, T34, T40 |
+| T3 | `claude-opus-5-5` | high | Design latitude or subtle correctness. | T08, T09, T14, T19, T20, T21, T27, T28, T32, T34, T40, #69 |
 | T4 | `claude-fable-5-2` | high | Contracts, cross-cutting design, gate reviews. | T03, T43, T45 |
 
 **Advisor.** Every task, whatever its worker model, uses Claude Fable 5.2
@@ -118,7 +118,7 @@ Each milestone ends in something that runs and has a gate task that proves it.
 | Milestone | Ends with | Tasks | Gate |
 | --- | --- | --- | --- |
 | [M1 Read-only explorer](https://github.com/radumarias/cairn/milestone/1) | Any symbol can be found and traced with no model configured, and Cairn refuses to run without the local graphify CLI. | T01 to T19 (19) | [T19](https://github.com/radumarias/cairn/issues/19) |
-| [M2 Paths and progress](https://github.com/radumarias/cairn/milestone/2) | A full learning path runs end to end with no agent configured. | T20 to T27 (8) | [T27](https://github.com/radumarias/cairn/issues/27) |
+| [M2 Paths and progress](https://github.com/radumarias/cairn/milestone/2) | A full learning path runs end to end with no agent configured. | T20 to T27, and #69 (9) | [T27](https://github.com/radumarias/cairn/issues/27) |
 | [M3 Narration and Ask via local agents](https://github.com/radumarias/cairn/milestone/3) | Every generated sentence cites a file and line, through a local agent CLI and with no API key. | T28 to T40 (13) | [T40](https://github.com/radumarias/cairn/issues/40) |
 | [M4 Reach](https://github.com/radumarias/cairn/milestone/4) | More languages, several repositories, packaging, teams. Epics; not yet broken into tasks. | T41 to T45 (5) | none yet |
 
@@ -133,7 +133,7 @@ A wave is a dependency level. Every task in a wave depends only on tasks in earl
 | 3 | [T05](https://github.com/radumarias/cairn/issues/5), [T06](https://github.com/radumarias/cairn/issues/6), [T08](https://github.com/radumarias/cairn/issues/8), [T10](https://github.com/radumarias/cairn/issues/10), [T11](https://github.com/radumarias/cairn/issues/11), [T28](https://github.com/radumarias/cairn/issues/28) | 6 | Its blockers are merged (T03, T04) |
 | 4 | [T07](https://github.com/radumarias/cairn/issues/7), [T09](https://github.com/radumarias/cairn/issues/9), [T14](https://github.com/radumarias/cairn/issues/14), [T15](https://github.com/radumarias/cairn/issues/15), [T16](https://github.com/radumarias/cairn/issues/16), [T17](https://github.com/radumarias/cairn/issues/17), [T29](https://github.com/radumarias/cairn/issues/29), [T30](https://github.com/radumarias/cairn/issues/30), [T31](https://github.com/radumarias/cairn/issues/31), [T32](https://github.com/radumarias/cairn/issues/32), [T33](https://github.com/radumarias/cairn/issues/33), [T41](https://github.com/radumarias/cairn/issues/41), [T42](https://github.com/radumarias/cairn/issues/42) | 13 | Its blockers are merged (T06, T08, T10, T11, T28) |
 | 5 | [T12](https://github.com/radumarias/cairn/issues/12), [T20](https://github.com/radumarias/cairn/issues/20), [#69](https://github.com/radumarias/cairn/issues/69), [T22](https://github.com/radumarias/cairn/issues/22), [T23](https://github.com/radumarias/cairn/issues/23), [T25](https://github.com/radumarias/cairn/issues/25), [T26](https://github.com/radumarias/cairn/issues/26), [T34](https://github.com/radumarias/cairn/issues/34), [T38](https://github.com/radumarias/cairn/issues/38) | 9 | Its blockers are merged (T07, T08, T09, T10, T11, T14, T15, T28, T32) |
-| 6 | [T13](https://github.com/radumarias/cairn/issues/13), [T18](https://github.com/radumarias/cairn/issues/18), [T21](https://github.com/radumarias/cairn/issues/21), [T35](https://github.com/radumarias/cairn/issues/35), [T37](https://github.com/radumarias/cairn/issues/37) | 5 | Its blockers are merged (T05, T07, T08, T11, T12, T15, T22, T23, T25, #69) |
+| 6 | [T13](https://github.com/radumarias/cairn/issues/13), [T18](https://github.com/radumarias/cairn/issues/18), [T21](https://github.com/radumarias/cairn/issues/21), [T35](https://github.com/radumarias/cairn/issues/35), [T37](https://github.com/radumarias/cairn/issues/37) | 5 | Its blockers are merged (T05, T07, T08, T11, T12, T15, T20, T25, #69) |
 | 7 | [T19](https://github.com/radumarias/cairn/issues/19), [T24](https://github.com/radumarias/cairn/issues/24), [T36](https://github.com/radumarias/cairn/issues/36), [T39](https://github.com/radumarias/cairn/issues/39) | 4 | Its blockers are merged (T02, T12, T13, T14, T15, T16, T17, T18, T20, T21, T22, T23, T32, T33, T34, T35) |
 | 8 | [T27](https://github.com/radumarias/cairn/issues/27), [T43](https://github.com/radumarias/cairn/issues/43), [T44](https://github.com/radumarias/cairn/issues/44) | 3 | Its blockers are merged (T19, T24, T25, T26) |
 | 9 | [T40](https://github.com/radumarias/cairn/issues/40) | 1 | Its blockers are merged (T27, T36, T37, T38, T39) |
@@ -148,7 +148,7 @@ Serial tasks, which run alone:
 - T27: it runs after every other M2 task is merged and fixes integration gaps across their paths, so no other M2 task should be in flight.
 - T40: it runs after every other M3 task is merged and fixes integration gaps across their paths, so no other M3 task should be in flight.
 
-Serial steps inside otherwise parallel tasks: T24 and T36 each begin with a small pull request labelled `contract` that promotes their endpoints in `api/openapi.yaml`. That pull request merges before the rest of the task and before UI work that needs the final shapes.
+Serial steps inside otherwise parallel tasks: T24 and T36 each begin with a small pull request labelled `contract` that promotes their endpoints in `api/openapi.yaml`. That pull request merges before the rest of the task and before UI work that needs the final shapes. T24's contract pull request does not wait for T21: it can open once T12, T20, T22 and T23 are merged.
 
 ## Dependency graph
 
@@ -258,6 +258,8 @@ flowchart LR
   T18 --> T19
   T08 --> T20
   T09 --> T20
+  T07 --> I69
+  T08 --> I69
   T07 --> T21
   T08 --> T21
   I69 --> T21
@@ -318,7 +320,7 @@ flowchart LR
   classDef fable fill:#5319e7,stroke:#2b0d80,color:#fff
 ```
 
-Critical path: T01, T03, T06, T07, T12, T13, T19, T27, T40. These nine tasks sit one per wave from wave 1 to wave 9, so finishing them promptly sets the pace of the whole plan.
+Critical path: T01, T03, T06, T07, T12, T13, T19, T27, T40. These nine tasks sit one per wave from wave 1 to wave 9, so finishing them promptly sets the pace of the whole plan. Since #69 blocks T21, a second chain is just as long: T01, T03, T06, T07, #69, T21, T24, T27, T40.
 
 ## Tasks
 
@@ -353,7 +355,7 @@ Model and effort are for the task as a whole; every subtask inside the issue car
 | Task | Issue | Wave | Blocked by | Model | Effort | Mode | Owns |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | T20 Curriculum: learning order and the first paths | [#20](https://github.com/radumarias/cairn/issues/20) | 5 | T08, T09 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-paths/src/order/`; `crates/cairn-paths/src/generators/` (except `follow_request.rs`) |
-| #69 Resolve Rust method calls graphify misses | [#69](https://github.com/radumarias/cairn/issues/69) | 5 | T07, T08 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-enrich/src/lang/rust.rs` (call sites); `crates/cairn-graph/src/load/` (adding inferred edges) |
+| #69 Resolve Rust method calls graphify misses, merge crate-name import stubs | [#69](https://github.com/radumarias/cairn/issues/69) | 5 | T07, T08 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-enrich/src/lang/rust.rs` (call sites); `crates/cairn-graph/src/load/` (adding inferred edges) |
 | T21 Path: follow a request | [#21](https://github.com/radumarias/cairn/issues/21) | 6 | T07, T08, #69 | `claude-opus-5-5` | high | parallel-ok | `crates/cairn-paths/src/entry/`; `crates/cairn-paths/src/generators/follow_request.rs` |
 | T22 Checkpoints graded by the graph | [#22](https://github.com/radumarias/cairn/issues/22) | 5 | T07, T09 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-paths/src/checkpoints/` |
 | T23 Progress and stale lessons | [#23](https://github.com/radumarias/cairn/issues/23) | 5 | T08, T09, T10 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-paths/src/progress/` |

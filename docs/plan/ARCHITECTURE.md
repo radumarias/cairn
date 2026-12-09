@@ -244,9 +244,13 @@ All of this is computed from the graph with no model.
    the owner on 2026-12-09 ([#71](https://github.com/radumarias/cairn/issues/71)):
    graphify 0.9.128 marks every Rust `calls` edge `INFERRED` (score 0.85), while
    its Python and TypeScript `calls` edges are `EXTRACTED`.
-6. Calls graphify misses (a method called on a value) are resolved by Cairn during
-   Rust enrichment ([#69](https://github.com/radumarias/cairn/issues/69)) and added
-   as `INFERRED` `calls` edges whose `context` says Cairn inferred them. "Follow a
+6. Calls graphify misses (a method called on a value) are resolved by Cairn from
+   the Rust source enrichment already parses
+   ([#69](https://github.com/radumarias/cairn/issues/69)) and added to the loaded
+   graph as `INFERRED` `calls` edges whose `context` says Cairn inferred them: score
+   0.8 when the receiver's type is known (so checkpoints may use them), 0.5 when
+   resolved by name alone (shown, never used by a checkpoint). #69 also merges the
+   external stubs that crate-name imports create into the in-repo node. "Follow a
    request" (T21) waits for this.
 
 ## Local agents (`cairn-agent`, R3)
