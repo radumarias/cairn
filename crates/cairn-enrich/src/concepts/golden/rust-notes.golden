@@ -1,0 +1,20 @@
+== service.rs
+6-6 generics | pub struct NoteService<S: Store> {
+6-6 trait_bounds | pub struct NoteService<S: Store> {
+10-10 inherent_impl | impl<S: Store> NoteService<S> {
+10-10 generics | impl<S: Store> NoteService<S> {
+10-10 trait_bounds | impl<S: Store> NoteService<S> {
+== store.rs
+8-8 trait | pub trait Store {
+19-19 inherent_impl | impl MemoryStore {
+25-25 trait_impl | impl Store for MemoryStore {
+27-27 try_operator | check_title(title)?;
+== error.rs
+12-12 trait_impl | impl fmt::Display for NotesError {
+14-14 match | match self {
+15-15 macro_use | NotesError::EmptyTitle => write!(f, "title is empty"),
+16-16 macro_use | NotesError::TitleTooLong(n) => write!(f, "title has {n} characters"),
+17-17 macro_use | NotesError::NotFound(id) => write!(f, "note {id} not found"),
+18-18 macro_use | NotesError::UnknownRoute(r) => write!(f, "unknown route {r}"),
+19-19 macro_use | NotesError::BadId(s) => write!(f, "bad note id {s:?}"),
+24-24 trait_impl | impl std::error::Error for NotesError {}

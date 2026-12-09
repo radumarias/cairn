@@ -33,7 +33,7 @@ fn render(source: &str) -> String {
 fn check_golden(name: &str) {
     let (source, path) = golden(name);
     let got = render(&source);
-    if std::env::var_os("CAIRN_BLESS").is_some() {
+    if std::env::var("CAIRN_UPDATE_GOLDEN").is_ok_and(|v| !v.is_empty() && v != "0") {
         fs::write(&path, &got).unwrap();
     }
     assert_eq!(got, fs::read_to_string(&path).unwrap(), "golden {name}");
@@ -74,16 +74,25 @@ fn each_tag_is_where_its_query_matches() {
         ("fn f<'a>(x: &'a u8) {}", Concept::Lifetimes),
         ("fn f(x: &'static str) {}", Concept::Lifetimes),
         ("fn f(x: impl Clone) {}", Concept::ImplTrait),
+        ("fn f() { matches!(x, _); }", Concept::MacroUse),
         ("fn f(x: &dyn Clone) {}", Concept::DynTrait),
         ("fn f() { let c = move || 1; }", Concept::Closure),
         ("fn f() { vec![1]; }", Concept::MacroUse),
         ("fn f() { let x = a.b()?; }", Concept::TryOperator),
+        ("fn f(x: u8) where u8: Clone {}", Concept::TraitBounds),
+        ("async fn f() {}", Concept::AsyncFn),
+        ("fn f() { a.await; }", Concept::Await),
+        ("macro_rules! m { () => {}; }", Concept::MacroDefinition),
+        ("fn f() { match x { _ => {} } }", Concept::Match),
+        ("fn f() { if let Some(_) = x {} }", Concept::IfLet),
+        ("fn f() { let c = async |x| x; }", Concept::AsyncFn),
     ];
     for (source, want) in cases {
         let got: Vec<_> = tag_source(source)
             .unwrap()
             .into_iter()
             .map(|t| t.concept)
+            .filter(|c| *c != Concept::Closure || *want == Concept::Closure)
             .collect();
         assert_eq!(got, [*want], "{source}");
     }
@@ -139,7 +148,17 @@ fn every_concept_has_a_two_sentence_hand_written_explanation() {
         assert!(text.len() < 400, "{} is too long", concept.id());
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/concepts/text");
-    assert_eq!(fs::read_dir(dir).unwrap().count(), Concept::ALL.len());
+    let mut files: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    let mut want: Vec<String> = Concept::ALL
+        .iter()
+        .map(|c| format!("{}.md", c.id()))
+        .collect();
+    want.sort();
+    assert_eq!(files, want);
 }
 
 fn node(id: &str, file: &str, kind: NodeKind, start: u32, end: u32) -> Node {
@@ -191,25 +210,66 @@ fn tags_go_to_the_narrowest_node() {
 }
 
 #[test]
-fn the_notes_fixture_tags_only_what_it_uses() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repos/rust-notes");
-    let service = fs::read_to_string(repo.join("src/service.rs")).unwrap();
-    let tags = tag_source(&service).unwrap();
-    let lines: Vec<&str> = service.lines().collect();
-    for tag in &tags {
-        let text = lines[tag.span.start as usize - 1];
-        let needle = match tag.concept {
-            Concept::TryOperator => "?",
-            Concept::TraitImpl | Concept::InherentImpl => "impl",
-            Concept::Generics => "<",
-            Concept::TraitBounds => ":",
-            Concept::MacroUse => "!",
-            Concept::Match => "match",
-            Concept::IfLet => "let",
-            Concept::Closure => "|",
-            _ => "",
-        };
-        assert!(text.contains(needle), "{:?} on `{text}`", tag.concept);
+fn repeated_uses_on_one_line_give_one_tag() {
+    for (source, concept) in [
+        ("fn f<T: A, U: B>() {}", Concept::TraitBounds),
+        ("fn f() { a()?.b()?; }", Concept::TryOperator),
+        ("fn f() { foo!(a); bar!(b); }", Concept::MacroUse),
+        ("fn f<'a, 'b>() {}", Concept::Lifetimes),
+        ("fn f() { x.map(|a| a).filter(|b| *b); }", Concept::Closure),
+    ] {
+        let n = tag_source(source)
+            .unwrap()
+            .iter()
+            .filter(|t| t.concept == concept)
+            .count();
+        assert_eq!(n, 1, "{source}");
     }
-    assert!(!tags.is_empty());
+}
+
+#[test]
+fn a_file_node_does_not_steal_tags_from_the_function_with_the_same_span() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("m.rs"), "fn main() {\n    run()?;\n}\n").unwrap();
+    let nodes = vec![
+        node("m_rs", "m.rs", NodeKind::File, 1, 3),
+        node("m_rs_main", "m.rs", NodeKind::Function, 1, 3),
+    ];
+    let tags = tag_nodes(dir.path(), &nodes);
+    assert_eq!(
+        tags.keys().collect::<Vec<_>>(),
+        [&NodeId::from("m_rs_main")]
+    );
+}
+
+#[test]
+fn unmatched_nodes_take_no_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("m.rs"),
+        "fn f<T: Clone>() {\n    g()?;\n}\n",
+    )
+    .unwrap();
+    let nodes = vec![
+        node("file", "m.rs", NodeKind::File, 1, 3),
+        node("f", "m.rs", NodeKind::Unknown, 1, 1),
+    ];
+    let tags = tag_nodes(dir.path(), &nodes);
+    assert_eq!(tags.keys().collect::<Vec<_>>(), [&NodeId::from("file")]);
+    assert_eq!(tags[&NodeId::from("file")].len(), 3);
+}
+
+#[test]
+fn the_notes_fixture_is_tagged_exactly() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repos/rust-notes");
+    let mut out = String::new();
+    for file in ["service.rs", "store.rs", "error.rs"] {
+        let source = fs::read_to_string(repo.join("src").join(file)).unwrap();
+        out.push_str(&format!("== {file}\n{}", render(&source)));
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/concepts/golden/rust-notes.golden");
+    if std::env::var("CAIRN_UPDATE_GOLDEN").is_ok_and(|v| !v.is_empty() && v != "0") {
+        fs::write(&path, &out).unwrap();
+    }
+    assert_eq!(out, fs::read_to_string(&path).unwrap());
 }

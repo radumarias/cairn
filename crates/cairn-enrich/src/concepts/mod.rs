@@ -17,7 +17,7 @@
 //!
 //! let tags = tag_source("fn f() -> Option<u8> { let x = g()?; Some(x) }").unwrap();
 //! assert_eq!(tags[0].concept, Concept::TryOperator);
-//! assert!(Concept::TryOperator.explanation().contains("early"));
+//! assert!(Concept::TryOperator.explanation().contains("Result"));
 //! ```
 //!
 //! [`tag_nodes`] groups the tags by node, for use after [`crate::enrich`] has
@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use cairn_core::{Node, NodeId, NodeKind, Span};
 use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
@@ -192,7 +193,7 @@ const QUERIES: &[(Concept, &str)] = &[
     (Concept::DynTrait, "(dynamic_type \"dyn\" @c)"),
     (
         Concept::AsyncFn,
-        "(function_modifiers \"async\" @c) (async_block \"async\" @c)",
+        "(function_modifiers \"async\" @c) (async_block \"async\" @c) (closure_expression \"async\" @c)",
     ),
     (Concept::Await, "(await_expression \"await\" @c)"),
     (Concept::Closure, "(closure_parameters) @c"),
@@ -203,16 +204,30 @@ const QUERIES: &[(Concept, &str)] = &[
     (Concept::IfLet, "(let_condition \"let\" @c)"),
 ];
 
-/// Finds every concept in Rust `source`, sorted by line then concept. Each
-/// piece of syntax gives one tag per concept.
+/// The queries, compiled once.
+static COMPILED: LazyLock<Vec<(Concept, Query)>> = LazyLock::new(|| {
+    QUERIES
+        .iter()
+        .map(|&(concept, text)| {
+            // The queries are constants; the tests compile them all.
+            #[allow(clippy::expect_used)]
+            let query = Query::new(&tree_sitter_rust::LANGUAGE.into(), text)
+                .expect("a concept query is valid for the pinned tree-sitter-rust");
+            (concept, query)
+        })
+        .collect()
+});
+
+/// Finds every concept in Rust `source`, sorted by line then concept. A
+/// concept is listed once for each line range it covers, however many times it
+/// matches there.
 ///
 /// `source` that does not parse cleanly still yields the tags in its intact
 /// parts.
 pub fn tag_source(source: &str) -> Result<Vec<Tag>, OutlineError> {
-    let language = tree_sitter_rust::LANGUAGE.into();
     let mut parser = Parser::new();
     parser
-        .set_language(&language)
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
         .map_err(|_| OutlineError::Parser("rust"))?;
     let tree = parser
         .parse(source, None)
@@ -220,21 +235,20 @@ pub fn tag_source(source: &str) -> Result<Vec<Tag>, OutlineError> {
 
     let mut seen = HashSet::new();
     let mut tags = Vec::new();
-    for &(concept, text) in QUERIES {
-        // The queries are constants: a failure here is a bug caught by the tests.
-        let query = Query::new(&language, text).map_err(|_| OutlineError::Parser("rust"))?;
+    for (concept, query) in COMPILED.iter() {
         let mut cursor = QueryCursor::new();
-        let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
+        let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
         while let Some(m) = matches.next() {
             for capture in m.captures {
                 let node = capture.node;
-                if seen.insert((concept, node.start_byte(), node.end_byte())) {
+                let span = Span {
+                    start: line(node.start_position().row),
+                    end: line(node.end_position().row),
+                };
+                if seen.insert((*concept, span)) {
                     tags.push(Tag {
-                        span: Span {
-                            start: line(node.start_position().row),
-                            end: line(node.end_position().row),
-                        },
-                        concept,
+                        span,
+                        concept: *concept,
                     });
                 }
             }
@@ -253,8 +267,10 @@ fn line(row: usize) -> u32 {
 /// Call it after [`crate::enrich`], which gives a node its full `span`. A tag
 /// goes to the narrowest node of its file whose span holds it, so a method's
 /// tags are on the method and not also on its `impl` block or the file. Nodes
-/// that are external, have no file or span, are not in a Rust file or whose
-/// file cannot be read get no entry.
+/// that are external or [`NodeKind::Unknown`] (enrichment found no definition,
+/// so the span is not trustworthy), have no file or span, are not in a Rust file
+/// or whose file cannot be read get no entry. Where nodes share a span, a node
+/// that is not a file wins.
 pub fn tag_nodes(repo: &Path, nodes: &[Node]) -> BTreeMap<NodeId, Vec<Tag>> {
     let root = repo.canonicalize();
     let mut by_file: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
@@ -262,7 +278,7 @@ pub fn tag_nodes(repo: &Path, nodes: &[Node]) -> BTreeMap<NodeId, Vec<Tag>> {
         let Some(file) = node.file.as_deref() else {
             continue;
         };
-        if node.kind != NodeKind::External
+        if !matches!(node.kind, NodeKind::External | NodeKind::Unknown)
             && node.span.is_some()
             && crate::lang::for_path(file).is_some_and(|l| l.name() == "rust")
         {
@@ -283,7 +299,10 @@ pub fn tag_nodes(repo: &Path, nodes: &[Node]) -> BTreeMap<NodeId, Vec<Tag>> {
                 .iter()
                 .filter_map(|n| n.span.map(|s| (n, s)))
                 .filter(|(_, s)| s.start <= tag.span.start && tag.span.end <= s.end)
-                .min_by_key(|(n, s)| (s.end - s.start, n.id.clone()));
+                .min_by(|(a, sa), (b, sb)| {
+                    let key = |n: &Node, s: &Span| (s.end - s.start, n.kind == NodeKind::File);
+                    key(a, sa).cmp(&key(b, sb)).then_with(|| a.id.cmp(&b.id))
+                });
             if let Some((node, _)) = narrowest {
                 out.entry(node.id.clone()).or_default().push(tag);
             }
