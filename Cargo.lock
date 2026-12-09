@@ -325,6 +325,7 @@ name = "cairn-paths"
 version = "0.1.0"
 dependencies = [
  "cairn-core",
+ "cairn-enrich",
  "cairn-graph",
  "serde_json",
  "tempfile",

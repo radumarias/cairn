@@ -290,7 +290,7 @@
       "summary": null
     },
     {
-      "category": "code",
+      "category": "test",
       "community": 1,
       "complexity": null,
       "content_hash": "c2ccd55fb8bc756462a10906b82bcc06",
@@ -307,7 +307,7 @@
       "summary": null
     },
     {
-      "category": "code",
+      "category": "test",
       "community": 1,
       "complexity": null,
       "content_hash": "658eaa1f2af0c75c4d719497f9d721ef",
@@ -324,7 +324,7 @@
       "summary": null
     },
     {
-      "category": "code",
+      "category": "test",
       "community": 1,
       "complexity": null,
       "content_hash": "ed9da26014a41cacf56ccf8ca3d495eb",
@@ -341,7 +341,7 @@
       "summary": null
     },
     {
-      "category": "code",
+      "category": "test",
       "community": 1,
       "complexity": null,
       "content_hash": "5647e79dcd0eb175af37244acb4e13d4",
@@ -358,7 +358,7 @@
       "summary": null
     },
     {
-      "category": "code",
+      "category": "test",
       "community": 1,
       "complexity": null,
       "content_hash": "e55d1a065e4ffc2d152206fbdcfa5d97",
@@ -375,7 +375,7 @@
       "summary": null
     },
     {
-      "category": "code",
+      "category": "test",
       "community": 1,
       "complexity": null,
       "content_hash": "931fc68025f49b6fb662bff975effacf",
@@ -814,7 +814,7 @@
       "summary": null
     },
     {
-      "category": "code",
+      "category": "config",
       "community": 8,
       "complexity": null,
       "content_hash": null,

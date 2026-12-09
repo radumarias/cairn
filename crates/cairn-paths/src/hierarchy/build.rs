@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cairn_core::{HierarchyId, HierarchyItem, HierarchyLevel, Node, NodeId, NodeKind};
+use cairn_core::{
+    CategoryCount, HierarchyId, HierarchyItem, HierarchyLevel, Node, NodeCategory, NodeId, NodeKind,
+};
 use cairn_graph::load::Graph;
 
 use super::{Hierarchy, ROOT_ID, ROOT_PACKAGE_ID, Rollup};
@@ -362,6 +364,8 @@ impl<'g> Builder<'g> {
             by_node,
             ..
         } = self;
+        let mut items = items;
+        count_categories(&mut items, &parent, graph);
         let n = items.len();
         let mut depth = vec![0usize; n];
         for i in 1..n {
@@ -451,4 +455,62 @@ fn split_at_lca(
         y = parent[y]?;
     }
     Some((x, cx?, cy?))
+}
+
+/// Every category, in the order of [`NodeCategory`].
+const CATEGORIES: [NodeCategory; 6] = [
+    NodeCategory::Code,
+    NodeCategory::Config,
+    NodeCategory::Docs,
+    NodeCategory::Infra,
+    NodeCategory::Data,
+    NodeCategory::Test,
+];
+
+/// Fills `counts` of every item: its own file or symbol plus everything below.
+/// A file's category comes from its path, as enrichment sets it, so the
+/// counts do not depend on whether the graph's nodes were enriched.
+fn count_categories(items: &mut [HierarchyItem], parent: &[Option<usize>], graph: &Graph) {
+    let mut totals = vec![[(0u32, 0u32); CATEGORIES.len()]; items.len()];
+    for (i, item) in items.iter().enumerate() {
+        let path = match item.level {
+            HierarchyLevel::File => item.id.as_str().strip_prefix("file:").map(str::to_owned),
+            HierarchyLevel::Symbol => item
+                .node
+                .as_ref()
+                .and_then(|n| graph.node(n))
+                .and_then(|n| n.file.clone()),
+            _ => None,
+        };
+        let Some(path) = path else { continue };
+        let at = cairn_enrich::classify(&path) as usize;
+        let slot = &mut totals[i][at];
+        if item.level == HierarchyLevel::File {
+            slot.0 = 1;
+        } else {
+            slot.1 = 1;
+        }
+    }
+    // A parent comes before its children, so one pass from the end rolls up.
+    for i in (1..items.len()).rev() {
+        if let Some(p) = parent[i] {
+            let row = totals[i];
+            for (slot, (f, s)) in totals[p].iter_mut().zip(row) {
+                slot.0 = slot.0.saturating_add(f);
+                slot.1 = slot.1.saturating_add(s);
+            }
+        }
+    }
+    for (item, t) in items.iter_mut().zip(totals) {
+        item.counts = CATEGORIES
+            .iter()
+            .zip(t)
+            .filter(|(_, (f, s))| f + s > 0)
+            .map(|(&category, (files, symbols))| CategoryCount {
+                category,
+                files,
+                symbols,
+            })
+            .collect();
+    }
 }

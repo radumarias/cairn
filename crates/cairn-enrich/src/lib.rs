@@ -25,9 +25,11 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use cairn_core::{Node, NodeId, NodeKind, Span};
 use rayon::prelude::*;
 
+pub mod category;
 pub mod concepts;
 pub mod lang;
 
+pub use category::classify;
 pub use lang::{Language, Outline, OutlineError, Symbol};
 
 /// Files larger than this are not read; their nodes stay unmatched.
@@ -187,6 +189,24 @@ struct FileOutcome {
     parsed: bool,
 }
 
+/// Sets the category of a node from its file, and names a file graphify lists
+/// without a kind. An external node or one without a file stays as it is.
+fn categorise(node: &mut Node) {
+    if node.kind == NodeKind::External {
+        return;
+    }
+    let Some(file) = node.file.as_deref() else {
+        return;
+    };
+    node.category = category::classify(file);
+    if node.kind == NodeKind::Unknown
+        && lang::for_path(file).is_none()
+        && file.rsplit('/').next() == Some(node.label.as_str())
+    {
+        node.kind = NodeKind::File;
+    }
+}
+
 impl Enricher {
     /// An enricher with an empty cache.
     pub fn new() -> Self {
@@ -205,6 +225,9 @@ impl Enricher {
     /// every problem is a per-node entry in [`EnrichReport::unmatched`].
     pub fn enrich(&self, repo: &Path, nodes: &mut [Node]) -> EnrichReport {
         let mut report = EnrichReport::default();
+        for node in nodes.iter_mut() {
+            categorise(node);
+        }
         let mut by_file: BTreeMap<&str, (&'static dyn Language, Vec<usize>)> = BTreeMap::new();
         for (i, node) in nodes.iter().enumerate() {
             let lang = node
