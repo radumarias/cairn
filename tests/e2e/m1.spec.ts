@@ -38,6 +38,8 @@ let offHost: string[] = [];
 
 test.beforeEach(async ({ page }) => {
   offHost = [];
+  // The first-run welcome is a dialog; these tests start past it (ui/e2e/shell.spec.ts covers it).
+  await page.addInitScript(() => localStorage.setItem("cairn.welcome", "seen"));
   await page.route(
     (u) => u.hostname !== "127.0.0.1",
     (route) => {

@@ -3,7 +3,13 @@
 import { createEdgeCurveProgram } from "@sigma/edge-curve";
 import Graph from "graphology";
 import Sigma from "sigma";
-import { DEFAULT_EDGE_ARROW_HEAD_PROGRAM_OPTIONS, EdgeArrowProgram, EdgeLineProgram } from "sigma/rendering";
+import {
+  DEFAULT_EDGE_ARROW_HEAD_PROGRAM_OPTIONS,
+  EdgeArrowProgram,
+  EdgeLineProgram,
+  drawDiscNodeLabel,
+  type NodeHoverDrawingFunction,
+} from "sigma/rendering";
 import type { MapRenderer, RendererEvents, Transition } from "./renderer";
 import { withOpacity, type StyledEdge, type StyledFrame, type StyledNode } from "./style";
 
@@ -36,9 +42,34 @@ function edgeAttributes(e: StyledEdge) {
   return { size: e.size, color: withOpacity(e.color, e.opacity), hidden: e.hidden, type };
 }
 
+/** The hovered or highlighted label on a pill in the theme's colours (Sigma's own is white). */
+function hoverPill(fill: string, stroke: string): NodeHoverDrawingFunction {
+  return (ctx, data, settings) => {
+    if (typeof data.label === "string") {
+      const size = settings.labelSize;
+      ctx.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
+      const h = Math.max(data.size * 2, size) + 8;
+      const w = data.size * 2 + 3 + ctx.measureText(data.label).width + 12;
+      ctx.beginPath();
+      const [x, y] = [data.x - data.size - 4, data.y - h / 2];
+      // `roundRect` is missing in older browsers: a plain box there.
+      if (typeof ctx.roundRect === "function") ctx.roundRect(x, y, w, h, h / 2);
+      else ctx.rect(x, y, w, h);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    drawDiscNodeLabel(ctx, data, settings);
+  };
+}
+
 export function createSigmaRenderer(container: HTMLElement, events: RendererEvents): MapRenderer {
   const css = getComputedStyle(container);
   const text = css.getPropertyValue("--text").trim() || "#1c1917";
+  const font = css.getPropertyValue("--font").trim() || "system-ui, sans-serif";
+  const pill = hoverPill(css.getPropertyValue("--surface-2").trim() || "#ffffff", css.getPropertyValue("--border-strong").trim() || "#d6d3d1");
   const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const duration = reduced ? 0 : DURATION;
 
@@ -56,6 +87,8 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
     hideLabelsOnMove: false,
     renderEdgeLabels: false,
     labelColor: { color: text },
+    labelFont: font,
+    defaultDrawNodeHover: pill,
     labelRenderedSizeThreshold: 4,
     minCameraRatio: 0.1,
     maxCameraRatio: 5,
