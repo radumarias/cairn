@@ -69,7 +69,7 @@
         </p>
         {#if ws.persona === "learn"}
           <p class="muted">
-            Tours and checkpoints are coming. Until then, click a card on the canvas to read it in the Info tab, or
+            Nothing to walk through yet. Click a card on the canvas to read it in the Info tab, or
             <button type="button" class="link" onclick={() => ws.setTab("files")}>browse the files</button>.
           </p>
         {/if}

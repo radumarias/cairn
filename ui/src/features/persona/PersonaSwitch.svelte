@@ -81,7 +81,7 @@
           {/each}
         </tbody>
       </table>
-      <p class="foot">Share a mode with a link: add <code>?persona=deep</code> (or <code>overview</code>, <code>learn</code>) to the address after <code>#/explore</code>.</p>
+      <p class="foot">A link can open in a mode: add <code>?persona=deep</code> (or <code>overview</code>, <code>learn</code>) to the address after <code>#/explore</code>. The mode is remembered per repository, and the address is tidied once it is applied.</p>
     </div>
   </details>
 </div>
