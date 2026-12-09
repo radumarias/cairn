@@ -36,9 +36,9 @@
 //! `EXTRACTED` and its score when `INFERRED`. The walk follows the callee
 //! whose hop and chain are worth most, so it goes where the request goes
 //! furthest and, at equal length, over extracted and better-scored edges;
-//! ties fall to the node id. Every member of a cycle (recursion) is worth
-//! the cycle's best way out, and the walk takes a shortest way inside the
-//! cycle to the member that leaves it best, then leaves. It never visits a
+//! ties fall to the node id. Inside a cycle (recursion) the walk takes a
+//! shortest way to the member that leaves the cycle best, then leaves; each
+//! member is worth that way plus the way out. It never visits a
 //! node twice and stops at a leaf or after [`MAX_FOLLOW_STEPS`] steps.
 //!
 //! **Side steps.** Every other callee of a step, trusted or not, hub or not,
@@ -373,10 +373,9 @@ impl<'g> Calls<'g> {
 
     /// The worth of the best chain from each node, over the condensation of
     /// the walkable calls: callees come first in the order, so each worth is
-    /// known before its callers need it. Every member of a cycle is worth
-    /// the cycle's best way out, and gets a route to it: from each member,
+    /// known before its callers need it. Each member of a cycle gets a route:
     /// the next member on a shortest way, inside the cycle, to the member
-    /// that leaves it best.
+    /// that leaves it best; it is worth that way plus the way out.
     fn chain_values(&mut self) {
         let mut ids: BTreeSet<&NodeId> = BTreeSet::new();
         let mut deps = Vec::new();
@@ -418,10 +417,10 @@ impl<'g> Calls<'g> {
                 }
             }
             let Some((star, worth)) = best else { continue };
-            for &m in &members {
-                value.insert(m.clone(), worth);
-            }
             if members.len() < 2 || worth.hops == 0 {
+                for &m in &members {
+                    value.insert(m.clone(), worth);
+                }
                 continue;
             }
             // Breadth first from the way out, against the calls.
@@ -434,18 +433,25 @@ impl<'g> Calls<'g> {
                     }
                 }
             }
+            // Each member is worth its route to the way out, then the way
+            // out.
             let mut toward: HashMap<&NodeId, &NodeId> = HashMap::new();
-            let mut reached: BTreeSet<&NodeId> = BTreeSet::from([star]);
+            let mut route: HashMap<&NodeId, Worth> = HashMap::from([(star, worth)]);
             let mut queue = std::collections::VecDeque::from([star]);
             while let Some(y) = queue.pop_front() {
+                let after = route[y];
                 for &x in callers.get(y).into_iter().flatten() {
-                    if reached.insert(x) {
+                    if !route.contains_key(x)
+                        && let Some(hop) = self.out.get(x).and_then(|m| m.get(y))
+                    {
+                        route.insert(x, after.then(hop));
                         toward.insert(x, y);
                         queue.push_back(x);
                     }
                 }
             }
             for &m in &members {
+                value.insert(m.clone(), route.get(m).copied().unwrap_or(worth));
                 cycle.insert(
                     m.clone(),
                     Route {
@@ -767,6 +773,9 @@ fn same_pair_order(a: &Hop, b: &Hop) -> Ordering {
         .then_with(|| a.line.is_some().cmp(&b.line.is_some()))
         .then_with(|| b.file.cmp(&a.file))
         .then_with(|| b.line.cmp(&a.line))
+        // graphify's own edge over Cairn's, then by note.
+        .then_with(|| b.by_cairn.cmp(&a.by_cairn))
+        .then_with(|| b.context.cmp(&a.context))
 }
 
 /// Orders two hops by how much they can be trusted: confidence, then score.
@@ -1294,6 +1303,37 @@ mod tests {
         );
         let f = follow(&g, None).unwrap();
         assert_eq!(chain(&f), ["main", "a", "c", "out", "leaf"]);
+        assert_sound(&g, &f);
+        // The hops inside a cycle count: four members and an exit beat a
+        // plain chain of three.
+        let g = synthetic(
+            &[
+                ("main", "src/main.rs"),
+                ("a", "src/a.rs"),
+                ("b", "src/b.rs"),
+                ("l", "src/l.rs"),
+                ("p", "src/p.rs"),
+                ("q", "src/q.rs"),
+                ("r", "src/r.rs"),
+                ("s", "src/s.rs"),
+                ("x", "src/x.rs"),
+            ],
+            &[
+                ("main", "a", "EXTRACTED", 1.0),
+                ("a", "b", "EXTRACTED", 1.0),
+                ("b", "l", "EXTRACTED", 1.0),
+                ("main", "p", "EXTRACTED", 1.0),
+                ("p", "q", "EXTRACTED", 1.0),
+                ("q", "r", "EXTRACTED", 1.0),
+                ("r", "s", "EXTRACTED", 1.0),
+                ("s", "p", "EXTRACTED", 1.0),
+                ("s", "x", "EXTRACTED", 1.0),
+            ],
+        );
+        let f = follow(&g, None).unwrap();
+        assert_eq!(chain(&f), ["main", "p", "q", "r", "s", "x"]);
+        assert_eq!(f.steps[0].side[0].node.as_str(), "a");
+        assert_eq!(f.steps[0].side[0].reason, SideReason::Shorter);
         assert_sound(&g, &f);
     }
 

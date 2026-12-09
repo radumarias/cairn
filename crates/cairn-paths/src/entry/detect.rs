@@ -55,11 +55,21 @@ fn is_binary_root(file: &str) -> bool {
     let segments: Vec<&str> = file.split('/').collect();
     match segments.as_slice() {
         [.., "src", "main.rs"] => true,
-        [.., "src", "bin", name] => name.ends_with(".rs"),
+        [.., "src", "bin", name] if name.ends_with(".rs") => true,
         [.., "src", "bin", _, "main.rs"] => true,
         [.., last] => *last == "main.go" || *last == "__main__.py",
         [] => false,
     }
+}
+
+/// Whether `file` holds code that runs at build time or apart from the
+/// program: a Cargo build script, an example or a benchmark. Its `main` is
+/// not where a request starts.
+fn is_tooling(file: &str) -> bool {
+    file_name(file) == "build.rs"
+        || file
+            .split('/')
+            .any(|s| matches!(s, "examples" | "benches" | "benchmarks"))
 }
 
 /// Whether `file` is the root of a library: `lib.rs`, a Python package's
@@ -80,8 +90,9 @@ fn is_library_root(file: &str) -> bool {
 /// Whether a node of a library root is public. A Rust function is public
 /// when its signature starts with a bare `pub` (not `pub(crate)` and the
 /// like); before enrichment the signature is unknown and it is taken as
-/// public. A Python name with a leading `_` is private; anything else
-/// counts as public.
+/// public. A Python name with a leading `_` is private. A JavaScript or
+/// TypeScript function is public when its known signature starts with
+/// `export`, or when no signature is known.
 fn is_public(node: &Node) -> bool {
     let file = node.file.as_deref().unwrap_or_default();
     if file.ends_with(".rs") {
@@ -94,7 +105,10 @@ fn is_public(node: &Node) -> bool {
     if file.ends_with(".py") {
         return !bare_name(node).starts_with('_');
     }
-    true
+    // JavaScript and TypeScript: exported, when the signature is known.
+    node.signature
+        .as_deref()
+        .is_none_or(|s| s.trim_start().starts_with("export"))
 }
 
 /// A candidate entry: a callable, in-repository node that is not test code.
@@ -199,7 +213,8 @@ impl Detector for BinaryTargets {
     }
 }
 
-/// Every function called `main` that is not test code.
+/// Every function called `main` that is not test code, a build script, an
+/// example or a benchmark.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MainFunctions;
 
@@ -212,6 +227,7 @@ impl Detector for MainFunctions {
         cx.nodes()
             .into_iter()
             .filter(|n| production_callable(n) && !is_method(n) && bare_name(n) == "main")
+            .filter(|n| !n.file.as_deref().is_some_and(is_tooling))
             .map(|n| EntryPoint {
                 node: n.id.clone(),
                 kind: EntryKind::Main,
@@ -258,11 +274,17 @@ impl Detector for LibraryRoots {
 fn is_test_fn(node: &Node) -> bool {
     match node.kind {
         NodeKind::Test => true,
-        NodeKind::Function | NodeKind::Method => {
-            is_test_node(node) && bare_name(node).to_ascii_lowercase().starts_with("test")
-        }
+        NodeKind::Function | NodeKind::Method => is_test_node(node) && test_name(bare_name(node)),
         _ => is_test_node(node),
     }
+}
+
+/// Whether a name reads as a test's: `test`, `test_x`, `testX` or `TestX`.
+fn test_name(name: &str) -> bool {
+    let rest = name
+        .strip_prefix("test")
+        .or_else(|| name.strip_prefix("Test"));
+    rest.is_some_and(|r| r.is_empty() || r.starts_with('_') || r.starts_with(char::is_uppercase))
 }
 
 /// Every test function.
@@ -304,6 +326,8 @@ mod tests {
             "src/bin/tool/main.rs",
             "cmd/server/main.go",
             "inventory/__main__.py",
+            "src/bin/__main__.py",
+            "src/bin/main.go",
         ] {
             assert!(is_binary_root(f), "{f}");
         }
@@ -348,6 +372,11 @@ mod tests {
         let py = |label: &str| is_public(&node(label, "pkg/__init__.py", NodeKind::Function, None));
         assert!(py("run()"));
         assert!(!py("_private()"));
+        let ts =
+            |sig: Option<&str>| is_public(&node("f()", "src/index.ts", NodeKind::Function, sig));
+        assert!(ts(None));
+        assert!(ts(Some("export function f()")));
+        assert!(!ts(Some("function f()")));
     }
 
     #[test]
@@ -357,8 +386,27 @@ mod tests {
         assert!(t("TestStore()", NodeKind::Method));
         assert!(t("check()", NodeKind::Test));
         assert!(!t("make_store()", NodeKind::Function));
+        assert!(!t("testdata_dir()", NodeKind::Function));
+        assert!(!t("tester()", NodeKind::Function));
+        assert!(t("testTotal()", NodeKind::Function));
+        assert!(t("test()", NodeKind::Function));
         // Before enrichment every callable in a test file counts.
         assert!(t("make_store()", NodeKind::Unknown));
+    }
+
+    #[test]
+    fn build_scripts_examples_and_benches_are_not_entries() {
+        for f in [
+            "build.rs",
+            "crates/x/build.rs",
+            "examples/demo.rs",
+            "benches/b.rs",
+        ] {
+            assert!(is_tooling(f), "{f}");
+        }
+        for f in ["src/main.rs", "src/builder.rs", "src/example.rs"] {
+            assert!(!is_tooling(f), "{f}");
+        }
     }
 
     #[test]
