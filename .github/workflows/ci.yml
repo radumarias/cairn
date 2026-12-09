@@ -126,6 +126,7 @@ jobs:
         if: always()
         run: |
           repo="$RUNNER_TEMP/e2e/rust-notes"
+          if [ ! -f "$repo/graphify-out/graph.json" ]; then echo "No graph was built."; exit 0; fi
           node tests/e2e/graph-summary.mjs "$repo/graphify-out/graph.json" | tee -a "$GITHUB_STEP_SUMMARY"
           # What cairn makes of it: node, edge, enrichment and area counts.
           { echo '```'; target/debug/cairn build "$repo"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

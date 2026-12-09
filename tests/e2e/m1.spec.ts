@@ -111,6 +111,7 @@ test("every symbol in the hierarchy is found by its name and opens", async ({ re
   expect(symbols.size).toBeGreaterThan(20);
   for (const n of symbols.values()) {
     const found = await request.get(api(`search?q=${encodeURIComponent(n.label)}&limit=100`));
+    expect(found.ok(), `search for ${n.label}`).toBe(true);
     const ids = ((await found.json()) as { nodes: Node[] }).nodes.map((m) => m.id);
     expect(ids, `search for ${n.label}`).toContain(n.id);
     for (const what of ["node", "neighbours"]) {

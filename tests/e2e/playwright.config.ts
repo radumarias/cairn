@@ -12,7 +12,8 @@ export default defineConfig({
   // One server is shared, and the tests read only; serial keeps the log readable.
   workers: 1,
   timeout: 60_000,
-  retries: process.env.CI ? 1 : 0,
+  // No retries: a gate test that passes only on a second try has not passed.
+  retries: 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     launchOptions: executablePath ? { executablePath } : {},

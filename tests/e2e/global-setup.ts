@@ -62,7 +62,15 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await closed;
     clearTimeout(timer);
     log.end();
-    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    // A live refresh's graphify may still be writing graphify-out (cairn does
+    // not wait for it on exit); retry, and never fail a run over a temp dir.
+    if (scratch) {
+      try {
+        rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch (e) {
+        console.warn(`could not remove ${scratch}: ${(e as Error).message}`);
+      }
+    }
   };
 
   try {
