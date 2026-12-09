@@ -1,0 +1,76 @@
+/** Live state fed by `api/events`: a version that changes when the graph does, and a short notice. */
+export type LiveStatus = "idle" | "updating" | "updated" | "failed";
+
+export const live = $state<{ version: number; status: LiveStatus; message: string }>({
+  version: 0,
+  status: "idle",
+  message: "",
+});
+
+/** How long the "updated" notice stays. */
+const NOTICE_MS = 4000;
+
+/** The part of `EventSource` this module uses, so tests can pass a mock. */
+export interface Source {
+  addEventListener(type: string, listener: Listener): void;
+  close(): void;
+}
+
+type Listener = (e: MessageEvent<string>) => void;
+
+function parse(e: MessageEvent<string>): Record<string, unknown> {
+  try {
+    const v: unknown = JSON.parse(e.data);
+    return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Subscribes to the event stream. A `graph_updated` event bumps `live.version`, which
+ * the app shell uses to load the open view again. Returns a function that stops it.
+ * The URL is relative: the page lives at `/{token}/`, so the token is carried along.
+ */
+export function connect(open: (url: string) => Source = (u) => new EventSource(u)): () => void {
+  const src = open("api/events");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The server ends the stream when a client lags, and the browser reconnects: events may
+  // have been missed, so load the open view again on every open after the first.
+  let opened = false;
+  src.addEventListener("open", () => {
+    if (opened) {
+      clearTimeout(timer);
+      live.status = "idle";
+      live.version += 1;
+    }
+    opened = true;
+  });
+  src.addEventListener("update_started", () => {
+    clearTimeout(timer);
+    live.status = "updating";
+    live.message = "";
+  });
+  src.addEventListener("graph_updated", (e) => {
+    const changed = parse(e)["changed"];
+    const n = Array.isArray(changed) ? changed.length : 0;
+    // Nothing changed in the graph: no reason to reload the open view.
+    if (n > 0) live.version += 1;
+    live.status = "updated";
+    live.message = `Graph updated, ${n} ${n === 1 ? "node" : "nodes"} changed.`;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (live.status === "updated") live.status = "idle";
+    }, NOTICE_MS);
+  });
+  src.addEventListener("update_failed", (e) => {
+    clearTimeout(timer);
+    const message = parse(e)["message"];
+    live.status = "failed";
+    live.message = typeof message === "string" ? message : "The update failed.";
+  });
+  return () => {
+    clearTimeout(timer);
+    src.close();
+  };
+}

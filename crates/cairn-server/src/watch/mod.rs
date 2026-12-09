@@ -1,1 +1,315 @@
-//! `watch` module. Owned by a later task; empty in the scaffold.
+//! Live refresh: watch the repository, run `graphify update` when files change,
+//! swap the served snapshot and tell the open browser tabs.
+//!
+//! ```text
+//! let _watch = cairn_server::watch::spawn(state.clone(), engine)?;
+//! ```
+//!
+//! Keep the returned [`WatchHandle`] alive for as long as the server runs;
+//! dropping it stops the watcher.
+//!
+//! M1 note: the snapshot is rebuilt in full after every update (enrichment of
+//! the whole graph), not only for the changed files. If the update, the load or
+//! the build fails, the previous snapshot stays in place and
+//! `Event::UpdateFailed` is sent.
+
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use cairn_core::NodeId;
+use cairn_core::api::Event;
+use cairn_graph::engine::{self, Engine};
+use cairn_graph::load::load_graph;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use crate::state::{AppState, Snapshot};
+
+/// Directories that are never watched, wherever they sit in the tree.
+const IGNORED_DIRS: [&str; 5] = [".git", "graphify-out", ".cairn", "target", "node_modules"];
+
+/// Why the watcher could not start.
+#[derive(Debug, thiserror::Error)]
+pub enum WatchError {
+    /// The repository root cannot be resolved.
+    #[error("cannot resolve {0}: {1}")]
+    Root(PathBuf, std::io::Error),
+    /// The operating system refused to watch the repository.
+    #[error("cannot watch the repository: {0}")]
+    Notify(#[from] notify::Error),
+}
+
+/// Timings of the watcher.
+#[derive(Debug, Clone)]
+pub struct WatchConfig {
+    /// How long the repository must be quiet before an update starts.
+    pub debounce: Duration,
+    /// How long `graphify update` may run.
+    pub timeout: Duration,
+    /// Where graphify writes; `None` is `GRAPHIFY_OUT`, or `graphify-out`. A
+    /// relative path is taken from the repository root. It must be where
+    /// graphify really writes (set `GRAPHIFY_OUT` to match).
+    pub out_dir: Option<PathBuf>,
+}
+
+impl Default for WatchConfig {
+    fn default() -> Self {
+        Self {
+            debounce: Duration::from_millis(500),
+            timeout: engine::DEFAULT_TIMEOUT,
+            out_dir: None,
+        }
+    }
+}
+
+/// Keeps the watcher running; dropping it stops it.
+#[derive(Debug)]
+pub struct WatchHandle {
+    _watcher: RecommendedWatcher,
+    task: JoinHandle<()>,
+}
+
+impl Drop for WatchHandle {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Starts watching the repository of `state` with the default timings.
+/// Must be called inside a tokio runtime.
+pub fn spawn(state: AppState, engine: Engine) -> Result<WatchHandle, WatchError> {
+    spawn_with(state, engine, WatchConfig::default())
+}
+
+/// [`spawn`] with explicit timings.
+pub fn spawn_with(
+    state: AppState,
+    engine: Engine,
+    config: WatchConfig,
+) -> Result<WatchHandle, WatchError> {
+    let root = state
+        .repo_root()
+        .canonicalize()
+        .map_err(|e| WatchError::Root(state.repo_root().to_path_buf(), e))?;
+    let out_dir = match &config.out_dir {
+        Some(o) => root.join(o),
+        None => match std::env::var_os(engine::OUT_ENV).filter(|o| !o.is_empty()) {
+            Some(o) => root.join(o),
+            None => root.join("graphify-out"),
+        },
+    };
+    let filter = Filter::new(&root, &out_dir);
+
+    let (tx, rx) = mpsc::unbounded_channel::<Msg>();
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        match res {
+            // A lost or failed watch may have missed changes: refresh to be safe.
+            Err(_) => {
+                let _ = tx.send(Msg::Rescan);
+            }
+            Ok(ev) if ev.need_rescan() => {
+                let _ = tx.send(Msg::Rescan);
+            }
+            Ok(ev) if !matches!(ev.kind, EventKind::Access(_)) => {
+                for p in ev.paths {
+                    let _ = tx.send(Msg::Path(p));
+                }
+            }
+            Ok(_) => {}
+        }
+    })?;
+    watcher.watch(&root, RecursiveMode::Recursive)?;
+
+    let task = tokio::spawn(run(
+        state,
+        Arc::new(engine),
+        config,
+        root,
+        out_dir,
+        filter,
+        rx,
+    ));
+    Ok(WatchHandle {
+        _watcher: watcher,
+        task,
+    })
+}
+
+async fn run(
+    state: AppState,
+    engine: Arc<Engine>,
+    config: WatchConfig,
+    root: PathBuf,
+    out_dir: PathBuf,
+    filter: Filter,
+    mut rx: mpsc::UnboundedReceiver<Msg>,
+) {
+    let mut files: BTreeSet<String> = BTreeSet::new();
+    while let Some(first) = rx.recv().await {
+        files.extend(filter.accept(first));
+        if files.is_empty() {
+            continue;
+        }
+        // Debounce: wait until no relevant change has come for `debounce`.
+        // Noise in ignored paths does not restart the wait.
+        let mut deadline = tokio::time::Instant::now() + config.debounce;
+        while let Ok(Some(msg)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+            if let Some(f) = filter.accept(msg) {
+                files.insert(f);
+                deadline = tokio::time::Instant::now() + config.debounce;
+            }
+        }
+        let changed_files: Vec<String> = std::mem::take(&mut files).into_iter().collect();
+        let events = state.events();
+        let _ = events.send(Event::UpdateStarted {
+            files: changed_files,
+        });
+
+        let (st, eng, root, out, timeout) = (
+            state.clone(),
+            Arc::clone(&engine),
+            root.clone(),
+            out_dir.clone(),
+            config.timeout,
+        );
+        let result =
+            tokio::task::spawn_blocking(move || refresh(&st, &eng, &root, &out, timeout)).await;
+        let event = match result {
+            Ok(Ok(changed)) => Event::GraphUpdated { changed },
+            Ok(Err(message)) => Event::UpdateFailed { message },
+            Err(e) => Event::UpdateFailed {
+                message: format!("the update task failed: {e}"),
+            },
+        };
+        let _ = events.send(event);
+    }
+}
+
+/// Runs the update, loads the graph, swaps the snapshot and returns the ids of
+/// the nodes that were added, changed or removed.
+fn refresh(
+    state: &AppState,
+    engine: &Engine,
+    root: &Path,
+    out_dir: &Path,
+    timeout: Duration,
+) -> Result<Vec<NodeId>, String> {
+    engine::update(engine, root, timeout).map_err(|e| e.to_string())?;
+    let graph = load_graph(out_dir).map_err(|e| e.to_string())?;
+    let new = Snapshot::build(root, graph).map_err(|e| e.to_string())?;
+    let old = state.snapshot();
+    let changed = diff(&old, &new);
+    state.replace_snapshot(new);
+    Ok(changed)
+}
+
+/// The ids of the nodes that differ between two snapshots, sorted.
+fn diff(old: &Snapshot, new: &Snapshot) -> Vec<NodeId> {
+    let mut ids: BTreeSet<NodeId> = BTreeSet::new();
+    for n in new.graph().nodes() {
+        if old.node(&n.id) != new.node(&n.id) {
+            ids.insert(n.id.clone());
+        }
+    }
+    for n in old.graph().nodes() {
+        if new.node(&n.id).is_none() {
+            ids.insert(n.id.clone());
+        }
+    }
+    ids.into_iter().collect()
+}
+
+/// What the watcher callback hands to the task.
+enum Msg {
+    Path(PathBuf),
+    /// Changes may have been missed.
+    Rescan,
+}
+
+/// Decides which paths are worth an update.
+struct Filter {
+    root: PathBuf,
+    out_dir: PathBuf,
+    gitignore: Gitignore,
+}
+
+impl Filter {
+    fn new(root: &Path, out_dir: &Path) -> Self {
+        let mut b = GitignoreBuilder::new(root);
+        // A missing or broken .gitignore only means fewer paths are ignored.
+        let _ = b.add(root.join(".gitignore"));
+        let _ = b.add(root.join(".git/info/exclude"));
+        Self {
+            root: root.to_path_buf(),
+            out_dir: out_dir.to_path_buf(),
+            gitignore: b.build().unwrap_or_else(|_| Gitignore::empty()),
+        }
+    }
+
+    fn accept(&self, msg: Msg) -> Option<String> {
+        match msg {
+            Msg::Path(p) => self.relative(&p),
+            Msg::Rescan => Some(".".to_owned()),
+        }
+    }
+
+    /// The path relative to the root with `/` separators, or `None` when a
+    /// change to it must not start an update.
+    fn relative(&self, path: &Path) -> Option<String> {
+        let rel = path.strip_prefix(&self.root).ok()?;
+        if rel.as_os_str().is_empty() || path.starts_with(&self.out_dir) {
+            return None;
+        }
+        let mut parts = Vec::new();
+        for c in rel.components() {
+            let Component::Normal(s) = c else { return None };
+            let s = s.to_str()?;
+            if IGNORED_DIRS.contains(&s) {
+                return None;
+            }
+            parts.push(s);
+        }
+        if self
+            .gitignore
+            .matched_path_or_any_parents(path, path.is_dir())
+            .is_ignore()
+        {
+            return None;
+        }
+        Some(parts.join("/"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_skips_generated_and_ignored_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join(".gitignore"), "*.log\nscratch/\n").unwrap();
+        let f = Filter::new(&root, &root.join("graphify-out"));
+        for skipped in [
+            ".git/HEAD",
+            "graphify-out/graph.json",
+            ".cairn/cache",
+            "target/debug/x",
+            "a/node_modules/b.js",
+            "run.log",
+            "scratch/a.rs",
+        ] {
+            assert_eq!(f.relative(&root.join(skipped)), None, "{skipped}");
+        }
+        assert_eq!(
+            f.relative(&root.join("src/main.rs")).as_deref(),
+            Some("src/main.rs")
+        );
+        assert_eq!(f.relative(&root), None);
+        assert_eq!(f.relative(Path::new("/elsewhere/x.rs")), None);
+    }
+}
