@@ -59,6 +59,12 @@
     }
   }
 
+  // A new graph while the panel has been opened: read the choices again.
+  $effect(() => {
+    void live.version;
+    if (loadedFor !== -1 && all) void load();
+  });
+
   const kinds = $derived([...tally(all?.nodes.map((n) => n.kind) ?? [])].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
   const categoryCounts = $derived(tally(all?.nodes.map((n) => n.category) ?? []));
   const complexityCounts = $derived(tally(all?.nodes.map((n) => n.complexity) ?? []));

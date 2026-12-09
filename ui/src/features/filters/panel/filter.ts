@@ -100,9 +100,10 @@ export interface CardLike {
 export function keepsCard(f: FilterValues, c: CardLike): boolean {
   if (c.folded !== undefined) return true;
   const symbolic = c.level === "symbol" || c.level === "file";
-  // Files and containers are not kinds of symbol: only symbol cards answer to the kind filter.
-  if (f.kinds.length && c.level === "symbol" && !f.kinds.includes(c.kind as NodeKind)) return false;
-  if (f.complexities.length && (symbolic || c.level === "area") && !(c.complexity && f.complexities.includes(c.complexity))) return false;
+  // As in the export: a file is a node of kind `file`, so Kind: function fades file cards too.
+  if (f.kinds.length && symbolic && !f.kinds.includes(c.kind as NodeKind)) return false;
+  // Areas and modules are not graded nodes; only files and symbols answer to complexity.
+  if (f.complexities.length && symbolic && !(c.complexity && f.complexities.includes(c.complexity))) return false;
   if (f.areas.length && c.level === "area" && !f.areas.includes(c.id)) return false;
   return true;
 }

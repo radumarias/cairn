@@ -19,7 +19,8 @@ export function keep(node: Node): boolean {
 
 /** The canvas as a data URL, in the colours of the current theme. */
 export async function canvasImage(el: HTMLElement, format: ImageFormat): Promise<string> {
-  const backgroundColor = getComputedStyle(el).backgroundColor || undefined;
+  // The theme's own background: the canvas element itself paints none.
+  const backgroundColor = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || undefined;
   const options = { backgroundColor, filter: keep, skipFonts: true, pixelRatio: format === "png" ? 2 : 1, cacheBust: false };
   return format === "png" ? toPng(el, options) : toSvg(el, options);
 }

@@ -66,7 +66,7 @@
   {/if}
 </div>
 {#if error}<p class="error small" role="alert">{error}</p>{/if}
-{#if results.length}
+{#if results.length && !end}
   <ul class="results" aria-label="{label} candidates">
     {#each results as n (n.id)}
       <li>

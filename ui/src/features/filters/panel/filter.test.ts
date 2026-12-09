@@ -58,8 +58,12 @@ describe("filter", () => {
     // A module is not graded and has no kind: the filter says nothing about it.
     expect(keepsCard(f, { id: "m", level: "module", kind: "module", complexity: null })).toBe(true);
     expect(keepsCard(f, { ...sym, folded: [] })).toBe(true);
-    // A file is not a kind of symbol: the kind filter leaves it alone.
-    expect(keepsCard({ ...emptyFilter(), kinds: ["function"] }, { id: "f", level: "file", kind: "file", complexity: null })).toBe(true);
+    // A file is a node of kind `file`, as the export reads it.
+    const file = { id: "f", level: "file", kind: "file", complexity: null };
+    expect(keepsCard({ ...emptyFilter(), kinds: ["function"] }, file)).toBe(false);
+    expect(keepsCard({ ...emptyFilter(), kinds: ["file"] }, file)).toBe(true);
+    // Areas are not graded: a complexity filter leaves them be.
+    expect(keepsCard({ ...emptyFilter(), complexities: ["complex"] }, { id: "area:1", level: "area", kind: "area", complexity: null })).toBe(true);
     const a = { ...emptyFilter(), areas: ["area:1"] };
     expect(keepsCard(a, { id: "area:2", level: "area", kind: "area", complexity: null })).toBe(false);
     expect(keepsCard(a, { id: "area:1", level: "area", kind: "area", complexity: null })).toBe(true);
