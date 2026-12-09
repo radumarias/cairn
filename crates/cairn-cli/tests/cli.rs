@@ -1,0 +1,249 @@
+//! End-to-end tests over a fake `graphify` script; no real graphify, agent or network.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use assert_cmd::Command;
+use tempfile::TempDir;
+
+const GRAPH: &str = r#"{
+  "graph": {"schema_version": 1, "graphify_version": "0.9.128"},
+  "nodes": [
+    {"id": "main", "label": "main()", "source_file": "src/main.rs", "source_location": "L4", "community": 0},
+    {"id": "handle", "label": "handle_request()", "source_file": "src/app.rs", "source_location": "L7", "community": 0},
+    {"id": "ext", "label": "String", "community": 1}
+  ],
+  "links": [
+    {"source": "main", "target": "handle", "relation": "calls", "confidence": "EXTRACTED"}
+  ]
+}"#;
+
+/// A fake graphify at `dir/graphify`; `version` is what `--version` prints.
+fn fake(dir: &Path, version: &str) -> PathBuf {
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n  --version) echo graphify {version};;\n  *) echo \"$1\" >> graphify-calls.log\n     mkdir -p graphify-out && cat > graphify-out/graph.json <<'EOF2'\n{GRAPH}\nEOF2\n;;\nesac\n"
+    );
+    let tmp = dir.join(".tmp");
+    std::fs::write(&tmp, script).unwrap();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = dir.join("graphify");
+    std::fs::rename(&tmp, &bin).unwrap();
+    bin
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+/// A temp copy of the rust-notes fixture.
+fn repo() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repos/rust-notes");
+    copy_dir(&src, dir.path());
+    dir
+}
+
+fn cairn(bin: Option<&Path>) -> Command {
+    let mut cmd = Command::cargo_bin("cairn").unwrap();
+    cmd.env_remove("GRAPHIFY_OUT");
+    match bin {
+        Some(b) => cmd.env("CAIRN_GRAPHIFY_BIN", b),
+        None => cmd
+            .env("CAIRN_GRAPHIFY_BIN", "/nonexistent/graphify")
+            .env("PATH", ""),
+    };
+    cmd
+}
+
+fn stdout(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn stderr(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn help_and_version_work_without_graphify() {
+    cairn(None).arg("--version").assert().success();
+    let out = cairn(None).arg("--help").output().unwrap();
+    assert!(out.status.success());
+    let help = stdout(&out);
+    for word in ["doctor", "build", "serve", "Exit codes"] {
+        assert!(help.contains(word), "{help}");
+    }
+    cairn(None).args(["serve", "--help"]).assert().success();
+}
+
+#[test]
+fn commands_fail_with_install_hint_without_graphify() {
+    let repo = repo();
+    for args in [vec!["build"], vec!["serve", "--no-open"]] {
+        let out = cairn(None).args(&args).arg(repo.path()).output().unwrap();
+        assert_eq!(out.status.code(), Some(3), "{args:?}");
+        assert!(
+            stderr(&out).contains("uv tool install graphifyy"),
+            "{}",
+            stderr(&out)
+        );
+    }
+    let out = cairn(None).arg("bake").output().unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(!repo.path().join("graphify-out").exists());
+}
+
+#[test]
+fn too_old_graphify_is_refused() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let bin = fake(bin_dir.path(), "0.9.100");
+    let repo = repo();
+    let out = cairn(Some(&bin))
+        .arg("build")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stderr(&out).contains("uv tool upgrade graphifyy"));
+}
+
+#[test]
+fn doctor_reports_missing_graphify() {
+    let repo = repo();
+    let out = cairn(None).arg("doctor").arg(repo.path()).output().unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    let text = stdout(&out);
+    assert!(
+        text.contains("[fail]") && text.contains("uv tool install graphifyy"),
+        "{text}"
+    );
+    assert!(text.contains("agents"), "{text}");
+}
+
+#[test]
+fn doctor_reports_version_and_freshness() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let bin = fake(bin_dir.path(), "0.9.128");
+    let repo = repo();
+    let out = cairn(Some(&bin))
+        .arg("doctor")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stdout(&out));
+    let text = stdout(&out);
+    assert!(text.contains("version 0.9.128"), "{text}");
+    assert!(
+        text.contains("no ") && text.contains("graph.json"),
+        "{text}"
+    );
+
+    cairn(Some(&bin))
+        .arg("build")
+        .arg(repo.path())
+        .assert()
+        .success();
+    let text = stdout(
+        &cairn(Some(&bin))
+            .arg("doctor")
+            .arg(repo.path())
+            .output()
+            .unwrap(),
+    );
+    assert!(text.contains("up to date"), "{text}");
+
+    // A source file newer than the graph makes it stale.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::fs::write(repo.path().join("src/new.rs"), "fn x() {}").unwrap();
+    let text = stdout(
+        &cairn(Some(&bin))
+            .arg("doctor")
+            .arg(repo.path())
+            .output()
+            .unwrap(),
+    );
+    assert!(text.contains("stale"), "{text}");
+}
+
+#[test]
+fn doctor_warns_on_newer_minor() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let bin = fake(bin_dir.path(), "0.10.1");
+    let repo = repo();
+    let out = cairn(Some(&bin))
+        .arg("doctor")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(stdout(&out).contains("[warn]"));
+}
+
+#[test]
+fn build_extracts_then_updates_and_prints_counts() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let bin = fake(bin_dir.path(), "0.9.128");
+    let repo = repo();
+    let out = cairn(Some(&bin))
+        .arg("build")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("extracted"), "{text}");
+    assert!(
+        text.contains("nodes: 3") && text.contains("edges: 1"),
+        "{text}"
+    );
+    assert!(text.contains("enriched: 2/2"), "{text}");
+    assert!(text.contains("areas: "), "{text}");
+
+    let out = cairn(Some(&bin))
+        .arg("build")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert!(stdout(&out).contains("existing graph updated"));
+    let calls = std::fs::read_to_string(repo.path().join("graphify-calls.log")).unwrap();
+    assert_eq!(calls.lines().collect::<Vec<_>>(), ["extract", "update"]);
+}
+
+#[test]
+fn bad_config_fails_the_build() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let bin = fake(bin_dir.path(), "0.9.128");
+    let repo = repo();
+    std::fs::create_dir(repo.path().join(".cairn")).unwrap();
+    std::fs::write(repo.path().join(".cairn/config.toml"), "api_key = \"x\"").unwrap();
+    let out = cairn(Some(&bin))
+        .arg("build")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("config.toml"));
+}
+
+#[test]
+fn serve_prepares_then_reports_server_unavailable() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let bin = fake(bin_dir.path(), "0.9.128");
+    let repo = repo();
+    let out = cairn(Some(&bin))
+        .args(["serve", "--no-open", "--port", "0"])
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stdout(&out).contains("nodes: 3"));
+    assert!(stderr(&out).contains("not available yet"));
+}
