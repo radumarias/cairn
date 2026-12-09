@@ -291,20 +291,47 @@ fn serve_serves_api_and_ui() {
         .unwrap();
     let mut server = Server(child);
     let out = server.0.stdout.take().unwrap();
-    let url = BufReader::new(out)
-        .lines()
-        .map_while(Result::ok)
-        .find(|l| l.starts_with("http://"))
+    // Keep draining stdout on a thread for the child's whole life, so it never
+    // blocks on a full pipe; the URL comes back over a channel.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _reader = std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if line.starts_with("http://") {
+                let _ = tx.send(line);
+            }
+        }
+    });
+    let url = rx
+        .recv_timeout(std::time::Duration::from_secs(60))
         .expect("no URL printed");
     assert!(url.ends_with('/'), "{url}");
 
-    let mut res = ureq::get(format!("{url}api/repo")).call().unwrap();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .into();
+    let mut res = agent.get(format!("{url}api/repo")).call().unwrap();
     assert_eq!(res.status(), 200);
     let json: serde_json::Value = res.body_mut().read_json().unwrap();
     assert!(json.is_object(), "{json}");
 
-    let mut res = ureq::get(&url).call().unwrap();
+    let mut res = agent.get(&url).call().unwrap();
     assert_eq!(res.status(), 200);
     let html = res.body_mut().read_to_string().unwrap();
     assert!(html.to_lowercase().contains("<!doctype html"), "{html}");
+}
+
+#[test]
+fn serve_rejects_a_bad_dev_url() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let bin = fake(bin_dir.path(), "0.9.128");
+    let repo = repo();
+    let out = cairn(Some(&bin))
+        .args(["serve", "--no-open", "--dev", "localhost:5173"])
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("--dev"), "{}", stderr(&out));
 }
