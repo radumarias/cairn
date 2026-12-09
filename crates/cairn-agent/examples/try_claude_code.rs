@@ -12,6 +12,14 @@ use serde_json::{Value, json};
 
 #[tokio::main]
 async fn main() {
+    // Agents run in their own process group, so Ctrl-C reaches only us:
+    // end them before exiting.
+    tokio::spawn(async {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            runner::kill_running();
+            std::process::exit(130);
+        }
+    });
     println!("== detect_all");
     for d in cairn_agent::detect_all().await {
         println!("{}", serde_json::to_string(&d).unwrap_or_default());

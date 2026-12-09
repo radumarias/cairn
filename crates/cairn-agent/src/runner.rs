@@ -94,8 +94,11 @@ pub fn scrub_env(
         .collect()
 }
 
-/// Finds a CLI: the path in the override variable if one is set, otherwise
+/// Finds a CLI: the override variable's value if one is set, otherwise
 /// `program` in `PATH`. Returns an absolute path to an executable file.
+///
+/// An override that is a bare name (`claude`) is looked up in `PATH`; one
+/// with a directory must be an absolute path.
 ///
 /// Relative `PATH` entries (`.`, or an empty entry from `a::b` or a trailing
 /// `:`) are ignored: they would resolve against Cairn's current directory,
@@ -103,17 +106,22 @@ pub fn scrub_env(
 pub fn locate(program: &str, bin_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Option<PathBuf> {
     if let Some(bin) = bin_env.filter(|b| !b.is_empty()) {
         let bin = PathBuf::from(bin);
-        return is_executable(&bin).then(|| absolute(bin));
+        if bin.is_absolute() {
+            return is_executable(&bin).then_some(bin);
+        }
+        if bin.components().count() != 1 {
+            return None;
+        }
+        return search(&bin.to_string_lossy(), path_env?);
     }
-    std::env::split_paths(path_env?)
+    search(program, path_env?)
+}
+
+fn search(program: &str, path_env: &OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path_env)
         .filter(|dir| dir.is_absolute())
         .flat_map(|dir| candidates(&dir, program))
         .find(|c| is_executable(c))
-        .map(absolute)
-}
-
-fn absolute(path: PathBuf) -> PathBuf {
-    std::path::absolute(&path).unwrap_or(path)
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -172,13 +180,10 @@ impl Scratch {
         let work = base.join("work");
         let input = base.join("input");
         if let Some(repo) = repo {
-            let repo = repo
-                .canonicalize()
-                .unwrap_or_else(|_| absolute(repo.into()));
+            let repo = repo.canonicalize().or_else(|_| std::path::absolute(repo))?;
             if work.starts_with(&repo) {
                 return Err(std::io::Error::other(format!(
-                    "the scratch directory {} is inside the analysed repository {}; \
-                     set TMPDIR to a directory outside it",
+                    "the scratch directory {} is inside the analysed repository {}",
                     work.display(),
                     repo.display()
                 )));
@@ -291,12 +296,21 @@ pub async fn run(inv: Invocation) -> Result<Output, RunError> {
     }
     let stdout = Collector::start(child.stdout.take());
     let stderr = Collector::start(child.stderr.take());
-    let status = match tokio::time::timeout(inv.timeout, child.wait()).await {
-        Ok(status) => status.map_err(RunError::Io)?,
-        // Dropping `guard` and `child` kills the process group and the child.
-        Err(_) => return Err(RunError::TimedOut),
+    let waited = async {
+        #[cfg(unix)]
+        if let Some(pid) = child.id() {
+            leader_exited(pid).await.map_err(RunError::Io)?;
+        }
+        // The child has exited but is not reaped yet, so its process group id
+        // cannot have been reused: end whatever it left in the group.
+        drop(guard);
+        child.wait().await.map_err(RunError::Io)
     };
-    drop(guard);
+    // On timeout, dropping `waited` kills the group and dropping `child`
+    // kills the child.
+    let status = tokio::time::timeout(inv.timeout, waited)
+        .await
+        .map_err(|_| RunError::TimedOut)??;
     let left = inv.timeout.saturating_sub(started.elapsed());
     let grace = PIPE_GRACE.min(left).max(Duration::from_millis(100));
     Ok(Output {
@@ -304,6 +318,25 @@ pub async fn run(inv: Invocation) -> Result<Output, RunError> {
         stdout: stdout.finish(grace).await,
         stderr: stderr.finish(grace).await,
     })
+}
+
+/// Waits until the process `pid` has exited, without reaping it.
+#[cfg(unix)]
+async fn leader_exited(pid: u32) -> std::io::Result<()> {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+        return Ok(());
+    };
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    loop {
+        match waitid(WaitId::Pid(pid), options) {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) | Err(rustix::io::Errno::INTR) => {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 /// Reads a pipe to the end on its own task, keeping what arrived so far.
@@ -523,6 +556,17 @@ mod tests {
         assert_eq!(
             locate("claude", Some(bin.as_os_str()), Some(OsStr::new(""))),
             Some(bin.clone())
+        );
+        let path = dir.path().as_os_str();
+        assert_eq!(
+            locate("x", Some(OsStr::new("claude")), Some(path)),
+            Some(bin.clone()),
+            "a bare override is looked up in PATH"
+        );
+        assert_eq!(locate("x", Some(OsStr::new("./claude")), Some(path)), None);
+        assert_eq!(
+            locate("x", Some(OsStr::new("bin/claude")), Some(path)),
+            None
         );
         let missing = dir.path().join("nope");
         assert_eq!(

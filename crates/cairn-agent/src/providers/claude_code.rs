@@ -46,6 +46,9 @@ pub const BIN_ENV: &str = "CAIRN_CLAUDE_BIN";
 pub const MAX_TURNS: u32 = 3;
 /// Time allowed for `claude --version` and `claude auth status`.
 pub const DETECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Largest JSON schema, in bytes. It travels as a command-line argument,
+/// and Linux caps one argument at 128 KiB.
+pub const MAX_SCHEMA_BYTES: usize = 64 * 1024;
 /// Longest CLI text kept in an error.
 const MAX_MESSAGE_CHARS: usize = 2000;
 
@@ -175,6 +178,14 @@ impl ClaudeCode {
                 provider: ID,
                 bytes: req.prompt.len(),
                 limit: MAX_PROMPT_BYTES,
+            });
+        }
+        let schema_bytes = req.schema.to_string().len();
+        if schema_bytes > MAX_SCHEMA_BYTES {
+            return Err(AgentError::InputTooLarge {
+                provider: ID,
+                bytes: schema_bytes,
+                limit: MAX_SCHEMA_BYTES,
             });
         }
         if let Some(model) = &req.model
@@ -353,12 +364,13 @@ fn parse_call(out: &Output, model: Option<&str>) -> Result<Response, AgentError>
         .unwrap_or(false);
     if is_error || subtype != "success" || !out.success() {
         let message = error_text(&envelope, out);
-        return Err(if is_auth_failure(&envelope, &text) {
+        let failure = classify(&envelope, &text);
+        return Err(if failure == Failure::NotSignedIn {
             AgentError::NotSignedIn {
                 provider: ID,
                 message,
             }
-        } else if is_limit(&envelope, &text) {
+        } else if failure == Failure::Limit {
             AgentError::LimitReached {
                 provider: ID,
                 message,
@@ -404,29 +416,49 @@ fn parse_call(out: &Output, model: Option<&str>) -> Result<Response, AgentError>
     })
 }
 
-fn is_auth_failure(envelope: &Value, text: &str) -> bool {
-    let api_error = envelope.get("api_error").and_then(Value::as_str);
-    let status = envelope.get("api_error_status").and_then(Value::as_u64);
-    let text = text.to_ascii_lowercase();
-    matches!(
-        api_error,
-        Some("no_credential" | "authentication_failed" | "oauth_org_not_allowed")
-    ) || matches!(status, Some(401))
-        || text.contains("not logged in")
-        || text.contains("/login")
-        || text.contains("invalid api key")
-        || text.contains("oauth token has expired")
+/// What kind of failure an error envelope reports. The structured fields
+/// decide first; the text is read only when they say nothing, limits before
+/// sign-in, and only with narrow phrases.
+#[derive(Debug, PartialEq)]
+enum Failure {
+    NotSignedIn,
+    Limit,
+    Other,
 }
 
-fn is_limit(envelope: &Value, text: &str) -> bool {
+fn classify(envelope: &Value, text: &str) -> Failure {
     let api_error = envelope.get("api_error").and_then(Value::as_str);
-    let status = envelope.get("api_error_status").and_then(Value::as_u64);
+    match api_error {
+        Some("no_credential" | "authentication_failed" | "oauth_org_not_allowed") => {
+            return Failure::NotSignedIn;
+        }
+        Some("rate_limit" | "billing_error") => return Failure::Limit,
+        _ => {}
+    }
+    match envelope.get("api_error_status").and_then(Value::as_u64) {
+        Some(401) => return Failure::NotSignedIn,
+        Some(429) => return Failure::Limit,
+        _ => {}
+    }
     let text = text.to_ascii_lowercase();
-    matches!(api_error, Some("rate_limit" | "billing_error"))
-        || matches!(status, Some(429))
-        || text.contains("usage limit")
-        || text.contains("limit reached")
-        || text.contains("rate limit")
+    if ["usage limit", "limit reached", "rate limit"]
+        .iter()
+        .any(|p| text.contains(p))
+    {
+        Failure::Limit
+    } else if [
+        "not logged in",
+        "please run /login",
+        "invalid api key",
+        "oauth token has expired",
+    ]
+    .iter()
+    .any(|p| text.contains(p))
+    {
+        Failure::NotSignedIn
+    } else {
+        Failure::Other
+    }
 }
 
 /// The CLI's own explanation of a failed call.
@@ -600,6 +632,33 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn structured_fields_decide_before_text() {
+        let env = |v: Value| v;
+        assert_eq!(
+            classify(
+                &env(serde_json::json!({"api_error": "rate_limit"})),
+                "run /login"
+            ),
+            Failure::Limit
+        );
+        assert_eq!(
+            classify(
+                &env(serde_json::json!({})),
+                "Usage limit reached; or run /login to switch account"
+            ),
+            Failure::Limit
+        );
+        assert_eq!(
+            classify(&env(serde_json::json!({"api_error_status": 401})), ""),
+            Failure::NotSignedIn
+        );
+        assert_eq!(
+            classify(&env(serde_json::json!({})), "see /login docs"),
+            Failure::Other
+        );
     }
 
     #[test]

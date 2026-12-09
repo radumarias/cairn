@@ -4,7 +4,7 @@
   "is_error": true,
   "duration_ms": 9050,
   "duration_api_ms": 8800,
-  "num_turns": 4,
+  "num_turns": 3,
   "stop_reason": "end_turn",
   "session_id": "00000000-0000-4000-8000-000000000003",
   "total_cost_usd": 0.041,
