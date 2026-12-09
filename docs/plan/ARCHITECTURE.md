@@ -131,7 +131,7 @@ documentation of the Rust types and of the schemas.
 
 | Type | Fields |
 | --- | --- |
-| `Node` | `id`, `label`, `kind` (file, module, struct, enum, trait, impl, function, method, const, type, macro, test, external, unknown), `file`, `span` (start and end line), `signature`, `doc`, `community`, `content_hash` |
+| `Node` | `id`, `label`, `kind` (file, module, struct, enum, variant, trait, impl, function, method, const, type, macro, test, external, unknown), `file`, `span` (start and end line), `signature`, `doc`, `community`, `content_hash` |
 | `Edge` | `source`, `target`, `relation`, `confidence` (`EXTRACTED`, `INFERRED`, `AMBIGUOUS`), `score`, `file`, `line`, `context` |
 | `HierarchyItem` | `id`, `level` (repo, package, module, file, symbol), `label`, `parent`, `children`, `node` |
 | `Area` | `id`, `name`, `members`, `size`, `cohesion`, `hubs` |

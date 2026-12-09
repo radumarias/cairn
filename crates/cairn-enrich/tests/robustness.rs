@@ -420,3 +420,40 @@ fn special_files_are_not_opened() {
         UnmatchedReason::Unreadable(_)
     ));
 }
+
+#[test]
+fn enum_variants_lose_ties_to_the_enum_and_to_types_of_the_same_name() {
+    let dir = repo(&[(
+        "src/a.rs",
+        "pub enum Foo { Foo, Bar }\n\npub enum Shape {\n    Circle(Circle),\n}\n\npub struct Circle;\n",
+    )]);
+    let mut nodes = vec![
+        node("foo", "Foo", Some("src/a.rs"), Some(1)),
+        node("bar", "Bar", Some("src/a.rs"), Some(1)),
+        node("circle", "Circle", Some("src/a.rs"), None),
+        node("variant", "Circle", Some("src/a.rs"), Some(4)),
+    ];
+    let report = enrich(dir.path(), &mut nodes);
+    assert!(report.unmatched.is_empty(), "{:#?}", report.unmatched);
+    let kinds: Vec<_> = nodes.iter().map(|n| n.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            NodeKind::Enum,
+            NodeKind::Variant,
+            NodeKind::Struct,
+            NodeKind::Variant
+        ]
+    );
+    assert_eq!(nodes[0].signature.as_deref(), Some("pub enum Foo"));
+}
+
+#[test]
+fn line_only_fallback_prefers_the_enum_to_its_variants() {
+    let dir = repo(&[("src/a.rs", "pub enum Foo { A, B }\n")]);
+    let mut nodes = vec![node("x", "Unrelated", Some("src/a.rs"), Some(1))];
+    let report = enrich(dir.path(), &mut nodes);
+    assert!(report.unmatched.is_empty(), "{:#?}", report.unmatched);
+    assert_eq!(nodes[0].kind, NodeKind::Enum);
+    assert_eq!(report.rules.get(&MatchRule::LineOnly), Some(&1));
+}

@@ -1,0 +1,50 @@
+# $ graphify path report totalArea --undirected
+# Shortest path (1 hops):
+#   report() --calls [EXTRACTED]--> totalArea()
+# Path confidence: EXTRACTED (weakest hop 1: calls)
+path src_index_report src_total_totalarea 1
+
+# $ graphify explain totalArea --all
+# Node: totalArea()
+#   ID:        src_total_totalarea
+#   Source:    src/total.ts L3
+#   Type:      code
+#   Community: 0
+#   Degree:    5
+#
+# Connections (5):
+#   <-- index.ts [imports] [EXTRACTED] src/index.ts:L3
+#   <-- total.test.ts [imports] [EXTRACTED] test/total.test.ts:L2
+#   <-- total.ts [contains] [EXTRACTED] src/total.ts:L3
+#   <-- report() [calls] [EXTRACTED] src/index.ts:L7
+#   <-- testTotalArea() [calls] [EXTRACTED] test/total.test.ts:L5
+callers src_total_totalarea src_index_report,test_total_test_testtotalarea
+
+# $ graphify explain BaseShape
+# Node: BaseShape
+#   ID:        src_shape_baseshape
+#   Source:    src/shape.ts L6
+#   Type:      code
+#   Community: 1
+#   Degree:    9
+#
+# Connections (9):
+#   <-- Rect [inherits] [EXTRACTED] src/rect.ts:L3
+#   <-- Circle [inherits] [EXTRACTED] src/circle.ts:L3
+#   <-- rect.ts [imports] [EXTRACTED] src/rect.ts:L1
+#   <-- shape.ts [contains] [EXTRACTED] src/shape.ts:L6
+#   --> Shape [implements] [EXTRACTED] src/shape.ts:L6
+#   <-- circle.ts [imports] [EXTRACTED] src/circle.ts:L1
+#   --> .area() [method] [EXTRACTED] src/shape.ts:L8
+#   --> .describe() [method] [EXTRACTED] src/shape.ts:L9
+#   --> .constructor() [method] [EXTRACTED] src/shape.ts:L7
+
+# $ graphify affected totalArea
+# Affected nodes for totalArea()
+# Relations: calls, indirect_call, references, imports, imports_from, dynamic_import, re_exports, inherits, extends, implements, uses, mixes_in, embeds, defines, requires
+# Depth: 2
+# - report() [calls] src/index.ts:L7
+# - testTotalArea() [calls] test/total.test.ts:L5
+# - index.ts [imports] src/index.ts:L3
+# - total.test.ts [imports] test/total.test.ts:L2
+

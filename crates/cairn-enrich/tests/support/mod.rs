@@ -21,27 +21,6 @@ pub fn node(id: &str, label: &str, file: Option<&str>, line: Option<u32>) -> Nod
     }
 }
 
-/// Nodes from a golden input file: `[{id, label, file, line, external?}]`.
-pub fn nodes_from_json(input: &str) -> Vec<Node> {
-    let rows: Vec<Value> = serde_json::from_str(input).expect("input is JSON");
-    rows.iter()
-        .map(|r| {
-            let mut n = node(
-                r["id"].as_str().expect("id"),
-                r["label"].as_str().expect("label"),
-                r["file"].as_str(),
-                r["line"]
-                    .as_u64()
-                    .map(|l| u32::try_from(l).expect("line fits")),
-            );
-            if r["external"].as_bool() == Some(true) {
-                n.kind = NodeKind::External;
-            }
-            n
-        })
-        .collect()
-}
-
 /// The report as stable JSON.
 pub fn report_json(report: &EnrichReport) -> Value {
     json!({

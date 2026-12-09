@@ -105,6 +105,7 @@ fn enums_match_spec() {
             Module,
             Struct,
             Enum,
+            Variant,
             Trait,
             Impl,
             Function,
@@ -342,4 +343,19 @@ fn engine_errors_say_how_to_get_a_supported_graphify() {
     .to_string();
     assert!(too_old.contains(GRAPHIFY_UPGRADE_COMMAND), "`{too_old}`");
     assert!(too_old.contains("0.9.100") && too_old.contains(">=0.9.128, <0.10"));
+}
+
+#[test]
+fn containment_relations_are_contains_method_and_case_of() {
+    use cairn_core::Relation;
+    for (r, want) in [
+        (Relation::CONTAINS, true),
+        (Relation::METHOD, true),
+        (Relation::CASE_OF, true),
+        (Relation::CALLS, false),
+        (Relation::REFERENCES, false),
+        ("something_new", false),
+    ] {
+        assert_eq!(Relation::new(r).is_containment(), want, "{r}");
+    }
 }

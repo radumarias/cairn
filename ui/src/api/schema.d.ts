@@ -75,10 +75,11 @@ export interface paths {
         /**
          * Source slice
          * @description Lines of one source file. Only files named in the graph or in graphify's
-         *     manifest are served; any other path, including one that leaves the
-         *     repository, gets `404`. A file with no text counts as one empty line. A
-         *     `start` after the last line of the file, or an `end` before `start`,
-         *     gets `400`.
+         *     manifest are served, and only when the path, once normalised and with
+         *     symbolic links resolved, lies inside the repository; any other path
+         *     gets `404`, whatever the graph says. A file with no text counts as one
+         *     empty line. A `start` after the last line of the file, or an `end`
+         *     before `start`, gets `400`.
          */
         get: operations["getSource"];
         put?: never;
@@ -99,7 +100,8 @@ export interface paths {
         /**
          * Search
          * @description Fuzzy search over node labels and file paths. An ambiguous name returns
-         *     every candidate; the server never picks one on the reader's behalf.
+         *     its candidates, best first and up to `limit`; the server never picks one
+         *     on the reader's behalf.
          */
         get: operations["searchNodes"];
         put?: never;
@@ -162,7 +164,11 @@ export interface paths {
          * Event stream
          * @description Server-sent events for live refresh. Each event's `event` field is the
          *     `type` of the JSON object in its `data` field. The server sends a comment
-         *     line as a keep-alive; clients ignore it.
+         *     line as a keep-alive; clients ignore it. The stream has no event ids and
+         *     does not replay: a browser reconnects by itself after a dropped
+         *     connection, and an event sent meanwhile is lost. A client therefore
+         *     loads its views again every time the stream opens, as well as on each
+         *     `graph_updated` event.
          */
         get: operations["streamEvents"];
         put?: never;
@@ -391,7 +397,7 @@ export interface components {
          * @example method
          * @enum {string}
          */
-        NodeKind: "file" | "module" | "struct" | "enum" | "trait" | "impl" | "function" | "method" | "const" | "type" | "macro" | "test" | "external" | "unknown";
+        NodeKind: "file" | "module" | "struct" | "enum" | "variant" | "trait" | "impl" | "function" | "method" | "const" | "type" | "macro" | "test" | "external" | "unknown";
         /**
          * @description One node of the graph, as graphify extracted it and Cairn enriched it.
          * @example {

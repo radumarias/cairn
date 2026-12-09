@@ -93,7 +93,8 @@ impl EnrichReport {
 /// that names an impl block (`impl ...`) only ever matches an impl block.
 /// When several candidates fit a rule, those whose own first key equals the
 /// label's first key are preferred, then, for a label that does not name an
-/// impl block, those that are not impl blocks.
+/// impl block, those that are not impl blocks, then those that are not enum
+/// variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MatchRule {
     /// The label is the file's name or path: the node is the file.
@@ -108,7 +109,7 @@ pub enum MatchRule {
     /// one whose head is nearest the node's line was taken. A guess.
     NameNearest,
     /// No definition in the file shares a key with the label, but exactly one
-    /// heads the line.
+    /// heads the line, counting enum variants only when nothing else does.
     LineOnly,
 }
 
@@ -461,8 +462,8 @@ impl<'a> SymbolIndex<'a> {
     }
 
     /// Applies the preferences of [`MatchRule`] to `candidates`: those whose
-    /// first key is `primary`, then non-impl blocks unless `impl_label`. Each
-    /// step only narrows when something is left.
+    /// first key is `primary`, then non-impl blocks unless `impl_label`, then
+    /// non-variants. Each step only narrows when something is left.
     fn prefer(&self, candidates: &mut Vec<usize>, primary: Option<&str>, impl_label: bool) {
         narrow(candidates, |i| {
             primary.is_some() && self.primary[i].as_deref() == primary
@@ -470,6 +471,10 @@ impl<'a> SymbolIndex<'a> {
         if !impl_label {
             narrow(candidates, |i| self.symbol(i).kind != NodeKind::Impl);
         }
+        // An enum variant can share its name with a type (`Circle(Circle)`) or,
+        // on a one-line enum, its line with the enum; it wins only when nothing
+        // else fits.
+        narrow(candidates, |i| self.symbol(i).kind != NodeKind::Variant);
     }
 }
 
@@ -530,9 +535,10 @@ fn match_node(
             [i] => (*i, MatchRule::NameOnly),
             [] if any_named => return Err(UnmatchedReason::NoSymbol),
             [] => {
-                let at_line: Vec<usize> = (0..index.outline.symbols.len())
+                let mut at_line: Vec<usize> = (0..index.outline.symbols.len())
                     .filter(|&i| heads(i))
                     .collect();
+                narrow(&mut at_line, |i| index.symbol(i).kind != NodeKind::Variant);
                 match at_line.as_slice() {
                     [i] => (*i, MatchRule::LineOnly),
                     [] => return Err(UnmatchedReason::NoSymbol),

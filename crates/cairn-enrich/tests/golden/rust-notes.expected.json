@@ -2,220 +2,10 @@
   "nodes": [
     {
       "community": 0,
-      "content_hash": "1d321df99f5fb8589bcfe1895674f41a",
-      "doc": "A tiny notes service used as a fixture. Request flow:\n`main` -> `app::handle_request` -> `router::dispatch` -> `handler::create_note`\n-> `service::NoteService::create` -> `store::MemoryStore::save` (leaf: `validate::check_title`).",
-      "file": "src/lib.rs",
-      "id": "lib",
-      "kind": "file",
-      "label": "lib.rs",
-      "signature": null,
-      "span": {
-        "end": 11,
-        "start": 1
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "71683fd1703f573653a5ccd042f89d8a",
-      "doc": null,
-      "file": "src/lib.rs",
-      "id": "lib_app",
-      "kind": "module",
-      "label": "app",
-      "signature": "pub mod app",
-      "span": {
-        "end": 4,
-        "start": 4
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "349a8dacf5691d15e6c18bdc80f9dce6",
-      "doc": null,
-      "file": "src/app.rs",
-      "id": "app",
-      "kind": "file",
-      "label": "app.rs",
-      "signature": null,
-      "span": {
-        "end": 16,
-        "start": 1
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "3db48515566c0e8e8b2de0323de113a1",
-      "doc": "Builds the service and handles one request, turning errors into a 400 response.",
-      "file": "src/app.rs",
-      "id": "app_handle_request",
-      "kind": "function",
-      "label": "handle_request()",
-      "signature": "pub fn handle_request(req: &Request) -> Response",
-      "span": {
-        "end": 16,
-        "start": 7
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "42bae755258a4dff013ef3004179529f",
-      "doc": null,
-      "file": "src/error.rs",
-      "id": "error",
-      "kind": "file",
-      "label": "error.rs",
-      "signature": null,
-      "span": {
-        "end": 24,
-        "start": 1
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "81c0331df5dc8369c58db124483daadb",
-      "doc": null,
-      "file": "src/error.rs",
-      "id": "error_noteserror",
-      "kind": "enum",
-      "label": "NotesError",
-      "signature": "pub enum NotesError",
-      "span": {
-        "end": 10,
-        "start": 4
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "4da7ceea84343f2efac24250dc11205d",
-      "doc": null,
-      "file": "src/error.rs",
-      "id": "error_display_noteserror",
-      "kind": "impl",
-      "label": "impl fmt::Display for NotesError",
-      "signature": "impl fmt::Display for NotesError",
-      "span": {
-        "end": 22,
-        "start": 12
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "6c968cd76d88deef4841ddcc052fe0f0",
-      "doc": null,
-      "file": "src/error.rs",
-      "id": "error_noteserror_fmt",
-      "kind": "method",
-      "label": ".fmt()",
-      "signature": "fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result",
-      "span": {
-        "end": 21,
-        "start": 13
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "50567e7eae6e4e76360b3a858d2d155b",
-      "doc": null,
-      "file": "src/error.rs",
-      "id": "error_error_noteserror",
-      "kind": "impl",
-      "label": "NotesError",
-      "signature": "impl std::error::Error for NotesError",
-      "span": {
-        "end": 24,
-        "start": 24
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "961ece020abe112c9813bb7163a42d67",
-      "doc": null,
-      "file": "src/handler.rs",
-      "id": "handler",
-      "kind": "file",
-      "label": "handler.rs",
-      "signature": null,
-      "span": {
-        "end": 23,
-        "start": 1
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "7a13a06ad8e638d8e69e6c063b69f38c",
-      "doc": null,
-      "file": "src/handler.rs",
-      "id": "handler_create_note",
-      "kind": "function",
-      "label": "create_note()",
-      "signature": "pub fn create_note<S: Store>(\n    svc: &mut NoteService<S>,\n    req: &Request,\n) -> Result<Response, NotesError>",
-      "span": {
-        "end": 15,
-        "start": 6
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "0fc35172c3b9f4129f2c246bb9e32634",
-      "doc": null,
-      "file": "src/handler.rs",
-      "id": "handler_show_note",
-      "kind": "function",
-      "label": "show_note()",
-      "signature": "pub fn show_note<S: Store>(svc: &NoteService<S>, id: u64) -> Result<Response, NotesError>",
-      "span": {
-        "end": 23,
-        "start": 17
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "2b638035ae6b44bce517af6343e9f36d",
-      "doc": null,
-      "file": "src/main.rs",
-      "id": "main",
-      "kind": "file",
-      "label": "main.rs",
-      "signature": null,
-      "span": {
-        "end": 8,
-        "start": 1
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "e1b3afe8f56fccfa8e8ed76f0bb8db27",
-      "doc": null,
-      "file": "src/main.rs",
-      "id": "main_main",
-      "kind": "function",
-      "label": "main()",
-      "signature": "fn main()",
-      "span": {
-        "end": 8,
-        "start": 4
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "0b162090b134f72b0fcdb3f05eaa59c4",
-      "doc": null,
-      "file": "src/model.rs",
-      "id": "model",
-      "kind": "file",
-      "label": "model.rs",
-      "signature": null,
-      "span": {
-        "end": 29,
-        "start": 1
-      }
-    },
-    {
-      "community": 0,
       "content_hash": "c656e975b4cee3818552fc24be4fb671",
       "doc": null,
       "file": "src/model.rs",
-      "id": "model_note",
+      "id": "src_model_note",
       "kind": "struct",
       "label": "Note",
       "signature": "pub struct Note",
@@ -226,234 +16,10 @@
     },
     {
       "community": 0,
-      "content_hash": "fefa880ea2b0fb8518e75520515f09fd",
-      "doc": null,
-      "file": "src/model.rs",
-      "id": "model_request",
-      "kind": "struct",
-      "label": "Request",
-      "signature": "pub struct Request",
-      "span": {
-        "end": 13,
-        "start": 9
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "fd6ff29f483198c3ad7092deb2a6ad77",
-      "doc": null,
-      "file": "src/model.rs",
-      "id": "model_impl_request",
-      "kind": "impl",
-      "label": "impl Request",
-      "signature": "impl Request",
-      "span": {
-        "end": 23,
-        "start": 15
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "fca180b46d76b149ff248b3f16c7f1b5",
-      "doc": null,
-      "file": "src/model.rs",
-      "id": "model_request_build",
-      "kind": "method",
-      "label": ".build()",
-      "signature": "pub fn build(route: &str, title: &str, body: &str) -> Self",
-      "span": {
-        "end": 22,
-        "start": 16
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "35c9d9e58004e406416b4e0bcaae6286",
-      "doc": null,
-      "file": "src/model.rs",
-      "id": "model_response",
-      "kind": "struct",
-      "label": "Response",
-      "signature": "pub struct Response",
-      "span": {
-        "end": 29,
-        "start": 26
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "a704d3fb8e1985e0b7a9b3c51d0f1ffb",
-      "doc": null,
-      "file": "src/router.rs",
-      "id": "router",
-      "kind": "file",
-      "label": "router.rs",
-      "signature": null,
-      "span": {
-        "end": 19,
-        "start": 1
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "d0cd6dac668b5c9e214d77d57ae8a165",
-      "doc": null,
-      "file": "src/router.rs",
-      "id": "router_dispatch",
-      "kind": "function",
-      "label": "dispatch()",
-      "signature": "pub fn dispatch<S: Store>(svc: &mut NoteService<S>, req: &Request) -> Result<Response, NotesError>",
-      "span": {
-        "end": 19,
-        "start": 7
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "ca183bb4c9824e3d322ffe660d66a7ab",
-      "doc": null,
-      "file": "src/service.rs",
-      "id": "service",
-      "kind": "file",
-      "label": "service.rs",
-      "signature": null,
-      "span": {
-        "end": 22,
-        "start": 1
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "f3cb5371eb87747f852215723e103fba",
-      "doc": "Generic over the storage backend.",
-      "file": "src/service.rs",
-      "id": "service_noteservice",
-      "kind": "struct",
-      "label": "NoteService<S>",
-      "signature": "pub struct NoteService<S: Store>",
-      "span": {
-        "end": 8,
-        "start": 6
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "55e08455687be0caceada56ac67908aa",
-      "doc": null,
-      "file": "src/service.rs",
-      "id": "service_impl_noteservice",
-      "kind": "impl",
-      "label": "impl<S: Store> NoteService<S>",
-      "signature": "impl<S: Store> NoteService<S>",
-      "span": {
-        "end": 22,
-        "start": 10
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "2a6582680db7179386b99b10fb8ca954",
-      "doc": null,
-      "file": "src/service.rs",
-      "id": "service_noteservice_with_store",
-      "kind": "method",
-      "label": "with_store",
-      "signature": "pub fn with_store(store: S) -> Self",
-      "span": {
-        "end": 13,
-        "start": 11
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "6a917b704da12359560de108d8bebdcf",
-      "doc": null,
-      "file": "src/service.rs",
-      "id": "service_noteservice_create",
-      "kind": "method",
-      "label": "create",
-      "signature": "pub fn create(&mut self, title: &str, body: &str) -> Result<Note, NotesError>",
-      "span": {
-        "end": 17,
-        "start": 15
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "136462de9cb0fadfc77d474da329d50a",
-      "doc": null,
-      "file": "src/service.rs",
-      "id": "service_noteservice_fetch",
-      "kind": "method",
-      "label": "NoteService::fetch",
-      "signature": "pub fn fetch(&self, id: u64) -> Result<Note, NotesError>",
-      "span": {
-        "end": 21,
-        "start": 19
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "4d8ea9e961d3cc4a070e119f015f50f5",
-      "doc": null,
-      "file": "src/store.rs",
-      "id": "store",
-      "kind": "file",
-      "label": "store.rs",
-      "signature": null,
-      "span": {
-        "end": 41,
-        "start": 1
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "e464cb46fde744998b94f5b2c06e3f74",
-      "doc": "Storage abstraction, implemented by `MemoryStore`.",
-      "file": "src/store.rs",
-      "id": "store_store",
-      "kind": "trait",
-      "label": "Store",
-      "signature": "pub trait Store",
-      "span": {
-        "end": 11,
-        "start": 8
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "5b786742b3391f625b94de42bb33cbcc",
-      "doc": null,
-      "file": "src/store.rs",
-      "id": "store_store_save",
-      "kind": "method",
-      "label": ".save()",
-      "signature": "fn save(&mut self, title: &str, body: &str) -> Result<Note, NotesError>",
-      "span": {
-        "end": 9,
-        "start": 9
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "47d8bd125d13f88da2d4ee8ce20c9601",
-      "doc": null,
-      "file": "src/store.rs",
-      "id": "store_store_load",
-      "kind": "method",
-      "label": ".load()",
-      "signature": "fn load(&self, id: u64) -> Result<&Note, NotesError>",
-      "span": {
-        "end": 10,
-        "start": 10
-      }
-    },
-    {
-      "community": 0,
       "content_hash": "2de87f99c4e50c058061f5025d25d65f",
       "doc": null,
       "file": "src/store.rs",
-      "id": "store_memorystore",
+      "id": "src_store_memorystore",
       "kind": "struct",
       "label": "MemoryStore",
       "signature": "pub struct MemoryStore",
@@ -464,16 +30,100 @@
     },
     {
       "community": 0,
-      "content_hash": "e8729c146e85dd3e826efff2cdc8768f",
+      "content_hash": "e464cb46fde744998b94f5b2c06e3f74",
+      "doc": "Storage abstraction, implemented by `MemoryStore`.",
+      "file": "src/store.rs",
+      "id": "src_store_store",
+      "kind": "trait",
+      "label": "Store",
+      "signature": "pub trait Store",
+      "span": {
+        "end": 11,
+        "start": 8
+      }
+    },
+    {
+      "community": 2,
+      "content_hash": "fefa880ea2b0fb8518e75520515f09fd",
+      "doc": null,
+      "file": "src/model.rs",
+      "id": "src_model_request",
+      "kind": "struct",
+      "label": "Request",
+      "signature": "pub struct Request",
+      "span": {
+        "end": 13,
+        "start": 9
+      }
+    },
+    {
+      "community": 2,
+      "content_hash": "35c9d9e58004e406416b4e0bcaae6286",
+      "doc": null,
+      "file": "src/model.rs",
+      "id": "src_model_response",
+      "kind": "struct",
+      "label": "Response",
+      "signature": "pub struct Response",
+      "span": {
+        "end": 29,
+        "start": 26
+      }
+    },
+    {
+      "community": 2,
+      "content_hash": "f3cb5371eb87747f852215723e103fba",
+      "doc": "Generic over the storage backend.",
+      "file": "src/service.rs",
+      "id": "src_service_noteservice",
+      "kind": "struct",
+      "label": "NoteService",
+      "signature": "pub struct NoteService<S: Store>",
+      "span": {
+        "end": 8,
+        "start": 6
+      }
+    },
+    {
+      "community": 3,
+      "content_hash": "81c0331df5dc8369c58db124483daadb",
+      "doc": null,
+      "file": "src/error.rs",
+      "id": "src_error_noteserror",
+      "kind": "enum",
+      "label": "NotesError",
+      "signature": "pub enum NotesError",
+      "span": {
+        "end": 10,
+        "start": 4
+      }
+    },
+    {
+      "community": 0,
+      "content_hash": "ca183bb4c9824e3d322ffe660d66a7ab",
+      "doc": null,
+      "file": "src/service.rs",
+      "id": "src_service",
+      "kind": "file",
+      "label": "service.rs",
+      "signature": null,
+      "span": {
+        "end": 22,
+        "start": 1
+      }
+    },
+    {
+      "community": 0,
+      "content_hash": "4d8ea9e961d3cc4a070e119f015f50f5",
       "doc": null,
       "file": "src/store.rs",
-      "id": "store_impl_memorystore",
-      "kind": "impl",
-      "label": "impl MemoryStore",
-      "signature": "impl MemoryStore",
+      "id": "src_store",
+      "kind": "file",
+      "label": "store.rs",
+      "signature": null,
       "span": {
-        "end": 23,
-        "start": 19
+        "end": 41,
+        "start": 1
       }
     },
     {
@@ -481,7 +131,7 @@
       "content_hash": "2a7c2406e469f897bbf34f86f20046bd",
       "doc": null,
       "file": "src/store.rs",
-      "id": "store_memorystore_empty",
+      "id": "src_store_memorystore_empty",
       "kind": "method",
       "label": ".empty()",
       "signature": "pub fn empty() -> Self",
@@ -492,38 +142,10 @@
     },
     {
       "community": 0,
-      "content_hash": "b0406b575a3e4a3c3fc462c81b388b38",
-      "doc": null,
-      "file": "src/store.rs",
-      "id": "store_store_for_memorystore",
-      "kind": "impl",
-      "label": "impl Store for MemoryStore",
-      "signature": "impl Store for MemoryStore",
-      "span": {
-        "end": 41,
-        "start": 25
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "92050844b763fe2f444098eb0f8211c4",
-      "doc": null,
-      "file": "src/store.rs",
-      "id": "store_memorystore_save",
-      "kind": "method",
-      "label": ".save()",
-      "signature": "fn save(&mut self, title: &str, body: &str) -> Result<Note, NotesError>",
-      "span": {
-        "end": 36,
-        "start": 26
-      }
-    },
-    {
-      "community": 0,
       "content_hash": "9c7bc2e7d05a7c49e812af8a70c4f321",
       "doc": null,
       "file": "src/store.rs",
-      "id": "store_memorystore_load",
+      "id": "src_store_memorystore_load",
       "kind": "method",
       "label": ".load()",
       "signature": "fn load(&self, id: u64) -> Result<&Note, NotesError>",
@@ -534,80 +156,94 @@
     },
     {
       "community": 0,
-      "content_hash": "9bac02a64b7318fa1f7d4c1b88c093d7",
+      "content_hash": "92050844b763fe2f444098eb0f8211c4",
       "doc": null,
-      "file": "src/validate.rs",
-      "id": "validate",
+      "file": "src/store.rs",
+      "id": "src_store_memorystore_save",
+      "kind": "method",
+      "label": ".save()",
+      "signature": "fn save(&mut self, title: &str, body: &str) -> Result<Note, NotesError>",
+      "span": {
+        "end": 36,
+        "start": 26
+      }
+    },
+    {
+      "community": 0,
+      "content_hash": "47d8bd125d13f88da2d4ee8ce20c9601",
+      "doc": null,
+      "file": "src/store.rs",
+      "id": "src_store_store_load",
+      "kind": "method",
+      "label": ".load()",
+      "signature": "fn load(&self, id: u64) -> Result<&Note, NotesError>",
+      "span": {
+        "end": 10,
+        "start": 10
+      }
+    },
+    {
+      "community": 0,
+      "content_hash": "5b786742b3391f625b94de42bb33cbcc",
+      "doc": null,
+      "file": "src/store.rs",
+      "id": "src_store_store_save",
+      "kind": "method",
+      "label": ".save()",
+      "signature": "fn save(&mut self, title: &str, body: &str) -> Result<Note, NotesError>",
+      "span": {
+        "end": 9,
+        "start": 9
+      }
+    },
+    {
+      "community": 1,
+      "content_hash": "3db48515566c0e8e8b2de0323de113a1",
+      "doc": "Builds the service and handles one request, turning errors into a 400 response.",
+      "file": "src/app.rs",
+      "id": "src_app_handle_request",
+      "kind": "function",
+      "label": "handle_request()",
+      "signature": "pub fn handle_request(req: &Request) -> Response",
+      "span": {
+        "end": 16,
+        "start": 7
+      }
+    },
+    {
+      "community": 1,
+      "content_hash": "2b638035ae6b44bce517af6343e9f36d",
+      "doc": null,
+      "file": "src/main.rs",
+      "id": "src_main",
       "kind": "file",
-      "label": "validate.rs",
+      "label": "main.rs",
       "signature": null,
       "span": {
-        "end": 25,
+        "end": 8,
         "start": 1
       }
     },
     {
-      "community": 0,
-      "content_hash": "7732c687a5712ee679ecaace0c5c1e27",
+      "community": 1,
+      "content_hash": "e1b3afe8f56fccfa8e8ed76f0bb8db27",
       "doc": null,
-      "file": "src/validate.rs",
-      "id": "validate_max_title",
-      "kind": "const",
-      "label": "MAX_TITLE",
-      "signature": "pub const MAX_TITLE: usize = 40",
-      "span": {
-        "end": 3,
-        "start": 3
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "9959948faadf824f1506c94af584c09b",
-      "doc": "Leaf of the request flow: pure, calls nothing else in the crate.",
-      "file": "src/validate.rs",
-      "id": "validate_check_title",
+      "file": "src/main.rs",
+      "id": "src_main_main",
       "kind": "function",
-      "label": "check_title()",
-      "signature": "pub fn check_title(title: &str) -> Result<(), NotesError>",
+      "label": "main()",
+      "signature": "fn main()",
       "span": {
-        "end": 15,
-        "start": 6
+        "end": 8,
+        "start": 4
       }
     },
     {
-      "community": 0,
-      "content_hash": "8edf933e8dcbff93f35631e23e1e375e",
-      "doc": null,
-      "file": "src/validate.rs",
-      "id": "validate_tests",
-      "kind": "module",
-      "label": "tests",
-      "signature": "mod tests",
-      "span": {
-        "end": 25,
-        "start": 18
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "1b64c5f6b4b3d5f662b093ff35b37dee",
-      "doc": null,
-      "file": "src/validate.rs",
-      "id": "validate_tests_rejects_empty_title",
-      "kind": "test",
-      "label": "rejects_empty_title()",
-      "signature": "fn rejects_empty_title()",
-      "span": {
-        "end": 24,
-        "start": 22
-      }
-    },
-    {
-      "community": 0,
+      "community": 1,
       "content_hash": "c2ccd55fb8bc756462a10906b82bcc06",
       "doc": null,
       "file": "tests/flow.rs",
-      "id": "flow",
+      "id": "tests_flow",
       "kind": "file",
       "label": "flow.rs",
       "signature": null,
@@ -617,39 +253,11 @@
       }
     },
     {
-      "community": 0,
-      "content_hash": "ed9da26014a41cacf56ccf8ca3d495eb",
-      "doc": null,
-      "file": "tests/flow.rs",
-      "id": "flow_create_flow_reaches_the_store",
-      "kind": "test",
-      "label": "create_flow_reaches_the_store()",
-      "signature": "fn create_flow_reaches_the_store()",
-      "span": {
-        "end": 10,
-        "start": 6
-      }
-    },
-    {
-      "community": 0,
-      "content_hash": "5647e79dcd0eb175af37244acb4e13d4",
-      "doc": null,
-      "file": "tests/flow.rs",
-      "id": "flow_empty_title_is_a_400",
-      "kind": "test",
-      "label": "empty_title_is_a_400()",
-      "signature": "fn empty_title_is_a_400()",
-      "span": {
-        "end": 16,
-        "start": 13
-      }
-    },
-    {
-      "community": 0,
+      "community": 1,
       "content_hash": "658eaa1f2af0c75c4d719497f9d721ef",
       "doc": null,
       "file": "tests/flow.rs",
-      "id": "flow_check_title_accepts_short_titles",
+      "id": "tests_flow_check_title_accepts_short_titles",
       "kind": "test",
       "label": "check_title_accepts_short_titles()",
       "signature": "fn check_title_accepts_short_titles()",
@@ -659,11 +267,39 @@
       }
     },
     {
-      "community": 0,
+      "community": 1,
+      "content_hash": "ed9da26014a41cacf56ccf8ca3d495eb",
+      "doc": null,
+      "file": "tests/flow.rs",
+      "id": "tests_flow_create_flow_reaches_the_store",
+      "kind": "test",
+      "label": "create_flow_reaches_the_store()",
+      "signature": "fn create_flow_reaches_the_store()",
+      "span": {
+        "end": 10,
+        "start": 6
+      }
+    },
+    {
+      "community": 1,
+      "content_hash": "5647e79dcd0eb175af37244acb4e13d4",
+      "doc": null,
+      "file": "tests/flow.rs",
+      "id": "tests_flow_empty_title_is_a_400",
+      "kind": "test",
+      "label": "empty_title_is_a_400()",
+      "signature": "fn empty_title_is_a_400()",
+      "span": {
+        "end": 16,
+        "start": 13
+      }
+    },
+    {
+      "community": 1,
       "content_hash": "e55d1a065e4ffc2d152206fbdcfa5d97",
       "doc": null,
       "file": "tests/flow.rs",
-      "id": "flow_show_route_rejects_a_bad_id",
+      "id": "tests_flow_show_route_rejects_a_bad_id",
       "kind": "test",
       "label": "show_route_rejects_a_bad_id()",
       "signature": "fn show_route_rejects_a_bad_id()",
@@ -673,11 +309,11 @@
       }
     },
     {
-      "community": 0,
+      "community": 1,
       "content_hash": "931fc68025f49b6fb662bff975effacf",
       "doc": null,
       "file": "tests/flow.rs",
-      "id": "flow_show_route_reports_missing_note",
+      "id": "tests_flow_show_route_reports_missing_note",
       "kind": "test",
       "label": "show_route_reports_missing_note()",
       "signature": "fn show_route_reports_missing_note()",
@@ -687,13 +323,360 @@
       }
     },
     {
-      "community": 0,
+      "community": 2,
+      "content_hash": "349a8dacf5691d15e6c18bdc80f9dce6",
+      "doc": null,
+      "file": "src/app.rs",
+      "id": "src_app",
+      "kind": "file",
+      "label": "app.rs",
+      "signature": null,
+      "span": {
+        "end": 16,
+        "start": 1
+      }
+    },
+    {
+      "community": 2,
+      "content_hash": "961ece020abe112c9813bb7163a42d67",
+      "doc": null,
+      "file": "src/handler.rs",
+      "id": "src_handler",
+      "kind": "file",
+      "label": "handler.rs",
+      "signature": null,
+      "span": {
+        "end": 23,
+        "start": 1
+      }
+    },
+    {
+      "community": 2,
+      "content_hash": "7a13a06ad8e638d8e69e6c063b69f38c",
+      "doc": null,
+      "file": "src/handler.rs",
+      "id": "src_handler_create_note",
+      "kind": "function",
+      "label": "create_note()",
+      "signature": "pub fn create_note<S: Store>(\n    svc: &mut NoteService<S>,\n    req: &Request,\n) -> Result<Response, NotesError>",
+      "span": {
+        "end": 15,
+        "start": 6
+      }
+    },
+    {
+      "community": 2,
+      "content_hash": "0fc35172c3b9f4129f2c246bb9e32634",
+      "doc": null,
+      "file": "src/handler.rs",
+      "id": "src_handler_show_note",
+      "kind": "function",
+      "label": "show_note()",
+      "signature": "pub fn show_note<S: Store>(svc: &NoteService<S>, id: u64) -> Result<Response, NotesError>",
+      "span": {
+        "end": 23,
+        "start": 17
+      }
+    },
+    {
+      "community": 2,
+      "content_hash": "0b162090b134f72b0fcdb3f05eaa59c4",
+      "doc": null,
+      "file": "src/model.rs",
+      "id": "src_model",
+      "kind": "file",
+      "label": "model.rs",
+      "signature": null,
+      "span": {
+        "end": 29,
+        "start": 1
+      }
+    },
+    {
+      "community": 2,
+      "content_hash": "fca180b46d76b149ff248b3f16c7f1b5",
+      "doc": null,
+      "file": "src/model.rs",
+      "id": "src_model_request_build",
+      "kind": "method",
+      "label": ".build()",
+      "signature": "pub fn build(route: &str, title: &str, body: &str) -> Self",
+      "span": {
+        "end": 22,
+        "start": 16
+      }
+    },
+    {
+      "community": 2,
+      "content_hash": "a704d3fb8e1985e0b7a9b3c51d0f1ffb",
+      "doc": null,
+      "file": "src/router.rs",
+      "id": "src_router",
+      "kind": "file",
+      "label": "router.rs",
+      "signature": null,
+      "span": {
+        "end": 19,
+        "start": 1
+      }
+    },
+    {
+      "community": 2,
+      "content_hash": "d0cd6dac668b5c9e214d77d57ae8a165",
+      "doc": null,
+      "file": "src/router.rs",
+      "id": "src_router_dispatch",
+      "kind": "function",
+      "label": "dispatch()",
+      "signature": "pub fn dispatch<S: Store>(svc: &mut NoteService<S>, req: &Request) -> Result<Response, NotesError>",
+      "span": {
+        "end": 19,
+        "start": 7
+      }
+    },
+    {
+      "community": 3,
+      "content_hash": "30d526275cd44d9910d3b7430c16e67c",
+      "doc": null,
+      "file": "src/error.rs",
+      "id": "src_error_noteserror_badid",
+      "kind": "variant",
+      "label": "BadId",
+      "signature": "BadId(String)",
+      "span": {
+        "end": 9,
+        "start": 9
+      }
+    },
+    {
+      "community": 3,
+      "content_hash": "fa6964dfd8564c91cd75ae4737c89d85",
+      "doc": null,
+      "file": "src/error.rs",
+      "id": "src_error_noteserror_emptytitle",
+      "kind": "variant",
+      "label": "EmptyTitle",
+      "signature": "EmptyTitle",
+      "span": {
+        "end": 5,
+        "start": 5
+      }
+    },
+    {
+      "community": 3,
+      "content_hash": "bd5743b566ed828e5d78325740486794",
+      "doc": null,
+      "file": "src/error.rs",
+      "id": "src_error_noteserror_notfound",
+      "kind": "variant",
+      "label": "NotFound",
+      "signature": "NotFound(u64)",
+      "span": {
+        "end": 7,
+        "start": 7
+      }
+    },
+    {
+      "community": 3,
+      "content_hash": "c1fbe0ace5d31e3451761f69d4794c64",
+      "doc": null,
+      "file": "src/error.rs",
+      "id": "src_error_noteserror_titletoolong",
+      "kind": "variant",
+      "label": "TitleTooLong",
+      "signature": "TitleTooLong(usize)",
+      "span": {
+        "end": 6,
+        "start": 6
+      }
+    },
+    {
+      "community": 3,
+      "content_hash": "4be5aebd5c52ba07e64ce332da226887",
+      "doc": null,
+      "file": "src/error.rs",
+      "id": "src_error_noteserror_unknownroute",
+      "kind": "variant",
+      "label": "UnknownRoute",
+      "signature": "UnknownRoute(String)",
+      "span": {
+        "end": 8,
+        "start": 8
+      }
+    },
+    {
+      "community": 4,
+      "content_hash": "1d321df99f5fb8589bcfe1895674f41a",
+      "doc": "A tiny notes service used as a fixture. Request flow:\n`main` -> `app::handle_request` -> `router::dispatch` -> `handler::create_note`\n-> `service::NoteService::create` -> `store::MemoryStore::save` (leaf: `validate::check_title`).",
+      "file": "src/lib.rs",
+      "id": "src_lib",
+      "kind": "file",
+      "label": "lib.rs",
+      "signature": null,
+      "span": {
+        "end": 11,
+        "start": 1
+      }
+    },
+    {
+      "community": 4,
+      "content_hash": "9bac02a64b7318fa1f7d4c1b88c093d7",
+      "doc": null,
+      "file": "src/validate.rs",
+      "id": "src_validate",
+      "kind": "file",
+      "label": "validate.rs",
+      "signature": null,
+      "span": {
+        "end": 25,
+        "start": 1
+      }
+    },
+    {
+      "community": 4,
+      "content_hash": "9959948faadf824f1506c94af584c09b",
+      "doc": "Leaf of the request flow: pure, calls nothing else in the crate.",
+      "file": "src/validate.rs",
+      "id": "src_validate_check_title",
+      "kind": "function",
+      "label": "check_title()",
+      "signature": "pub fn check_title(title: &str) -> Result<(), NotesError>",
+      "span": {
+        "end": 15,
+        "start": 6
+      }
+    },
+    {
+      "community": 4,
+      "content_hash": "7732c687a5712ee679ecaace0c5c1e27",
+      "doc": null,
+      "file": "src/validate.rs",
+      "id": "src_validate_max_title",
+      "kind": "const",
+      "label": "MAX_TITLE",
+      "signature": "pub const MAX_TITLE: usize = 40",
+      "span": {
+        "end": 3,
+        "start": 3
+      }
+    },
+    {
+      "community": 4,
+      "content_hash": "1b64c5f6b4b3d5f662b093ff35b37dee",
+      "doc": null,
+      "file": "src/validate.rs",
+      "id": "src_validate_rejects_empty_title",
+      "kind": "test",
+      "label": "rejects_empty_title()",
+      "signature": "fn rejects_empty_title()",
+      "span": {
+        "end": 24,
+        "start": 22
+      }
+    },
+    {
+      "community": 5,
+      "content_hash": "55e08455687be0caceada56ac67908aa",
+      "doc": null,
+      "file": "src/service.rs",
+      "id": "src_service_noteservice_s",
+      "kind": "impl",
+      "label": "NoteService<S>",
+      "signature": "impl<S: Store> NoteService<S>",
+      "span": {
+        "end": 22,
+        "start": 10
+      }
+    },
+    {
+      "community": 5,
+      "content_hash": "6a917b704da12359560de108d8bebdcf",
+      "doc": null,
+      "file": "src/service.rs",
+      "id": "src_service_noteservice_s_create",
+      "kind": "method",
+      "label": ".create()",
+      "signature": "pub fn create(&mut self, title: &str, body: &str) -> Result<Note, NotesError>",
+      "span": {
+        "end": 17,
+        "start": 15
+      }
+    },
+    {
+      "community": 5,
+      "content_hash": "136462de9cb0fadfc77d474da329d50a",
+      "doc": null,
+      "file": "src/service.rs",
+      "id": "src_service_noteservice_s_fetch",
+      "kind": "method",
+      "label": ".fetch()",
+      "signature": "pub fn fetch(&self, id: u64) -> Result<Note, NotesError>",
+      "span": {
+        "end": 21,
+        "start": 19
+      }
+    },
+    {
+      "community": 5,
+      "content_hash": "2a6582680db7179386b99b10fb8ca954",
+      "doc": null,
+      "file": "src/service.rs",
+      "id": "src_service_noteservice_s_with_store",
+      "kind": "method",
+      "label": ".with_store()",
+      "signature": "pub fn with_store(store: S) -> Self",
+      "span": {
+        "end": 13,
+        "start": 11
+      }
+    },
+    {
+      "community": 6,
+      "content_hash": "42bae755258a4dff013ef3004179529f",
+      "doc": null,
+      "file": "src/error.rs",
+      "id": "src_error",
+      "kind": "file",
+      "label": "error.rs",
+      "signature": null,
+      "span": {
+        "end": 24,
+        "start": 1
+      }
+    },
+    {
+      "community": 7,
+      "content_hash": null,
+      "doc": null,
+      "file": null,
+      "id": "formatter",
+      "kind": "unknown",
+      "label": "Formatter",
+      "signature": null,
+      "span": null
+    },
+    {
+      "community": 7,
+      "content_hash": "6c968cd76d88deef4841ddcc052fe0f0",
+      "doc": null,
+      "file": "src/error.rs",
+      "id": "src_error_noteserror_fmt",
+      "kind": "method",
+      "label": ".fmt()",
+      "signature": "fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result",
+      "span": {
+        "end": 21,
+        "start": 13
+      }
+    },
+    {
+      "community": 8,
       "content_hash": null,
       "doc": null,
       "file": "Cargo.toml",
-      "id": "cargo_toml",
+      "id": "pkg_notes_fixture",
       "kind": "unknown",
-      "label": "Cargo.toml",
+      "label": "notes-fixture",
       "signature": null,
       "span": {
         "end": 1,
@@ -707,21 +690,54 @@
       "file": null,
       "id": "btreemap",
       "kind": "external",
-      "label": "BTreeMap",
+      "label": "btreemap",
+      "signature": null,
+      "span": null
+    },
+    {
+      "community": 1,
+      "content_hash": null,
+      "doc": null,
+      "file": null,
+      "id": "handle_request",
+      "kind": "external",
+      "label": "handle_request",
+      "signature": null,
+      "span": null
+    },
+    {
+      "community": 1,
+      "content_hash": null,
+      "doc": null,
+      "file": null,
+      "id": "request",
+      "kind": "external",
+      "label": "request",
+      "signature": null,
+      "span": null
+    },
+    {
+      "community": 6,
+      "content_hash": null,
+      "doc": null,
+      "file": null,
+      "id": "fmt",
+      "kind": "external",
+      "label": "fmt",
       "signature": null,
       "span": null
     }
   ],
   "report": {
-    "code_nodes": 49,
+    "code_nodes": 47,
     "files_cached": 0,
     "files_parsed": 11,
-    "matched": 49,
+    "matched": 47,
     "rules": {
       "file": 11,
-      "line_and_name": 38
+      "line_and_name": 36
     },
-    "skipped": 2,
+    "skipped": 6,
     "unmatched": []
   }
 }

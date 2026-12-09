@@ -1,9 +1,7 @@
-//! Golden test: graphify-style nodes for `fixtures/repos/rust-notes` in,
-//! enriched nodes and the report out.
-//!
-//! The input nodes are written by hand from the fixture source in graphify's
-//! shape (file, start line, label) until `fixtures/graphs/` holds real
-//! graphify output. Set `CAIRN_UPDATE_GOLDEN=1` to rewrite the golden file.
+//! Golden test: the nodes of real graphify output for `fixtures/repos/rust-notes`
+//! (`fixtures/graphs/rust-notes/0.9.128/`, loaded by `cairn-graph`) in,
+//! enriched nodes and the report out. Set `CAIRN_UPDATE_GOLDEN=1` to rewrite
+//! the golden file.
 
 mod support;
 
@@ -12,7 +10,7 @@ use std::path::{Path, PathBuf};
 use cairn_core::NodeKind;
 use cairn_enrich::{Enricher, enrich};
 use serde_json::json;
-use support::{nodes_from_json, report_json};
+use support::report_json;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repos/rust-notes")
@@ -23,8 +21,11 @@ fn golden_dir() -> PathBuf {
 }
 
 fn input() -> Vec<cairn_core::Node> {
-    let text = std::fs::read_to_string(golden_dir().join("rust-notes.input.json")).unwrap();
-    nodes_from_json(&text)
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/graphs/rust-notes/0.9.128");
+    let graph =
+        cairn_graph::load::load_graph(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    graph.nodes().cloned().collect()
 }
 
 fn render() -> String {
@@ -107,17 +108,21 @@ fn a_cached_second_run_gives_the_same_nodes_and_parses_nothing() {
 }
 
 #[test]
-fn issue_cases_impl_trait_for_type_and_generic_labels() {
+fn issue_cases_generic_labels_variants_and_shared_names() {
     let mut nodes = input();
     enrich(&repo(), &mut nodes);
     let by_id = |id: &str| nodes.iter().find(|n| n.id.as_str() == id).unwrap();
 
-    let imp = by_id("store_store_for_memorystore");
+    // graphify labels the generic impl `NoteService<S>`; it is the impl block.
+    let imp = by_id("src_service_noteservice_s");
     assert_eq!(imp.kind, NodeKind::Impl);
-    assert_eq!(imp.signature.as_deref(), Some("impl Store for MemoryStore"));
-    assert_eq!(imp.span.map(|s| (s.start, s.end)), Some((25, 41)));
+    assert_eq!(
+        imp.signature.as_deref(),
+        Some("impl<S: Store> NoteService<S>")
+    );
+    assert_eq!(imp.span.map(|s| (s.start, s.end)), Some((10, 22)));
 
-    let generic = by_id("service_noteservice");
+    let generic = by_id("src_service_noteservice");
     assert_eq!(generic.kind, NodeKind::Struct);
     assert_eq!(
         generic.doc.as_deref(),
@@ -129,21 +134,29 @@ fn issue_cases_impl_trait_for_type_and_generic_labels() {
     );
 
     // The trait's `save` and the impl's `save` share a label; the line decides.
-    assert_eq!(by_id("store_store_save").span.map(|s| s.end), Some(9));
+    assert_eq!(by_id("src_store_store_save").span.map(|s| s.end), Some(9));
     assert_eq!(
-        by_id("store_memorystore_save")
+        by_id("src_store_memorystore_save")
             .span
             .map(|s| (s.start, s.end)),
         Some((26, 36))
     );
-    assert_eq!(by_id("store_memorystore_save").kind, NodeKind::Method);
+    assert_eq!(by_id("src_store_memorystore_save").kind, NodeKind::Method);
+
+    // graphify emits one node per enum variant (`case_of` edges).
+    let variant = by_id("src_error_noteserror_badid");
+    assert_eq!(variant.kind, NodeKind::Variant);
+    assert_eq!(variant.signature.as_deref(), Some("BadId(String)"));
+
     assert_eq!(
-        by_id("validate_tests_rejects_empty_title").kind,
+        by_id("src_validate_rejects_empty_title").kind,
         NodeKind::Test
     );
-    assert_eq!(by_id("flow_empty_title_is_a_400").kind, NodeKind::Test);
-    assert_eq!(by_id("validate_tests").kind, NodeKind::Module);
-    assert_eq!(by_id("lib").kind, NodeKind::File);
+    assert_eq!(
+        by_id("tests_flow_empty_title_is_a_400").kind,
+        NodeKind::Test
+    );
+    assert_eq!(by_id("src_lib").kind, NodeKind::File);
     assert_eq!(by_id("btreemap").kind, NodeKind::External);
-    assert_eq!(by_id("cargo_toml").kind, NodeKind::Unknown);
+    assert_eq!(by_id("pkg_notes_fixture").kind, NodeKind::Unknown);
 }

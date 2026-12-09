@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use cairn_core::{HierarchyLevel, Relation};
+use cairn_core::HierarchyLevel;
 use cairn_graph::load::Graph;
 
 use super::{MAX_AREAS, MIN_AREAS};
@@ -165,8 +165,7 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<
     let n = units.len();
     let mut edges = vec![vec![0u64; n]; n];
     for e in graph.edges() {
-        let r = e.relation.as_str();
-        if r == Relation::CONTAINS || r == Relation::METHOD {
+        if e.relation.is_containment() {
             continue;
         }
         let (Some(a), Some(b)) = (tree.node_index(&e.source), tree.node_index(&e.target)) else {

@@ -703,6 +703,7 @@ components:
         - module
         - struct
         - enum
+        - variant
         - trait
         - impl
         - function

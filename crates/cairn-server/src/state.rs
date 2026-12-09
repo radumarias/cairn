@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use cairn_core::api::{Event, GraphStats, RepoSummary};
-use cairn_core::{Error, Node, NodeId, NodeKind, Relation, Result};
+use cairn_core::{Error, Node, NodeId, NodeKind, Result};
 use cairn_graph::load::Graph;
 use cairn_paths::areas::Areas;
 use cairn_paths::hierarchy::Hierarchy;
@@ -136,11 +136,10 @@ fn summarise(
         (&a.file, a.span.map(|s| s.start), &a.id).cmp(&(&b.file, b.span.map(|s| s.start), &b.id))
     });
 
-    // Degree without `contains` and `method`, as the areas count it.
+    // Degree without containment edges, as the areas count it.
     let mut degree: BTreeMap<&NodeId, u64> = BTreeMap::new();
     for e in graph.edges() {
-        let r = e.relation.as_str();
-        if r == Relation::CONTAINS || r == Relation::METHOD || e.source == e.target {
+        if e.relation.is_containment() || e.source == e.target {
             continue;
         }
         for n in [&e.source, &e.target] {

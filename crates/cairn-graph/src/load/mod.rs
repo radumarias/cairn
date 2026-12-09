@@ -69,4 +69,4 @@ fn parse(bytes: &[u8], roots: &[String]) -> Result<Graph> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
