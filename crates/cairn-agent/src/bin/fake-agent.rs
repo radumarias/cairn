@@ -13,12 +13,14 @@
 //!
 //! - `auth`: `signed-in` (default) or `signed-out`, for `claude auth status`.
 //! - `call`: `success` (default), `not-signed-in`, `schema-failure`, `limit`,
-//!   `malformed` or `hang` (starts a grandchild, then sleeps).
+//!   `malformed`, `hang` (starts a grandchild, then sleeps) or
+//!   `leave-behind` (answers, leaving a grandchild that holds stdout open).
 //! - `record`: a file to which each `-p` call appends one JSON line with its
 //!   arguments, working directory, number of entries in it, environment
 //!   variable names, stdin, system prompt, start and end times, and the
 //!   grandchild's pid.
-//! - `delay_ms`: sleep this long before answering.
+//! - `delay_ms`: sleep this long during a `-p` call, between its start and
+//!   end times.
 //!
 //! A call with `--bare` fails with exit code 2.
 
@@ -49,9 +51,6 @@ fn main() {
             .unwrap_or(default)
             .to_owned()
     };
-    if let Some(ms) = config.get("delay_ms").and_then(Value::as_u64) {
-        std::thread::sleep(Duration::from_millis(ms));
-    }
     match args
         .iter()
         .map(String::as_str)
@@ -68,7 +67,7 @@ fn main() {
             }
         }
         [first, ..] if *first == "-p" || *first == "--print" => {
-            call(&args, &get("call", "success"), config.get("record"))
+            call(&args, &get("call", "success"), &config)
         }
         _ => {
             eprintln!("fake-agent: unexpected arguments {args:?}");
@@ -85,7 +84,8 @@ fn config() -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn call(args: &[String], scenario: &str, record: Option<&Value>) {
+fn call(args: &[String], scenario: &str, config: &Value) {
+    let record = config.get("record");
     if args
         .iter()
         .any(|a| a == "--bare" || a.starts_with("--bare="))
@@ -116,9 +116,13 @@ fn call(args: &[String], scenario: &str, record: Option<&Value>) {
                 .append(true)
                 .open(path)
         {
-            let _ = writeln!(f, "{line}");
+            // One write per line, so a reader never sees half a record.
+            let _ = f.write_all(format!("{line}\n").as_bytes());
         }
     };
+    if let Some(ms) = config.get("delay_ms").and_then(Value::as_u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
     let (out, code) = match scenario {
         "hang" => {
             let grandchild = std::env::current_exe()
@@ -128,6 +132,14 @@ fn call(args: &[String], scenario: &str, record: Option<&Value>) {
             write_record(&line);
             std::thread::sleep(Duration::from_secs(120));
             ("", 0)
+        }
+        "leave-behind" => {
+            // A background process that keeps our stdout open after we exit.
+            let grandchild = std::env::current_exe()
+                .ok()
+                .and_then(|exe| std::process::Command::new(exe).arg("__sleep").spawn().ok());
+            line["grandchild"] = json!(grandchild.as_ref().map(|c| c.id()));
+            (SUCCESS, 0)
         }
         "not-signed-in" => (NOT_SIGNED_IN, 1),
         "schema-failure" => (SCHEMA_FAILURE, 1),

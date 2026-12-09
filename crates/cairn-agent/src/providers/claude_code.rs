@@ -54,12 +54,20 @@ pub fn provider() -> Box<dyn Provider> {
     Box::new(ClaudeCode::new())
 }
 
-/// The Claude Code provider. Calls run one at a time.
-#[derive(Debug, Default)]
+/// Variables Cairn sets for the child, besides the allowlisted ones it
+/// passes on. Cairn's prompts carry everything the model needs, so the
+/// developer's `CLAUDE.md` files and auto memory are not loaded into them.
+pub const CHILD_ENV: &[(&str, &str)] = &[
+    ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+];
+
+/// The Claude Code provider. Calls to one `claude` binary run one at a time
+/// across the whole process ([`runner::call_lock`]).
+#[derive(Debug, Default, Clone)]
 pub struct ClaudeCode {
     bin: Option<PathBuf>,
     scratch_root: Option<PathBuf>,
-    lock: tokio::sync::Mutex<()>,
 }
 
 impl ClaudeCode {
@@ -77,8 +85,8 @@ impl ClaudeCode {
         }
     }
 
-    /// Creates scratch directories under `root` instead of the system temp
-    /// directory.
+    /// Creates scratch directories under `root` instead of
+    /// [`runner::default_scratch_root`].
     pub fn scratch_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.scratch_root = Some(root.into());
         self
@@ -96,7 +104,10 @@ impl ClaudeCode {
     }
 
     fn scratch(&self, repo: Option<&Path>) -> Result<Scratch, AgentError> {
-        let root = self.scratch_root.clone().unwrap_or_else(std::env::temp_dir);
+        let root = self
+            .scratch_root
+            .clone()
+            .unwrap_or_else(runner::default_scratch_root);
         Scratch::create(&root, repo).map_err(|e| AgentError::Io {
             provider: ID,
             message: e.to_string(),
@@ -110,7 +121,7 @@ impl ClaudeCode {
             args: args.iter().map(OsString::from).collect(),
             stdin: Vec::new(),
             cwd: scratch.work().to_path_buf(),
-            env: runner::scrub_env(std::env::vars_os()),
+            env: child_env(),
             timeout: DETECT_TIMEOUT,
         };
         runner::run(inv).await.map_err(|e| match e {
@@ -174,7 +185,16 @@ impl ClaudeCode {
                 message: format!("{model:?} is not a model name"),
             });
         }
-        let _one_at_a_time = self.lock.lock().await;
+        let started = std::time::Instant::now();
+        let timed_out = AgentError::Timeout {
+            provider: ID,
+            after: req.timeout,
+        };
+        // Waiting for an earlier call counts against this call's timeout.
+        let _one_at_a_time =
+            tokio::time::timeout(req.timeout, runner::call_lock(&bin).lock_owned())
+                .await
+                .map_err(|_| timed_out)?;
         let scratch = self.scratch(req.repo.as_deref())?;
         let system_file = match &req.system {
             Some(system) => {
@@ -192,8 +212,8 @@ impl ClaudeCode {
             args: call_args(&req, system_file.as_deref()),
             stdin: req.prompt.into_bytes(),
             cwd: scratch.work().to_path_buf(),
-            env: runner::scrub_env(std::env::vars_os()),
-            timeout: req.timeout,
+            env: child_env(),
+            timeout: req.timeout.saturating_sub(started.elapsed()),
         };
         let out = runner::run(inv).await.map_err(|e| match e {
             RunError::NotFound => AgentError::NotInstalled { provider: ID },
@@ -227,6 +247,13 @@ impl Provider for ClaudeCode {
     fn complete(&self, req: Request) -> BoxFuture<'_, Result<Response, AgentError>> {
         Box::pin(self.complete_inner(req))
     }
+}
+
+/// The child's environment: the allowlisted variables plus [`CHILD_ENV`].
+fn child_env() -> Vec<(OsString, OsString)> {
+    let mut env = runner::scrub_env(std::env::vars_os());
+    env.extend(CHILD_ENV.iter().map(|(k, v)| (k.into(), v.into())));
+    env
 }
 
 /// The arguments of a call. `--bare` is never among them.
@@ -360,10 +387,14 @@ fn parse_call(out: &Output, model: Option<&str>) -> Result<Response, AgentError>
             });
         }
     };
-    let model = model.map(str::to_owned).or_else(|| {
-        let usage = envelope.get("modelUsage")?.as_object()?;
-        (usage.len() == 1).then(|| usage.keys().next().cloned())?
-    });
+    // The model that answered, as the CLI reports it; the requested name
+    // (often an alias) only when the envelope does not say.
+    let answered = envelope
+        .get("modelUsage")
+        .and_then(Value::as_object)
+        .filter(|usage| usage.len() == 1)
+        .and_then(|usage| usage.keys().next().cloned());
+    let model = answered.or_else(|| model.map(str::to_owned));
     Ok(Response {
         provider: ID,
         output,
@@ -529,6 +560,16 @@ mod tests {
         assert_eq!(r.model.as_deref(), Some("claude-sonnet-5-5"));
         assert_eq!(r.cost_usd, Some(0.0123));
         assert_eq!(r.provider, ID);
+        let r = parse_call(&out(0, SUCCESS), Some("sonnet")).unwrap();
+        assert_eq!(
+            r.model.as_deref(),
+            Some("claude-sonnet-5-5"),
+            "the CLI's name wins"
+        );
+        let mut v: Value = serde_json::from_str(SUCCESS).unwrap();
+        v["modelUsage"] = serde_json::json!({});
+        let r = parse_call(&out(0, &v.to_string()), Some("sonnet")).unwrap();
+        assert_eq!(r.model.as_deref(), Some("sonnet"));
     }
 
     #[test]

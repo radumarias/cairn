@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use cairn_agent::providers::claude_code::CHILD_ENV;
 use cairn_agent::runner::env_allowed;
 use cairn_agent::{AgentError, ClaudeCode, Provider, Request, Status};
 use serde_json::{Value, json};
@@ -44,7 +45,7 @@ impl Fake {
         std::fs::read_to_string(self.dir.path().join("calls.jsonl"))
             .unwrap_or_default()
             .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
+            .filter_map(|l| serde_json::from_str(l).ok())
             .collect()
     }
 }
@@ -178,6 +179,19 @@ async fn dropping_a_call_kills_the_process_tree() {
     assert_tree_dead(&fake);
 }
 
+#[tokio::test]
+async fn what_a_finished_call_leaves_behind_is_killed() {
+    let fake = Fake::new(json!({"call": "leave-behind"}));
+    let started = std::time::Instant::now();
+    let r = fake.provider().complete(request()).await.unwrap();
+    assert_eq!(r.output, json!({"answer": "hi"}));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "a held pipe must not keep the call open until its timeout"
+    );
+    assert_tree_dead(&fake);
+}
+
 async fn wait_for_record(fake: &Fake) {
     while fake.calls().is_empty() {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -249,7 +263,11 @@ async fn the_child_sees_only_allowlisted_variables() {
     let calls = fake.calls();
     for name in calls[0]["env"].as_array().unwrap() {
         let name = name.as_str().unwrap();
-        assert!(env_allowed(name), "{name} reached the child");
+        let set_by_cairn = CHILD_ENV.iter().any(|(k, _)| *k == name);
+        assert!(
+            env_allowed(name) || set_by_cairn,
+            "{name} reached the child"
+        );
         assert!(
             !name.ends_with("_API_KEY") && !name.contains("TOKEN"),
             "{name}"
@@ -258,10 +276,10 @@ async fn the_child_sees_only_allowlisted_variables() {
 }
 
 #[tokio::test]
-async fn calls_run_one_at_a_time() {
+async fn calls_run_one_at_a_time_across_provider_values() {
     let fake = Fake::new(json!({"delay_ms": 300}));
-    let p = fake.provider();
-    let (a, b) = tokio::join!(p.complete(request()), p.complete(request()));
+    let (p, q) = (fake.provider(), fake.provider());
+    let (a, b) = tokio::join!(p.complete(request()), q.complete(request()));
     a.unwrap();
     b.unwrap();
     let mut spans: Vec<(u64, u64)> = fake
@@ -276,7 +294,31 @@ async fn calls_run_one_at_a_time() {
         .collect();
     spans.sort();
     assert_eq!(spans.len(), 2);
+    assert!(spans[0].1 - spans[0].0 >= 300, "{spans:?}");
     assert!(spans[0].1 <= spans[1].0, "calls overlapped: {spans:?}");
+}
+
+#[tokio::test]
+async fn waiting_for_another_call_counts_against_the_timeout() {
+    let fake = Fake::new(json!({"call": "hang"}));
+    let p = fake.provider();
+    let long = p.complete(request().timeout(Duration::from_secs(4)));
+    let short = async {
+        wait_for_record(&fake).await;
+        let started = std::time::Instant::now();
+        let r = p
+            .complete(request().timeout(Duration::from_millis(500)))
+            .await;
+        (r, started.elapsed())
+    };
+    let (long, (short, waited)) = tokio::join!(long, short);
+    assert!(matches!(long, Err(AgentError::Timeout { .. })));
+    assert!(
+        matches!(short, Err(AgentError::Timeout { .. })),
+        "{short:?}"
+    );
+    assert!(waited < Duration::from_secs(3), "waited {waited:?}");
+    assert_eq!(fake.calls().len(), 1, "the queued call never started");
 }
 
 #[tokio::test]

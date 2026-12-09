@@ -2,20 +2,18 @@
 //! whose name ends in `_API_KEY`, or names a credential file.
 //!
 //! Naming such a variable is allowed (tests feed fake ones to the environment
-//! scrubbers); reading one from the environment is not. This file is the only
-//! one exempt, because it has to spell the patterns out.
+//! scrubbers); reading one from the environment is not. The whole workspace
+//! is scanned except build output, dependencies and fixture data. This file
+//! is the only one exempt, because it has to spell the patterns out.
 
 use std::path::{Path, PathBuf};
 
 const EXTENSIONS: &[&str] = &["rs", "ts", "js", "mjs", "cjs", "svelte", "sh", "py"];
-const SKIP_DIRS: &[&str] = &[
-    "target",
-    "node_modules",
-    ".git",
-    "fixtures",
-    "dist",
-    "build",
-];
+/// Directory names skipped at any depth: build output and dependencies.
+const SKIP_DIRS: &[&str] = &["target", "node_modules", ".git"];
+/// Paths under the workspace root skipped as data, not Cairn's code: the
+/// repositories Cairn analyses in tests, recorded envelopes, built UI.
+const SKIP_PATHS: &[&str] = &["fixtures", "crates/cairn-agent/fixtures", "ui/dist"];
 
 /// Text right before a variable name that means "read this variable".
 const READ_OPENERS: &[&str] = &[
@@ -102,8 +100,10 @@ fn key_names(line: &str) -> Vec<(usize, &str)> {
     while let Some(i) = line[from..].find(SUFFIX) {
         let end = from + i + SUFFIX.len();
         let start = line[..from + i]
-            .rfind(|c: char| !is_ident(c))
-            .map_or(0, |p| p + 1);
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !is_ident(*c))
+            .map_or(0, |(p, c)| p + c.len_utf8());
         let tail_is_ident = line[end..].chars().next().is_some_and(is_ident);
         if start < from + i && !tail_is_ident {
             names.push((start, &line[start..end]));
@@ -120,7 +120,7 @@ fn workspace() -> PathBuf {
         .unwrap()
 }
 
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+fn sources(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -129,8 +129,10 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if path.is_dir() {
-            if !SKIP_DIRS.contains(&name.as_ref()) {
-                sources(&path, out);
+            let skipped = SKIP_DIRS.contains(&name.as_ref())
+                || SKIP_PATHS.iter().any(|p| path == root.join(p));
+            if !skipped {
+                sources(root, &path, out);
             }
         } else if path
             .extension()
@@ -145,18 +147,21 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 fn no_source_file_reads_an_api_key_or_a_key_file() {
     let root = workspace();
-    let me = Path::new(file!()).file_name().unwrap();
+    let me = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/no_api_key.rs")
+        .canonicalize()
+        .unwrap();
     let mut files = Vec::new();
-    for dir in ["crates", "ui/src", "ui/tests", "scripts", "tests"] {
-        sources(&root.join(dir), &mut files);
+    sources(&root, &root, &mut files);
+    for seen in [
+        "crates/cairn-agent/src/runner.rs",
+        "scripts/try-claude-code.sh",
+    ] {
+        assert!(files.contains(&root.join(seen)), "the scan must see {seen}");
     }
-    assert!(
-        files.iter().any(|f| f.ends_with("src/runner.rs")),
-        "the scan must see this crate's sources"
-    );
     let mut problems = Vec::new();
     for file in files {
-        if file.file_name() == Some(me) {
+        if file == me {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&file) else {
@@ -208,6 +213,7 @@ fn the_guard_allows_naming_without_reading() {
         r#"assert!(!env.contains("_API_KEY"), "{env}");"#,
         "/// Bare mode needs `ANTHROPIC_API_KEY`, so Cairn never uses it.",
         r#"let key = format!("{}_API_KEY", "ANTHROPIC");"#,
+        "/// Set “ANTHROPIC_API_KEY” in Claude Code's own settings, not here.",
     ] {
         assert!(
             violations(ok).is_empty(),

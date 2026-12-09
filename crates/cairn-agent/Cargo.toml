@@ -22,3 +22,6 @@ name = "fake-agent"
 path = "src/bin/fake-agent.rs"
 test = false
 doc = false
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }

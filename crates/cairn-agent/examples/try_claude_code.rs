@@ -5,7 +5,7 @@
 use std::ffi::OsString;
 use std::time::Duration;
 
-use cairn_agent::providers::claude_code::{BIN_ENV, call_args};
+use cairn_agent::providers::claude_code::{BIN_ENV, CHILD_ENV, call_args};
 use cairn_agent::runner::{self, Invocation, Scratch};
 use cairn_agent::{ClaudeCode, Provider, Request};
 use serde_json::{Value, json};
@@ -77,7 +77,7 @@ async fn main() {
 /// Runs `claude` exactly as the adapter does, with `--max-turns` replaced,
 /// and returns its stdout.
 async fn raw(bin: &std::path::Path, req: &Request, turns: u32) -> String {
-    let scratch = match Scratch::create(&std::env::temp_dir(), None) {
+    let scratch = match Scratch::create(&runner::default_scratch_root(), None) {
         Ok(s) => s,
         Err(e) => return format!("scratch: {e}"),
     };
@@ -96,12 +96,14 @@ async fn raw(bin: &std::path::Path, req: &Request, turns: u32) -> String {
             }
         })
         .collect();
+    let mut env = runner::scrub_env(std::env::vars_os());
+    env.extend(CHILD_ENV.iter().map(|(k, v)| ((*k).into(), (*v).into())));
     let inv = Invocation {
         program: bin.to_path_buf(),
         args,
         stdin: req.prompt.clone().into_bytes(),
         cwd: scratch.work().to_path_buf(),
-        env: runner::scrub_env(std::env::vars_os()),
+        env,
         timeout: req.timeout,
     };
     match runner::run(inv).await {

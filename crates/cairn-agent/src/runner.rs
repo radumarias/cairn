@@ -2,8 +2,8 @@
 //!
 //! - No shell: the binary is started directly with an argument vector.
 //! - The prompt goes on stdin, never on the command line.
-//! - The working directory is a fresh, empty, private directory under the
-//!   system temp directory, removed after the call. Agent CLIs load hooks and
+//! - The working directory is a fresh, empty, private directory under a
+//!   per-user root ([`default_scratch_root`]), removed after the call. Agent CLIs load hooks and
 //!   MCP servers from the directory they run in, so the child never runs inside
 //!   the analysed repository; a call whose scratch directory would fall inside
 //!   it is refused.
@@ -11,8 +11,9 @@
 //!   `LC_*` variable): enough for the CLI to find its own login and reach the
 //!   network, and nothing that carries a credential. In particular no
 //!   `*_API_KEY`, no `*_TOKEN` and no cloud credential variable is passed.
-//! - On Unix the child leads its own process group; on timeout, or when the
-//!   call is dropped, the whole group gets `SIGKILL`.
+//! - On Unix the child leads its own process group. When it exits, times
+//!   out, or the call is dropped, the whole group gets `SIGKILL`.
+//! - Calls to one binary run one at a time ([`call_lock`]).
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -95,12 +96,17 @@ pub fn scrub_env(
 
 /// Finds a CLI: the path in the override variable if one is set, otherwise
 /// `program` in `PATH`. Returns an absolute path to an executable file.
+///
+/// Relative `PATH` entries (`.`, or an empty entry from `a::b` or a trailing
+/// `:`) are ignored: they would resolve against Cairn's current directory,
+/// which may be the untrusted repository being analysed.
 pub fn locate(program: &str, bin_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Option<PathBuf> {
     if let Some(bin) = bin_env.filter(|b| !b.is_empty()) {
         let bin = PathBuf::from(bin);
         return is_executable(&bin).then(|| absolute(bin));
     }
     std::env::split_paths(path_env?)
+        .filter(|dir| dir.is_absolute())
         .flat_map(|dir| candidates(&dir, program))
         .find(|c| is_executable(c))
         .map(absolute)
@@ -130,14 +136,13 @@ fn candidates(dir: &Path, program: &str) -> Vec<PathBuf> {
 
 #[cfg(windows)]
 fn candidates(dir: &Path, program: &str) -> Vec<PathBuf> {
+    // Only names with an extension: npm puts an extensionless sh shim next to
+    // `claude.cmd`, and Windows cannot start it.
     let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-    let mut found = vec![dir.join(program)];
-    found.extend(
-        exts.split(';')
-            .filter(|e| !e.is_empty())
-            .map(|e| dir.join(format!("{program}{}", e.to_ascii_lowercase()))),
-    );
-    found
+    exts.split(';')
+        .filter(|e| !e.is_empty())
+        .map(|e| dir.join(format!("{program}{}", e.to_ascii_lowercase())))
+        .collect()
 }
 
 /// A private scratch directory for one call: `work/` is the child's empty
@@ -154,6 +159,7 @@ impl Scratch {
     /// Creates a scratch directory under `root`. Fails if its working
     /// directory would be inside `repo`.
     pub fn create(root: &Path, repo: Option<&Path>) -> std::io::Result<Scratch> {
+        std::fs::create_dir_all(root)?;
         let dir = tempfile::Builder::new()
             .prefix("cairn-agent-")
             .tempdir_in(root)?;
@@ -248,8 +254,17 @@ pub enum RunError {
     Io(std::io::Error),
 }
 
+/// Time allowed, after the process exits, for its output pipes to close.
+/// Something that escaped its process group may hold them open; what was
+/// written so far is kept.
+const PIPE_GRACE: Duration = Duration::from_secs(2);
+
 /// Runs one process to completion or timeout. See the module docs.
+///
+/// The timeout covers the process itself. When the process exits, whatever
+/// else is left in its process group is killed, and its output is collected.
 pub async fn run(inv: Invocation) -> Result<Output, RunError> {
+    let started = tokio::time::Instant::now();
     let mut cmd = tokio::process::Command::new(&inv.program);
     cmd.args(&inv.args)
         .current_dir(&inv.cwd)
@@ -261,72 +276,189 @@ pub async fn run(inv: Invocation) -> Result<Output, RunError> {
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = spawn_retrying(&mut cmd).map_err(|e| match e.kind() {
+    let mut child = spawn_retrying(&mut cmd).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => RunError::NotFound,
         _ => RunError::Io(e),
     })?;
-    let mut guard = GroupGuard(child.id());
-    let stdin = child.stdin.take();
-    let input = inv.stdin;
-    let work = async move {
-        let write = async move {
-            if let Some(mut pipe) = stdin {
-                // A child that exits without reading its input is not an error here.
-                let _ = pipe.write_all(&input).await;
-                let _ = pipe.shutdown().await;
-            }
-        };
-        let ((), out) = tokio::join!(write, child.wait_with_output());
-        out
+    let guard = GroupGuard::new(child.id());
+    if let Some(mut pipe) = child.stdin.take() {
+        let input = inv.stdin;
+        tokio::spawn(async move {
+            // A child that exits without reading its input is not an error here.
+            let _ = pipe.write_all(&input).await;
+            let _ = pipe.shutdown().await;
+        });
+    }
+    let stdout = Collector::start(child.stdout.take());
+    let stderr = Collector::start(child.stderr.take());
+    let status = match tokio::time::timeout(inv.timeout, child.wait()).await {
+        Ok(status) => status.map_err(RunError::Io)?,
+        // Dropping `guard` and `child` kills the process group and the child.
+        Err(_) => return Err(RunError::TimedOut),
     };
-    match tokio::time::timeout(inv.timeout, work).await {
-        Ok(Ok(out)) => {
-            guard.0 = None;
-            Ok(Output {
-                code: out.status.code(),
-                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    drop(guard);
+    let left = inv.timeout.saturating_sub(started.elapsed());
+    let grace = PIPE_GRACE.min(left).max(Duration::from_millis(100));
+    Ok(Output {
+        code: status.code(),
+        stdout: stdout.finish(grace).await,
+        stderr: stderr.finish(grace).await,
+    })
+}
+
+/// Reads a pipe to the end on its own task, keeping what arrived so far.
+struct Collector {
+    buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Collector {
+    fn start<R: tokio::io::AsyncRead + Unpin + Send + 'static>(pipe: Option<R>) -> Collector {
+        let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let task = pipe.map(|mut pipe| {
+            let buf = buf.clone();
+            tokio::spawn(async move {
+                use tokio::io::AsyncReadExt;
+                let mut chunk = [0u8; 8192];
+                while let Ok(n) = pipe.read(&mut chunk).await {
+                    if n == 0 {
+                        break;
+                    }
+                    buf.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .extend_from_slice(&chunk[..n]);
+                }
             })
+        });
+        Collector { buf, task }
+    }
+
+    async fn finish(mut self, grace: Duration) -> String {
+        if let Some(task) = self.task.take() {
+            let abort = task.abort_handle();
+            if tokio::time::timeout(grace, task).await.is_err() {
+                abort.abort();
+            }
         }
-        Ok(Err(e)) => Err(RunError::Io(e)),
-        Err(_) => Err(RunError::TimedOut),
+        let bytes = self.buf.lock().unwrap_or_else(|e| e.into_inner());
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }
 
 /// Spawns, retrying briefly on "text file busy", which happens when a binary
 /// was written moments ago while another thread forked.
-fn spawn_retrying(cmd: &mut tokio::process::Command) -> std::io::Result<tokio::process::Child> {
+async fn spawn_retrying(
+    cmd: &mut tokio::process::Command,
+) -> std::io::Result<tokio::process::Child> {
     let mut attempts = 0;
     loop {
         match cmd.spawn() {
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 40 => {
                 attempts += 1;
-                std::thread::sleep(Duration::from_millis(25));
+                tokio::time::sleep(Duration::from_millis(25)).await;
             }
             other => return other,
         }
     }
 }
 
-/// Kills the child's whole process group when dropped while still armed
-/// (timeout, I/O error, or the caller dropping the call). `kill_on_drop`
-/// covers the child itself, and the only process on non-Unix systems.
+/// Process groups of calls still running, so a shutdown can end them.
+static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// Kills the process group of every call still running. A binary that
+/// handles Ctrl-C or SIGTERM should call this before it exits: each agent
+/// runs in its own process group, so the terminal's signal does not reach it.
+pub fn kill_running() {
+    let groups = std::mem::take(&mut *RUNNING.lock().unwrap_or_else(|e| e.into_inner()));
+    for pgid in groups {
+        kill_group(pgid);
+    }
+}
+
+/// Kills the child's whole process group when dropped: after the child
+/// exits, on timeout, on an I/O error, or when the caller drops the call.
+/// `kill_on_drop` covers the child itself, and is all there is on non-Unix
+/// systems.
 struct GroupGuard(Option<u32>);
+
+impl GroupGuard {
+    fn new(pid: Option<u32>) -> GroupGuard {
+        if let Some(pid) = pid {
+            RUNNING.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
+        }
+        GroupGuard(pid)
+    }
+}
 
 impl Drop for GroupGuard {
     fn drop(&mut self) {
-        #[cfg(unix)]
         if let Some(pid) = self.0 {
-            // `kill` the program rather than libc, so no `unsafe` is needed.
-            let _ = std::process::Command::new("kill")
-                .args(["-KILL", "--"])
-                .arg(format!("-{pid}"))
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            RUNNING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|p| *p != pid);
+            kill_group(pid);
         }
     }
+}
+
+/// Sends SIGKILL to the process group `pgid`. Never to group 0 or 1, which
+/// would mean Cairn's own group or every process.
+#[cfg(unix)]
+fn kill_group(pgid: u32) {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    if pgid > 1
+        && let Some(pid) = i32::try_from(pgid).ok().and_then(Pid::from_raw)
+    {
+        // ESRCH (the group is already gone) is the common, expected case.
+        let _ = kill_process_group(pid, Signal::KILL);
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_group(_pgid: u32) {}
+
+/// One lock per CLI binary, shared by the whole process, so calls to one
+/// agent run one at a time however many provider values exist.
+pub fn call_lock(program: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    type Locks = std::collections::HashMap<PathBuf, std::sync::Arc<tokio::sync::Mutex<()>>>;
+    static LOCKS: std::sync::OnceLock<std::sync::Mutex<Locks>> = std::sync::OnceLock::new();
+    let key = program
+        .canonicalize()
+        .unwrap_or_else(|_| program.to_path_buf());
+    LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(key)
+        .or_default()
+        .clone()
+}
+
+/// Where scratch directories go by default: a per-user directory, so no
+/// other user can plant files (such as a `CLAUDE.md`) in a parent of the
+/// child's working directory. `$XDG_RUNTIME_DIR/cairn` when set, otherwise
+/// `~/.cache/cairn/agent` on Linux and other Unix systems; on macOS and
+/// Windows the temp directory, which is already per user.
+pub fn default_scratch_root() -> PathBuf {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    if cfg!(any(target_os = "macos", windows)) {
+        return std::env::temp_dir();
+    }
+    if let Some(run) = var("XDG_RUNTIME_DIR") {
+        return run.join("cairn");
+    }
+    if let Some(cache) = var("XDG_CACHE_HOME") {
+        return cache.join("cairn").join("agent");
+    }
+    if let Some(home) = var("HOME") {
+        return home.join(".cache").join("cairn").join("agent");
+    }
+    std::env::temp_dir()
 }
 
 #[cfg(test)]
@@ -402,6 +534,29 @@ mod tests {
             None
         );
         assert_eq!(locate("claude", None, None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_path_entries_are_ignored() {
+        use std::os::unix::fs::PermissionsExt;
+        let cwd = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&cwd).unwrap();
+        let bin = dir.path().join("claude");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let rel = dir.path().strip_prefix(&cwd).unwrap();
+        let path = std::env::join_paths([rel, Path::new("")]).unwrap();
+        assert_eq!(locate("claude", None, Some(&path)), None);
+    }
+
+    #[test]
+    fn one_lock_per_binary() {
+        let a = call_lock(Path::new("/nonexistent/a"));
+        let b = call_lock(Path::new("/nonexistent/a"));
+        let c = call_lock(Path::new("/nonexistent/c"));
+        assert!(std::sync::Arc::ptr_eq(&a, &b));
+        assert!(!std::sync::Arc::ptr_eq(&a, &c));
     }
 
     #[test]
