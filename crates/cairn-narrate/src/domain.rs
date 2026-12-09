@@ -16,7 +16,8 @@
 //!    dropped, each with a [`DropReason`].
 //! 4. [`build`] asks a [`Provider`] once and validates; [`ensure`] builds
 //!    only when the [`Kept`] view is not for this graph, and saves it.
-//!    `cairn bake` calls [`ensure`] and then [`Kept::export_to`].
+//!    `cairn bake` is to call [`ensure`] and then [`Kept::export_to`]; the
+//!    command itself is T39's (#39) and not wired yet.
 //! 5. [`view`] turns what is kept into the `getDomains` answer: `ready` for
 //!    the graph it was built for, `stale` (with what cites a gone node
 //!    dropped) for another, `agent_required` when nothing is kept. It never
@@ -775,18 +776,22 @@ impl Kept {
     }
 
     /// The view kept for the repository at `repo`, for the graph whose
-    /// [`graph_hash`] is `graph_hash`: the cache or the bundle, whichever was
-    /// built for that graph (the cache first), and otherwise whichever exists
-    /// (the cache first). A missing, unreadable, oversized or unknown-format
-    /// file counts as none.
+    /// [`graph_hash`] is `graph_hash`: of the cache and the bundle, the one
+    /// built for that graph with this [`PROMPT_VERSION`], else the one built
+    /// for that graph, else whichever exists; the cache first on a tie. A
+    /// missing, unreadable, oversized or unknown-format file counts as none.
     pub fn load(repo: &Path, graph_hash: &str) -> Option<Kept> {
+        let score = |k: &Kept| {
+            u8::from(k.graph_hash == graph_hash) * 2
+                + u8::from(k.graph_hash == graph_hash && k.prompt_version == PROMPT_VERSION)
+        };
         let cache = Self::read(&Self::cache_path(repo));
         let bundle = Self::read(&Self::bundle_path(repo));
-        let current = |k: &Option<Kept>| k.as_ref().is_some_and(|k| k.graph_hash == graph_hash);
-        if !current(&cache) && current(&bundle) {
-            return bundle;
+        match (cache, bundle) {
+            (Some(c), Some(b)) if score(&b) > score(&c) => Some(b),
+            (Some(c), _) => Some(c),
+            (None, b) => b,
         }
-        cache.or(bundle)
     }
 
     /// The view in the file at `path`, if it is one this build can read.
@@ -1762,6 +1767,14 @@ mod tests {
             Kept::load(root, "neither").unwrap().graph_hash,
             "older",
             "with no match, the cache wins"
+        );
+        let mut old_prompt = kept.clone();
+        old_prompt.prompt_version = "domains-0".into();
+        old_prompt.save(root).unwrap();
+        assert_eq!(
+            Kept::load(root, &current).as_ref(),
+            Some(&kept),
+            "a bundle with this prompt beats a cache with an older one"
         );
         let mut mine = kept.clone();
         mine.provider = "mine".into();

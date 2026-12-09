@@ -83,6 +83,12 @@
       />
     </div>
   {:else}
+    {#if domains.error}
+      <p class="stale" role="alert">
+        The domain view could not be loaded again ({domains.error}); this is the last one loaded, which may be out of date.
+        <button type="button" onclick={() => void domains.load()}>Try again</button>
+      </p>
+    {/if}
     {#if ready.status === "stale"}
       <p class="stale" role="status">
         The code changed since this view was built. What cited code that is gone has been dropped, and code added since is not in it. Run <code>cairn bake</code> again to rebuild it.

@@ -153,7 +153,20 @@ describe("Structure / Domain switch", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
     await fireEvent.click(domain);
     expect(location.hash).toBe("#/domain");
+    ws.setView("domain");
     await fireEvent.keyDown(domain, { key: "ArrowLeft" });
     expect(location.hash).toBe("#/explore");
+  });
+
+  it("goes back to the level the reader left on the card canvas", async () => {
+    location.hash = "#/explore?in=area%3Aserving";
+    const ws = new Workspace({ view: "explore" });
+    render(Harness, { ws });
+    const domain = screen.getByRole("radio", { name: /Domain/ });
+    await waitFor(() => expect(domain).not.toHaveAttribute("aria-disabled"));
+    await fireEvent.click(domain);
+    ws.setView("domain");
+    await fireEvent.click(screen.getByRole("radio", { name: "Structure" }));
+    expect(location.hash).toBe("#/explore?in=area%3Aserving");
   });
 });

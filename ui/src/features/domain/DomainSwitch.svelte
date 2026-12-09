@@ -2,11 +2,13 @@
   import { untrack } from "svelte";
   import { live } from "../../lib/live";
   import { useWorkspace } from "../../lib/workspace";
+  import { VIEW_ID as STRUCTURE } from "../canvas/url";
   import { domains } from "./domains.svelte";
 
-  /** The canvas views the two sides open. */
-  const STRUCTURE = "explore";
+  /** The canvas view the Domain side opens; the Structure side opens the card canvas. */
   const DOMAIN = "domain";
+  /** Where the reader last was on the card canvas, so Structure goes back there. */
+  let lastStructure = `#/${STRUCTURE}`;
 
   const ws = useWorkspace();
   $effect(() => {
@@ -16,13 +18,26 @@
 
   const onDomain = $derived(ws.view === DOMAIN);
   const onStructure = $derived(ws.view === STRUCTURE);
-  const disabled = $derived(!domains.available && !domains.loading);
+  // After a failed load the side stays open: the view says why and offers to try again.
+  const disabled = $derived(!domains.available && !domains.loading && !domains.error);
   const reason = $derived(domains.reason ?? "");
   const reasonId = "domain-switch-reason";
 
+  $effect(() => {
+    if (ws.view !== STRUCTURE) return;
+    const remember = () => {
+      // A `#/node?id=` fragment keeps whatever view is open, so only the canvas's own fragments are kept.
+      if (location.hash === `#/${STRUCTURE}` || location.hash.startsWith(`#/${STRUCTURE}?`)) lastStructure = location.hash;
+    };
+    remember();
+    addEventListener("hashchange", remember);
+    return () => removeEventListener("hashchange", remember);
+  });
+
   function go(view: string) {
     if (view === DOMAIN && disabled) return;
-    const hash = `#/${view}`;
+    if (view === STRUCTURE && onStructure) return;
+    const hash = view === STRUCTURE ? lastStructure : `#/${view}`;
     if (location.hash !== hash) location.hash = hash;
   }
 
