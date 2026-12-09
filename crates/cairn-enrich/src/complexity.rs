@@ -194,7 +194,10 @@ pub fn grade_nodes<'a>(repo: &Path, nodes: &mut [Node], edges: impl IntoIterator
                 continue;
             }
             let span = n.span;
-            let callable = matches!(n.kind, NodeKind::Function | NodeKind::Method | NodeKind::Test);
+            let callable = matches!(
+                n.kind,
+                NodeKind::Function | NodeKind::Method | NodeKind::Test
+            );
             let m = Metrics {
                 lines: span.map_or(1, |s| s.end.saturating_sub(s.start) + 1),
                 branches: match span {
@@ -340,7 +343,10 @@ mod tests {
         assert_eq!(aggregate([Simple, Simple, Simple]), Some(Simple));
         assert_eq!(aggregate([Simple, Moderate, Simple]), Some(Simple));
         assert_eq!(aggregate([Moderate, Moderate, Simple]), Some(Moderate));
-        assert_eq!(aggregate([Complex, Simple, Simple, Simple, Simple]), Some(Moderate));
+        assert_eq!(
+            aggregate([Complex, Simple, Simple, Simple, Simple]),
+            Some(Moderate)
+        );
         assert_eq!(aggregate([Complex, Simple, Simple, Simple]), Some(Complex));
     }
 
@@ -356,7 +362,9 @@ mod tests {
 
     #[test]
     fn keyword_branches_ignore_substrings() {
-        let c = BranchCounter::keywords("def f(x):\n    if x and y:\n        notify(x)\n    for i in z: pass\n");
+        let c = BranchCounter::keywords(
+            "def f(x):\n    if x and y:\n        notify(x)\n    for i in z: pass\n",
+        );
         assert_eq!(c.count(1, 4), 3);
     }
 }

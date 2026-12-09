@@ -28,6 +28,7 @@ use rayon::prelude::*;
 pub mod complexity;
 pub mod concepts;
 pub mod lang;
+pub mod summary;
 
 pub use lang::{Language, Outline, OutlineError, Symbol};
 
@@ -330,7 +331,10 @@ impl Enricher {
 
 /// Reads `file` under `root`, refusing anything that leads outside it and
 /// anything that is not a regular file.
-pub(crate) fn read_inside(root: &io::Result<PathBuf>, file: &str) -> Result<Vec<u8>, UnmatchedReason> {
+pub(crate) fn read_inside(
+    root: &io::Result<PathBuf>,
+    file: &str,
+) -> Result<Vec<u8>, UnmatchedReason> {
     let root = root
         .as_ref()
         .map_err(|e| UnmatchedReason::Unreadable(format!("repository root: {e}")))?;

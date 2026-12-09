@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 cairn-core.workspace = true
+cairn-enrich.workspace = true
 cairn-graph.workspace = true
 
 [dev-dependencies]
