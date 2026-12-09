@@ -1,0 +1,4 @@
+{
+  "code": "invalid_graph",
+  "message": "invalid graph: an edge names the node `router_gone`, which is not in the graph"
+}

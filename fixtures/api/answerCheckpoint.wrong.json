@@ -1,0 +1,18 @@
+{
+  "correct": false,
+  "expected": [
+    "server_handle"
+  ],
+  "edges": [
+    {
+      "source": "server_handle",
+      "target": "router_router_route",
+      "relation": "calls",
+      "confidence": "EXTRACTED",
+      "score": 1.0,
+      "file": "src/server.rs",
+      "line": 21,
+      "context": null
+    }
+  ]
+}

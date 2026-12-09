@@ -1,0 +1,84 @@
+{
+  "item": {
+    "id": "file:src/server.rs",
+    "level": "file",
+    "label": "server.rs",
+    "parent": "mod:src",
+    "children": [
+      "sym:server_run",
+      "sym:server_handle"
+    ],
+    "node": "server_rs"
+  },
+  "children": [
+    {
+      "id": "sym:server_run",
+      "level": "symbol",
+      "label": "run()",
+      "parent": "file:src/server.rs",
+      "children": [],
+      "node": "server_run"
+    },
+    {
+      "id": "sym:server_handle",
+      "level": "symbol",
+      "label": "handle()",
+      "parent": "file:src/server.rs",
+      "children": [],
+      "node": "server_handle"
+    }
+  ],
+  "links": [
+    {
+      "source": "sym:server_run",
+      "target": "sym:server_handle",
+      "relation": "calls",
+      "count": 1,
+      "confidence": "EXTRACTED"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "server_rs",
+      "label": "server.rs",
+      "kind": "file",
+      "file": "src/server.rs",
+      "span": {
+        "start": 1,
+        "end": 24
+      },
+      "signature": null,
+      "doc": null,
+      "community": 0,
+      "content_hash": "05654402bceac6ce"
+    },
+    {
+      "id": "server_run",
+      "label": "run()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 8,
+        "end": 15
+      },
+      "signature": "pub fn run()",
+      "doc": "Reads requests from standard input until it closes.",
+      "community": 0,
+      "content_hash": "a49d4ac770e3e274"
+    },
+    {
+      "id": "server_handle",
+      "label": "handle()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 18,
+        "end": 23
+      },
+      "signature": "fn handle(router: &Router<MemoryStore>, line: &str) -> Response",
+      "doc": "Parses one line and hands the request to the router.",
+      "community": 0,
+      "content_hash": "14b20c7c2b9e6ee3"
+    }
+  ]
+}

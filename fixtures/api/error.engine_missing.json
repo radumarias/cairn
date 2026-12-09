@@ -1,0 +1,4 @@
+{
+  "code": "engine_missing",
+  "message": "the graphify CLI was not found; install it with `uv tool install graphifyy`"
+}

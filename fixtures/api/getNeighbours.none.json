@@ -1,0 +1,19 @@
+{
+  "nodes": [
+    {
+      "id": "lib_rs",
+      "label": "lib.rs",
+      "kind": "file",
+      "file": "src/lib.rs",
+      "span": {
+        "start": 1,
+        "end": 5
+      },
+      "signature": null,
+      "doc": "pebble: a tiny key-value service.",
+      "community": 0,
+      "content_hash": "c1d02880de240dec"
+    }
+  ],
+  "edges": []
+}

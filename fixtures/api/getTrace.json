@@ -1,0 +1,117 @@
+{
+  "nodes": [
+    {
+      "id": "main_main",
+      "label": "main()",
+      "kind": "function",
+      "file": "src/main.rs",
+      "span": {
+        "start": 3,
+        "end": 5
+      },
+      "signature": "fn main()",
+      "doc": null,
+      "community": 0,
+      "content_hash": "f910ce1acb41936c"
+    },
+    {
+      "id": "server_run",
+      "label": "run()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 8,
+        "end": 15
+      },
+      "signature": "pub fn run()",
+      "doc": "Reads requests from standard input until it closes.",
+      "community": 0,
+      "content_hash": "a49d4ac770e3e274"
+    },
+    {
+      "id": "server_handle",
+      "label": "handle()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 18,
+        "end": 23
+      },
+      "signature": "fn handle(router: &Router<MemoryStore>, line: &str) -> Response",
+      "doc": "Parses one line and hands the request to the router.",
+      "community": 0,
+      "content_hash": "14b20c7c2b9e6ee3"
+    },
+    {
+      "id": "router_router_route",
+      "label": ".route()",
+      "kind": "method",
+      "file": "src/router.rs",
+      "span": {
+        "start": 13,
+        "end": 21
+      },
+      "signature": "pub fn route(&self, request: &Request) -> Response",
+      "doc": "Picks the store call that answers a request.",
+      "community": 0,
+      "content_hash": "168a30ae90b12880"
+    },
+    {
+      "id": "store_memorystore_get",
+      "label": ".get()",
+      "kind": "method",
+      "file": "src/store.rs",
+      "span": {
+        "start": 17,
+        "end": 19
+      },
+      "signature": "fn get(&self, key: &str) -> Option<String>",
+      "doc": null,
+      "community": 1,
+      "content_hash": "56b9094ca3bf31ac"
+    }
+  ],
+  "edges": [
+    {
+      "source": "main_main",
+      "target": "server_run",
+      "relation": "calls",
+      "confidence": "EXTRACTED",
+      "score": 1.0,
+      "file": "src/main.rs",
+      "line": 4,
+      "context": null
+    },
+    {
+      "source": "server_run",
+      "target": "server_handle",
+      "relation": "calls",
+      "confidence": "EXTRACTED",
+      "score": 1.0,
+      "file": "src/server.rs",
+      "line": 12,
+      "context": null
+    },
+    {
+      "source": "server_handle",
+      "target": "router_router_route",
+      "relation": "calls",
+      "confidence": "EXTRACTED",
+      "score": 1.0,
+      "file": "src/server.rs",
+      "line": 21,
+      "context": null
+    },
+    {
+      "source": "router_router_route",
+      "target": "store_memorystore_get",
+      "relation": "calls",
+      "confidence": "INFERRED",
+      "score": 0.8,
+      "file": "src/router.rs",
+      "line": 15,
+      "context": "call through the Store trait"
+    }
+  ],
+  "weakest": 3
+}

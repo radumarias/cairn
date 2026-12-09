@@ -1,0 +1,4 @@
+{
+  "code": "graph_schema_unsupported",
+  "message": "graph.json has schema version 2, Cairn reads version 1"
+}

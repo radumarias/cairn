@@ -1,0 +1,191 @@
+{
+  "item": {
+    "id": "mod:src",
+    "level": "module",
+    "label": "src",
+    "parent": "pkg:pebble",
+    "children": [
+      "file:src/lib.rs",
+      "file:src/main.rs",
+      "file:src/router.rs",
+      "file:src/server.rs",
+      "file:src/store.rs"
+    ],
+    "node": null
+  },
+  "children": [
+    {
+      "id": "file:src/lib.rs",
+      "level": "file",
+      "label": "lib.rs",
+      "parent": "mod:src",
+      "children": [],
+      "node": "lib_rs"
+    },
+    {
+      "id": "file:src/main.rs",
+      "level": "file",
+      "label": "main.rs",
+      "parent": "mod:src",
+      "children": [
+        "sym:main_main"
+      ],
+      "node": "main_rs"
+    },
+    {
+      "id": "file:src/router.rs",
+      "level": "file",
+      "label": "router.rs",
+      "parent": "mod:src",
+      "children": [
+        "sym:router_router"
+      ],
+      "node": "router_rs"
+    },
+    {
+      "id": "file:src/server.rs",
+      "level": "file",
+      "label": "server.rs",
+      "parent": "mod:src",
+      "children": [
+        "sym:server_run",
+        "sym:server_handle"
+      ],
+      "node": "server_rs"
+    },
+    {
+      "id": "file:src/store.rs",
+      "level": "file",
+      "label": "store.rs",
+      "parent": "mod:src",
+      "children": [
+        "sym:store_store",
+        "sym:store_memorystore"
+      ],
+      "node": "store_rs"
+    }
+  ],
+  "links": [
+    {
+      "source": "file:src/main.rs",
+      "target": "file:src/lib.rs",
+      "relation": "imports_from",
+      "count": 1,
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "file:src/main.rs",
+      "target": "file:src/server.rs",
+      "relation": "calls",
+      "count": 1,
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "file:src/router.rs",
+      "target": "file:src/store.rs",
+      "relation": "calls",
+      "count": 2,
+      "confidence": "INFERRED"
+    },
+    {
+      "source": "file:src/router.rs",
+      "target": "file:src/store.rs",
+      "relation": "imports_from",
+      "count": 1,
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "file:src/server.rs",
+      "target": "file:src/router.rs",
+      "relation": "calls",
+      "count": 1,
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "file:src/server.rs",
+      "target": "file:src/router.rs",
+      "relation": "imports_from",
+      "count": 1,
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "file:src/server.rs",
+      "target": "file:src/store.rs",
+      "relation": "imports_from",
+      "count": 1,
+      "confidence": "EXTRACTED"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "lib_rs",
+      "label": "lib.rs",
+      "kind": "file",
+      "file": "src/lib.rs",
+      "span": {
+        "start": 1,
+        "end": 5
+      },
+      "signature": null,
+      "doc": "pebble: a tiny key-value service.",
+      "community": 0,
+      "content_hash": "c1d02880de240dec"
+    },
+    {
+      "id": "main_rs",
+      "label": "main.rs",
+      "kind": "file",
+      "file": "src/main.rs",
+      "span": {
+        "start": 1,
+        "end": 5
+      },
+      "signature": null,
+      "doc": null,
+      "community": 0,
+      "content_hash": "23c43e6e64a36c33"
+    },
+    {
+      "id": "router_rs",
+      "label": "router.rs",
+      "kind": "file",
+      "file": "src/router.rs",
+      "span": {
+        "start": 1,
+        "end": 23
+      },
+      "signature": null,
+      "doc": null,
+      "community": 0,
+      "content_hash": "612103ba4c1c28e7"
+    },
+    {
+      "id": "server_rs",
+      "label": "server.rs",
+      "kind": "file",
+      "file": "src/server.rs",
+      "span": {
+        "start": 1,
+        "end": 24
+      },
+      "signature": null,
+      "doc": null,
+      "community": 0,
+      "content_hash": "05654402bceac6ce"
+    },
+    {
+      "id": "store_rs",
+      "label": "store.rs",
+      "kind": "file",
+      "file": "src/store.rs",
+      "span": {
+        "start": 1,
+        "end": 25
+      },
+      "signature": null,
+      "doc": null,
+      "community": 1,
+      "content_hash": "c0c9c5adadb6e3eb"
+    }
+  ]
+}
