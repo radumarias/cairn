@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+  import { syntaxHighlighting } from "@codemirror/language";
   import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
   import { Decoration, EditorView, lineNumbers } from "@codemirror/view";
   import { onMount } from "svelte";
+  import { codeHighlightStyle } from "../theme/code";
   import { languageFor } from "./language";
   import type { Citation } from "./types";
 
@@ -61,7 +62,14 @@
   function scrollToHighlight() {
     if (!view || !highlight) return;
     const n = Math.min(view.state.doc.lines, Math.max(1, highlight.start - firstLine + 1));
-    view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(n).from, { y: "start", yMargin: 24 }) });
+    const from = view.state.doc.line(n).from;
+    // Scroll the editor only: `EditorView.scrollIntoView` also scrolls every scrolling ancestor (the side panel).
+    view.requestMeasure({
+      read: (v) => v.lineBlockAt(from).top,
+      write: (top, v) => {
+        v.scrollDOM.scrollTop = Math.max(0, top - 24);
+      },
+    });
   }
 
   onMount(() => {
@@ -73,7 +81,7 @@
           EditorState.readOnly.of(true),
           EditorState.lineSeparator.of("\n"),
           EditorView.editable.of(false),
-          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          syntaxHighlighting(codeHighlightStyle, { fallback: true }),
           EditorView.domEventHandlers({
             click: (event, v) => {
               const line = (event.target as HTMLElement).closest(".cm-line");

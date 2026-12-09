@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { get, type Schemas } from "../../api/client";
   import { where } from "./where";
   import NodePicker from "./NodePicker.svelte";
@@ -33,6 +34,34 @@
         error = e instanceof Error ? e.message : "trace failed";
       },
     );
+  });
+
+  // Deep link: `#/trace?from=<id>&to=<id>[&directed=false]` picks both ends; picks are written back.
+  let linked = $state(false);
+  onMount(() => {
+    const params = new URLSearchParams(location.hash.split("?")[1] ?? "");
+    if (params.get("directed") === "false") directed = false;
+    const load = (id: string | null) =>
+      id ? get("/api/node", { id }).then((d) => d.node) : Promise.resolve(null);
+    Promise.all([load(params.get("from")), load(params.get("to"))]).then(
+      ([a, b]) => {
+        from ??= a;
+        to ??= b;
+      },
+      (e: unknown) => (error = `could not open the linked node: ${e instanceof Error ? e.message : String(e)}`),
+    ).finally(() => (linked = true));
+  });
+
+  $effect(() => {
+    if (!linked || !location.hash.startsWith("#/trace")) return;
+    // A throwaway value built and read here, not reactive state.
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const p = new URLSearchParams();
+    if (from) p.set("from", from.id);
+    if (to) p.set("to", to.id);
+    if (!directed) p.set("directed", "false");
+    const h = p.size ? `#/trace?${p}` : "#/trace";
+    if (h !== location.hash) history.replaceState(null, "", h);
   });
 
   const nodeHref = (n: Node) => `#/node?id=${encodeURIComponent(n.id)}`;

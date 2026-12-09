@@ -23,7 +23,7 @@
 
   --text: #e4e9ef;
   --muted: #98a3b0;
-  --faint: #7c8794;
+  --faint: #848f9c;
 
   --accent: #3cc8b4;
   --accent-hover: #5cd6c4;
@@ -44,7 +44,7 @@
   --syn-type: #5fd8c6;
   --syn-string: #e9c07f;
   --syn-number: #f4a2b0;
-  --syn-comment: #7c8794;
+  --syn-comment: #848f9c;
   --syn-macro: #e7a5f0;
   --syn-meta: #a8b3bf;
   --syn-invalid: #f2837b;
@@ -72,7 +72,7 @@
   --accent-soft: rgb(13 116 105 / 0.1);
   --accent-line: rgb(13 116 105 / 0.4);
 
-  --warn: #a15c07;
+  --warn: #955405;
   --warn-soft: rgb(217 140 30 / 0.14);
   --danger: #b4231b;
   --danger-soft: rgb(180 35 27 / 0.08);

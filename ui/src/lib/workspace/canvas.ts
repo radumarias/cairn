@@ -23,7 +23,7 @@ export interface CanvasView {
   /** The toolbar label. */
   label: string;
   /** A component that accepts `CanvasProps`; views that need no workspace may ignore them. */
-  component: Component<CanvasProps> | Component<Record<string, never>>;
+  component: Component<CanvasProps>;
   /** Shown as a toolbar tab; others sit in the "More" menu. */
   primary: boolean;
   /**

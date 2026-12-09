@@ -3,8 +3,10 @@
   import { CodeView } from "../../lib/code-view";
   import { groupByRelation } from "./group";
 
+  // The workspace passes the selected node; on its own the view reads `#/node?id=`.
+  let { id: given }: { id?: string | null } = $props();
   let hash = $state(location.hash);
-  const id = $derived(new URLSearchParams(hash.split("?")[1] ?? "").get("id"));
+  const id = $derived(given !== undefined ? given : new URLSearchParams(hash.split("?")[1] ?? "").get("id"));
 
   /** Lines of context shown around the node's span. */
   const CONTEXT = 3;

@@ -55,7 +55,7 @@ function apply() {
 export function initTheme(e: ThemeEnv = browserEnv()): void {
   stopListening?.();
   env = e;
-  let stored: string | null = null;
+  let stored: string | null;
   try {
     stored = e.storage?.getItem(THEME_KEY) ?? null;
   } catch {

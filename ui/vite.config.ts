@@ -15,5 +15,7 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.test.ts", "mock/**/*.test.ts"],
     setupFiles: ["./src/test-setup.ts"],
+    // Vitest empties CSS by default; the theme test reads the tokens to check contrast.
+    css: { include: [/lib\/theme\/tokens\.css/] },
   },
 });

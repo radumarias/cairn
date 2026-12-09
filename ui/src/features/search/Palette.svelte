@@ -61,7 +61,8 @@
     timer = setTimeout(run, 120);
   }
 
-  async function show() {
+  /** Open the palette with the search box focused; the shell's search field and `/` call it. */
+  export async function show() {
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     open = true;
     await tick();

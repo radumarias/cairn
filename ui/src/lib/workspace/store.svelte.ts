@@ -22,10 +22,13 @@ import { buildTrail, rootTrail } from "./trail";
  * which run the pure transitions in `model.ts`.
  */
 export class Workspace {
-  #state = $state<WorkspaceState>(initialState());
+  #state: WorkspaceState;
+  /** The selection whose breadcrumb is loading, and the breadcrumb last set for a selection. */
+  #pending: string | null = null;
+  #resolved: { node: string; trail: readonly Crumb[] } | null = null;
 
   constructor(init: Partial<WorkspaceState> = {}) {
-    this.#state = initialState(init);
+    this.#state = $state(initialState(init));
   }
 
   /** A copy of the whole state, for tests and debugging. */
@@ -45,8 +48,13 @@ export class Workspace {
   get tab(): PanelTab { return this.#state.tab; }
 
   dispatch(a: Action): void {
-    const next = reduce(this.#state, a);
-    if (next !== this.#state) this.#state = next;
+    const cur = this.#state;
+    const next = reduce(cur, a);
+    if (next === cur) return;
+    // Field by field, so a reader of one field is not woken by a change to another.
+    for (const k of Object.keys(next) as (keyof WorkspaceState)[]) {
+      if (next[k] !== cur[k]) (cur as unknown as Record<string, unknown>)[k] = next[k];
+    }
   }
 
   setView(view: string): void { this.dispatch({ type: "view", view }); }
@@ -82,8 +90,17 @@ export class Workspace {
       return;
     }
     if (last && last.node === node && this.trail.length > 1) return;
-    const [repo, detail] = await Promise.all([data.repo(), data.node(node)]);
-    this.dispatch({ type: "trail", trail: buildTrail(repo, detail.ancestors), for: node });
+    // Already resolved (a node with no place in the hierarchy keeps a short breadcrumb), or on its way.
+    if (this.#resolved?.node === node && this.#resolved.trail === this.trail) return;
+    if (this.#pending === node) return;
+    this.#pending = node;
+    try {
+      const [repo, detail] = await Promise.all([data.repo(), data.node(node)]);
+      this.dispatch({ type: "trail", trail: buildTrail(repo, detail.ancestors), for: node });
+      if (this.selection === node) this.#resolved = { node, trail: this.trail };
+    } finally {
+      if (this.#pending === node) this.#pending = null;
+    }
   }
 }
 
