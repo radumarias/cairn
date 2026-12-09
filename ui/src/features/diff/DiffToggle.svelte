@@ -13,7 +13,7 @@
   });
 </script>
 
-<button type="button" class="diff" aria-pressed={diffMode.on} onclick={() => diffMode.toggle()} title="Mark what changed since the base branch">
+<button type="button" class="diff" aria-pressed={diffMode.on} onclick={() => diffMode.toggle()} title="Mark what changed since the merge base with the default branch, uncommitted edits included">
   Diff {diffMode.on ? "on" : "off"}
 </button>
 

@@ -62,6 +62,12 @@ async fn diff_marks_changed_nodes_and_their_blast_radius() {
     );
     fs::write(&svc, text).unwrap();
     fs::write(root.join("src/new.rs"), "fn x() {}\n").unwrap();
+    // A file with no text hunk (here: mode-only) still counts as changed in whole.
+    Command::new("chmod")
+        .arg("+x")
+        .arg(root.join("src/main.rs"))
+        .status()
+        .unwrap();
 
     let (s, v) = get(&f.router, "/api/diff").await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -83,8 +89,12 @@ async fn diff_marks_changed_nodes_and_their_blast_radius() {
         affected[..2].contains(&"store_save".to_owned()),
         "{affected:?}"
     );
-    assert_eq!(affected.last().unwrap(), "main_main", "{affected:?}");
-    assert!(affected.contains(&"main_main".to_owned()));
+    assert_eq!(
+        affected.last().unwrap(),
+        "app_handle_request",
+        "{affected:?}"
+    );
+
     assert!(affected.iter().all(|a| !changed.contains(a)));
     assert!(ids(&v, "changed_items").contains(&"file:src/validate.rs".to_owned()));
 
@@ -108,6 +118,7 @@ async fn diff_marks_changed_nodes_and_their_blast_radius() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["base"], first.trim());
     assert!(ids(&v, "changed").contains(&"validate_check_title".to_owned()));
+    assert!(ids(&v, "changed").contains(&"main_main".to_owned()), "{v}");
     // The uncommitted edit inside a service function marks it.
     assert!(
         ids(&v, "changed").contains(&"service_create".to_owned()),

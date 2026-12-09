@@ -173,7 +173,14 @@ fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
         .env_remove("GIT_COMMON_DIR")
-        .args(["-c", "core.quotePath=false", "-c", "diff.external="])
+        .args([
+            "-c",
+            "core.quotePath=false",
+            "-c",
+            "diff.external=",
+            "-c",
+            "core.fsmonitor=false",
+        ])
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -239,6 +246,27 @@ fn changes(root: &Path, base: Option<&str>) -> Result<Option<(String, Changes)>,
         hunks: parse_patch(&String::from_utf8_lossy(&patch)),
         ..Changes::default()
     };
+    // Files with no usable hunk (binary, empty, mode-only, a quoted name) count as changed in whole.
+    let names = git(
+        root,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--relative",
+            &base,
+            "--",
+        ],
+    )
+    .ok_or_else(|| Error::Internal("git diff failed".into()))?;
+    for name in names.split(|&b| b == 0).filter(|p| !p.is_empty()) {
+        if let Some(p) = source::normalise(&String::from_utf8_lossy(name))
+            && out.hunks.get(&p).is_none_or(Vec::is_empty)
+        {
+            out.whole.insert(p);
+        }
+    }
     let untracked = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])
         .ok_or_else(|| Error::Internal("git ls-files failed".into()))?;
     for path in untracked.split(|&b| b == 0).filter(|p| !p.is_empty()) {

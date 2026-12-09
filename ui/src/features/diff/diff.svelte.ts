@@ -59,13 +59,13 @@ class DiffMode {
     this.loading = true;
     this.error = null;
     try {
-      const [diff, repo] = await Promise.all([get("/api/diff"), get("/api/repo")]);
+      const [diff, repo] = await Promise.all([get("/api/diff"), get("/api/repo").catch(() => null)]);
       if (run !== this.#run || !this.on) return;
       this.overlay = diff;
       this.#remove?.();
       this.#remove = null;
       if (diff.status === "ready") {
-        const areas = new Map(repo.areas.map((a) => [a.id, a.members] as const));
+        const areas = new Map((repo?.areas ?? []).map((a) => [a.id, a.members] as const));
         const mark = markFor(diff, areas);
         this.#remove = addCanvasOverlay({ id: "diff", card: mark });
       }
