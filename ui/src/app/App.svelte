@@ -16,7 +16,7 @@
     type WorkspaceApi,
   } from "../lib/workspace";
   import Breadcrumb from "./Breadcrumb.svelte";
-  import FilterBar from "./FilterBar.svelte";
+  import FilterBar from "../features/filters/categories/FilterBar.svelte";
   import SidePanel from "./SidePanel.svelte";
   import Toolbar from "./Toolbar.svelte";
   import { DEFAULT_VIEW, canvasViews, viewById } from "./views";

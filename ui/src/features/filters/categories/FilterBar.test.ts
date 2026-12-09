@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
-import hierarchy from "../../../fixtures/api/getHierarchy.json";
-import { Workspace, WorkspaceData } from "../lib/workspace";
+import hierarchy from "../../../../../fixtures/api/getHierarchy.json";
+import { Workspace, WorkspaceData } from "../../../lib/workspace";
 import Harness from "./FilterBar.harness.svelte";
 
 describe("FilterBar", () => {

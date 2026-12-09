@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { Schemas } from "../api/client";
-  import { CATEGORIES, useWorkspace, type Category, type Granularity, type WorkspaceData } from "../lib/workspace";
+  import type { Schemas } from "../../../api/client";
+  import { CATEGORIES, useWorkspace, type Category, type Granularity, type WorkspaceData } from "../../../lib/workspace";
 
   let { data }: { data: WorkspaceData } = $props();
   const ws = useWorkspace();
