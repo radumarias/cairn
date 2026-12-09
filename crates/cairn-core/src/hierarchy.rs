@@ -91,8 +91,8 @@ pub struct Area {
     /// One line that says what the area holds. `None` until one is written.
     #[serde(default)]
     pub summary: Option<Summary>,
-    /// The grade of the area, taken from the grades of its members. `None`
-    /// until the members are graded.
+    /// The grade of the area as a whole, worked out from the grades of the
+    /// nodes it holds. `None` until they are graded.
     #[serde(default)]
     pub complexity: Option<Complexity>,
 }

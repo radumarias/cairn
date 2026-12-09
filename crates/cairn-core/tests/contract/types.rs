@@ -155,6 +155,7 @@ fn enums_match_spec() {
         "DomainStatus",
         DomainStatus {
             Ready,
+            Stale,
             AgentRequired,
         }
     );
@@ -330,14 +331,37 @@ fn a_document_without_the_workspace_fields_still_reads() {
     assert_eq!((area.summary, area.complexity), (None, None));
 }
 
-/// A request body may leave a list out; a list left out does not filter.
+/// A filter that is misspelt or cut short must not read as "keep everything":
+/// what the schema refuses in a request body, the Rust type refuses too.
 #[test]
-fn a_graph_filter_reads_with_lists_left_out() {
-    let all: GraphFilter = read(&json!({}));
-    assert_eq!(all, GraphFilter::default());
-    let some: GraphFilter = read(&json!({ "kinds": ["function"] }));
-    assert_eq!(some.kinds, [NodeKind::Function]);
-    assert!(some.categories.is_empty() && some.areas.is_empty());
+fn a_graph_filter_with_a_missing_or_unknown_list_is_refused() {
+    let spec = spec();
+    let whole = json!(GraphFilter::default());
+    validate(
+        &spec,
+        &schema_ref("GraphFilter"),
+        &whole,
+        "the default filter",
+    );
+    assert_eq!(read::<GraphFilter>(&whole), GraphFilter::default());
+
+    let mut misspelt = whole.clone();
+    misspelt["kind"] = json!(["function"]);
+    let mut short = whole.clone();
+    short
+        .as_object_mut()
+        .expect("a filter is an object")
+        .remove("areas");
+    for (body, what) in [(misspelt, "an unknown list"), (short, "a missing list")] {
+        assert!(
+            !violations(&spec, &schema_ref("GraphFilter"), &body, what).is_empty(),
+            "the schema refuses a filter with {what}"
+        );
+        assert!(
+            serde_json::from_value::<GraphFilter>(body).is_err(),
+            "the Rust type refuses a filter with {what}"
+        );
+    }
 }
 
 #[test]

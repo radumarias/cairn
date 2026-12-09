@@ -322,9 +322,10 @@ fn m1_fixtures_keep_the_promises_of_the_spec() {
     }
 }
 
-/// The category of the file or symbol an item stands for, and the one file
-/// or symbol it adds to its own counts. A directory adds nothing.
-fn own_count(item: &HierarchyItem, nodes: &[Node]) -> Option<CategoryCount> {
+/// The one file or symbol an item adds to its own counts, under the category
+/// of its node. A directory adds nothing. A file that stands for no node is
+/// counted under the one category its own counts give it.
+fn own_count(item: &HierarchyItem, nodes: &[Node], what: &str) -> Option<CategoryCount> {
     let (files, symbols) = match item.level {
         HierarchyLevel::File => (1, 0),
         HierarchyLevel::Symbol => (0, 1),
@@ -332,9 +333,17 @@ fn own_count(item: &HierarchyItem, nodes: &[Node]) -> Option<CategoryCount> {
     };
     let node = nodes
         .iter()
-        .find(|node| Some(&node.id) == item.node.as_ref())?;
+        .find(|node| Some(&node.id) == item.node.as_ref());
+    let category = match (node, item.counts.as_slice()) {
+        (Some(node), _) => node.category,
+        (None, [only]) if item.level == HierarchyLevel::File => only.category,
+        _ => panic!(
+            "{what}: `{}` stands for no node, so its counts must name its one category",
+            item.id
+        ),
+    };
     Some(CategoryCount {
-        category: node.category,
+        category,
         files,
         symbols,
     })
@@ -348,7 +357,7 @@ fn assert_counts_add_up(view: &HierarchyView, what: &str) {
         .children
         .iter()
         .flat_map(|child| child.counts.iter().copied())
-        .chain(own_count(&view.item, &view.nodes));
+        .chain(own_count(&view.item, &view.nodes, what));
     for part in parts {
         let total = sum.entry(part.category).or_default();
         total.0 += part.files;
@@ -367,13 +376,74 @@ fn assert_counts_add_up(view: &HierarchyView, what: &str) {
         "{what}: the counts of `{}`",
         view.item.id
     );
-    for item in view.children.iter().chain([&view.item]) {
-        assert!(
-            item.counts.iter().all(|c| c.files + c.symbols > 0),
-            "{what}: `{}` lists a category that has nothing in it",
-            item.id
-        );
+}
+
+/// Every hierarchy item anywhere inside a JSON value.
+fn items_within(value: &Value, out: &mut Vec<HierarchyItem>) {
+    match value {
+        Value::Object(map) => {
+            if ["id", "level", "parent", "children"]
+                .iter()
+                .all(|field| map.contains_key(*field))
+            {
+                out.push(read(value));
+            }
+            map.values().for_each(|inner| items_within(inner, out));
+        }
+        Value::Array(items) => items.iter().for_each(|inner| items_within(inner, out)),
+        _ => {}
     }
+}
+
+/// Every hierarchy item of every mock response, by id.
+fn items_in_fixtures() -> std::collections::BTreeMap<HierarchyId, HierarchyItem> {
+    let mut found = Vec::new();
+    for fixture in fixtures() {
+        if matches!(fixture.kind, FixtureKind::Response { .. }) {
+            items_within(&fixture.json(), &mut found);
+        }
+    }
+    found
+        .into_iter()
+        .map(|item| (item.id.clone(), item))
+        .collect()
+}
+
+/// What the spec says of the counts of any one item: one entry for each
+/// category, in category order, and none for a category with nothing in it.
+/// An item is also written the same way in every mock.
+#[test]
+fn items_in_fixtures_keep_the_promises_of_the_spec() {
+    let mut seen: std::collections::BTreeMap<HierarchyId, HierarchyItem> = Default::default();
+    for fixture in fixtures() {
+        if !matches!(fixture.kind, FixtureKind::Response { .. }) {
+            continue;
+        }
+        let mut found = Vec::new();
+        items_within(&fixture.json(), &mut found);
+        for item in found {
+            let what = format!("fixtures/api/{}: `{}`", fixture.name, item.id);
+            assert!(
+                item.counts
+                    .windows(2)
+                    .all(|pair| pair[0].category < pair[1].category),
+                "{what}: one entry for each category, in the order of `NodeCategory`"
+            );
+            assert!(
+                item.counts.iter().all(|c| c.files + c.symbols > 0),
+                "{what}: a category with nothing in it is listed"
+            );
+            let first = seen.entry(item.id.clone()).or_insert_with(|| item.clone());
+            assert_eq!(
+                &item, first,
+                "{what}: the item is written differently elsewhere"
+            );
+        }
+    }
+    assert!(
+        seen.values().any(|item| item.counts.len() > 1),
+        "the mocks show an item that holds more than one category"
+    );
 }
 
 /// Every node anywhere inside a JSON value, as the Rust type reads it.
@@ -418,9 +488,9 @@ fn nodes_in_fixtures_keep_the_promises_of_the_spec() {
             let what = format!("fixtures/api/{}: `{}`", fixture.name, node.id);
             if node.kind == NodeKind::External {
                 assert_eq!(
-                    (node.category, node.complexity, &node.summary),
-                    (NodeCategory::Code, None, &None),
-                    "{what}: an external name is `code` with no grade and no summary"
+                    (node.category, node.complexity),
+                    (NodeCategory::Code, None),
+                    "{what}: an external name is `code` and has no grade"
                 );
             }
             if let Some(summary) = &node.summary {
@@ -461,6 +531,7 @@ fn nodes_in_fixtures_keep_the_promises_of_the_spec() {
 fn workspace_fixtures_keep_the_promises_of_the_spec() {
     let spec = spec();
     let operations = operations(&spec);
+    let known_items = items_in_fixtures();
     let mut checked = BTreeSet::new();
     for mock in fixtures() {
         let FixtureKind::Response { operation } = &mock.kind else {
@@ -474,11 +545,6 @@ fn workspace_fixtures_keep_the_promises_of_the_spec() {
                 let repo: RepoSummary = read(&body);
                 for summary in repo.areas.iter().filter_map(|area| area.summary.as_ref()) {
                     assert_summary_is_one_line(summary, &what);
-                    assert_ne!(
-                        summary.source,
-                        SummarySource::DocComment,
-                        "{what}: an area has no doc comment to quote"
-                    );
                 }
             }
             "DomainView" => {
@@ -508,11 +574,26 @@ fn workspace_fixtures_keep_the_promises_of_the_spec() {
                     .iter()
                     .flat_map(|domain| &domain.entities)
                     .chain(steps().flat_map(|step| &step.cites));
-                assert_nodes_resolve(&view.nodes, named, &what);
+                let named: BTreeSet<&NodeId> = named.collect();
+                assert_nodes_resolve(&view.nodes, named.iter().copied(), &what);
+                assert_eq!(
+                    named.len(),
+                    view.nodes.len(),
+                    "{what}: `nodes` holds no node the view does not name"
+                );
+                for domain in &view.domains {
+                    assert_summary_is_one_line(&domain.summary, &what);
+                    assert_eq!(
+                        domain.summary.source,
+                        SummarySource::Agent,
+                        "{what}: an agent wrote the summary of `{}`",
+                        domain.id
+                    );
+                }
                 match view.status {
-                    DomainStatus::Ready => assert!(
-                        !view.domains.is_empty(),
-                        "{what}: the mock of a view that is ready shows domains"
+                    DomainStatus::Ready | DomainStatus::Stale => assert!(
+                        !view.domains.is_empty() && !view.flows.is_empty(),
+                        "{what}: the mock of a view that is kept shows domains and flows"
                     ),
                     DomainStatus::AgentRequired => assert!(
                         view.domains.is_empty() && view.flows.is_empty() && view.nodes.is_empty(),
@@ -542,6 +623,34 @@ fn workspace_fixtures_keep_the_promises_of_the_spec() {
                 for items in [&diff.changed_items, &diff.affected_items] {
                     let once: BTreeSet<&HierarchyId> = items.iter().collect();
                     assert_eq!(once.len(), items.len(), "{what}: an item is listed twice");
+                    // An item with a marked node below it has a parent with
+                    // one too, and the parent comes first.
+                    for (at, id) in items.iter().enumerate() {
+                        let Some(parent) =
+                            known_items.get(id).and_then(|item| item.parent.as_ref())
+                        else {
+                            continue;
+                        };
+                        assert!(
+                            items[..at].contains(parent),
+                            "{what}: `{parent}` is listed before its child `{id}`"
+                        );
+                    }
+                }
+                // The item of each marked node is listed, where a mock shows it.
+                for (nodes, items) in [
+                    (&diff.changed, &diff.changed_items),
+                    (&diff.affected, &diff.affected_items),
+                ] {
+                    for item in known_items.values() {
+                        if item.node.as_ref().is_some_and(|node| nodes.contains(node)) {
+                            assert!(
+                                items.contains(&item.id),
+                                "{what}: `{}` stands for a marked node and is not listed",
+                                item.id
+                            );
+                        }
+                    }
                 }
                 assert_eq!(
                     diff.changed.is_empty(),
@@ -582,6 +691,10 @@ fn workspace_fixtures_keep_the_promises_of_the_spec() {
                     .flat_map(|edge| [&edge.source, &edge.target]);
                 assert_nodes_resolve(&export.nodes, ends, &what);
                 let filter = &export.filter;
+                assert!(
+                    filter.areas.is_empty(),
+                    "{what}: no mock says which area a node is in, so this one cannot filter by area"
+                );
                 let passes = |list_is_empty: bool, listed: bool| list_is_empty || listed;
                 for node in &export.nodes {
                     assert!(
@@ -619,6 +732,7 @@ fn workspace_fixtures_keep_the_promises_of_the_spec() {
         "DiffOverlay Ready",
         "DomainView AgentRequired",
         "DomainView Ready",
+        "DomainView Stale",
         "GraphExport",
     ];
     assert_eq!(

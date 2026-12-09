@@ -48,9 +48,11 @@ info:
       a list that has no entries is `[]`.
     - Where a response has a `nodes` list, the list holds each node the
       response names by id, once, so no second request is needed to label
-      them. `getRepo`, `getHierarchy`, `getNeighbours` and `getTrace` have one.
-      `getNode` names nodes only inside hierarchy items, which carry their own
-      label, so it has none.
+      them. `getRepo`, `getHierarchy`, `getNeighbours`, `getTrace`,
+      `getDomains` and `getDiff` have one. `getNode` names nodes only inside
+      hierarchy items, which carry their own label, so it has none. The
+      `nodes` of `exportGraph` are the exception: they are the graph itself,
+      whether or not an edge names them.
     - File paths are relative to the repository root and use `/`. A path that
       is absolute, has a `..` segment, or reaches outside the repository
       through a symbolic link is not a file path of this API: the server
@@ -75,11 +77,12 @@ info:
     and the `category`, `complexity`, `summary` and `counts` properties were
     settled for the workspace milestone, before the code that fills them. Until
     the task that serves an operation has merged, the server answers it with
-    `404` and the code `not_found`. Until the task that fills a property has
-    merged, the property holds its empty value: `code` for a category, `null`
-    for a complexity or a summary, `[]` for counts. A client is built to show
-    that state, because a node that cannot be graded or summarised keeps it
-    for good.
+    `404` and the code `not_found`, as it does any path it does not know; a
+    served workspace operation never answers `404`. Until the task that fills
+    a property has merged, the property holds its starting value: `null` for
+    a complexity or a summary, `[]` for counts, and `code` for a category,
+    whatever the file is. A client is built to show a `null` and a `[]`,
+    because a node that cannot be graded or summarised keeps them for good.
 
     ## Mock responses
 
@@ -397,16 +400,17 @@ paths:
       summary: Domain view
       description: |
         What the product does, as domains and the flows through them. The view
-        is built by the developer's local agent, once for each graph, and kept;
-        every domain and every step cites nodes of the graph, and a claim that
-        cites none is dropped before it is stored. This operation never starts
-        an agent and never waits for one: it answers with what is kept.
+        is built by the developer's local agent and kept; every domain and
+        every step cites nodes of the graph, and a claim that cites none is
+        dropped. This operation never starts an agent and never waits for
+        one: it answers with what is kept. When the graph changes, the kept
+        view stays and `status` turns to `stale` until an agent builds the
+        view again.
       responses:
         "200":
           description: |
-            The view. When none is kept for the graph being served, `status` is
-            `agent_required` and the lists are empty; that is an answer, not
-            an error.
+            The view. When none is kept, `status` is `agent_required` and the
+            lists are empty; that is an answer, not an error.
           content:
             application/json:
               schema:
@@ -435,7 +439,7 @@ paths:
             branch is used, or `HEAD` itself when no default branch is found,
             so that only uncommitted edits count. The server hands the value
             to git as a revision and never as an option: one that starts with
-            `-` gets `400`, and one git cannot resolve to a commit gets `404`.
+            `-`, or that git cannot resolve to a commit, gets `400`.
           schema:
             type: string
             minLength: 1
@@ -453,8 +457,6 @@ paths:
           $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
         default:
           $ref: "#/components/responses/Failure"
   /api/export:
@@ -465,9 +467,10 @@ paths:
       description: |
         The graph, or the part of it a filter keeps, in a JSON format of
         Cairn's own, for another tool to read. It changes nothing; it is a
-        `POST` so that the filter, which holds ids, travels in the body. The
-        format is not graphify's `graph.json`, and Cairn does not read an
-        export back.
+        `POST` so that the filter, which holds ids, travels in the body. A
+        body that leaves a list out, or holds a property the filter does not
+        have, gets `400`. The format is not graphify's `graph.json`, and
+        Cairn does not read an export back.
       requestBody:
         required: true
         content:
@@ -1174,8 +1177,8 @@ components:
             - type: "null"
         complexity:
           description: |
-            The grade of the area, taken from the grades of its members.
-            `null` until the members are graded.
+            The grade of the area as a whole, worked out from the grades of the
+            nodes it holds. `null` until they are graded.
           oneOf:
             - $ref: "#/components/schemas/Complexity"
             - type: "null"
@@ -1513,8 +1516,10 @@ components:
           type: string
           minLength: 1
         summary:
-          description: One line that says what the domain is responsible for, as plain text.
-          type: string
+          description: |
+            One line that says what the domain is responsible for. Its source
+            is always `agent`.
+          $ref: "#/components/schemas/Summary"
         entities:
           description: |
             The nodes that model the domain, most central first. The name and
@@ -1526,7 +1531,9 @@ components:
       examples:
         - id: domain:storage
           name: Storage
-          summary: Keeps the values and gives them back by name.
+          summary:
+            text: Keeps the values and gives them back by name.
+            source: agent
           entities: [store_store, store_memorystore]
     FlowStep:
       description: One thing that happens in a flow, and the code that does it.
@@ -1584,12 +1591,16 @@ components:
               cites: [store_memorystore_get]
     DomainStatus:
       description: |
-        Whether there is a domain view to show. `ready`: a local agent built
-        the view for the graph being served. `agent_required`: no view is kept
-        for this graph and only a local agent can build one; everything else
-        in the workspace works without it.
+        Whether there is a domain view to show, and whether it is current.
+        `ready`: a local agent built the view for the graph being served.
+        `stale`: a view is kept, but it was built for an earlier graph; it is
+        still shown, what cited a node that is gone has been dropped, and code
+        added since is not in it. `agent_required`: no view is kept and only
+        a local agent can build one; it does not say whether an agent is
+        installed, which `listAgents` does. Everything else in the workspace
+        works without the view.
       type: string
-      enum: [ready, agent_required]
+      enum: [ready, stale, agent_required]
       examples:
         - ready
     DomainView:
@@ -1660,8 +1671,11 @@ components:
         affected:
           description: |
             The blast radius: the nodes that depend on a changed node, directly
-            or through other nodes, nearest first. A changed node is not
-            repeated here.
+            or through other nodes, nearest first. A node depends on another
+            when an edge leads from it to the other and the edge is not one of
+            containment (`contains`, `method`, `case_of`), so callers,
+            importers and implementers count, the tests among them. A changed
+            node is not repeated here.
           type: array
           items:
             $ref: "#/components/schemas/NodeId"
@@ -1697,7 +1711,7 @@ components:
         Which part of the graph to keep. An empty list does not filter. A node
         is kept when it passes every list about nodes (`kinds`, `categories`,
         `complexities`, `areas`). An edge is kept when both its ends are kept
-        and it passes `confidences`.
+        and it passes `confidences`. Every list is written, also an empty one.
       type: object
       additionalProperties: false
       required: [kinds, categories, complexities, areas, confidences]

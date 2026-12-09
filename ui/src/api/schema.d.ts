@@ -189,10 +189,12 @@ export interface paths {
         /**
          * Domain view
          * @description What the product does, as domains and the flows through them. The view
-         *     is built by the developer's local agent, once for each graph, and kept;
-         *     every domain and every step cites nodes of the graph, and a claim that
-         *     cites none is dropped before it is stored. This operation never starts
-         *     an agent and never waits for one: it answers with what is kept.
+         *     is built by the developer's local agent and kept; every domain and
+         *     every step cites nodes of the graph, and a claim that cites none is
+         *     dropped. This operation never starts an agent and never waits for
+         *     one: it answers with what is kept. When the graph changes, the kept
+         *     view stays and `status` turns to `stale` until an agent builds the
+         *     view again.
          */
         get: operations["getDomains"];
         put?: never;
@@ -239,9 +241,10 @@ export interface paths {
          * Export the graph
          * @description The graph, or the part of it a filter keeps, in a JSON format of
          *     Cairn's own, for another tool to read. It changes nothing; it is a
-         *     `POST` so that the filter, which holds ids, travels in the body. The
-         *     format is not graphify's `graph.json`, and Cairn does not read an
-         *     export back.
+         *     `POST` so that the filter, which holds ids, travels in the body. A
+         *     body that leaves a list out, or holds a property the filter does not
+         *     have, gets `400`. The format is not graphify's `graph.json`, and
+         *     Cairn does not read an export back.
          */
         post: operations["exportGraph"];
         delete?: never;
@@ -776,8 +779,8 @@ export interface components {
             /** @description One line that says what the area holds. `null` until one is written. */
             summary: components["schemas"]["Summary"] | null;
             /**
-             * @description The grade of the area, taken from the grades of its members.
-             *     `null` until the members are graded.
+             * @description The grade of the area as a whole, worked out from the grades of the
+             *     nodes it holds. `null` until they are graded.
              */
             complexity: components["schemas"]["Complexity"] | null;
         };
@@ -1040,7 +1043,10 @@ export interface components {
          * @example {
          *       "id": "domain:storage",
          *       "name": "Storage",
-         *       "summary": "Keeps the values and gives them back by name.",
+         *       "summary": {
+         *         "text": "Keeps the values and gives them back by name.",
+         *         "source": "agent"
+         *       },
          *       "entities": [
          *         "store_store",
          *         "store_memorystore"
@@ -1052,8 +1058,11 @@ export interface components {
             id: components["schemas"]["DomainId"];
             /** @description The domain's name, in the product's own words. */
             name: string;
-            /** @description One line that says what the domain is responsible for, as plain text. */
-            summary: string;
+            /**
+             * @description One line that says what the domain is responsible for. Its source
+             *     is always `agent`.
+             */
+            summary: components["schemas"]["Summary"];
             /**
              * @description The nodes that model the domain, most central first. The name and
              *     the summary rest on them. Never empty.
@@ -1108,14 +1117,18 @@ export interface components {
             steps: components["schemas"]["FlowStep"][];
         };
         /**
-         * @description Whether there is a domain view to show. `ready`: a local agent built
-         *     the view for the graph being served. `agent_required`: no view is kept
-         *     for this graph and only a local agent can build one; everything else
-         *     in the workspace works without it.
+         * @description Whether there is a domain view to show, and whether it is current.
+         *     `ready`: a local agent built the view for the graph being served.
+         *     `stale`: a view is kept, but it was built for an earlier graph; it is
+         *     still shown, what cited a node that is gone has been dropped, and code
+         *     added since is not in it. `agent_required`: no view is kept and only
+         *     a local agent can build one; it does not say whether an agent is
+         *     installed, which `listAgents` does. Everything else in the workspace
+         *     works without the view.
          * @example ready
          * @enum {string}
          */
-        DomainStatus: "ready" | "agent_required";
+        DomainStatus: "ready" | "stale" | "agent_required";
         /**
          * @description What the product does, as domains and the flows through them, each
          *     tied to the code it rests on.
@@ -1174,8 +1187,11 @@ export interface components {
             changed: components["schemas"]["NodeId"][];
             /**
              * @description The blast radius: the nodes that depend on a changed node, directly
-             *     or through other nodes, nearest first. A changed node is not
-             *     repeated here.
+             *     or through other nodes, nearest first. A node depends on another
+             *     when an edge leads from it to the other and the edge is not one of
+             *     containment (`contains`, `method`, `case_of`), so callers,
+             *     importers and implementers count, the tests among them. A changed
+             *     node is not repeated here.
              */
             affected: components["schemas"]["NodeId"][];
             /**
@@ -1194,7 +1210,7 @@ export interface components {
          * @description Which part of the graph to keep. An empty list does not filter. A node
          *     is kept when it passes every list about nodes (`kinds`, `categories`,
          *     `complexities`, `areas`). An edge is kept when both its ends are kept
-         *     and it passes `confidences`.
+         *     and it passes `confidences`. Every list is written, also an empty one.
          * @example {
          *       "kinds": [
          *         "function",
@@ -2000,9 +2016,8 @@ export interface operations {
         requestBody?: never;
         responses: {
             /**
-             * @description The view. When none is kept for the graph being served, `status` is
-             *     `agent_required` and the lists are empty; that is an answer, not
-             *     an error.
+             * @description The view. When none is kept, `status` is `agent_required` and the
+             *     lists are empty; that is an answer, not an error.
              */
             200: {
                 headers: {
@@ -2025,7 +2040,7 @@ export interface operations {
                  *     branch is used, or `HEAD` itself when no default branch is found,
                  *     so that only uncommitted edits count. The server hands the value
                  *     to git as a revision and never as an option: one that starts with
-                 *     `-` gets `400`, and one git cannot resolve to a commit gets `404`.
+                 *     `-`, or that git cannot resolve to a commit, gets `400`.
                  */
                 base?: string;
             };
@@ -2050,7 +2065,6 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
-            404: components["responses"]["NotFound"];
             default: components["responses"]["Failure"];
         };
     };

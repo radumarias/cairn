@@ -5,7 +5,8 @@
 //! Where a response has a `nodes` list, the list holds each node the response
 //! names by id, once, so a client needs no second request to label them.
 //! [`NodeDetail`] names nodes only inside hierarchy items, which carry their
-//! own label, so it has none.
+//! own label, so it has none. [`GraphExport`] is the exception: its `nodes`
+//! are the graph itself, whether or not an edge names them.
 
 use serde::{Deserialize, Serialize};
 
@@ -180,14 +181,19 @@ impl Event {
     }
 }
 
-/// Whether there is a domain view to show.
+/// Whether there is a domain view to show, and whether it is current.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DomainStatus {
     /// A local agent built the view for the graph being served.
     Ready,
-    /// No view exists for this graph and only a local agent can build one.
-    /// Everything else in the workspace works without it.
+    /// A view is kept, but it was built for an earlier graph. It is still
+    /// shown: what cited a node that is gone has been dropped, and code added
+    /// since is not in it.
+    Stale,
+    /// No view is kept and only a local agent can build one. It does not say
+    /// whether an agent is installed. Everything else in the workspace works
+    /// without the view.
     AgentRequired,
 }
 
@@ -231,7 +237,11 @@ pub struct DiffOverlay {
     /// so it is not listed.
     pub changed: Vec<NodeId>,
     /// The blast radius: the nodes that depend on a changed node, directly or
-    /// through other nodes, nearest first. A changed node is not repeated here.
+    /// through other nodes, nearest first. A node depends on another when an
+    /// edge leads from it to the other and the edge is not one of containment
+    /// ([`Relation::is_containment`](crate::Relation::is_containment)), so
+    /// callers, importers and implementers count, the tests among them. A
+    /// changed node is not repeated here.
     pub affected: Vec<NodeId>,
     /// Every hierarchy item with a changed node in its subtree, the item of
     /// the node itself included, a parent before its children. It is what
@@ -249,9 +259,13 @@ pub struct DiffOverlay {
 ///
 /// An empty list does not filter. A node is kept when it passes every list
 /// about nodes. An edge is kept when both its ends are kept and it passes
-/// `confidences`. A list left out of a document reads as empty.
+/// `confidences`.
+///
+/// Every list must be written, and no other field may be: a request with a
+/// misspelt list is refused, not read as "keep everything". The default is
+/// the filter that keeps the whole graph.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 pub struct GraphFilter {
     /// Keep nodes of these kinds.
     pub kinds: Vec<NodeKind>,

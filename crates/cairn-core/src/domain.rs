@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::graph::Summary;
 use crate::id::{DomainId, FlowId, NodeId};
 
 /// One part of what the product does, such as "Checkout", and the code that
@@ -16,8 +17,9 @@ pub struct Domain {
     pub id: DomainId,
     /// The domain's name, in the product's own words.
     pub name: String,
-    /// One line that says what the domain is responsible for, as plain text.
-    pub summary: String,
+    /// One line that says what the domain is responsible for. Its source is
+    /// always [`SummarySource::Agent`](crate::SummarySource::Agent).
+    pub summary: Summary,
     /// The nodes that model the domain, most central first. The name and the
     /// summary rest on them. Never empty: a domain that cites no existing node
     /// is dropped.

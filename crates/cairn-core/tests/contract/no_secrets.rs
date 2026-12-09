@@ -24,11 +24,23 @@ const FORBIDDEN_WORDS: &[&str] = &[
     "url",
     "urls",
     "uri",
+    "uris",
     "endpoint",
+    "endpoints",
     "host",
+    "hosts",
     "hostname",
+    "hostnames",
     "domain",
+    "domains",
 ];
+
+/// The one field that carries a forbidden word: the list of `Domain` objects
+/// in the domain view, which are parts of the product, not host names. The
+/// allowance holds only while the field is exactly that list.
+const DOMAINS_SCHEMA: &str = "DomainView";
+const DOMAINS_FIELD: &str = "domains";
+const DOMAINS_RUST_LINE: &str = "domains: Vec<Domain>,";
 
 fn assert_field_is_allowed(owner: &str, field: &str) {
     assert!(
@@ -51,13 +63,17 @@ fn no_schema_has_a_field_for_a_key_or_a_service_address() {
     let spec = spec();
     let mut checked = 0;
     for (name, schema) in schemas(&spec) {
-        for field in schema["properties"]
-            .as_object()
-            .into_iter()
-            .flat_map(|map| map.keys())
-        {
-            assert_field_is_allowed(name, field);
+        for (field, property) in schema["properties"].as_object().into_iter().flatten() {
             checked += 1;
+            if (name.as_str(), field.as_str()) == (DOMAINS_SCHEMA, DOMAINS_FIELD) {
+                assert_eq!(
+                    property["items"],
+                    schema_ref("Domain"),
+                    "{name}.{field}: allowed only as the list of `Domain` objects"
+                );
+                continue;
+            }
+            assert_field_is_allowed(name, field);
         }
     }
     assert!(checked > 0, "the spec has fields to check");
@@ -129,8 +145,11 @@ fn no_rust_type_has_a_field_for_a_key_or_a_service_address() {
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
             if is_field {
-                assert_field_is_allowed(&file, name);
                 checked += 1;
+                if line == DOMAINS_RUST_LINE {
+                    continue;
+                }
+                assert_field_is_allowed(&file, name);
             }
         }
     }

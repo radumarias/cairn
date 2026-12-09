@@ -4,7 +4,10 @@
     {
       "id": "domain:requests",
       "name": "Requests",
-      "summary": "Reads a request line and decides what it asks for.",
+      "summary": {
+        "text": "Reads a request line and decides what it asks for.",
+        "source": "agent"
+      },
       "entities": [
         "router_router",
         "server_handle",
@@ -14,7 +17,10 @@
     {
       "id": "domain:storage",
       "name": "Storage",
-      "summary": "Keeps the values and gives them back by name.",
+      "summary": {
+        "text": "Keeps the values and gives them back by name.",
+        "source": "agent"
+      },
       "entities": [
         "store_store",
         "store_memorystore"

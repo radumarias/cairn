@@ -7,6 +7,7 @@
   ],
   "affected": [
     "router_router_route",
+    "roundtrip_put_then_get",
     "router_rs",
     "server_rs",
     "server_handle",
@@ -32,7 +33,10 @@
     "sym:router_router_route",
     "file:src/server.rs",
     "sym:server_run",
-    "sym:server_handle"
+    "sym:server_handle",
+    "mod:tests",
+    "file:tests/roundtrip.rs",
+    "sym:roundtrip_put_then_get"
   ],
   "nodes": [
     {
@@ -93,6 +97,26 @@
       "summary": {
         "text": "Picks the store call that answers a request.",
         "source": "doc_comment"
+      }
+    },
+    {
+      "id": "roundtrip_put_then_get",
+      "label": "put_then_get()",
+      "kind": "test",
+      "file": "tests/roundtrip.rs",
+      "span": {
+        "start": 4,
+        "end": 9
+      },
+      "signature": "fn put_then_get()",
+      "doc": null,
+      "community": 1,
+      "content_hash": "ebeab3b845892c76",
+      "category": "test",
+      "complexity": "simple",
+      "summary": {
+        "text": "Test in roundtrip.rs.",
+        "source": "graph"
       }
     },
     {

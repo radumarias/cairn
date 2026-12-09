@@ -143,7 +143,7 @@ documentation of the Rust types and of the schemas.
 | `Narration` | `sentences`; a `Sentence` has `text` and at least one `Citation` (`file`, `line`) |
 | `NarrationSlot` | `kind` (node, step, area, path_intro), `id` |
 | `Progress` | `learner`, `step`, `state` (read, passed, failed, stale), `content_hash` seen |
-| `Domain` | `id`, `name`, `summary`, `entities` (the nodes that model it, never empty) |
+| `Domain` | `id`, `name`, `summary` (a `Summary` whose source is agent), `entities` (the nodes that model it, never empty) |
 | `DomainFlow` | `id`, `name`, `steps`; a `FlowStep` has `text`, `within` (its domain) and `cites` (nodes, never empty) |
 | `Error` | one enum: engine missing, engine too old, graph schema unsupported, invalid graph, not found, invalid request, unauthorized, internal |
 
@@ -185,18 +185,21 @@ from Understand-Anything (R5).
 | Decision | Reason |
 | --- | --- |
 | A field added to a type is required in the spec and has an empty value that a document without it reads as (`#[serde(default)]`): `code` for `category`, none for `complexity` and `summary`, an empty list for `counts`. | The server always writes the field, so "every property is always present" stays the one rule, and JSON written by an earlier build (a bundle, a cache row) still loads. |
-| `category` is never empty. A symbol has the category of its file, and a node that was never classified, or has no file, is `code`. | graphify is run with `--code-only`, so `code` is true of a node until enrichment says otherwise, and one rule hides a whole file with its symbols. |
+| `category` is never empty. A symbol has the category of its file, and a node that was never classified, or has no file, is `code`. | One rule hides a whole file with its symbols, and a client needs no third state. Until UX3 classifies files, a manifest and a test read `code` too, which is wrong for them; the category chips and the counts arrive with UX3, and nothing filters by category before it. |
 | `Complexity` is a grade of three steps, ordered `simple` < `moderate` < `complex`. The measures behind it stay out of the contract. | A file or an area takes its grade from its members by comparing; UX4 can tune thresholds without a contract change. |
-| One `Summary` type serves nodes and areas and always says where its line came from: `doc_comment`, `graph` or `agent`. | The reader can tell the author's words from a derived line and from a model's. The first two need no agent (R4). |
+| One `Summary` type serves nodes, areas and domains and always says where its line came from: `doc_comment`, `graph` or `agent`. | The reader can tell the author's words from a derived line and from a model's, and one card component shows all three. The first two sources need no agent (R4). |
 | Category counts sit on `HierarchyItem`, as a list with one entry for each category present in the item's subtree, the item itself included. | The chips of the current scope read the opened item and each card reads its own item, in the one `getHierarchy` call. A list keeps a new category from changing the shape. |
 | The domain view is `Domain`, `DomainFlow` and `FlowStep`. Flows are not nested in a domain: each step says which domain it is `within`, so a flow can cross domains. A domain's `entities` and a step's `cites` are node ids and are never empty. | A claim with no existing node behind it is dropped, as in narration, so every card leads to code. |
-| A step names its domain as `within`, not `domain`. | The test that guards R2 and R3 refuses a field called `domain`, which reads as a host name. The guard is kept as it is. |
-| `getDomains` only reads the view that is kept for the graph. It never starts an agent. `status` is `agent_required` when there is none. | A `GET` that spends the developer's plan limits would be a surprise. What starts the build (`cairn bake`, or an operation added later) is UX8's to settle. |
+| A step names its domain as `within`, not `domain`. The guard for R2 and R3 now refuses the plurals as well (`domains`, `hosts`, `endpoints`, `uris`), with one allowance: `DomainView.domains`, for as long as it is the list of `Domain` objects. | A field called `domain` reads as a host name. The list of domains has no other honest name, so the test names it as the exception and checks its type. |
+| `getDomains` only reads the view that is kept. It never starts an agent. `status` is `agent_required` when none is kept, whether or not an agent is installed (`listAgents` says that). | A `GET` that spends the developer's plan limits would be a surprise. What starts the build (`cairn bake`, or an operation added later) is UX8's to settle. |
+| A kept domain view outlives a change of the graph: what cited a node that is gone is dropped and `status` is `stale` until an agent builds the view again. | With live refresh the graph changes on every save; a view that vanished each time would be useless, and one shown as current would mislead. |
 | `getDiff` compares the files on disk with a commit, and answers `git_required` outside a git work tree instead of failing. It lists hierarchy items as well as nodes (`changed_items`, `affected_items`). | The graph describes the files on disk. A directory or an area stands for no node, so its card can only be marked through the items; an area is marked when one of its `members` is listed. |
-| `base` of `getDiff` goes to git as a revision, never as an option; a value that starts with `-` is refused. | A request must not be able to add an option to a git command. |
+| `base` of `getDiff` goes to git as a revision, never as an option. A value that starts with `-`, or that git cannot resolve to a commit, gets `400`, not `404`. | A request must not be able to add an option to a git command. `404` is what a build that does not serve the operation answers, so a client can tell the two apart. |
+| `affected` in `getDiff` follows every edge backwards except containment (`Relation::is_containment`). | Callers, importers, implementers and tests depend on a node; the file or type that merely holds it does not. |
 | `exportGraph` is a `POST` whose body is a `GraphFilter`, and the export records that filter and a `schema_version`. | The filter holds area ids, which can contain any character, so it travels in a JSON body like every other id. A file that says what was left out cannot be mistaken for the whole graph. |
+| `GraphFilter` is read strictly: every list must be written and an unknown field is refused. It is the one type that does not default what is missing. | It is a request, not stored data. A misspelt list read as "no filter" would answer with the whole graph where a `400` is due. |
 | An export is for other tools. Cairn has no code path that loads one. | R1: the graph Cairn serves always comes from the local graphify CLI. |
-| The workspace operations and fields are settled, not `x-unstable`, although the code that fills them comes later. Until then the server answers a workspace operation with `404` and writes the empty values. | UX1 to UX10 build against the Rust types and the mocks in `fixtures/api/`, and a client has to show the empty state anyway. |
+| The workspace operations and fields are settled, not `x-unstable`, although the code that fills them comes later. Until then the server answers a workspace operation with `404` and writes the empty values. | UX1 to UX10 build against the Rust types and the mocks in `fixtures/api/`, and a client has to show a missing grade or summary anyway. |
 
 ### HTTP contract (`api/openapi.yaml`)
 
@@ -243,7 +246,9 @@ operations are `getDomains`, `getDiff` and `exportGraph`.
    stops every place that writes the type out in full from compiling, in Rust
    and in the UI, so the same pull request sets the field to its empty value
    in each of those places and regenerates any golden file that prints the
-   type. Those are the only lines it touches outside the contract.
+   type. Those lines are part of the contract change in the sense of rule 1;
+   it touches nothing else outside the contract. (Added in UX0, where it was
+   first needed; the owner confirms it by merging that pull request.)
 5. The contract is frozen inside a wave. A task that needs a change stops, opens
    the contract pull request, and continues once it is merged.
 
