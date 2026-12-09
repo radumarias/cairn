@@ -26,6 +26,7 @@ pub enum ChangeError {
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, ChangeError> {
     let out = Command::new("git")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
@@ -155,8 +156,8 @@ pub(super) fn nodes_in(nodes: &[Node], hunks: &Hunks) -> Vec<NodeId> {
                     if count > 0 {
                         start <= s.end && start + count > s.start
                     } else {
-                        // Lines removed after line `start`.
-                        s.start <= start && start < s.end
+                        // Lines removed after line `start`: both neighbours count.
+                        s.start <= start + 1 && start <= s.end
                     }
                 }),
             });

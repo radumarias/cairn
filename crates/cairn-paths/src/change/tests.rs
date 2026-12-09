@@ -194,6 +194,25 @@ fn file_symbol_expands() {
 }
 
 #[test]
+fn deleted_lines_mark_both_neighbours() {
+    let (_, _, nodes) = setup();
+    let at = |start: u32| {
+        let mut h = Hunks::default();
+        h.ranges.insert("src/validate.rs".into(), vec![(start, 0)]);
+        ids(&ChangeInput::Diff(h).nodes(&nodes))
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    // MAX_TITLE is line 3, check_title lines 6 to 15.
+    assert!(at(5).contains(&"src_validate_check_title".to_owned()));
+    assert!(!at(5).contains(&"src_validate_max_title".to_owned()));
+    assert!(at(2).contains(&"src_validate_max_title".to_owned()));
+    assert!(at(3).contains(&"src_validate_max_title".to_owned()));
+    assert!(!at(7).contains(&"src_validate_max_title".to_owned()));
+}
+
+#[test]
 fn patch_parsing_covers_several_files() {
     let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,0 +2,3 @@\n+x\n@@ -9 +11,0 @@\n-y\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -4 +4 @@\n-a\n+b\n";
     let h = parse_patch(patch);

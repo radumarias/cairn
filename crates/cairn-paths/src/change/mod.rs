@@ -104,7 +104,8 @@ pub struct Dependent {
 pub struct CoveringTest {
     /// The test node.
     pub test: NodeId,
-    /// The changed or affected node it calls or references.
+    /// The changed or affected node it calls or references (for an in-file test
+    /// found only as a dependent, the changed node it was reached from).
     pub covers: NodeId,
 }
 
