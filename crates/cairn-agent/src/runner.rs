@@ -1,0 +1,633 @@
+//! Runs an agent CLI as a child process, safely (R3).
+//!
+//! - No shell: the binary is started directly with an argument vector.
+//! - The prompt goes on stdin, never on the command line.
+//! - The working directory is a fresh, empty, private directory under a
+//!   per-user root ([`default_scratch_root`]), removed after the call. Agent CLIs load hooks and
+//!   MCP servers from the directory they run in, so the child never runs inside
+//!   the analysed repository; a call whose scratch directory would fall inside
+//!   it is refused.
+//! - The environment is cleared and refilled from [`ENV_ALLOWLIST`] (plus any
+//!   `LC_*` variable): enough for the CLI to find its own login and reach the
+//!   network, and nothing that carries a credential. In particular no
+//!   `*_API_KEY`, no `*_TOKEN` and no cloud credential variable is passed.
+//! - On Unix the child leads its own process group. When it exits, times
+//!   out, or the call is dropped, the whole group gets `SIGKILL`.
+//! - Calls to one binary run one at a time ([`call_lock`]).
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use tokio::io::AsyncWriteExt;
+
+/// Environment variables a child may see, compared case-insensitively on
+/// Windows. Any `LC_*` variable passes too.
+///
+/// | Variables | Why |
+/// | --- | --- |
+/// | `HOME`, `USER`, `LOGNAME`, `USERPROFILE`, `USERNAME`, `HOMEDRIVE`, `HOMEPATH` | The CLI finds its config and login under the home directory; the macOS keychain is per user. |
+/// | `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR`, `APPDATA`, `LOCALAPPDATA` | Where a developer may have moved that config and login. These name directories, not secrets. |
+/// | `PATH`, `PATHEXT`, `SYSTEMROOT`, `SYSTEMDRIVE`, `WINDIR`, `COMSPEC` | The CLI's own runtime (`node` for an npm install) must be found. |
+/// | `TMPDIR`, `TEMP`, `TMP`, `LANG`, `TZ` | Scratch space, text encoding and time. |
+/// | `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` (either case), `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | The CLI must reach its service through the developer's network setup. |
+pub const ENV_ALLOWLIST: &[&str] = &[
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "USERPROFILE",
+    "USERNAME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "CLAUDE_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "TZ",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "all_proxy",
+    "no_proxy",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+];
+
+/// Whether a child may see the variable `name`.
+pub fn env_allowed(name: &str) -> bool {
+    if name.starts_with("LC_") {
+        return true;
+    }
+    if cfg!(windows) {
+        ENV_ALLOWLIST.iter().any(|a| a.eq_ignore_ascii_case(name))
+    } else {
+        ENV_ALLOWLIST.contains(&name)
+    }
+}
+
+/// The variables of `vars` that a child may see. Values are passed through
+/// untouched and never inspected.
+pub fn scrub_env(
+    vars: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    vars.into_iter()
+        .filter(|(k, _)| k.to_str().is_some_and(env_allowed))
+        .collect()
+}
+
+/// Finds a CLI: the override variable's value if one is set, otherwise
+/// `program` in `PATH`. Returns an absolute path to an executable file.
+///
+/// An override that is a bare name (`claude`) is looked up in `PATH`; one
+/// with a directory must be an absolute path.
+///
+/// Relative `PATH` entries (`.`, or an empty entry from `a::b` or a trailing
+/// `:`) are ignored: they would resolve against Cairn's current directory,
+/// which may be the untrusted repository being analysed.
+pub fn locate(program: &str, bin_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Option<PathBuf> {
+    if let Some(bin) = bin_env.filter(|b| !b.is_empty()) {
+        let bin = PathBuf::from(bin);
+        if bin.is_absolute() {
+            return is_executable(&bin).then_some(bin);
+        }
+        if bin.components().count() != 1 {
+            return None;
+        }
+        return search(&bin.to_string_lossy(), path_env?);
+    }
+    search(program, path_env?)
+}
+
+fn search(program: &str, path_env: &OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path_env)
+        .filter(|dir| dir.is_absolute())
+        .flat_map(|dir| candidates(&dir, program))
+        .find(|c| is_executable(c))
+}
+
+fn is_executable(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        #[cfg(unix)]
+        Ok(meta) => {
+            meta.is_file()
+                && std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        Ok(meta) => meta.is_file(),
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(windows))]
+fn candidates(dir: &Path, program: &str) -> Vec<PathBuf> {
+    vec![dir.join(program)]
+}
+
+#[cfg(windows)]
+fn candidates(dir: &Path, program: &str) -> Vec<PathBuf> {
+    // Only names with an extension: npm puts an extensionless sh shim next to
+    // `claude.cmd`, and Windows cannot start it.
+    let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    exts.split(';')
+        .filter(|e| !e.is_empty())
+        .map(|e| dir.join(format!("{program}{}", e.to_ascii_lowercase())))
+        .collect()
+}
+
+/// A private scratch directory for one call: `work/` is the child's empty
+/// working directory and `input/` holds files Cairn passes by path. Both are
+/// removed when this is dropped.
+#[derive(Debug)]
+pub struct Scratch {
+    dir: tempfile::TempDir,
+    work: PathBuf,
+    input: PathBuf,
+}
+
+impl Scratch {
+    /// Creates a scratch directory under `root`. Fails if its working
+    /// directory would be inside `repo`.
+    pub fn create(root: &Path, repo: Option<&Path>) -> std::io::Result<Scratch> {
+        std::fs::create_dir_all(root)?;
+        let dir = tempfile::Builder::new()
+            .prefix("cairn-agent-")
+            .tempdir_in(root)?;
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            dir.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )?;
+        let base = dir.path().canonicalize()?;
+        let work = base.join("work");
+        let input = base.join("input");
+        if let Some(repo) = repo {
+            let repo = repo.canonicalize().or_else(|_| std::path::absolute(repo))?;
+            if work.starts_with(&repo) {
+                return Err(std::io::Error::other(format!(
+                    "the scratch directory {} is inside the analysed repository {}",
+                    work.display(),
+                    repo.display()
+                )));
+            }
+        }
+        std::fs::create_dir(&work)?;
+        std::fs::create_dir(&input)?;
+        Ok(Scratch { dir, work, input })
+    }
+
+    /// The child's working directory, empty.
+    pub fn work(&self) -> &Path {
+        &self.work
+    }
+
+    /// Where to write files passed to the child by path.
+    pub fn input(&self) -> &Path {
+        &self.input
+    }
+
+    /// The scratch directory itself.
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+
+/// One process to run.
+#[derive(Debug)]
+pub struct Invocation {
+    /// The binary, run directly (no shell).
+    pub program: PathBuf,
+    /// Its arguments.
+    pub args: Vec<OsString>,
+    /// Bytes written to its stdin, which is then closed.
+    pub stdin: Vec<u8>,
+    /// Its working directory.
+    pub cwd: PathBuf,
+    /// Its whole environment.
+    pub env: Vec<(OsString, OsString)>,
+    /// Time allowed, covering the process and the draining of its output.
+    pub timeout: Duration,
+}
+
+/// What a finished process left behind.
+#[derive(Debug, Clone)]
+pub struct Output {
+    /// Exit code; `None` when a signal ended it.
+    pub code: Option<i32>,
+    /// Standard output, lossily decoded.
+    pub stdout: String,
+    /// Standard error, lossily decoded.
+    pub stderr: String,
+}
+
+impl Output {
+    /// Whether the process exited with code 0.
+    pub fn success(&self) -> bool {
+        self.code == Some(0)
+    }
+}
+
+/// Why a run produced no [`Output`].
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    /// The binary does not exist.
+    #[error("not found")]
+    NotFound,
+    /// The timeout passed; the process tree was killed.
+    #[error("timed out")]
+    TimedOut,
+    /// Any other I/O failure.
+    #[error(transparent)]
+    Io(std::io::Error),
+}
+
+/// Time allowed, after the process exits, for its output pipes to close.
+/// Something that escaped its process group may hold them open; what was
+/// written so far is kept.
+const PIPE_GRACE: Duration = Duration::from_secs(2);
+
+/// Runs one process to completion or timeout. See the module docs.
+///
+/// The timeout covers the process itself. When the process exits, whatever
+/// else is left in its process group is killed, and its output is collected.
+pub async fn run(inv: Invocation) -> Result<Output, RunError> {
+    let started = tokio::time::Instant::now();
+    let mut cmd = tokio::process::Command::new(&inv.program);
+    cmd.args(&inv.args)
+        .current_dir(&inv.cwd)
+        .env_clear()
+        .envs(inv.env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = spawn_retrying(&mut cmd).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => RunError::NotFound,
+        _ => RunError::Io(e),
+    })?;
+    let guard = GroupGuard::new(child.id());
+    if let Some(mut pipe) = child.stdin.take() {
+        let input = inv.stdin;
+        tokio::spawn(async move {
+            // A child that exits without reading its input is not an error here.
+            let _ = pipe.write_all(&input).await;
+            let _ = pipe.shutdown().await;
+        });
+    }
+    let stdout = Collector::start(child.stdout.take());
+    let stderr = Collector::start(child.stderr.take());
+    let waited = async {
+        #[cfg(unix)]
+        if let Some(pid) = child.id() {
+            leader_exited(pid).await.map_err(RunError::Io)?;
+        }
+        // The child has exited but is not reaped yet, so its process group id
+        // cannot have been reused: end whatever it left in the group.
+        drop(guard);
+        child.wait().await.map_err(RunError::Io)
+    };
+    // On timeout, dropping `waited` kills the group and dropping `child`
+    // kills the child.
+    let status = tokio::time::timeout(inv.timeout, waited)
+        .await
+        .map_err(|_| RunError::TimedOut)??;
+    let left = inv.timeout.saturating_sub(started.elapsed());
+    let grace = PIPE_GRACE.min(left).max(Duration::from_millis(100));
+    Ok(Output {
+        code: status.code(),
+        stdout: stdout.finish(grace).await,
+        stderr: stderr.finish(grace).await,
+    })
+}
+
+/// Waits until the process `pid` has exited, without reaping it.
+#[cfg(unix)]
+async fn leader_exited(pid: u32) -> std::io::Result<()> {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+        return Ok(());
+    };
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    loop {
+        match waitid(WaitId::Pid(pid), options) {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) | Err(rustix::io::Errno::INTR) => {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// Reads a pipe to the end on its own task, keeping what arrived so far.
+struct Collector {
+    buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Collector {
+    fn start<R: tokio::io::AsyncRead + Unpin + Send + 'static>(pipe: Option<R>) -> Collector {
+        let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let task = pipe.map(|mut pipe| {
+            let buf = buf.clone();
+            tokio::spawn(async move {
+                use tokio::io::AsyncReadExt;
+                let mut chunk = [0u8; 8192];
+                while let Ok(n) = pipe.read(&mut chunk).await {
+                    if n == 0 {
+                        break;
+                    }
+                    buf.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .extend_from_slice(&chunk[..n]);
+                }
+            })
+        });
+        Collector { buf, task }
+    }
+
+    async fn finish(mut self, grace: Duration) -> String {
+        if let Some(task) = self.task.take() {
+            let abort = task.abort_handle();
+            if tokio::time::timeout(grace, task).await.is_err() {
+                abort.abort();
+            }
+        }
+        let bytes = self.buf.lock().unwrap_or_else(|e| e.into_inner());
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+/// Spawns, retrying briefly on "text file busy", which happens when a binary
+/// was written moments ago while another thread forked.
+async fn spawn_retrying(
+    cmd: &mut tokio::process::Command,
+) -> std::io::Result<tokio::process::Child> {
+    let mut attempts = 0;
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 40 => {
+                attempts += 1;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Process groups of calls still running, so a shutdown can end them.
+static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// Kills the process group of every call still running. A binary that
+/// handles Ctrl-C or SIGTERM should call this before it exits: each agent
+/// runs in its own process group, so the terminal's signal does not reach it.
+pub fn kill_running() {
+    let groups = std::mem::take(&mut *RUNNING.lock().unwrap_or_else(|e| e.into_inner()));
+    for pgid in groups {
+        kill_group(pgid);
+    }
+}
+
+/// Kills the child's whole process group when dropped: after the child
+/// exits, on timeout, on an I/O error, or when the caller drops the call.
+/// `kill_on_drop` covers the child itself, and is all there is on non-Unix
+/// systems.
+struct GroupGuard(Option<u32>);
+
+impl GroupGuard {
+    fn new(pid: Option<u32>) -> GroupGuard {
+        if let Some(pid) = pid {
+            RUNNING.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
+        }
+        GroupGuard(pid)
+    }
+}
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            RUNNING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|p| *p != pid);
+            kill_group(pid);
+        }
+    }
+}
+
+/// Sends SIGKILL to the process group `pgid`. Never to group 0 or 1, which
+/// would mean Cairn's own group or every process.
+#[cfg(unix)]
+fn kill_group(pgid: u32) {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    if pgid > 1
+        && let Some(pid) = i32::try_from(pgid).ok().and_then(Pid::from_raw)
+    {
+        // ESRCH (the group is already gone) is the common, expected case.
+        let _ = kill_process_group(pid, Signal::KILL);
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_group(_pgid: u32) {}
+
+/// One lock per CLI binary, shared by the whole process, so calls to one
+/// agent run one at a time however many provider values exist.
+pub fn call_lock(program: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    type Locks = std::collections::HashMap<PathBuf, std::sync::Arc<tokio::sync::Mutex<()>>>;
+    static LOCKS: std::sync::OnceLock<std::sync::Mutex<Locks>> = std::sync::OnceLock::new();
+    let key = program
+        .canonicalize()
+        .unwrap_or_else(|_| program.to_path_buf());
+    LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(key)
+        .or_default()
+        .clone()
+}
+
+/// Where scratch directories go by default: a per-user directory, so no
+/// other user can plant files (such as a `CLAUDE.md`) in a parent of the
+/// child's working directory. `$XDG_RUNTIME_DIR/cairn` when set, otherwise
+/// `~/.cache/cairn/agent` on Linux and other Unix systems; on macOS and
+/// Windows the temp directory, which is already per user.
+pub fn default_scratch_root() -> PathBuf {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    if cfg!(any(target_os = "macos", windows)) {
+        return std::env::temp_dir();
+    }
+    if let Some(run) = var("XDG_RUNTIME_DIR") {
+        return run.join("cairn");
+    }
+    if let Some(cache) = var("XDG_CACHE_HOME") {
+        return cache.join("cairn").join("agent");
+    }
+    if let Some(home) = var("HOME") {
+        return home.join(".cache").join("cairn").join("agent");
+    }
+    std::env::temp_dir()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars(names: &[&str]) -> Vec<(OsString, OsString)> {
+        names
+            .iter()
+            .map(|n| (OsString::from(n), OsString::from("v")))
+            .collect()
+    }
+
+    #[test]
+    fn scrub_keeps_login_and_network_variables_only() {
+        let key = format!("{}_API_KEY", "ANTHROPIC");
+        let token = "CLAUDE_CODE_OAUTH_TOKEN";
+        let kept = scrub_env(vars(&[
+            "HOME",
+            "PATH",
+            "CLAUDE_CONFIG_DIR",
+            "LC_ALL",
+            "HTTPS_PROXY",
+            &key,
+            token,
+            "ANTHROPIC_AUTH_TOKEN",
+            "AWS_SECRET_ACCESS_KEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "GITHUB_TOKEN",
+        ]));
+        let names: Vec<_> = kept.iter().map(|(k, _)| k.to_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            ["HOME", "PATH", "CLAUDE_CONFIG_DIR", "LC_ALL", "HTTPS_PROXY"]
+        );
+    }
+
+    #[test]
+    fn nothing_on_the_allowlist_names_a_secret() {
+        for name in ENV_ALLOWLIST {
+            let upper = name.to_ascii_uppercase();
+            for bad in ["KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"] {
+                assert!(!upper.contains(bad), "{name}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn locate_prefers_override_then_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("claude");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        assert_eq!(locate("claude", None, Some(dir.path().as_os_str())), None);
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            locate("claude", None, Some(dir.path().as_os_str())),
+            Some(bin.clone())
+        );
+        assert_eq!(
+            locate("claude", Some(bin.as_os_str()), Some(OsStr::new(""))),
+            Some(bin.clone())
+        );
+        let path = dir.path().as_os_str();
+        assert_eq!(
+            locate("x", Some(OsStr::new("claude")), Some(path)),
+            Some(bin.clone()),
+            "a bare override is looked up in PATH"
+        );
+        assert_eq!(locate("x", Some(OsStr::new("./claude")), Some(path)), None);
+        assert_eq!(
+            locate("x", Some(OsStr::new("bin/claude")), Some(path)),
+            None
+        );
+        let missing = dir.path().join("nope");
+        assert_eq!(
+            locate(
+                "claude",
+                Some(missing.as_os_str()),
+                Some(dir.path().as_os_str())
+            ),
+            None
+        );
+        assert_eq!(locate("claude", None, None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_path_entries_are_ignored() {
+        use std::os::unix::fs::PermissionsExt;
+        let cwd = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&cwd).unwrap();
+        let bin = dir.path().join("claude");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let rel = dir.path().strip_prefix(&cwd).unwrap();
+        let path = std::env::join_paths([rel, Path::new("")]).unwrap();
+        assert_eq!(locate("claude", None, Some(&path)), None);
+    }
+
+    #[test]
+    fn one_lock_per_binary() {
+        let a = call_lock(Path::new("/nonexistent/a"));
+        let b = call_lock(Path::new("/nonexistent/a"));
+        let c = call_lock(Path::new("/nonexistent/c"));
+        assert!(std::sync::Arc::ptr_eq(&a, &b));
+        assert!(!std::sync::Arc::ptr_eq(&a, &c));
+    }
+
+    #[test]
+    fn scratch_is_empty_private_and_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let path;
+        {
+            let s = Scratch::create(root.path(), None).unwrap();
+            path = s.path().to_path_buf();
+            assert_eq!(std::fs::read_dir(s.work()).unwrap().count(), 0);
+            assert!(s.input().is_dir());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(s.path()).unwrap().permissions().mode();
+                assert_eq!(mode & 0o077, 0, "scratch dir must be private");
+            }
+        }
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn scratch_inside_the_repo_is_refused() {
+        let repo = tempfile::tempdir().unwrap();
+        let err = Scratch::create(repo.path(), Some(repo.path())).unwrap_err();
+        assert!(err.to_string().contains("inside the analysed repository"));
+        let outside = tempfile::tempdir().unwrap();
+        assert!(Scratch::create(outside.path(), Some(repo.path())).is_ok());
+    }
+}
