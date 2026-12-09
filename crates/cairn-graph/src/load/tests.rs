@@ -671,7 +671,8 @@ fn use_edge(src: &str, tgt: &str, segments: &[&str]) -> Value {
 #[test]
 fn crate_imports_resolve_to_mod_rs_modules_and_lib() {
     let doc = json!({"graph": {"schema_version": 1}, "nodes": [
-        {"id": "pkg", "label": "my-crate", "source_file": "crates/my/Cargo.toml"},
+        {"id": "pkg", "label": "my-crate", "source_file": "crates/my/Cargo.toml", "type": "package"},
+        {"id": "dep", "label": "other_crate", "source_file": "crates/my/Cargo.toml"},
         {"id": "bin", "label": "main.rs", "source_file": "crates/my/src/main.rs"},
         {"id": "net", "label": "mod.rs", "source_file": "crates/my/src/net/mod.rs"},
         {"id": "net_dial", "label": "dial()", "source_file": "crates/my/src/net/mod.rs"},
@@ -709,7 +710,7 @@ fn crate_imports_resolve_to_mod_rs_modules_and_lib() {
 #[test]
 fn ambiguous_or_unlisted_crate_imports_stay() {
     let doc = json!({"graph": {"schema_version": 1}, "nodes": [
-        {"id": "pkg", "label": "app", "source_file": "Cargo.toml"},
+        {"id": "pkg", "label": "app", "source_file": "Cargo.toml", "type": "package"},
         {"id": "toml", "label": "Cargo.toml", "source_file": "Cargo.toml"},
         {"id": "bin", "label": "main.rs", "source_file": "src/main.rs"},
         {"id": "a1", "label": "Thing", "source_file": "src/m.rs"},
@@ -755,7 +756,7 @@ fn inferred_edges_are_added_once_and_marked() {
 #[test]
 fn a_crate_import_of_a_generic_type_resolves_to_the_type() {
     let doc = json!({"graph": {"schema_version": 1}, "nodes": [
-        {"id": "pkg", "label": "notes-fixture", "source_file": "Cargo.toml"},
+        {"id": "pkg", "label": "notes-fixture", "source_file": "Cargo.toml", "type": "package"},
         {"id": "flow", "label": "flow.rs", "source_file": "tests/flow.rs"},
         {"id": "svc", "label": "NoteService", "source_file": "src/service.rs"},
         {"id": "svc_impl", "label": "NoteService<S>", "source_file": "src/service.rs"},

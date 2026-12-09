@@ -6,7 +6,8 @@
 //! file says about the receiver's type. [`crate::calls`] resolves them against
 //! the graph.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use cairn_core::{NodeKind, Span};
 use tree_sitter::{Node as SyntaxNode, Parser};
@@ -151,7 +152,10 @@ pub fn call_sites(source: &str) -> Result<Vec<CallSite>, OutlineError> {
     let mut walker = Walker {
         structs: struct_fields(root, src),
         file_src: src,
-        scopes: vec![Scope::default()],
+        scopes: vec![Scope {
+            externals: Rc::new(std_imports(root, src)),
+            ..Scope::default()
+        }],
         out: Vec::new(),
         parser,
     };
@@ -187,7 +191,10 @@ impl Walker<'_> {
         while let Some((node, mut s)) = stack.pop() {
             match node.kind() {
                 "impl_item" | "trait_item" => {
-                    let mut scope = Scope::default();
+                    let mut scope = Scope {
+                        externals: Rc::clone(&self.scopes[s].externals),
+                        ..Scope::default()
+                    };
                     add_bounds(node, src, &mut scope.bounds);
                     scope.self_ty = if node.kind() == "trait_item" {
                         node.child_by_field_name("name")
@@ -204,6 +211,7 @@ impl Walker<'_> {
                         self_ty: self.scopes[s].self_ty.clone(),
                         bounds: self.scopes[s].bounds.clone(),
                         vars: HashMap::new(),
+                        externals: Rc::clone(&self.scopes[s].externals),
                     };
                     add_bounds(node, src, &mut scope.bounds);
                     bind_parameters(node, &mut scope, src);
@@ -290,6 +298,9 @@ struct Scope {
     bounds: HashMap<String, Vec<String>>,
     /// Parameters and `let` bindings of the function.
     vars: HashMap<String, Receiver>,
+    /// Names the file imports from `std`, `core` or `alloc` (`Command` after
+    /// `use std::process::Command`, `io` after `use std::io`).
+    externals: Rc<HashSet<String>>,
 }
 
 /// A struct's generic bounds and its named fields' type nodes.
@@ -378,6 +389,7 @@ impl Cx<'_, '_> {
                     self_ty: self.scope.self_ty.clone(),
                     bounds,
                     vars: HashMap::new(),
+                    externals: Rc::clone(&self.scope.externals),
                 };
                 type_receiver(ty, &scope, self.file_src)
             }
@@ -392,14 +404,112 @@ impl Cx<'_, '_> {
     }
 }
 
-/// Whether a path's first segment is `std`, `core` or `alloc`.
-fn is_external_path(path: &str) -> bool {
-    let root = path
-        .trim_start_matches("::")
+/// The first segment of a path: `std` for `::std::io::Error`.
+fn first_segment(path: &str) -> &str {
+    path.trim_start_matches("::")
         .split("::")
         .next()
-        .unwrap_or("");
-    EXTERNAL_ROOTS.contains(&root.trim())
+        .unwrap_or("")
+        .trim()
+}
+
+/// Whether a path leads out of the repository: its first segment is `std`,
+/// `core` or `alloc`, or a name the file imports from them (`io::Error`).
+fn is_external_path(path: &str, scope: &Scope) -> bool {
+    let root = first_segment(path);
+    EXTERNAL_ROOTS.contains(&root) || scope.externals.contains(root)
+}
+
+/// Whether a path goes through a generic parameter or `Self`, as an
+/// associated type does (`I::Item`, `Self::Err`): any type at all.
+fn is_associated_path(path: &str, scope: &Scope) -> bool {
+    let root = first_segment(path);
+    root == "Self" || scope.bounds.contains_key(root)
+}
+
+/// The names `use` declarations bring in from `std`, `core` or `alloc`.
+fn std_imports(root: SyntaxNode<'_>, src: &[u8]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "use_declaration" {
+            if let Some(arg) = node.child_by_field_name("argument") {
+                use_names(arg, None, src, &mut out);
+            }
+            continue;
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
+    }
+    out
+}
+
+/// Adds to `out` the names one `use` tree binds when its path starts in
+/// `std`, `core` or `alloc`. `root` is the first segment of an enclosing
+/// `a::{..}` list. Lists are walked with a stack, so nesting cannot overflow.
+fn use_names(tree: SyntaxNode<'_>, root: Option<&str>, src: &[u8], out: &mut HashSet<String>) {
+    let mut stack: Vec<(SyntaxNode<'_>, Option<String>)> = vec![(tree, root.map(str::to_owned))];
+    while let Some((node, root)) = stack.pop() {
+        let external = |path: &str| {
+            let r = root.as_deref().unwrap_or_else(|| first_segment(path));
+            EXTERNAL_ROOTS.contains(&r)
+        };
+        match node.kind() {
+            "scoped_identifier" => {
+                if external(text(node, src))
+                    && let Some(name) = node.child_by_field_name("name")
+                {
+                    out.insert(text(name, src).to_owned());
+                }
+            }
+            "identifier" => {
+                if root.is_some() && external("") {
+                    out.insert(text(node, src).to_owned());
+                }
+            }
+            "use_as_clause" => {
+                let (Some(path), Some(alias)) = (
+                    node.child_by_field_name("path"),
+                    node.child_by_field_name("alias"),
+                ) else {
+                    continue;
+                };
+                if external(text(path, src)) {
+                    out.insert(text(alias, src).to_owned());
+                }
+            }
+            "scoped_use_list" => {
+                let path = node.child_by_field_name("path").map(|p| text(p, src));
+                let list_root = root
+                    .clone()
+                    .or_else(|| path.map(|p| first_segment(p).to_owned()));
+                let Some(list) = node.child_by_field_name("list") else {
+                    continue;
+                };
+                let mut cursor = list.walk();
+                for item in list.named_children(&mut cursor) {
+                    if item.kind() == "self" {
+                        // `use std::io::{self, Write}` binds `io`.
+                        let last = path.and_then(|p| p.rsplit("::").next());
+                        if let (Some(last), Some(r)) = (last, list_root.as_deref())
+                            && EXTERNAL_ROOTS.contains(&r)
+                        {
+                            out.insert(last.trim().to_owned());
+                        }
+                    } else {
+                        stack.push((item, list_root.clone()));
+                    }
+                }
+            }
+            "use_list" => {
+                let mut cursor = node.walk();
+                for item in node.named_children(&mut cursor) {
+                    stack.push((item, root.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The type a path before `::` names, for a call such as `Bar::new()`.
@@ -409,11 +519,10 @@ fn path_receiver(path: SyntaxNode<'_>, scope: &Scope, src: &[u8]) -> Option<Rece
     let last = match path.kind() {
         "identifier" | "type_identifier" | "self" => path,
         "scoped_identifier" | "scoped_type_identifier" => {
-            if is_external_path(text(path, src)) {
+            if is_external_path(text(path, src), scope) {
                 return Some(Receiver::External);
             }
-            let first = text(path, src).split("::").next().unwrap_or("").trim();
-            if scope.bounds.contains_key(first) || first == "Self" {
+            if is_associated_path(text(path, src), scope) {
                 return None;
             }
             path.child_by_field_name("name")?
@@ -439,6 +548,7 @@ fn named(name: &str, scope: &Scope) -> Receiver {
     match scope.bounds.get(name) {
         Some(b) if b.is_empty() => Receiver::Unknown,
         Some(b) => Receiver::Bounds(b.clone()),
+        None if scope.externals.contains(name) => Receiver::External,
         None => Receiver::Type(name.to_owned()),
     }
 }
@@ -473,8 +583,11 @@ fn type_receiver(ty: SyntaxNode<'_>, scope: &Scope, src: &[u8]) -> Receiver {
             }
             "type_identifier" => return named(text(ty, src), scope),
             "scoped_type_identifier" => {
-                if is_external_path(text(ty, src)) {
+                if is_external_path(text(ty, src), scope) {
                     return Receiver::External;
+                }
+                if is_associated_path(text(ty, src), scope) {
+                    return Receiver::Unknown;
                 }
                 return ty
                     .child_by_field_name("name")
@@ -625,10 +738,15 @@ fn bind(scope: &mut Scope, name: &str, r: Receiver) {
 fn unbind_pattern(pattern: SyntaxNode<'_>, scope: &mut Scope, src: &[u8]) {
     let mut stack = vec![pattern];
     while let Some(p) = stack.pop() {
-        if p.kind() == "identifier" {
-            scope
-                .vars
-                .insert(text(p, src).to_owned(), Receiver::Unknown);
+        match p.kind() {
+            "identifier" => {
+                scope
+                    .vars
+                    .insert(text(p, src).to_owned(), Receiver::Unknown);
+            }
+            // `E::V` or `a::B` in a pattern names a variant, not a binding.
+            "scoped_identifier" => continue,
+            _ => {}
         }
         let mut cursor = p.walk();
         stack.extend(p.named_children(&mut cursor));
@@ -689,7 +807,18 @@ fn bind_lets(body: SyntaxNode<'_>, scope: &mut Scope, src: &[u8]) {
             "closure_parameters" => unbind_pattern(node, scope, src),
             "match_arm" | "for_expression" | "let_condition" => {
                 if let Some(p) = node.child_by_field_name("pattern") {
-                    unbind_pattern(p, scope, src);
+                    // A match arm's pattern node holds its guard too; the
+                    // guard binds nothing.
+                    let guard = p.child_by_field_name("condition").map(|c| c.id());
+                    let mut cursor = p.walk();
+                    let parts: Vec<_> = p.named_children(&mut cursor).collect();
+                    if p.kind() == "match_pattern" {
+                        for part in parts.into_iter().filter(|c| Some(c.id()) != guard) {
+                            unbind_pattern(part, scope, src);
+                        }
+                    } else {
+                        unbind_pattern(p, scope, src);
+                    }
                 }
             }
             _ => {}
@@ -713,7 +842,7 @@ fn value_receiver(v: SyntaxNode<'_>, scope: &Scope, src: &[u8]) -> Option<Receiv
         "struct_expression" => {
             let name = v.child_by_field_name("name")?;
             if name.kind() == "scoped_type_identifier" {
-                if is_external_path(text(name, src)) {
+                if is_external_path(text(name, src), scope) {
                     return Some(Receiver::External);
                 }
                 let enum_ty = name
@@ -1664,5 +1793,52 @@ fn f(a: std::sync::Arc<Counter>, b: Box<dyn Shape + Send>, c: &(impl Shape + Syn
                 func: "new".into()
             }
         );
+    }
+
+    #[test]
+    fn std_imports_aliases_associated_types_and_guards() {
+        let src = "\
+use std::io;
+use std::process::Command;
+use std::{fmt, collections::{self, HashMap as Map}};
+use crate::model::Note;
+fn f<I: Iterator>(x: I::Item, e: Self::Err, m: Map<u8, u8>, n: Note, svc: Svc, o: Option<u8>) {
+    io::Error::new(1);
+    Command::new();
+    x.process();
+    e.show();
+    m.get(1);
+    n.title();
+    fmt::Error::default();
+    collections::HashMap::new();
+    match o { Some(k) if svc.ok(k) => {}, Kind::A => {}, _ => {} }
+    svc.save();
+}
+";
+        let got = sites(src);
+        let at = |name: &str| {
+            got.iter()
+                .find(|(_, n, _)| n == name)
+                .map(|(_, _, r)| r.clone())
+                .unwrap_or_else(|| panic!("no {name} in {got:#?}"))
+        };
+        assert_eq!(at("new"), Receiver::External, "io::Error::new: {got:#?}");
+        assert_eq!(
+            got.iter().filter(|(_, n, _)| n == "new").count(),
+            3,
+            "io::Error, Command and collections::HashMap"
+        );
+        assert!(
+            got.iter()
+                .filter(|(_, n, _)| n == "new")
+                .all(|(_, _, r)| *r == Receiver::External)
+        );
+        assert_eq!(at("process"), Receiver::Unknown);
+        assert_eq!(at("show"), Receiver::Unknown);
+        assert_eq!(at("get"), Receiver::External);
+        assert_eq!(at("title"), ty("Note"));
+        assert_eq!(at("default"), Receiver::External);
+        assert_eq!(at("ok"), ty("Svc"));
+        assert_eq!(at("save"), ty("Svc"), "a guard binds nothing");
     }
 }

@@ -82,8 +82,9 @@ impl Graph {
     /// `use notes_fixture::app::handle_request`: the second points at an
     /// `external`, file-less stub named `handle_request`. An `imports_from`
     /// edge to an external node is resolved when the root of its recorded `use`
-    /// path is the name of a Cargo package node in the graph (a node whose file
-    /// is a `Cargo.toml`, labelled with the package name; `-` reads as `_`).
+    /// path is the name of a Cargo package node in the graph (graphify's
+    /// `type: "package"` node of a `Cargo.toml`, labelled with the package
+    /// name; `-` reads as `_`).
     /// The rest of the path names a module file under the package's `src/`
     /// (`app` is `src/app.rs` or `src/app/mod.rs`, nothing is `src/lib.rs`)
     /// and the last segment a symbol in it, or itself a module file. When
@@ -161,7 +162,8 @@ impl Graph {
     }
 
     /// Package name (with `_` for `-`) to the package's directory, `""` or
-    /// ending in `/`.
+    /// ending in `/`: from the nodes graphify writes for a Cargo package
+    /// (`type: "package"`, file `Cargo.toml`, labelled with the name).
     fn packages(&self) -> HashMap<String, String> {
         let mut out = HashMap::new();
         for n in self.graph.node_weights() {
@@ -169,7 +171,12 @@ impl Graph {
                 continue;
             };
             let (dir, base) = file.rsplit_once('/').map_or(("", file), |(d, b)| (d, b));
-            if base != "Cargo.toml" || n.label == base || n.label.is_empty() {
+            let is_package = self
+                .node_extra(&n.id)
+                .and_then(|x| x.get("type"))
+                .and_then(Value::as_str)
+                == Some("package");
+            if base != "Cargo.toml" || !is_package || n.label.is_empty() {
                 continue;
             }
             let dir = if dir.is_empty() {

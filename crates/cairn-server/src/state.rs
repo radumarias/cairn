@@ -56,8 +56,10 @@ impl Snapshot {
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
         cairn_enrich::enrich(repo_root, &mut nodes);
         graph.add_inferred_edges(cairn_enrich::calls::infer(repo_root, &nodes, graph.edges()));
-        cairn_enrich::complexity::grade_nodes(repo_root, &mut nodes, graph.edges());
-        cairn_enrich::summary::summarise_nodes(&mut nodes, graph.edges());
+        // Grades and summaries count callers; a guess by name is not one.
+        let sure = || graph.edges().filter(|e| !cairn_enrich::calls::is_guess(e));
+        cairn_enrich::complexity::grade_nodes(repo_root, &mut nodes, sure());
+        cairn_enrich::summary::summarise_nodes(&mut nodes, sure());
         let nodes: HashMap<NodeId, Node> = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 
         let hierarchy = Hierarchy::build(&graph, Some(repo_root));

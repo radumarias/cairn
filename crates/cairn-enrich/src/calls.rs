@@ -25,7 +25,8 @@
 //! checkpoint rule of #71) admits a typed Cairn call and refuses a name-only one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use cairn_core::{Confidence, Edge, Node, NodeId, NodeKind, Relation};
 use rayon::prelude::*;
@@ -172,6 +173,13 @@ pub fn is_cairn_inferred(edge: &Edge) -> bool {
         .is_some_and(|c| c.starts_with(CONTEXT_PREFIX))
 }
 
+/// Whether this edge is a Cairn guess: inferred by Cairn at a score below
+/// [`SCORE_TYPED`] (by name, or one of several methods). Such an edge is
+/// shown, but measures such as complexity grades should not count it.
+pub fn is_guess(edge: &Edge) -> bool {
+    is_cairn_inferred(edge) && edge.score.is_none_or(|s| s < SCORE_TYPED)
+}
+
 /// The `calls` edges graphify left out, resolved from the Rust files under
 /// `repo`.
 ///
@@ -187,8 +195,8 @@ pub fn infer<'a>(
     nodes: &[Node],
     edges: impl IntoIterator<Item = &'a Edge>,
 ) -> Vec<Edge> {
-    let index = Index::build(nodes, edges);
     let root = repo.canonicalize();
+    let index = Index::build(&root, nodes, edges);
     let files: BTreeSet<&str> = nodes
         .iter()
         .filter(|n| n.kind != NodeKind::External)
@@ -221,9 +229,9 @@ pub fn infer<'a>(
         }
         match best.get(&key) {
             Some(&i) => {
+                // The edge points at the call that gave its score.
                 if e.score > out[i].score {
-                    out[i].score = e.score;
-                    out[i].context = e.context;
+                    out[i] = e;
                 }
             }
             None => {
@@ -248,10 +256,10 @@ struct Index<'n> {
     by_name: HashMap<String, Vec<&'n NodeId>>,
     /// Trait nodes, by name.
     traits: HashMap<String, Vec<&'n NodeId>>,
-    /// Trait name to the names of the types that implement it.
-    implementers: HashMap<String, BTreeSet<String>>,
-    /// Type name to the names of the traits it implements.
-    implemented: HashMap<String, BTreeSet<String>>,
+    /// Trait node to the type nodes that implement it.
+    implementers: HashMap<&'n NodeId, Vec<&'n NodeId>>,
+    /// Type name to its type nodes and the trait node each implements.
+    implemented: HashMap<String, Vec<(&'n NodeId, &'n NodeId)>>,
     /// What each file imports from the repository: the target's file and name.
     imports: HashMap<&'n str, HashSet<(&'n str, String)>>,
     /// `calls` edges already in the graph.
@@ -261,25 +269,27 @@ struct Index<'n> {
     packages: Vec<String>,
 }
 
-/// The directories of the Cargo packages among `nodes` (a node whose file is a
-/// `Cargo.toml` and whose label is not the file's name), longest first.
-fn package_dirs(nodes: &[Node]) -> Vec<String> {
-    let mut dirs: Vec<String> = nodes
+/// The directories of the Cargo packages among the files of `nodes`: each
+/// `Cargo.toml` with a `[package]` table, read under `root`. Each is `""` or
+/// ends in `/`, longest first.
+fn package_dirs(root: &io::Result<PathBuf>, nodes: &[Node]) -> Vec<String> {
+    let manifests: BTreeSet<&str> = nodes
         .iter()
-        .filter_map(|n| {
-            let file = n.file.as_deref()?;
-            let (dir, base) = file.rsplit_once('/').unwrap_or(("", file));
-            (base == "Cargo.toml" && n.label != base).then(|| {
-                if dir.is_empty() {
-                    String::new()
-                } else {
-                    format!("{dir}/")
-                }
+        .filter_map(|n| n.file.as_deref())
+        .filter(|f| *f == "Cargo.toml" || f.ends_with("/Cargo.toml"))
+        .collect();
+    let mut dirs: Vec<String> = manifests
+        .into_iter()
+        .filter(|f| {
+            read_inside(root, f).is_ok_and(|b| {
+                String::from_utf8_lossy(&b)
+                    .lines()
+                    .any(|l| l.trim() == "[package]")
             })
         })
+        .map(|f| f.strip_suffix("Cargo.toml").unwrap_or("").to_owned())
         .collect();
     dirs.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    dirs.dedup();
     dirs
 }
 
@@ -289,17 +299,57 @@ fn key(label: &str) -> Option<String> {
     match_keys(label).pop()
 }
 
-/// Whether a signature's return type is `Self` or the type `ty`.
+/// Whether a signature's return type is `Self` or the type `ty`. The `where`
+/// clause is cut off first, then the last `->` outside brackets is taken, so a
+/// closure bound such as `F: Fn() -> u8` is not read as the return type.
 fn returns_type(signature: &str, ty: &str) -> bool {
-    let Some((_, ret)) = signature.rsplit_once("->") else {
+    let head = cut_where(signature);
+    let bytes = head.as_bytes();
+    let mut depth = 0i32;
+    let mut arrow = None;
+    for (i, &c) in bytes.iter().enumerate() {
+        match c {
+            b'(' | b'[' | b'<' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b'>' if i > 0 && bytes[i - 1] == b'-' => {
+                if depth == 0 {
+                    arrow = Some(i + 1);
+                }
+            }
+            b'>' => depth -= 1,
+            _ => {}
+        }
+    }
+    let Some(at) = arrow else {
         return false;
     };
-    let ret = ret.split("where").next().unwrap_or("").trim();
+    let ret = head[at..].trim();
     ret == "Self" || ret == ty || ret.starts_with(&format!("{ty}<"))
 }
 
+/// A signature without its `where` clause: up to the first `where` that
+/// stands as a word.
+fn cut_where(signature: &str) -> &str {
+    let bytes = signature.as_bytes();
+    let word =
+        |i: usize| i >= bytes.len() || !(bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_');
+    let mut from = 0;
+    while let Some(k) = signature[from..].find("where") {
+        let i = from + k;
+        if (i == 0 || word(i - 1)) && word(i + 5) {
+            return &signature[..i];
+        }
+        from = i + 5;
+    }
+    signature
+}
+
 impl<'n> Index<'n> {
-    fn build<'a>(nodes: &'n [Node], edges: impl IntoIterator<Item = &'a Edge>) -> Self {
+    fn build<'a>(
+        root: &io::Result<PathBuf>,
+        nodes: &'n [Node],
+        edges: impl IntoIterator<Item = &'a Edge>,
+    ) -> Self {
         let by_id: HashMap<&NodeId, &Node> = nodes.iter().map(|n| (&n.id, n)).collect();
         let mut callers: HashMap<&str, Vec<&Node>> = HashMap::new();
         for n in nodes {
@@ -322,7 +372,7 @@ impl<'n> Index<'n> {
             implemented: HashMap::new(),
             imports: HashMap::new(),
             existing: HashSet::new(),
-            packages: package_dirs(nodes),
+            packages: package_dirs(root, nodes),
         };
         let mut seen_methods: HashSet<&NodeId> = HashSet::new();
         for e in edges {
@@ -354,13 +404,13 @@ impl<'n> Index<'n> {
                     let (Some(ty), Some(tr)) = (key(&src.label), key(&tgt.label)) else {
                         continue;
                     };
-                    add_once(index.traits.entry(tr.clone()).or_default(), &tgt.id);
+                    add_once(index.traits.entry(tr).or_default(), &tgt.id);
+                    add_once(index.implementers.entry(&tgt.id).or_default(), &src.id);
                     index
-                        .implementers
-                        .entry(tr.clone())
+                        .implemented
+                        .entry(ty)
                         .or_default()
-                        .insert(ty.clone());
-                    index.implemented.entry(ty).or_default().insert(tr);
+                        .push((&src.id, &tgt.id));
                 }
                 Relation::IMPORTS_FROM => {
                     if let (Some(from), Some(to), Some(name)) =
@@ -445,37 +495,55 @@ impl<'n> Index<'n> {
             .unwrap_or_default()
     }
 
-    /// Whether `file` can see a trait called `name`.
-    fn is_trait(&self, file: &str, name: &str) -> bool {
+    /// The trait nodes called `name` that `file` can see.
+    fn visible_traits(&self, file: &str, name: &str) -> Vec<&'n NodeId> {
         self.traits
             .get(name)
-            .is_some_and(|ts| ts.iter().any(|t| self.visible(file, t)))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|t| self.visible(file, t))
+            .collect()
+    }
+
+    /// The methods named `name` of a type node, wherever its methods hang:
+    /// on it, or on an `impl` node of the same name in the same package.
+    fn methods_of_type(&self, ty: &NodeId, name: &str) -> Vec<&'n NodeId> {
+        let (Some(ty_name), Some(ty_file)) = (
+            self.by_id.get(ty).and_then(|n| key(&n.label)),
+            self.file_of(ty),
+        ) else {
+            return Vec::new();
+        };
+        let home = self.package_of(ty_file);
+        self.owners
+            .get(&ty_name)
+            .into_iter()
+            .flatten()
+            .filter(|o| self.file_of(o).is_some_and(|f| self.package_of(f) == home))
+            .flat_map(|o| self.methods_of_node(o, name))
+            .collect()
     }
 
     /// The methods a call to `name` on a value bounded by `traits` can reach:
     /// each implementer's own method, and the trait's method (its default
     /// body, or its declaration) when some implementer has none of its own
-    /// or no type implements the trait.
+    /// or no type implements the trait. Only traits `file` can see count, and
+    /// only the types that implement those very trait nodes.
     fn through_traits(&self, file: &str, traits: &[String], name: &str) -> Vec<&'n NodeId> {
         let mut out = Vec::new();
-        for tr in traits.iter().filter(|t| self.is_trait(file, t)) {
+        for tr in traits.iter().flat_map(|t| self.visible_traits(file, t)) {
             let mut needs_trait_method = true;
             if let Some(types) = self.implementers.get(tr) {
                 needs_trait_method = false;
                 for ty in types {
-                    let own: Vec<&NodeId> = self
-                        .owners
-                        .get(ty)
-                        .into_iter()
-                        .flatten()
-                        .flat_map(|o| self.methods_of_node(o, name))
-                        .collect();
+                    let own = self.methods_of_type(ty, name);
                     needs_trait_method |= own.is_empty();
                     out.extend(own);
                 }
             }
             if needs_trait_method {
-                out.extend(self.methods_of(file, tr, name));
+                out.extend(self.methods_of_node(tr, name));
             }
         }
         out
@@ -484,14 +552,16 @@ impl<'n> Index<'n> {
     /// The targets of a call on a value of type `ty`, and whether they were
     /// resolved through the type.
     fn on_type(&self, file: &str, ty: &str, name: &str) -> Vec<&'n NodeId> {
-        if self.is_trait(file, ty) {
+        if !self.visible_traits(file, ty).is_empty() {
             return self.through_traits(file, std::slice::from_ref(&ty.to_owned()), name);
         }
         let mut found = self.methods_of(file, ty, name);
         if found.is_empty() {
             // A default method of a trait the type implements.
-            for tr in self.implemented.get(ty).into_iter().flatten() {
-                found.extend(self.methods_of(file, tr, name));
+            for &(t, tr) in self.implemented.get(ty).into_iter().flatten() {
+                if self.visible(file, t) {
+                    found.extend(self.methods_of_node(tr, name));
+                }
             }
         }
         found
@@ -710,6 +780,12 @@ fn guess(x: Thing) -> u32 { x.len(); y().area() }
         assert_eq!(ctx("many", "ci_area"), Some(CONTEXT_TYPED));
         assert_eq!(ctx("guess", "ci_area"), Some(CONTEXT_BY_NAME));
         assert!(!is_cairn_inferred(&edge("a", "b", "calls")));
+        let guesses: Vec<_> = got
+            .iter()
+            .filter(|e| is_guess(e))
+            .map(|e| e.source.as_str())
+            .collect();
+        assert_eq!(guesses, ["many", "many", "guess", "guess", "guess"]);
     }
 
     #[test]
@@ -801,7 +877,12 @@ fn guess(x: Thing) -> u32 { x.len(); y().area() }
             edge("guess", "a_area", "method"),
             edge("guess", "a_len", "method"),
         ];
-        let dir = repo(&[("a/src/lib.rs", a), ("b/src/lib.rs", b)]);
+        let dir = repo(&[
+            ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
+            ("b/Cargo.toml", "[package]\nname = \"b\"\n"),
+            ("a/src/lib.rs", a),
+            ("b/src/lib.rs", b),
+        ]);
         assert_eq!(
             found(&infer(dir.path(), &nodes, &edges)),
             [("guess", "a_area", SCORE_BY_NAME)]
@@ -853,6 +934,9 @@ fn guess(x: Thing) -> u32 { x.len(); y().area() }
             edge("c_file", "cmd", "imports_from"),
         ];
         let dir = repo(&[
+            ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
+            ("b/Cargo.toml", "[package]\nname = \"b\"\n"),
+            ("c/Cargo.toml", "[workspace]\n[package]\nname = \"c\"\n"),
             ("a/src/lib.rs", a),
             ("b/src/lib.rs", b),
             ("c/src/lib.rs", c),
@@ -943,5 +1027,12 @@ fn b() { let k = Client::builder(); k.timeout(); }
         ));
         assert!(returns_type("fn make() -> Client<T>", "Client"));
         assert!(!returns_type("fn make() -> Result<Self, E>", "Client"));
+        assert!(returns_type(
+            "fn with<F>(f: F) -> Self where F: Fn() -> u8",
+            "Client"
+        ));
+        assert!(!returns_type("fn s() -> Somewhere", "Some"));
+        assert!(returns_type("fn s() -> Somewhere", "Somewhere"));
+        assert!(!returns_type("fn f(g: fn() -> Client)", "Client"));
     }
 }
