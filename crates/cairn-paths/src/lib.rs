@@ -1,0 +1,18 @@
+//! Hierarchy, areas, learning order, path generators, checkpoints.
+
+pub mod areas;
+pub mod change;
+pub mod checkpoints;
+pub mod entry;
+pub mod generators;
+pub mod hierarchy;
+pub mod order;
+pub mod progress;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn crate_compiles() {
+        assert_eq!(env!("CARGO_PKG_NAME"), "cairn-paths");
+    }
+}

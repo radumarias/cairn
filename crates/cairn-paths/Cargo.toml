@@ -1,0 +1,11 @@
+[package]
+name = "cairn-paths"
+description = "Hierarchy, areas, learning order, path generators, checkpoints."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "cairn-enrich"
+description = "Tree-sitter enrichment, one module per language."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# Fixture source trees may carry their own Cargo.toml; keep them out of this workspace.
+exclude = ["fixtures"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/radumarias/cairn"
+rust-version = "1.85"
+
+[workspace.dependencies]
+cairn-core = { path = "crates/cairn-core" }
+cairn-graph = { path = "crates/cairn-graph" }
+cairn-enrich = { path = "crates/cairn-enrich" }
+cairn-paths = { path = "crates/cairn-paths" }
+cairn-agent = { path = "crates/cairn-agent" }
+cairn-narrate = { path = "crates/cairn-narrate" }
+cairn-store = { path = "crates/cairn-store" }
+cairn-server = { path = "crates/cairn-server" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
