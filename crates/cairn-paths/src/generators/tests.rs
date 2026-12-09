@@ -163,6 +163,9 @@ fn assert_ordered(f: &Fixture, c: &Curriculum<'_>, paths: &[GeneratedPath]) {
                     Box::new(move |a, b| o.same_component(&a.into(), &b.into())),
                 )
             }
+            // A request is read in call order, caller first: the opposite
+            // of the learning order, so it is checked in its own tests.
+            PathKind::FollowRequest => continue,
             other => panic!("not generated here: {other:?}"),
         };
         let pos: HashMap<&str, usize> = step_unit
@@ -206,7 +209,8 @@ fn every_fixture_has_sound_paths() {
             let kinds: Vec<PathKind> = paths.iter().map(|g| g.path.kind).collect();
             assert_eq!(kinds[0], PathKind::Orientation, "{}", f.name);
             assert_eq!(kinds[1], PathKind::CoreAbstractions, "{}", f.name);
-            assert!(kinds[2..].iter().all(|k| *k == PathKind::AreaDeepDive));
+            assert_eq!(kinds[2], PathKind::FollowRequest, "{}", f.name);
+            assert!(kinds[3..].iter().all(|k| *k == PathKind::AreaDeepDive));
 
             // Orientation: every area once, ten to fifteen minutes.
             let o = &paths[0].path;
@@ -224,7 +228,7 @@ fn every_fixture_has_sound_paths() {
 
             // Deep dives: every file of the hierarchy in exactly one.
             let mut seen = HashSet::new();
-            for g in &paths[2..] {
+            for g in &paths[3..] {
                 for s in &g.path.steps {
                     let file = s.source.as_ref().map(|x| x.file.clone()).unwrap();
                     assert!(seen.insert(file.clone()), "{}: {file} twice", f.name);
@@ -249,7 +253,7 @@ fn every_fixture_has_sound_paths() {
             }
         }
         // With the repository, a deep dive shows each file to its last line.
-        for g in &f.enriched()[2..] {
+        for g in &f.enriched()[3..] {
             for s in &g.path.steps {
                 let src = s.source.as_ref().unwrap();
                 let text = std::fs::read_to_string(repo(f.name).join(&src.file)).unwrap();
@@ -342,14 +346,14 @@ fn an_unknown_area_has_no_deep_dive() {
 }
 
 #[test]
-fn the_registry_lists_follow_request_as_not_implemented() {
+fn the_registry_lists_follow_request_as_implemented() {
     let kinds: Vec<_> = GENERATORS.iter().map(|g| (g.kind, g.implemented)).collect();
     assert_eq!(
         kinds,
         [
             (PathKind::Orientation, true),
             (PathKind::CoreAbstractions, true),
-            (PathKind::FollowRequest, false),
+            (PathKind::FollowRequest, true),
             (PathKind::AreaDeepDive, true),
             (PathKind::Task, false),
         ]

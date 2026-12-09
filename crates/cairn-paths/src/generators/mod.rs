@@ -12,21 +12,23 @@
 //! # Ok::<(), cairn_core::Error>(())
 //! ```
 //!
-//! Every generator reads in [learning order](crate::order): a step never comes
-//! before a step it depends on, unless the two are in one cycle. Ids are built
-//! from what a step is about, not from its position, so progress on a step
-//! survives a regenerated path: a path id is `orientation`,
-//! `core-abstractions` or `area-deep-dive/<area id>`. A step id is
-//! `orientation/<area id>`, `core-abstractions/<node id>`, or
-//! `area-deep-dive/<file item id>` (the file alone, not its area, so progress
-//! survives the areas being re-cut).
+//! Every generator but Follow a request reads in [learning
+//! order](crate::order): a step never comes before a step it depends on,
+//! unless the two are in one cycle. Follow a request reads in call order
+//! instead, caller first, as execution goes. Ids are built from what a step
+//! is about, not from its position, so progress on a step survives a
+//! regenerated path: a path id is `orientation`, `core-abstractions`,
+//! `follow-request` or `area-deep-dive/<area id>`. A step id is
+//! `orientation/<area id>`, `core-abstractions/<node id>`,
+//! `follow-request/<node id>`, or `area-deep-dive/<file item id>` (the file
+//! alone, not its area, so progress survives the areas being re-cut).
 //!
 //! | Generator | Module | State |
 //! | --- | --- | --- |
 //! | Orientation | `orientation` | here |
 //! | Core abstractions | `core_abstractions` | here |
 //! | Area deep dive | `deep_dive` | here |
-//! | Follow a request | [`follow_request`] | T21, not implemented yet |
+//! | Follow a request | [`follow_request`] | here |
 //! | Task | `crate::change` | T35, not implemented yet |
 
 mod core_abstractions;
@@ -73,7 +75,7 @@ pub const GENERATORS: [GeneratorInfo; 5] = [
     },
     GeneratorInfo {
         kind: PathKind::FollowRequest,
-        implemented: false,
+        implemented: true,
     },
     GeneratorInfo {
         kind: PathKind::AreaDeepDive,
@@ -201,10 +203,11 @@ impl<'a> Curriculum<'a> {
     }
 
     /// Every path Cairn can generate today, in the order they are suggested:
-    /// Orientation, Core abstractions, then an Area deep dive per area in
-    /// Orientation's order. A path with no step is left out.
+    /// Orientation, Core abstractions, Follow a request, then an Area deep
+    /// dive per area in Orientation's order. A path with no step is left out.
     pub fn paths(&self) -> Vec<GeneratedPath> {
         let mut out = vec![self.orientation(), self.core_abstractions()];
+        out.extend(self.follow_request().map(|f| f.path));
         out.extend(
             self.area_order
                 .entries()
