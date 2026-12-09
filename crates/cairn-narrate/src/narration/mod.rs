@@ -251,7 +251,9 @@ impl Narrator {
     /// The narration for `input` at `level`: from the cache, or written by
     /// the provider, validated and cached. Concurrent calls with the same key
     /// share one provider call. Never fails: without a narration the slot's
-    /// fallback comes back with the reason.
+    /// fallback comes back with the reason. It never returns a stale
+    /// narration; to show one while no new one can be written, call
+    /// [`Narrator::lookup`] on a fallback.
     pub async fn narrate(&self, input: &SlotInput, level: ReaderLevel) -> Content {
         let outcome = self.outcome(input, level).await;
         match outcome {
@@ -347,11 +349,12 @@ impl Narrator {
                 });
             }
         };
-        let Some(narration) = validate(&output, &input.sources).narration else {
+        let Some(mut narration) = validate(&output, &input.sources).narration else {
             return Err(FallbackReason::NoCitedSentence {
                 provider: provider.id().to_owned(),
             });
         };
+        narration.sentences.truncate(level.max_sentences());
         // A failed write only means the next call asks again.
         let cache = Arc::clone(&self.inner.cache);
         let (k, n) = (key.clone(), narration.clone());

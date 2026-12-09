@@ -16,6 +16,7 @@ fn input(text: &str) -> SlotInput {
         },
         facts: vec!["name: run()".into(), "kind: function".into()],
         sources: vec![SourceSlice::new("src/a.rs", 3, text).unwrap()],
+        about: vec!["run()".into()],
         fallback: Fallback {
             signature: Some("pub fn run()".into()),
             doc: Some("Runs it.".into()),
@@ -64,6 +65,18 @@ async fn an_invalid_citation_loses_its_sentence_and_keeps_the_rest() {
             ..
         }
     ));
+}
+
+#[tokio::test]
+async fn a_level_keeps_at_most_its_number_of_sentences() {
+    let s = json!({"text": "S.", "citations": [{"file": "src/a.rs", "line": 3}]});
+    let p = Arc::new(ScriptedProvider::new([Ok(
+        json!({"sentences": vec![s; 8]}),
+    )]));
+    let c = narrator(&p, &Arc::new(MemoryCache::new()))
+        .narrate(&input(CODE), ReaderLevel::Expert)
+        .await;
+    assert_eq!(texts(&c).len(), ReaderLevel::Expert.max_sentences());
 }
 
 #[tokio::test]

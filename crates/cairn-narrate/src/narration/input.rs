@@ -44,10 +44,14 @@ impl SourceSlice {
     /// A slice of `text`, which holds the lines from `start` on. The span ends
     /// at the last line `text` holds. `None` when `text` is empty or `start`
     /// is 0.
+    /// One final `\n` is dropped, so `text` and the span always agree.
     pub fn new(file: impl Into<String>, start: u32, text: impl Into<String>) -> Option<Self> {
-        let text = text.into();
-        let lines = u32::try_from(text.lines().count()).ok()?;
-        if start == 0 || lines == 0 {
+        let mut text = text.into();
+        if text.ends_with('\n') {
+            text.pop();
+        }
+        let lines = u32::try_from(text.split('\n').count()).ok()?;
+        if start == 0 || text.is_empty() {
             return None;
         }
         Some(SourceSlice {
@@ -103,6 +107,12 @@ pub struct SlotInput {
     /// The source shown to the model, in reading order. A narration can only
     /// cite lines inside these.
     pub sources: Vec<SourceSlice>,
+    /// What the narration is about beyond the source, with no line numbers
+    /// or counts: a node's signature and doc comment, a path's title and step
+    /// titles, an area's name and hubs. These count in
+    /// [`content_hash`](SlotInput::content_hash), so a change to them makes
+    /// the narration stale while moving a caller does not.
+    pub about: Vec<String>,
     /// What to show without a narration.
     pub fallback: Fallback,
 }
@@ -385,7 +395,10 @@ fn node_facts(cx: &Context, node: &Node, facts: &mut Vec<String>, neighbours: bo
     facts.push(format!("name: {}", node.label));
     facts.push(format!("kind: {}", kind_word(node.kind)));
     match (&node.file, node.span) {
-        (Some(f), Some(s)) => facts.push(format!("defined in: {f}, lines {}-{}", s.start, s.end)),
+        (Some(f), Some(s)) if s.end > s.start => {
+            facts.push(format!("defined in: {f}, lines {}-{}", s.start, s.end))
+        }
+        (Some(f), Some(s)) => facts.push(format!("defined in: {f}, from line {}", s.start)),
         (Some(f), None) => facts.push(format!("defined in: {f}")),
         (None, _) => {}
     }
@@ -406,6 +419,15 @@ fn node_facts(cx: &Context, node: &Node, facts: &mut Vec<String>, neighbours: bo
     }
 }
 
+/// What a node's narration rests on besides its source: its name, kind,
+/// signature and doc comment (which enrichment keeps outside the span).
+fn about_node(node: &Node) -> Vec<String> {
+    let mut v = vec![node.label.clone(), kind_word(node.kind).to_owned()];
+    v.extend(node.signature.clone());
+    v.extend(node.doc.clone());
+    v
+}
+
 impl SlotInput {
     /// The input for a node slot: the node's facts, its callers, callees and
     /// tests, and its own source. `None` when there is no such node.
@@ -422,6 +444,7 @@ impl SlotInput {
             },
             facts,
             sources: slices.out,
+            about: about_node(&node),
             fallback: Fallback::of_node(&node),
         })
     }
@@ -472,10 +495,13 @@ impl SlotInput {
         for node in &focus {
             slices.add_node(node, MAX_SUPPORT_LINES);
         }
+        let mut about = vec![step.title.clone()];
+        about.extend(focus.iter().flat_map(about_node));
         SlotInput {
             slot: step.slot.clone(),
             facts,
             sources: slices.out,
+            about,
             fallback: focus.first().map(Fallback::of_node).unwrap_or_default(),
         }
     }
@@ -504,6 +530,10 @@ impl SlotInput {
             },
             facts,
             sources: slices.out,
+            about: std::iter::once(area.name.clone())
+                .chain(area.summary.as_ref().map(|s| s.text.clone()))
+                .chain(hubs.iter().map(|n| n.label.clone()))
+                .collect(),
             fallback: Fallback {
                 signature: None,
                 doc: area.summary.as_ref().map(|s| s.text.clone()),
@@ -541,24 +571,25 @@ impl SlotInput {
             },
             facts,
             sources: slices.out,
+            about: [path.title.clone(), word(&path.kind)]
+                .into_iter()
+                .chain(path.steps.iter().map(|s| s.title.clone()))
+                .collect(),
             fallback: Fallback::default(),
         }
     }
 
     /// A hash of what the narration rests on: each slice's file, lines and
     /// text, so equal hashes mean the same code at the same lines and a
-    /// cached narration's citations still hold. For every slot but a node's
-    /// the facts count too: a path's opening is about its step list, an
-    /// area's about its members. BLAKE3, first 16 bytes in hex.
+    /// cached narration's citations still hold, and [`SlotInput::about`].
+    /// BLAKE3, first 16 bytes in hex.
     pub fn content_hash(&self) -> String {
         let mut h = blake3::Hasher::new();
-        if self.slot.kind != SlotKind::Node {
-            for fact in &self.facts {
-                h.update(&(fact.len() as u64).to_le_bytes());
-                h.update(fact.as_bytes());
-            }
-            h.update(&[1]);
+        for item in &self.about {
+            h.update(&(item.len() as u64).to_le_bytes());
+            h.update(item.as_bytes());
         }
+        h.update(&(self.about.len() as u64).to_le_bytes());
         for s in &self.sources {
             for part in [
                 s.file.as_bytes(),
@@ -589,6 +620,11 @@ mod tests {
         assert!(s.covers(10) && s.covers(12));
         assert!(!s.covers(9) && !s.covers(13));
         assert!(SourceSlice::new("a.rs", 1, "").is_none());
+        let blank_end = SourceSlice::new("a.rs", 10, "a\nb\n\n").unwrap();
+        assert_eq!(blank_end.span, Span { start: 10, end: 12 });
+        assert_eq!(blank_end.text.split('\n').count(), 3);
+        let trailing = SourceSlice::new("a.rs", 1, "a\nb\n").unwrap();
+        assert_eq!(trailing.span, Span { start: 1, end: 2 });
         assert!(SourceSlice::new("a.rs", 0, "x").is_none());
     }
 
@@ -641,6 +677,7 @@ mod tests {
             },
             facts: vec![],
             sources: vec![SourceSlice::new(file, start, text).unwrap()],
+            about: vec![],
             fallback: Fallback::default(),
         };
         let base = input("a.rs", 1, "fn a() {}").content_hash();
@@ -652,25 +689,25 @@ mod tests {
     }
 
     #[test]
-    fn facts_count_in_the_hash_for_every_slot_but_a_node() {
-        let mk = |kind: SlotKind, fact: &str| SlotInput {
+    fn what_the_slot_is_about_counts_in_the_hash_and_other_facts_do_not() {
+        let mk = |fact: &str, about: &str| SlotInput {
             slot: NarrationSlot {
-                kind,
+                kind: SlotKind::PathIntro,
                 id: "x".into(),
             },
             facts: vec![fact.to_owned()],
             sources: vec![SourceSlice::new("a.rs", 1, "fn a() {}").unwrap()],
+            about: vec![about.to_owned()],
             fallback: Fallback::default(),
         };
+        let base = mk("called by: a (a.rs:1)", "step one");
         assert_eq!(
-            mk(SlotKind::Node, "called by: a").content_hash(),
-            mk(SlotKind::Node, "called by: b").content_hash()
+            base.content_hash(),
+            mk("called by: a (a.rs:9)", "step one").content_hash()
         );
-        for kind in [SlotKind::Step, SlotKind::Area, SlotKind::PathIntro] {
-            assert_ne!(
-                mk(kind, "step 4: one").content_hash(),
-                mk(kind, "step 4: two").content_hash()
-            );
-        }
+        assert_ne!(
+            base.content_hash(),
+            mk("called by: a (a.rs:1)", "step two").content_hash()
+        );
     }
 }
