@@ -51,8 +51,8 @@ export function synthetic(shape: Shape = DEFAULT_SHAPE): Synthetic {
   const chain = new Map<string, string[]>();
   const edges: Edge[] = [];
 
-  const addItem = (item: HierarchyItem) => {
-    items.set(item.id, item);
+  const addItem = (item: Omit<HierarchyItem, "counts">) => {
+    items.set(item.id, { ...item, counts: [] });
     items.get(item.parent ?? "")?.children.push(item.id);
   };
   const addNode = (id: string, label: string, kind: Node["kind"], file: string, line: number, path: string[]) => {
@@ -73,29 +73,29 @@ export function synthetic(shape: Shape = DEFAULT_SHAPE): Synthetic {
     chain.set(id, path);
   };
 
-  addItem({ id: "repo", level: "repo", label: "synthetic", parent: null, children: [], node: null, counts: [] });
+  addItem({ id: "repo", level: "repo", label: "synthetic", parent: null, children: [], node: null });
   for (const pkg of ["core", "cli"]) {
-    addItem({ id: `pkg:${pkg}`, level: "package", label: pkg, parent: "repo", children: [], node: null, counts: [] });
+    addItem({ id: `pkg:${pkg}`, level: "package", label: pkg, parent: "repo", children: [], node: null });
   }
   for (let m = 0; m < MODULES; m++) {
     const mod = `mod:m${pad(m)}`;
     const pkg = m < MODULES / 2 ? "pkg:core" : "pkg:cli";
-    addItem({ id: mod, level: "module", label: `m${pad(m)}`, parent: pkg, children: [], node: null, counts: [] });
+    addItem({ id: mod, level: "module", label: `m${pad(m)}`, parent: pkg, children: [], node: null });
     for (let f = 0; f < FILES; f++) {
       const path = `m${pad(m)}/f${f}.rs`;
       const fileNode = `m${pad(m)}_f${f}`;
       const file = `file:${path}`;
-      addItem({ id: file, level: "file", label: `f${f}.rs`, parent: mod, children: [], node: fileNode, counts: [] });
+      addItem({ id: file, level: "file", label: `f${f}.rs`, parent: mod, children: [], node: fileNode });
       addNode(fileNode, `f${f}.rs`, "file", path, 1, ["repo", pkg, mod, file]);
       for (let s = 0; s < SYMBOLS; s++) {
         const id = `${fileNode}_s${s}`;
         const struct = s === 0 && (m * FILES + f) % 3 === 0;
         const label = struct ? `S${s}` : `s${s}()`;
-        addItem({ id: `sym:${id}`, level: "symbol", label, parent: file, children: [], node: id, counts: [] });
+        addItem({ id: `sym:${id}`, level: "symbol", label, parent: file, children: [], node: id });
         addNode(id, label, struct ? "struct" : "function", path, 3 + s * 4, ["repo", pkg, mod, file, `sym:${id}`]);
         if (struct) {
           const mid = `${id}_m`;
-          addItem({ id: `sym:${mid}`, level: "symbol", label: ".m()", parent: `sym:${id}`, children: [], node: mid, counts: [] });
+          addItem({ id: `sym:${mid}`, level: "symbol", label: ".m()", parent: `sym:${id}`, children: [], node: mid });
           addNode(mid, ".m()", "method", path, 4, ["repo", pkg, mod, file, `sym:${id}`, `sym:${mid}`]);
           edges.push({ source: id, target: mid, relation: "method", confidence: "EXTRACTED" });
         }

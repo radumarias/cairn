@@ -57,8 +57,8 @@ info:
       neither reads nor serves it, even when `graph.json` names it. Line
       numbers start at 1 and ranges include both ends.
     - Text taken from the repository or from an agent (labels, signatures, doc
-      comments, source, narration) is plain text. A client must never render it
-      as HTML.
+      comments, source, narration, summaries, and the names and sentences of
+      the domain view) is plain text. A client must never render it as HTML.
     - An error is an `ErrorBody` with a stable `code`; the HTTP status follows
       from the code.
 
