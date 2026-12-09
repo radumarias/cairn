@@ -40,4 +40,7 @@ export default defineOverlay({
 ```
 
 `node` and `edge` return changes on top of the style so far; active overlays
-apply in file-name order.
+apply in file-name order. Give colours as `#rgb` or `#rrggbb`: opacity is folded
+into the colour, which only works for hex. `prepare` runs once per frame before
+the overlay styles it; if it throws, the overlay is turned off and the reader
+sees why.

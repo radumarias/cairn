@@ -99,11 +99,39 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
   // Sigma zooms towards the pointer, so the item to open is the one nearest the
   // pointer of the last wheel turn; with no pointer (keys, buttons), the centre.
   let pointer: { x: number; y: number } | null = null;
-  const onWheel = (e: WheelEvent) => {
+  const at = (clientX: number, clientY: number) => {
     const r = container.getBoundingClientRect();
-    pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
+    pointer = { x: clientX - r.left, y: clientY - r.top };
   };
-  container.addEventListener("wheel", onWheel, { passive: true, capture: true });
+  const onWheel = (e: WheelEvent) => {
+    // No wheel zoom while frames change; Sigma's own zoom setting would also
+    // freeze the transition's camera.
+    if (running > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    at(e.clientX, e.clientY);
+  };
+  const onTouch = (e: TouchEvent) => {
+    const [a, b] = [e.touches[0], e.touches[1]];
+    if (a && b) at((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
+  };
+  container.addEventListener("wheel", onWheel, { passive: false, capture: true });
+  container.addEventListener("touchmove", onTouch, { passive: true, capture: true });
+  sigma.on("doubleClickStage", ({ event }) => (pointer = { x: event.x, y: event.y }));
+
+  // When a zoom asked for a frame change that did not come (the item failed to
+  // load, the view ignored it), the camera goes back to normal instead of
+  // asking again and again.
+  let retreat: ReturnType<typeof setTimeout> | undefined;
+  const expectShow = () => {
+    const gen = generation;
+    clearTimeout(retreat);
+    retreat = setTimeout(() => {
+      if (!dead && gen === generation && running === 0) void camera.animate({ ratio: 1 }, { duration });
+    }, COOLDOWN);
+  };
 
   const onCamera = (state: { x: number; y: number; ratio: number }) => {
     if (dead || running > 0 || performance.now() < cooldown) return;
@@ -111,10 +139,12 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
       const key = nearestOpenable();
       if (key) {
         cooldown = performance.now() + COOLDOWN;
+        expectShow();
         emit.open(key);
       }
     } else if (state.ratio > CLOSE_RATIO && canGoUp) {
       cooldown = performance.now() + COOLDOWN;
+      expectShow();
       emit.up();
     }
   };
@@ -158,6 +188,8 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
       running++;
       canGoUp = up;
       try {
+        // Stop a zoom still in flight, or it would keep moving the camera over the new frame.
+        if (camera.isAnimated()) await camera.animate(camera.getState(), { duration: 1 });
         if (transition === "in" && focus && graph.hasNode(focus)) {
           const d = sigma.getNodeDisplayData(focus);
           if (d) await animate({ x: d.x, y: d.y, ratio: 0.15 }, "quadraticIn");
@@ -202,7 +234,9 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
     destroy() {
       dead = true;
       camera.removeListener("updated", onCamera);
+      clearTimeout(retreat);
       container.removeEventListener("wheel", onWheel, { capture: true });
+      container.removeEventListener("touchmove", onTouch, { capture: true });
       sigma.kill();
     },
   };

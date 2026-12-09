@@ -43,6 +43,22 @@ export interface Located {
 
 // Guards the walks up the tree against a cycle in a malformed hierarchy.
 const MAX_DEPTH = 64;
+/** At most this many requests at once when a frame needs several. */
+const CONCURRENCY = 6;
+
+/** `Promise.all(items.map(f))`, with at most `CONCURRENCY` calls running. */
+export async function inBatches<T, R>(items: readonly T[], f: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await f(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker));
+  return out;
+}
 
 export class MapData {
   private repoP: Promise<RepoSummary> | null = null;
@@ -102,7 +118,9 @@ export class MapData {
     if (this.areas.has(id) || id === repo.root) return null;
     const area = this.memberArea.get(id);
     if (area) return area;
-    return (await this.item(id)).parent;
+    const parent = (await this.item(id)).parent;
+    // The hierarchy root is drawn as the areas, never as a frame of its own.
+    return parent === repo.root ? null : parent;
   }
 
   /** The area `id` lies in, if any. */
@@ -157,11 +175,13 @@ export class MapData {
   }
 
   private async openArea(area: Area): Promise<Frame> {
-    const members = await Promise.all(area.members.map((m) => this.item(m)));
+    // The API names members by id only, so the first opening reads each
+    // member's view; a few at a time, and cached for when it is opened.
+    const members = await inBatches(area.members, (m) => this.item(m));
     // Links between members live in their parents' views. Members under
     // different parents have no rolled-up link between them in the API.
     const parents = [...new Set(members.map((m) => m.parent).filter((p): p is string => p !== null))];
-    const views = await Promise.all(parents.map((p) => this.view(p)));
+    const views = await inBatches(parents, (p) => this.view(p));
     const links: Link[] = views.flatMap((v) => v.links);
     return areaFrame(area, members, links);
   }

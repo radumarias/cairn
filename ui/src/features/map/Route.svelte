@@ -22,6 +22,7 @@
   let selected = $state<string | null>(null);
   let error = $state<string | null>(null);
   let drawError = $state<string | null>(null);
+  let straightened = $state(false);
   let active = $state<string[]>([]);
   let hover = $state<{ kind: "node" | "edge"; key: string; at: ScreenPoint } | null>(null);
   let container: HTMLDivElement;
@@ -43,18 +44,29 @@
 
   function styled(f: Frame) {
     const ready = activeOverlays.filter((o) => prepared[o.id] === frameKey(f));
-    return styleFrame(f, { selected, overlays: ready, areaColor: (a) => data.colorOf(a) });
+    const s = styleFrame(f, { selected, overlays: ready, areaColor: (a) => data.colorOf(a) });
+    straightened = s.straightened;
+    return s;
   }
 
-  /** Run `prepare` of every active overlay not yet prepared for `f`, until none is left. */
-  async function prepareFor(f: Frame) {
+  /**
+   * Run `prepare` of every active overlay not yet prepared for `f`, until none
+   * is left. An overlay that fails is turned off; its error is returned.
+   */
+  async function prepareFor(f: Frame): Promise<string | null> {
+    let failed: string | null = null;
     for (;;) {
       const todo = activeOverlays.filter((o) => prepared[o.id] !== frameKey(f));
-      if (todo.length === 0) return;
+      if (todo.length === 0) return failed;
       await Promise.all(
         todo.map(async (o) => {
-          await o.prepare?.(f);
-          prepared[o.id] = frameKey(f);
+          try {
+            await o.prepare?.(f);
+            prepared[o.id] = frameKey(f);
+          } catch (e) {
+            active = active.filter((id) => id !== o.id);
+            failed = `${o.label} is off: ${message(e)}`;
+          }
         }),
       );
     }
@@ -79,7 +91,8 @@
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   }
 
-  async function apply(loc: MapLocation) {
+  /** Show a location. `push` records it in history once it has loaded (opening and closing frames). */
+  async function apply(loc: MapLocation, push = false) {
     const my = ++seq;
     try {
       let frameId = loc.frame;
@@ -89,7 +102,7 @@
       const next = await data.frame(frameId);
       if (loc.node && loc.frame) key = next.items.find((i) => i.node === loc.node)?.key ?? null;
       const crumbs = await data.trail(frameId);
-      await prepareFor(next);
+      const overlayError = await prepareFor(next);
       if (my !== seq) return;
 
       const prev = frame;
@@ -100,12 +113,12 @@
         else if (next.items.some((i) => i.key === prev.id)) [transition, focus] = ["out", prev.id];
       }
       const sameFrame = prev !== null && prev.id === next.id;
-      error = null;
+      error = overlayError;
       if (!sameFrame) hover = null;
       frame = next;
       trail = crumbs;
       selected = key && next.items.some((i) => i.key === key) ? key : null;
-      write(locationOf(frameId, selectedItem), false);
+      write(locationOf(frameId, selectedItem), push);
       const r = await viewReady;
       if (!r || my !== seq) return;
       // A link into the frame on screen keeps the camera where the reader left it.
@@ -115,14 +128,13 @@
     } catch (e) {
       if (my !== seq) return;
       error = message(e);
-      // Keep the URL on the frame still on screen.
+      // A link or Back already changed the URL: put it back on the frame still on screen.
       if (frame) write(locationOf(frame.id, selectedItem), false);
     }
   }
 
   function navigate(loc: MapLocation) {
-    write(loc, true);
-    void apply(loc);
+    void apply(loc, true);
   }
 
   function restyle() {
@@ -196,12 +208,7 @@
   async function toggleOverlay(o: Overlay) {
     const on = !active.includes(o.id);
     active = on ? [...active, o.id] : active.filter((id) => id !== o.id);
-    try {
-      if (on && frame) await prepareFor(frame);
-    } catch (e) {
-      error = `${o.label}: ${message(e)}`;
-      active = active.filter((id) => id !== o.id);
-    }
+    if (on && frame) error = await prepareFor(frame);
     restyle();
   }
 
@@ -215,14 +222,20 @@
   onMount(() => {
     viewReady = (async () => {
       try {
-        view = await renderer(container, {
+        const v = await renderer(container, {
           select: (key) => !destroyed && select(key),
           open: (key) => !destroyed && open(key),
           up: () => !destroyed && void up(),
           hoverNode: (key, at) => (hover = key && at ? { kind: "node", key, at } : null),
           hoverEdge: (key, at) => (hover = key && at ? { kind: "edge", key, at } : null),
         });
-        return view;
+        // The view went away while Sigma was loading.
+        if (destroyed) {
+          v.destroy();
+          return null;
+        }
+        view = v;
+        return v;
       } catch (e) {
         drawError = message(e);
         return null;
@@ -347,6 +360,9 @@
           </div>
         {/if}
 
+        {#if straightened}
+          <p class="muted note">This level has many uncertain edges, so they are drawn straight rather than curved.</p>
+        {/if}
         {#each activeOverlays as o (o.id)}
           {#if o.legend}
             <div class="legend" aria-label="{o.label} legend">
@@ -440,6 +456,7 @@
   .dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; flex: none; }
   .counts { border-collapse: collapse; font-size: 0.85rem; }
   .counts th, .counts td { padding: 0.1rem 0.5rem 0.1rem 0; text-align: left; }
+  .note { margin: 0; font-size: 0.85rem; }
   .legend { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.85rem; }
   .swatch { width: 1.5rem; height: 0.7rem; margin-right: 0.4rem; vertical-align: middle; }
   @media (max-width: 800px) { .body { grid-template-columns: 1fr; } }

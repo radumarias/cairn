@@ -225,8 +225,44 @@ describe("map", () => {
     await waitFor(() => expect(fake.shown).toHaveLength(1));
     const box = screen.getByRole("checkbox", { name: "Probe" });
     await fireEvent.click(box);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Probe: no data");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Probe is off: no data");
     expect(box).not.toBeChecked();
+  });
+
+  it("turns off an overlay that fails on a new frame and still shows the frame", async () => {
+    const probe = {
+      id: "probe",
+      label: "Probe",
+      description: "",
+      prepare: async (f: { id: string | null }) => (f.id === "area:a01" ? Promise.reject(new Error("no data")) : undefined),
+    };
+    const fake = fakeRenderer();
+    render(Route, { api: syntheticApi(synthetic()), renderer: fake.factory, overlays: [probe] });
+    await waitFor(() => expect(fake.shown).toHaveLength(1));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Probe" }));
+    fake.events().open("area:a01");
+    await waitFor(() => expect(level()).toMatch(/Modules/));
+    expect(screen.getByRole("alert")).toHaveTextContent("Probe is off: no data");
+    expect(screen.getByRole("checkbox", { name: "Probe" })).not.toBeChecked();
+  });
+
+  it("records an opened frame in history only once it has loaded", async () => {
+    const api = syntheticApi(synthetic());
+    const real = api.hierarchy;
+    api.hierarchy = async (id) => (id === "file:m00/f0.rs" ? Promise.reject(new Error("gone")) : real(id));
+    const fake = mount(api);
+    await waitFor(() => expect(fake.shown).toHaveLength(1));
+    const before = history.length;
+    fake.events().open("area:a00");
+    await waitFor(() => expect(level()).toMatch(/Modules/));
+    expect(history.length).toBe(before + 1);
+    fake.events().open("mod:m00");
+    await waitFor(() => expect(level()).toMatch(/Files/));
+    expect(history.length).toBe(before + 2);
+    fake.events().open("file:m00/f0.rs");
+    expect(await screen.findByRole("alert")).toHaveTextContent("gone");
+    expect(history.length).toBe(before + 2);
+    expect(here().frame).toBe("mod:m00");
   });
 
   it("keeps the URL on the frame on screen when opening another fails", async () => {

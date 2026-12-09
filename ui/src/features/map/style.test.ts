@@ -35,7 +35,7 @@ describe("styleFrame", () => {
     expect([...s.nodes.values()].every((n) => n.hidden)).toBe(true);
   });
 
-  it("draws curved edges straight, without arrowheads, on a dense frame", () => {
+  it("draws curved edges straight on a dense frame and says so", () => {
     const n = CURVED_MAX + 1;
     const items = Array.from({ length: n + 1 }, (_, i) => ({ ...frame.items[0]!, key: `f${i}` }));
     const edges = Array.from({ length: n }, (_, i) => ({
@@ -47,7 +47,9 @@ describe("styleFrame", () => {
       relations: [{ relation: "calls", count: 1, confidence: "INFERRED" as const }],
     }));
     const s = styleFrame({ ...frame, items, edges }, ctx);
-    expect([...s.edges.values()].every((e) => e.shape === "straight" && !e.arrow)).toBe(true);
+    expect(s.straightened).toBe(true);
+    expect([...s.edges.values()].every((e) => e.shape === "straight" && e.arrow)).toBe(true);
+    expect(styleFrame(frame, ctx).straightened).toBe(false);
   });
 
   it("is deterministic", () => {
@@ -74,6 +76,7 @@ describe("withOpacity", () => {
   it("turns a hex colour and an opacity into rgba", () => {
     expect(withOpacity("#ff8000", 0.5)).toBe("rgba(255, 128, 0, 0.500)");
     expect(withOpacity("#ff8000", 1)).toBe("#ff8000");
+    expect(withOpacity("#f80", 0.5)).toBe("rgba(255, 136, 0, 0.500)");
     expect(withOpacity("red", 0.5)).toBe("red");
   });
 });

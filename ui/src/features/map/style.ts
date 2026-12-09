@@ -70,6 +70,8 @@ export interface StyledEdge extends EdgeStyle {
 export interface StyledFrame {
   nodes: Map<string, StyledNode>;
   edges: Map<string, StyledEdge>;
+  /** Curved edges were drawn straight because the frame is dense. */
+  straightened: boolean;
 }
 
 export interface StyleContext {
@@ -79,19 +81,23 @@ export interface StyleContext {
   areaColor: (area: string | null) => string;
 }
 
-/** `#rrggbb` and an opacity to `rgba(...)`; Sigma has no separate opacity. */
+/**
+ * `#rgb` or `#rrggbb` and an opacity to `rgba(...)`; Sigma has no separate
+ * opacity. Other colour notations are drawn opaque, so overlays use hex.
+ */
 export function withOpacity(color: string, opacity: number): string {
-  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(color);
+  const hex = short ? `#${short.slice(1).map((c) => c + c).join("")}` : color;
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
   if (!m || opacity >= 1) return color;
   const [r, g, b] = m.slice(1).map((h) => parseInt(h, 16));
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, opacity).toFixed(3)})`;
 }
 
 /**
- * Above this many curved edges a frame draws them straight with no arrowhead:
- * curved edges cost far more to draw, and without a GPU 400 of them drop the
- * map to 15 frames a second. They still differ from extracted edges, which
- * keep their arrowheads.
+ * Above this many curved edges a frame draws them straight: curved edges cost
+ * far more to draw, and without a GPU 400 of them drop the map to 15 frames a
+ * second. The map then says so beside the canvas.
  */
 export const CURVED_MAX = 60;
 
@@ -131,9 +137,8 @@ export function styleFrame(frame: Frame, ctx: StyleContext): StyledFrame {
     edges.set(e.key, { ...s, source: e.source, target: e.target });
   }
   let curved = 0;
-  for (const e of edges.values()) if (e.shape === "curved" && !e.hidden) curved++;
-  if (curved > CURVED_MAX) {
-    for (const e of edges.values()) if (e.shape === "curved") Object.assign(e, { shape: "straight", arrow: false });
-  }
-  return { nodes, edges };
+  for (const e of edges.values()) if (e.shape === "curved") curved++;
+  const straightened = curved > CURVED_MAX;
+  if (straightened) for (const e of edges.values()) e.shape = "straight";
+  return { nodes, edges, straightened };
 }

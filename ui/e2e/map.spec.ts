@@ -177,10 +177,8 @@ test("frame timing while zooming", async ({ page }, info) => {
   results["idle, top level"] = await sample(page, () => page.waitForTimeout(1500));
   results["zoom within the top level (9 areas)"] = await sample(page, () => wheel(page, WITHIN));
   results["zoom in through all four levels and back out"] = await sample(page, async () => {
-    await wheel(page, Array(10).fill(-150));
-    await expect(level(page)).toHaveText(/Symbols/);
-    await wheel(page, Array(8).fill(150));
-    await expect(level(page)).toHaveText(/Areas/);
+    for (const l of [/Modules/, /Files/, /Symbols/]) await wheelUntil(page, -150, l);
+    for (const l of [/Files/, /Modules/, /Areas/]) await wheelUntil(page, 150, l);
   });
   await page.waitForTimeout(1500);
   await page.goto("/#/map?in=file%3Am03%2Ff2.rs");

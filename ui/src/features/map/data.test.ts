@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import repo from "../../../../fixtures/api/getRepo.json";
 import node from "../../../../fixtures/api/getNode.json";
-import { MapData, type MapApi } from "./data";
+import { inBatches, MapData, type MapApi } from "./data";
 import { OTHER_AREAS } from "./model";
 import { synthetic, syntheticApi } from "./testing/synthetic";
 
@@ -36,6 +36,8 @@ describe("MapData on the synthetic repository", () => {
 
   it("goes up from a member to its area and from an area to the top", async () => {
     const d = new MapData(api());
+    // Above the areas, the hierarchy root is the top level itself.
+    expect(await d.parentOf("pkg:core")).toBeNull();
     expect(await d.parentOf("mod:m04")).toBe("area:a02");
     expect(await d.parentOf("area:a02")).toBeNull();
     // Folded areas: their members go up to the "more areas" node.
@@ -62,6 +64,21 @@ describe("MapData on the synthetic repository", () => {
     await d.frame("mod:m01");
     await d.frame("mod:m01");
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("inBatches", () => {
+  it("keeps order and runs at most six at once", async () => {
+    let running = 0;
+    let peak = 0;
+    const out = await inBatches(Array.from({ length: 20 }, (_, i) => i), async (i) => {
+      peak = Math.max(peak, ++running);
+      await new Promise((r) => setTimeout(r, 1));
+      running--;
+      return i * 2;
+    });
+    expect(out).toEqual(Array.from({ length: 20 }, (_, i) => i * 2));
+    expect(peak).toBe(6);
   });
 });
 
