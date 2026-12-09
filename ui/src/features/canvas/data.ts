@@ -34,25 +34,38 @@ export interface LevelOptions {
   hidden?: readonly Category[];
 }
 
-/** At most this many requests at once. */
+/** At most this many requests at once, per canvas. */
 const CONCURRENCY = 6;
 
-/** `Promise.all(items.map(f))` with at most `CONCURRENCY` calls running. */
-export async function inBatches<T, R>(items: readonly T[], f: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await f(items[i]!);
+/** Runs at most `max` calls at once; the rest wait their turn, in order. */
+export class Limiter {
+  #active = 0;
+  readonly #queue: (() => void)[] = [];
+  constructor(private readonly max: number) {}
+
+  async run<T>(f: () => Promise<T>): Promise<T> {
+    if (this.#active < this.max) this.#active++;
+    else await new Promise<void>((r) => this.#queue.push(r));
+    try {
+      return await f();
+    } finally {
+      // Hand the slot straight to the next caller, so none can slip in between.
+      const next = this.#queue.shift();
+      if (next) next();
+      else this.#active--;
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker));
-  return out;
+  }
 }
 
 export class CanvasData {
+  /** One limit for all the reads of the canvas, however they nest. */
+  readonly #limit = new Limiter(CONCURRENCY);
+
   constructor(private readonly api: CanvasApi = new WorkspaceData()) {}
+
+  private hierarchy(id?: string): Promise<HierarchyView> {
+    return this.#limit.run(() => this.api.hierarchy(id));
+  }
 
   repo(): Promise<RepoSummary> {
     return this.api.repo();
@@ -61,7 +74,7 @@ export class CanvasData {
   /** A view, or null when it cannot be read: the item is then drawn as a plain card. */
   private async view(id: string): Promise<HierarchyView | null> {
     try {
-      return await this.api.hierarchy(id);
+      return await this.hierarchy(id);
     } catch {
       return null;
     }
@@ -94,29 +107,29 @@ export class CanvasData {
     if (!scope || scope.level === "repo") {
       if (repo.areas.length) return this.areas(repo);
       // No areas (a tiny repository): the top of the hierarchy instead.
-      return this.items(await this.api.hierarchy(), repo.name, opts);
+      return this.items(await this.hierarchy(), repo.name, opts);
     }
     if (scope.level === "area") {
       const area = repo.areas.find((a) => a.id === scope.id);
       if (!area) throw new Error(`There is no area ${scope.label} in this graph any more.`);
       return this.area(area, opts);
     }
-    return this.items(await this.api.hierarchy(scope.id), scope.label, opts);
+    return this.items(await this.hierarchy(scope.id), scope.label, opts);
   }
 
   /** Each member's view, and the links between members found in their parents' views. */
   private async members(area: Area): Promise<{ views: HierarchyView[]; links: Link[] }> {
-    const views = (await inBatches(area.members, (m) => this.view(m))).filter((v): v is HierarchyView => v !== null);
+    const views = (await Promise.all(area.members.map((m) => this.view(m)))).filter((v): v is HierarchyView => v !== null);
     const ids = new Set(views.map((v) => v.item.id));
     const parents = [...new Set(views.map((v) => v.item.parent).filter((p): p is string => p !== null))];
-    const parentViews = await inBatches(parents, (p) => this.view(p));
+    const parentViews = await Promise.all(parents.map((p) => this.view(p)));
     const links = parentViews.flatMap((v) => v?.links ?? []).filter((l) => ids.has(l.source) && ids.has(l.target));
     return { views, links };
   }
 
   /** The top level: one card per area; an area of several parts holds them as cards. */
   private async areas(repo: RepoSummary): Promise<LevelSource> {
-    const all = await inBatches(repo.areas, (a) => this.members(a));
+    const all = await Promise.all(repo.areas.map((a) => this.members(a)));
     const items: SourceItem[] = repo.areas.map((area, i) => {
       const { views, links } = all[i]!;
       return {
@@ -146,7 +159,7 @@ export class CanvasData {
     const shown = this.shown(view.item.id, cards, view.links, opts);
     const open = view.children.filter((c) => shown.has(c.id) && holds(c, opts));
     const views = new Map<string, HierarchyView | null>();
-    await inBatches(open, async (c) => views.set(c.id, await this.view(c.id)));
+    await Promise.all(open.map(async (c) => views.set(c.id, await this.view(c.id))));
     const items: SourceItem[] = view.children.map((c, i) => {
       const v = views.get(c.id);
       return { card: cards[i]!, inner: v ? innerOf(v) : null };

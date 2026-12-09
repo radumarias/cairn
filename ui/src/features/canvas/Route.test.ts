@@ -123,6 +123,24 @@ describe("card canvas", () => {
     expect(ws.trail.map((c) => c.id)).toEqual(["repo", "area:serving", "file:src/router.rs"]);
   });
 
+  it("opens cards when the selection is a node outside the hierarchy (no breadcrumb below the root)", async () => {
+    // A node with no place in the hierarchy: the breadcrumb is never more than the root.
+    const ws = new Workspace({ view: "explore", selection: "ref_outside", trail: [] });
+    render(Route, { workspace: ws, api: fixtureApi() });
+    await waitFor(() => expect(groupEl("area:serving")).not.toBeNull());
+    await fireEvent.click(groupEl("area:serving")!);
+    expect(ws.trail.map((c) => c.id)).toEqual(["repo", "area:serving"]);
+    await waitFor(() => expect(level()).toHaveTextContent("server and router 4 parts"));
+  });
+
+  it("a URL naming the top clears a selection that has no step of its own", async () => {
+    const ws = new Workspace({ view: "explore", selection: "ref_outside", trail: rootTrail({ name: "pebble", root: "repo" }) });
+    render(Route, { workspace: ws, api: fixtureApi() });
+    location.hash = "#/explore?in=repo";
+    await waitFor(() => expect(ws.selection).toBeNull());
+    expect(ws.trail.map((c) => c.id)).toEqual(["repo"]);
+  });
+
   it("drills through the container when a card inside it is opened", async () => {
     const ws = setup();
     await waitFor(() => expect(cardEl("file:src/server.rs")).not.toBeNull());

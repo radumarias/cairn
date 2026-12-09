@@ -113,7 +113,9 @@
       const changed = level?.key !== lv.key;
       level = lv;
       placed = result;
-      shownTrail = trail.slice(0, Math.max(i, 0) + 1);
+      // Before the breadcrumb is known (a selection still resolving, or one outside the
+      // hierarchy) the top is on screen: its step is the root, whose id is the level's key.
+      shownTrail = i >= 0 ? trail.slice(0, i + 1) : [{ id: src.key, level: "repo", label: src.title, node: null }];
       ui.near = neighbours([...lv.edges, ...lv.blocks.flatMap((b) => b.innerEdges)]);
       ui.hover = null;
       await fit(changed);
@@ -245,7 +247,8 @@
       duration: instant ? 0 : 220,
       nodes: focus,
     });
-    fitted = true;
+    // Fitted to a few focused cards, the rest of the level is off screen: keep the minimap.
+    fitted = !focus;
   }
 
   /** Every card on screen, containers included. */
@@ -311,7 +314,15 @@
     const my = ++placeSeq;
     const at = ws.trail.findIndex((c) => c.id === id);
     if (at >= 0) {
-      ws.jump(at);
+      const crumb = ws.trail[at]!;
+      if (at < ws.trail.length - 1 || ws.selection === crumb.node) ws.jump(at);
+      // The step is the last one but the selection is something else (a node outside
+      // the hierarchy, on a root-only breadcrumb): select the step itself.
+      else if (at === 0) ws.select(null);
+      else {
+        ws.jump(at - 1);
+        ws.drill(crumb);
+      }
       return;
     }
     try {

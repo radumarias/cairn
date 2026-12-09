@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { CanvasData, inBatches, type CanvasApi } from "./data";
+import { describe, expect, it } from "vitest";
+import { CanvasData, Limiter, type CanvasApi } from "./data";
 import { fixtureApi } from "./testing";
 
 describe("CanvasData", () => {
@@ -89,18 +89,49 @@ describe("CanvasData", () => {
   });
 });
 
-describe("inBatches", () => {
-  it("keeps the order and never runs more than six at once", async () => {
+describe("reads", () => {
+  it("never reads more than six views at once, however the reads nest", async () => {
+    const base = fixtureApi();
     let running = 0;
     let most = 0;
-    const f = vi.fn(async (n: number) => {
+    const repo = await base.repo();
+    // Three copies of each area: 18 member reads, all wanted at once.
+    const areas = [0, 1, 2].flatMap((k) => repo.areas.map((a) => ({ ...a, id: `${a.id}:${k}` })));
+    const api: CanvasApi = {
+      repo: async () => ({ ...repo, areas }),
+      hierarchy: async (id) => {
+        running++;
+        most = Math.max(most, running);
+        await new Promise((r) => setTimeout(r, 1));
+        running--;
+        return base.hierarchy(id);
+      },
+    };
+    // The top level reads every area's members and their parents, nested.
+    await new CanvasData(api).level(null);
+    expect(most).toBe(6);
+  });
+});
+
+describe("Limiter", () => {
+  it("keeps at most max calls running, hands slots on in order, and frees them on failure", async () => {
+    const limit = new Limiter(2);
+    let running = 0;
+    let most = 0;
+    const order: number[] = [];
+    const f = (n: number) => async () => {
       running++;
       most = Math.max(most, running);
       await new Promise((r) => setTimeout(r, 1));
       running--;
-      return n * 2;
-    });
-    expect(await inBatches([1, 2, 3, 4, 5, 6, 7, 8, 9], f)).toEqual([2, 4, 6, 8, 10, 12, 14, 16, 18]);
-    expect(most).toBeLessThanOrEqual(6);
+      order.push(n);
+      if (n === 3) throw new Error("no");
+      return n;
+    };
+    const all = await Promise.allSettled([1, 2, 3, 4, 5, 6].map((n) => limit.run(f(n))));
+    expect(all.map((r) => r.status)).toEqual(["fulfilled", "fulfilled", "rejected", "fulfilled", "fulfilled", "fulfilled"]);
+    expect(most).toBe(2);
+    expect(order).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(await limit.run(async () => "after")).toBe("after");
   });
 });
