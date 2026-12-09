@@ -105,10 +105,10 @@ impl Areas {
         let stats = Stats::compute(graph, &by_node, drafts.len());
         let mut rollup = Rollup::new();
         for e in graph.edges() {
-            if let (Some(&a), Some(&b)) = (by_node.get(&e.source), by_node.get(&e.target)) {
-                if a != b {
-                    rollup.add(a, b, &e.relation, e.confidence);
-                }
+            if let (Some(&a), Some(&b)) = (by_node.get(&e.source), by_node.get(&e.target))
+                && a != b
+            {
+                rollup.add(a, b, &e.relation, e.confidence);
             }
         }
         let ids: Vec<AreaId> = drafts.iter().map(|d| d.id.clone()).collect();

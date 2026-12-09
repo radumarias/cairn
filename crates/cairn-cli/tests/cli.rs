@@ -264,17 +264,74 @@ fn bad_config_fails_the_build() {
     assert!(stderr(&out).contains("config.toml"));
 }
 
+/// Kills the child on drop so a failed assertion does not leak the server.
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
-fn serve_prepares_then_reports_server_unavailable() {
+fn serve_serves_api_and_ui() {
+    use std::io::{BufRead, BufReader};
+    let bin_dir = tempfile::tempdir().unwrap();
+    let bin = fake(bin_dir.path(), "0.9.128");
+    let repo = repo();
+    let exe = assert_cmd::cargo::cargo_bin("cairn");
+    let child = std::process::Command::new(exe)
+        .args(["serve", "--no-open", "--port", "0"])
+        .arg(repo.path())
+        .env_remove("GRAPHIFY_OUT")
+        .env("CAIRN_GRAPHIFY_BIN", &bin)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut server = Server(child);
+    let out = server.0.stdout.take().unwrap();
+    // Keep draining stdout on a thread for the child's whole life, so it never
+    // blocks on a full pipe; the URL comes back over a channel.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _reader = std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if line.starts_with("http://") {
+                let _ = tx.send(line);
+            }
+        }
+    });
+    let url = rx
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("no URL printed");
+    assert!(url.ends_with('/'), "{url}");
+
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .into();
+    let mut res = agent.get(format!("{url}api/repo")).call().unwrap();
+    assert_eq!(res.status(), 200);
+    let json: serde_json::Value = res.body_mut().read_json().unwrap();
+    assert!(json.is_object(), "{json}");
+
+    let mut res = agent.get(&url).call().unwrap();
+    assert_eq!(res.status(), 200);
+    let html = res.body_mut().read_to_string().unwrap();
+    assert!(html.to_lowercase().contains("<!doctype html"), "{html}");
+}
+
+#[test]
+fn serve_rejects_a_bad_dev_url() {
     let bin_dir = tempfile::tempdir().unwrap();
     let bin = fake(bin_dir.path(), "0.9.128");
     let repo = repo();
     let out = cairn(Some(&bin))
-        .args(["serve", "--no-open", "--port", "0"])
+        .args(["serve", "--no-open", "--dev", "localhost:5173"])
         .arg(repo.path())
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(stdout(&out).contains("nodes: 3"));
-    assert!(stderr(&out).contains("not available yet"));
+    assert!(stderr(&out).contains("--dev"), "{}", stderr(&out));
 }
