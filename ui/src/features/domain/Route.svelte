@@ -6,7 +6,7 @@
   import { nodeHash, type CanvasProps } from "../../lib/workspace";
   import { domains } from "./domains.svelte";
   import GraphOnly from "./GraphOnly.svelte";
-  import { DOMAIN_CARD, domainsOf, place, stepCounts, type DomainFlow, type Node } from "./model";
+  import { DOMAIN_CARD, domainsOf, fitScale, place, stepCounts, type DomainFlow, type Node } from "./model";
 
   // Optional so tests can render the view alone; the shell always passes it.
   let { workspace }: Partial<CanvasProps> = $props();
@@ -16,7 +16,13 @@
 
   const view = $derived(domains.view);
   const ready = $derived(view && view.status !== "agent_required" ? view : null);
-  const placed = $derived(ready ? place(ready) : null);
+  let stageW = $state(0);
+  let stageH = $state(0);
+  // Re-laid out only when the stage changes by a noticeable step, not on every pixel of a resize.
+  const stage = $derived(stageW > 0 ? { width: Math.round(stageW / 40) * 40, height: Math.round(stageH / 40) * 40 } : undefined);
+  const placed = $derived(ready ? place(ready, stage) : null);
+  /** Shrink to fit the stage, but never below what stays readable; past that the stage scrolls. */
+  const scale = $derived(placed && stage ? Math.max(0.75, fitScale(placed, stageW, stageH)) : 1);
   const counts = $derived(ready ? stepCounts(ready) : new Map<string, number>());
   const nodeById = $derived(new Map<string, Node>((ready?.nodes ?? []).map((n) => [n.id, n])));
   const nameOf = $derived(new Map((ready?.domains ?? []).map((d) => [d.id, d.name])));
@@ -71,8 +77,9 @@
       </p>
     {/if}
     <div class="body">
-      <div class="stage" role="region" aria-label="Domain map">
-        <div class="plane" style:width="{placed.width}px" style:height="{placed.height}px">
+      <div class="stage" role="region" aria-label="Domain map" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+        <div class="fit" style:width="{placed.width * scale}px" style:height="{placed.height * scale}px">
+        <div class="plane" style:width="{placed.width}px" style:height="{placed.height}px" style:transform="scale({scale})">
           <svg class="edges" width={placed.width} height={placed.height} aria-hidden="true">
             <defs>
               <marker id="domain-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -109,16 +116,17 @@
               </button>
               <p class="summary">{d.summary.text}</p>
               <ul class="entities" aria-label="Code in {d.name}">
-                {#each d.entities.slice(0, 5) as id (id)}
+                {#each d.entities.slice(0, 4) as id (id)}
                   <li><a href={nodeHash(id)} title={where(id)} aria-current={selected === id || undefined}>{label(id)}</a></li>
                 {/each}
-                {#if d.entities.length > 5}<li class="more">+{d.entities.length - 5}</li>{/if}
+                {#if d.entities.length > 4}<li class="more">+{d.entities.length - 4}</li>{/if}
               </ul>
               <footer>
                 {counts.get(d.id) ?? 0} {counts.get(d.id) === 1 ? "step" : "steps"} · {flowsOf(d.id)} {flowsOf(d.id) === 1 ? "flow" : "flows"}
               </footer>
             </article>
           {/each}
+        </div>
         </div>
       </div>
 
@@ -210,13 +218,14 @@
     background-image: radial-gradient(circle, var(--border) 1px, transparent 1px);
     background-size: 22px 22px;
   }
-  .plane { position: relative; margin: 0 auto; }
+  .fit { margin: 0 auto; }
+  .plane { position: relative; transform-origin: 0 0; }
   .edges { position: absolute; inset: 0; overflow: visible; }
   .edge { fill: none; stroke: var(--border-strong); stroke-width: 1.6; transition: stroke 120ms var(--ease), opacity 120ms var(--ease); }
   .edge.on { stroke: var(--accent); stroke-width: 2.4; }
   .edge.off, .count.off { opacity: 0.25; }
   marker path { fill: var(--muted); }
-  .count { font-size: 11px; fill: var(--muted); text-anchor: middle; }
+  .count { font-size: 11px; fill: var(--muted); text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
 
   .card {
     position: absolute;
@@ -258,6 +267,7 @@
     padding: 0 0.35rem;
   }
   .summary {
+    flex: none;
     margin: 0;
     color: var(--muted);
     font-size: var(--text-sm);
@@ -267,7 +277,7 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .entities { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  .entities { flex: none; list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1); max-height: 3.7rem; overflow: hidden; }
   .entities a, .cites a, .more, .in {
     display: inline-block;
     max-width: 11rem;

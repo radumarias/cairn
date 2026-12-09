@@ -43,3 +43,19 @@ describe("domain model", () => {
       }
   });
 });
+
+describe("domain layout on a narrow stage", () => {
+  it("wraps the cards into rows when a row fits the stage better than a line", () => {
+    const four: DomainView = {
+      ...view,
+      domains: ["a", "b", "c", "d"].map((k) => ({ id: `domain:${k}`, name: k, summary: { text: k, source: "agent" as const }, entities: ["n"] })),
+      flows: [{ id: "flow:f", name: "F", steps: ["a", "b", "c", "d"].map((k) => ({ text: k, within: `domain:${k}`, cites: ["n"] })) }],
+    };
+    const wide = place(four, { width: 2000, height: 600 });
+    expect(new Set(Object.values(wide.positions).map((p) => p.y)).size).toBe(1);
+    const narrow = place(four, { width: 700, height: 600 });
+    expect(new Set(Object.values(narrow.positions).map((p) => p.y)).size).toBe(2);
+    expect(narrow.width).toBeLessThanOrEqual(700);
+    expect(narrow.edges).toHaveLength(3);
+  });
+});

@@ -10,8 +10,8 @@ export type DomainFlow = Schemas["DomainFlow"];
 export type Node = Schemas["Node"];
 
 /** Card size in canvas pixels. Fixed, so nothing is measured in the DOM. */
-export const DOMAIN_CARD = { width: 288, height: 188 } as const;
-const GAP = { rank: 120, node: 56, margin: 32 } as const;
+export const DOMAIN_CARD = { width: 264, height: 204 } as const;
+const GAP = { rank: 120, node: 56, margin: 24 } as const;
 
 /** Where a flow goes from one domain to another: one per pair, with the flows that do it. */
 export interface Crossing {
@@ -54,16 +54,61 @@ export interface Placed {
   height: number;
 }
 
-/** Lay the domain cards out left to right along the flows; domains no flow reaches go in the last column. */
-export function place(view: Pick<DomainView, "domains" | "flows">): Placed {
+/** How much a layout must shrink to fit a box of `width` by `height` (1 when it fits). */
+export function fitScale(p: Pick<Placed, "width" | "height">, width: number, height: number): number {
+  if (p.width <= 0 || p.height <= 0 || width <= 0 || height <= 0) return 1;
+  return Math.min(1, width / p.width, height / p.height);
+}
+
+/**
+ * Lay the domain cards out along the flows, left to right or top to bottom,
+ * whichever fits a stage of `stage` pixels at the larger scale (left to right on a tie
+ * or with no stage).
+ */
+export function place(view: Pick<DomainView, "domains" | "flows">, stage?: { width: number; height: number }): Placed {
+  const lr = placeDir(view, "LR");
+  if (!stage) return lr;
+  // Left to right reads best, then top to bottom, then rows: each must fit clearly better to win.
+  let best = lr;
+  const order = Object.entries(lr.positions)
+    .sort(([, a], [, b]) => a.x - b.x || a.y - b.y)
+    .map(([id]) => id);
+  for (const c of [placeDir(view, "TB"), ...[2, 3, 4].filter((n) => n < order.length).map((n) => placeRows(view, order, n))]) {
+    if (fitScale(c, stage.width, stage.height) > fitScale(best, stage.width, stage.height) * 1.05) best = c;
+  }
+  return best;
+}
+
+/** Cards in rows of `cols`, in `order` (the left-to-right order along the flows). */
+function placeRows(view: Pick<DomainView, "domains" | "flows">, order: string[], cols: number): Placed {
+  const { width: W, height: H } = DOMAIN_CARD;
+  const gapX = 80;
+  const gapY = GAP.node * 1.2;
+  const positions: Placed["positions"] = {};
+  order.forEach((id, i) => {
+    positions[id] = { x: GAP.margin + (i % cols) * (W + gapX), y: GAP.margin + Math.floor(i / cols) * (H + gapY) };
+  });
+  const rows = Math.ceil(order.length / cols);
+  const width = GAP.margin * 2 + cols * W + (cols - 1) * gapX;
+  const height = GAP.margin * 2 + rows * H + (rows - 1) * gapY;
+  return { positions, edges: edgesFor(view, positions), width, height };
+}
+
+/** The crossings between placed cards, routed. */
+function edgesFor(view: Pick<DomainView, "flows">, positions: Placed["positions"]): Placed["edges"] {
+  return crossings(view)
+    .filter((c) => positions[c.from] && positions[c.to])
+    .map((c) => ({ ...c, ...route(positions[c.from]!, positions[c.to]!) }));
+}
+
+function placeDir(view: Pick<DomainView, "domains" | "flows">, rankdir: "LR" | "TB"): Placed {
   const { width: W, height: H } = DOMAIN_CARD;
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: "LR", ranksep: GAP.rank, nodesep: GAP.node, marginx: GAP.margin, marginy: GAP.margin });
+  g.setGraph({ rankdir, ranksep: rankdir === "LR" ? GAP.rank : GAP.rank * 0.6, nodesep: GAP.node, marginx: GAP.margin, marginy: GAP.margin });
   g.setDefaultEdgeLabel(() => ({}));
   const ids = new Set(view.domains.map((d) => d.id));
   for (const d of view.domains) g.setNode(d.id, { width: W, height: H });
-  const cross = crossings(view).filter((c) => ids.has(c.from) && ids.has(c.to));
-  for (const c of cross) g.setEdge(c.from, c.to);
+  for (const c of crossings(view)) if (ids.has(c.from) && ids.has(c.to)) g.setEdge(c.from, c.to);
   dagre.layout(g);
 
   const positions: Placed["positions"] = {};
@@ -78,11 +123,7 @@ export function place(view: Pick<DomainView, "domains" | "flows">): Placed {
     height = Math.max(height, y + H + GAP.margin);
   }
 
-  const edges = cross.map((c) => {
-    const a = positions[c.from]!;
-    const b = positions[c.to]!;
-    return { ...c, ...route(a, b) };
-  });
+  const edges = edgesFor(view, positions);
   return { positions, edges, width, height };
 }
 

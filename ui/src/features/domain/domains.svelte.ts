@@ -5,8 +5,6 @@ import type { DomainView } from "./model";
 
 /** The one line the switch and the view show when no agent has built the view. */
 export const NO_AGENT_REASON = "No domain view yet: it is built by a local agent, and none has built one for this repository.";
-/** How to build one. */
-export const HOW_TO_BUILD = "Run cairn bake with a signed-in local agent (such as Claude Code) to build it.";
 
 class Domains {
   view = $state.raw<DomainView | null>(null);

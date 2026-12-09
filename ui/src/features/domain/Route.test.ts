@@ -73,7 +73,7 @@ describe("Domain view", () => {
   it("without an agent says why and offers what the graph alone shows", async () => {
     body = noAgent;
     render(Route);
-    expect(await screen.findByText("No domain view for this repository")).toBeInTheDocument();
+    expect(await screen.findByText("The domain view needs a local agent")).toBeInTheDocument();
     expect(screen.getByText(/built by a local agent, and none has built one/)).toBeInTheDocument();
     const areas = await screen.findByRole("list", { name: "Areas" });
     const first = within(areas).getAllByRole("link")[0]!;

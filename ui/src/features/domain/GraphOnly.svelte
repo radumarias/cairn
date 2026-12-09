@@ -5,7 +5,7 @@
   import { get, type Schemas } from "../../api/client";
   import { nodeHash } from "../../lib/workspace";
   import { crumbHash } from "../canvas/url";
-  import { HOW_TO_BUILD, NO_AGENT_REASON } from "./domains.svelte";
+  import { NO_AGENT_REASON } from "./domains.svelte";
 
   let { reason = NO_AGENT_REASON }: { reason?: string } = $props();
 
@@ -27,9 +27,9 @@
   <div class="notice" role="status">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2.5" /><circle cx="18" cy="7" r="2.5" /><circle cx="12" cy="17.5" r="2.5" /><path d="M8.3 8.2l2.4 7M15.7 8.2l-2.4 7M8.5 7h7" /></svg>
     <div>
-      <h3>No domain view for this repository</h3>
+      <h3>The domain view needs a local agent</h3>
       <p class="reason">{reason}</p>
-      <p class="how">{HOW_TO_BUILD} Every domain and step it writes must cite code in the graph; the rest is dropped.</p>
+      <p class="how">Run <code>cairn bake</code> with a signed-in local agent (such as Claude Code) to build it. Every domain and step it writes must cite code in the graph; the rest is dropped.</p>
     </div>
   </div>
 
@@ -115,5 +115,6 @@
   }
   .chip:hover { color: var(--accent); border-color: var(--accent-line); }
   .muted { color: var(--muted); }
+  code { font-family: var(--mono); color: var(--text); }
   .error { color: var(--danger); }
 </style>
