@@ -35,9 +35,9 @@ pub struct Baked {
     pub domain_note: Option<String>,
 }
 
-/// Runs `bake`: the graph is made current, then the bundle written. An agent
-/// is used only to build a domain view that is not yet kept; without one,
-/// everything else is still baked.
+/// Runs `bake`: the graph is made current, then the bundle written. The local
+/// agent is asked only to build a domain view that is not yet kept for this
+/// graph; without one, everything else is still baked.
 pub fn run(engine: &Engine, path: &Path) -> Result<()> {
     let prepared = load(engine, path)?;
     let snapshot =
@@ -69,6 +69,9 @@ pub async fn bake(
 ) -> Result<Baked> {
     let dir = bundle_dir(repo);
     let store = Store::open(repo).context("cannot open the cache")?;
+    // Merge what the bundle already holds first, so baking from a checkout with
+    // a partial cache adds to the team's lessons instead of replacing them.
+    bundle::import(&store, &dir).context("cannot read the existing bundle")?;
     let exported = bundle::export(&store, &dir, Some(repo)).context("cannot export narrations")?;
     let names: Vec<(String, String)> = snapshot
         .areas()
@@ -93,8 +96,17 @@ pub async fn bake(
     let (domains, domain_note) =
         match domain::ensure(repo, &input, provider, &BuildOptions::default()).await {
             Ok(ensured) => {
-                ensured.kept().export_to(&dir)?;
-                (true, None)
+                let kept = ensured.kept();
+                let json = serde_json::to_string(kept).unwrap_or_default();
+                if bundle::looks_private(&json, repo.to_str()) {
+                    (
+                        false,
+                        Some("it holds an absolute path or an email address".to_owned()),
+                    )
+                } else {
+                    kept.export_to(&dir)?;
+                    (true, None)
+                }
             }
             Err(DomainError::NoAgent) => (
                 false,
@@ -102,6 +114,10 @@ pub async fn bake(
             ),
             Err(e) => (false, Some(e.to_string())),
         };
+    if !domains {
+        // A view left from an earlier bake describes another graph.
+        let _ = std::fs::remove_file(dir.join("domains.json"));
+    }
     Ok(Baked {
         dir,
         narrations: exported.narrations,
@@ -263,6 +279,42 @@ mod tests {
         let baked = bake(a.path(), &snap, None).await.unwrap();
         assert!(!baked.domains && baked.domain_note.is_some());
         assert!(baked.dir.join(bundle::NARRATIONS_FILE).exists());
+        assert!(!baked.dir.join("domains.json").exists());
+    }
+
+    #[tokio::test]
+    async fn baking_from_an_empty_cache_keeps_the_bundle_and_a_leaky_domain_view_is_left_out() {
+        let (a, snap) = checkout();
+        let store = Arc::new(Store::open(a.path()).unwrap());
+        let answer = json!({"sentences": [
+            {"text": "run is the entry point.", "citations": [{"file": "src/a.rs", "line": 3}]}
+        ]});
+        let p = provider(vec![Ok(answer)]);
+        Narrator::new(Some(p), store)
+            .narrate(&input(CODE), ReaderLevel::Intermediate)
+            .await;
+        bake(a.path(), &snap, None).await.unwrap();
+
+        // Another checkout starts with the committed bundle and an empty cache.
+        let (b, snap_b) = checkout();
+        copy_dir(&bundle_dir(a.path()), &bundle_dir(b.path()));
+        Kept {
+            format: KEPT_FORMAT,
+            graph_hash: graph_hash(snap_b.graph()),
+            prompt_version: PROMPT_VERSION.into(),
+            provider: "scripted".into(),
+            domains: vec![],
+            flows: vec![cairn_core::DomainFlow {
+                id: "f".into(),
+                name: "mail ana@example.com".into(),
+                steps: vec![],
+            }],
+        }
+        .save(b.path())
+        .unwrap();
+        let baked = bake(b.path(), &snap_b, None).await.unwrap();
+        assert_eq!(baked.narrations, 1);
+        assert!(!baked.domains, "{baked:?}");
         assert!(!baked.dir.join("domains.json").exists());
     }
 

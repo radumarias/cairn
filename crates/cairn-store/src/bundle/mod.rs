@@ -136,12 +136,18 @@ pub struct Imported {
 
 /// True when `s` holds something that ties it to one machine or person: an
 /// absolute path (Unix home or system directories, a Windows drive, a UNC
-/// path), `root` (the repository's absolute path), or an email address.
-fn is_private(s: &str, root: Option<&str>) -> bool {
+/// path), `root` (the repository's absolute path), or an email address. A
+/// directory name only counts at the start of a path: `src/pages/home/` is fine.
+pub fn looks_private(s: &str, root: Option<&str>) -> bool {
     if root.is_some_and(|r| r.len() > 1 && s.contains(r)) {
         return true;
     }
-    const PREFIXES: [&str; 9] = [
+    // JSON escapes for whitespace would otherwise glue onto the next word.
+    let s = s
+        .replace("\\n", " ")
+        .replace("\\t", " ")
+        .replace("\\r", " ");
+    const PREFIXES: [&str; 13] = [
         "/home/",
         "/Users/",
         "/root/",
@@ -151,19 +157,37 @@ fn is_private(s: &str, root: Option<&str>) -> bool {
         "/mnt/",
         "/etc/",
         "/opt/",
+        "/Volumes/",
+        "/srv/",
+        "/usr/",
+        "/workspace/",
     ];
-    if PREFIXES.iter().any(|p| s.contains(p)) || s.contains("\\\\") && s.contains(":\\") {
+    let starts_path = |i: usize| {
+        s[..i]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '~')))
+    };
+    if PREFIXES
+        .iter()
+        .any(|p| s.match_indices(p).any(|(i, _)| starts_path(i)))
+    {
         return true;
     }
     let b = s.as_bytes();
     // `C:\` or `C:/` (not the `p:/` inside `http://`: a drive letter stands alone).
-    let drive = (0..b.len().saturating_sub(2)).any(|i| {
+    let drive = (0..b.len().saturating_sub(3)).any(|i| {
         b[i].is_ascii_alphabetic()
             && b[i + 1] == b':'
-            && (b[i + 2] == b'\\' || b[i + 2] == b'/' && b.get(i + 3) != Some(&b'/'))
+            && (b[i + 2] == b'\\' || b[i + 2] == b'/' && b[i + 3] != b'/')
+            && (b[i + 3].is_ascii_alphanumeric() || b[i + 3] == b'\\')
             && (i == 0 || !b[i - 1].is_ascii_alphanumeric())
     });
-    drive || has_email(s)
+    // `\\host\share` (a UNC path), as written or as JSON escapes it.
+    let unc = s
+        .match_indices("\\\\")
+        .any(|(i, _)| b.get(i + 2).is_some_and(|c| c.is_ascii_alphanumeric()));
+    drive || unc || has_email(&s)
 }
 
 fn has_email(s: &str) -> bool {
@@ -172,12 +196,16 @@ fn has_email(s: &str) -> bool {
             .chars()
             .next_back()
             .is_some_and(char::is_alphanumeric);
-        let after = &s[i + 1..];
-        let dom: String = after
+        let dom: String = s[i + 1..]
             .chars()
             .take_while(|c| c.is_alphanumeric() || matches!(c, '.' | '-'))
             .collect();
-        before && dom.contains('.') && !dom.ends_with('.') && !dom.starts_with('.')
+        let dom = dom.trim_matches(|c| c == '.' || c == '-');
+        // A real domain ends in a label of letters (`lodash@4.17.21` is a version).
+        before
+            && dom.rsplit_once('.').is_some_and(|(h, tld)| {
+                !h.is_empty() && tld.len() >= 2 && tld.chars().all(char::is_alphabetic)
+            })
     })
 }
 
@@ -249,7 +277,7 @@ pub fn export(
             e.language,
             e.text
         );
-        if is_private(&whole, root.as_deref()) {
+        if looks_private(&whole, root.as_deref()) {
             out.skipped += 1;
         } else {
             entries.push(e);
@@ -263,6 +291,8 @@ pub fn export(
             &a.language,
             &a.provider,
             &a.model,
+            &a.prompt_version,
+            &a.content_hash,
         )
             .cmp(&(
                 &b.slot_kind,
@@ -271,6 +301,8 @@ pub fn export(
                 &b.language,
                 &b.provider,
                 &b.model,
+                &b.prompt_version,
+                &b.content_hash,
             ))
     });
     out.narrations = entries.len();
@@ -288,7 +320,7 @@ pub fn export(
 pub fn write_areas(dir: &Path, areas: &[(String, String)]) -> Result<usize, BundleError> {
     let mut list: Vec<AreaName> = areas
         .iter()
-        .filter(|(_, n)| !is_private(n, None))
+        .filter(|(_, n)| !looks_private(n, None))
         .map(|(id, name)| AreaName {
             id: id.clone(),
             name: name.clone(),
@@ -328,7 +360,8 @@ pub fn import(store: &Store, dir: &Path) -> Result<Imported, BundleError> {
         let valid = SLOT_KINDS.contains(&e.slot_kind.as_str())
             && e.content_hash != LATEST_MARKER
             && !e.content_hash.is_empty()
-            && !e.text.is_empty();
+            && serde_json::from_str::<cairn_core::Narration>(&e.text)
+                .is_ok_and(|n| !n.sentences.is_empty());
         if !valid {
             out.skipped += 1;
             continue;
@@ -368,6 +401,26 @@ pub fn import(store: &Store, dir: &Path) -> Result<Imported, BundleError> {
                 e.language,
                 e.content_hash,
                 now
+            ],
+        )
+        .map_err(StoreError::from)?;
+        // A marker whose narration was pruned points at nothing: move it here.
+        tx.execute(
+            "UPDATE narration SET text=?9 WHERE slot_kind=?1 AND slot_id=?2 AND content_hash=?3 \
+             AND prompt_version=?4 AND provider=?5 AND model=?6 AND level=?7 AND language=?8 \
+             AND text != ?9 AND NOT EXISTS (SELECT 1 FROM narration o WHERE o.slot_kind=?1 \
+             AND o.slot_id=?2 AND o.content_hash=narration.text AND o.prompt_version=?4 \
+             AND o.provider=?5 AND o.model=?6 AND o.level=?7 AND o.language=?8)",
+            params![
+                e.slot_kind,
+                e.slot_id,
+                LATEST_MARKER,
+                e.prompt_version,
+                e.provider,
+                e.model,
+                e.level,
+                e.language,
+                e.content_hash
             ],
         )
         .map_err(StoreError::from)?;
@@ -436,10 +489,13 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), BundleError> {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::File::create(&tmp).and_then(|mut f| f.write_all(&json))?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
+    let written = std::fs::File::create(&tmp)
+        .and_then(|mut f| f.write_all(&json))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
-    })?;
+        return Err(e.into());
+    }
     Ok(())
 }
 

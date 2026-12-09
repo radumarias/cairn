@@ -62,7 +62,9 @@ enum Command {
     /// Export narrations, area names and the domain view to .cairn/bundle for the team.
     ///
     /// Commit the bundle: a checkout with no agent then shows the lessons for
-    /// unchanged code and marks the lessons of changed code stale.
+    /// unchanged code and marks the lessons of changed code stale. Lessons
+    /// already in the bundle are kept. If no domain view is kept for this graph,
+    /// the local agent is asked to build one; with no agent it is left out.
     Bake {
         /// Repository to bake.
         #[arg(default_value = ".")]

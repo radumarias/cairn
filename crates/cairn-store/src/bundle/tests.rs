@@ -18,9 +18,14 @@ fn key(id: &str, hash: &str) -> NarrationKey {
     }
 }
 
+/// A narration's stored JSON.
+fn n(text: &str) -> String {
+    format!(r#"{{"sentences":[{{"text":{text:?},"citations":[{{"file":"a.rs","line":1}}]}}]}}"#)
+}
+
 /// Puts a narration and the latest marker the way the narration cache does.
 fn put(s: &Store, id: &str, hash: &str, text: &str) {
-    s.put_narration(&key(id, hash), text).unwrap();
+    s.put_narration(&key(id, hash), &n(text)).unwrap();
     s.put_narration(&key(id, LATEST_MARKER), hash).unwrap();
 }
 
@@ -51,7 +56,7 @@ fn round_trip_keeps_hash_and_marks_changed_code_stale() {
     );
     assert_eq!(
         dst.get_narration(&key("n1", "h1")).unwrap().as_deref(),
-        Some("one")
+        Some(n("one").as_str())
     );
     // Changed code: no entry for the new hash, but the old one is the latest.
     assert_eq!(dst.get_narration(&key("n1", "h9")).unwrap(), None);
@@ -190,4 +195,63 @@ fn area_names_round_trip() {
     assert_eq!(got[0].id, "a");
     assert_eq!(got[1].name, "Beta");
     assert!(read_areas(&a.path().join("none")).unwrap().is_empty());
+}
+
+#[test]
+fn privacy_filter_catches_leaks_and_spares_lookalikes() {
+    for bad in [
+        "Report problems to ana@example.com.",
+        "see /home/ana/app",
+        "at \"/Users/ana/app\"",
+        r"C:\\Users\\ana",
+        r"\\\\build01\\share",
+        "line one\\n/home/ana/x",
+    ] {
+        assert!(looks_private(bad, None), "{bad}");
+    }
+    for ok in [
+        "src/pages/home/index.tsx",
+        "api/Users/UserController.cs and ./var/x",
+        "pinned to react@18.2.0",
+        "line\\n@app.route",
+        "Case A:\\n then B",
+        "http://localhost:3000/a",
+    ] {
+        assert!(!looks_private(ok, None), "{ok}");
+    }
+}
+
+#[test]
+fn a_marker_pointing_at_a_pruned_narration_moves_to_the_import() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let src = Store::open(a.path()).unwrap();
+    put(&src, "n1", "h2", "two");
+    export(&src, a.path(), None).unwrap();
+    let dst = Store::open(b.path()).unwrap();
+    put(&dst, "n1", "h1", "one");
+    dst.delete_narration(&key("n1", "h1")).unwrap();
+    import(&dst, a.path()).unwrap();
+    assert_eq!(
+        dst.get_narration(&key("n1", LATEST_MARKER))
+            .unwrap()
+            .as_deref(),
+        Some("h2")
+    );
+}
+
+#[test]
+fn text_that_is_not_a_narration_is_not_imported() {
+    let a = tempfile::tempdir().unwrap();
+    let s = Store::open(a.path()).unwrap();
+    s.put_narration(&key("n1", "h"), "just prose").unwrap();
+    export(&s, a.path(), None).unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let dst = Store::open(b.path()).unwrap();
+    assert_eq!(
+        import(&dst, a.path()).unwrap(),
+        Imported {
+            added: 0,
+            skipped: 1
+        }
+    );
 }
