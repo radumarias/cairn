@@ -12,14 +12,16 @@
 //! # Ok::<(), cairn_core::Error>(())
 //! ```
 //!
-//! Every generator reads in [learning order](crate::order): a step never comes
-//! before a step it depends on, unless the two are in one cycle. Ids are built
-//! from what a step is about, not from its position, so progress on a step
-//! survives a regenerated path: a path id is `orientation`,
-//! `core-abstractions` or `area-deep-dive/<area id>`. A step id is
-//! `orientation/<area id>`, `core-abstractions/<node id>`, or
-//! `area-deep-dive/<file item id>` (the file alone, not its area, so progress
-//! survives the areas being re-cut).
+//! Every generator but Follow a request reads in [learning
+//! order](crate::order): a step never comes before a step it depends on,
+//! unless the two are in one cycle. Follow a request reads in call order
+//! instead, caller first, as execution goes. Ids are built from what a step
+//! is about, not from its position, so progress on a step survives a
+//! regenerated path: a path id is `orientation`, `core-abstractions`,
+//! `follow-request` or `area-deep-dive/<area id>`. A step id is
+//! `orientation/<area id>`, `core-abstractions/<node id>`,
+//! `follow-request/<node id>`, or `area-deep-dive/<file item id>` (the file
+//! alone, not its area, so progress survives the areas being re-cut).
 //!
 //! | Generator | Module | State |
 //! | --- | --- | --- |

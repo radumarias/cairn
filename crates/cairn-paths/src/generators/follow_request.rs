@@ -29,14 +29,17 @@
 //! functions in at least [`HUB_MIN_FILES`] files, is never a hop on the
 //! chain: it would lead the reader away from the request into shared code.
 //!
-//! **Chain.** Each node gets the value of the best chain from it, computed
+//! **Chain.** Each node gets the worth of the best chain from it, computed
 //! once over the condensation of the trusted call graph (cycles are
-//! strongly connected components, through [`Order`]): the most a chain can
-//! gain, where a hop gains 1 when `EXTRACTED` and its score when `INFERRED`.
-//! The walk follows the callee whose hop plus chain value is highest, so it
-//! goes where the request goes furthest and, at equal length, over extracted
-//! and better-scored edges; ties fall to the node id. It never visits a node
-//! twice and stops at a leaf or after [`MAX_FOLLOW_STEPS`] steps.
+//! strongly connected components, through [`Order`]): first how many hops
+//! the chain has, then how sure they are, where a hop counts 1 when
+//! `EXTRACTED` and its score when `INFERRED`. The walk follows the callee
+//! whose hop and chain are worth most, so it goes where the request goes
+//! furthest and, at equal length, over extracted and better-scored edges;
+//! ties fall to the node id. Every member of a cycle (recursion) is worth
+//! the cycle's best way out, and the walk takes a shortest way inside the
+//! cycle to the member that leaves it best, then leaves. It never visits a
+//! node twice and stops at a leaf or after [`MAX_FOLLOW_STEPS`] steps.
 //!
 //! **Side steps.** Every other callee of a step, trusted or not, hub or not,
 //! is offered as a [`SideStep`] with its hop, at most [`MAX_SIDE_STEPS`] per
@@ -158,6 +161,10 @@ impl Hop {
 pub enum SideReason {
     /// The chain through it is shorter than the one the path follows.
     Shorter,
+    /// The chain through it is as long or longer, but the path took
+    /// another: over a stronger edge, first by id at a full tie, or as the
+    /// way out of a cycle.
+    AsLong,
     /// It is a utility called from many places.
     Hub {
         /// How many production functions call it.
@@ -232,7 +239,7 @@ impl<'a> Curriculum<'a> {
             .min_by(|(a, am, av), (b, bm, bv)| {
                 bm.cmp(am)
                     .then(a.kind.cmp(&b.kind))
-                    .then(bv.total_cmp(av))
+                    .then(bv.cmp(av))
                     .then_with(|| a.node.cmp(&b.node))
             })
             .filter(|(_, moves, _)| *moves)?
@@ -254,8 +261,12 @@ struct Calls<'g> {
     out: HashMap<&'g NodeId, BTreeMap<&'g NodeId, Hop>>,
     /// Callee to how many production callers it has, and in how many files.
     callers: HashMap<&'g NodeId, (usize, usize)>,
-    /// The value of the best chain from each node.
-    value: HashMap<NodeId, f64>,
+    /// The worth of the best chain from each node.
+    value: HashMap<NodeId, Worth>,
+    /// The components of the walkable call graph.
+    order: Order<NodeId>,
+    /// For each member of a cycle that can be left: the way out.
+    cycle: HashMap<NodeId, Route>,
     /// A method's owner type, by name.
     owner: HashMap<&'g NodeId, &'g str>,
 }
@@ -331,9 +342,11 @@ impl<'g> Calls<'g> {
             out,
             callers,
             value: HashMap::new(),
+            order: Order::new(Vec::new(), Vec::new()),
+            cycle: HashMap::new(),
             owner,
         };
-        calls.value = calls.chain_values();
+        calls.chain_values();
         calls
     }
 
@@ -349,10 +362,22 @@ impl<'g> Calls<'g> {
         hop.is_trusted() && !self.is_hub(&hop.to)
     }
 
-    /// The value of the best chain from each node, over the condensation of
-    /// the walkable calls: callees come first in the order, so each value is
-    /// known before its callers need it. A call inside a cycle adds nothing.
-    fn chain_values(&self) -> HashMap<NodeId, f64> {
+    /// The walkable hops that leave `from`.
+    fn walkable_from<'s>(&'s self, from: &NodeId) -> impl Iterator<Item = &'s Hop> {
+        self.out
+            .get(from)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+            .filter(|h| self.walkable(h))
+    }
+
+    /// The worth of the best chain from each node, over the condensation of
+    /// the walkable calls: callees come first in the order, so each worth is
+    /// known before its callers need it. Every member of a cycle is worth
+    /// the cycle's best way out, and gets a route to it: from each member,
+    /// the next member on a shortest way, inside the cycle, to the member
+    /// that leaves it best.
+    fn chain_values(&mut self) {
         let mut ids: BTreeSet<&NodeId> = BTreeSet::new();
         let mut deps = Vec::new();
         for (&from, callees) in &self.out {
@@ -365,56 +390,133 @@ impl<'g> Calls<'g> {
             }
         }
         let order = Order::new(ids.into_iter().cloned(), deps);
-        let mut value: HashMap<NodeId, f64> = HashMap::new();
-        for e in order.entries() {
-            let best = self
-                .out
-                .get(&e.id)
-                .into_iter()
-                .flatten()
-                .filter(|(to, hop)| self.walkable(hop) && !order.same_component(&e.id, to))
-                .map(|(to, hop)| hop.gain() + value.get(*to).copied().unwrap_or(0.0))
-                .fold(0.0, f64::max);
-            value.insert(e.id.clone(), best);
+        let mut value: HashMap<NodeId, Worth> = HashMap::new();
+        let mut cycle: HashMap<NodeId, Route> = HashMap::new();
+        let entries = order.entries();
+        let mut i = 0;
+        while i < entries.len() {
+            let comp = entries[i].component;
+            let len = entries[i..]
+                .iter()
+                .take_while(|e| e.component == comp)
+                .count();
+            let mut members: Vec<&NodeId> = entries[i..i + len].iter().map(|e| &e.id).collect();
+            members.sort();
+            i += len;
+            // The best way out of the component from each member; the best
+            // of those, first by id at a tie.
+            let mut best: Option<(&NodeId, Worth)> = None;
+            for &m in &members {
+                let out = self
+                    .walkable_from(m)
+                    .filter(|h| !order.same_component(m, &h.to))
+                    .map(|h| value.get(&h.to).copied().unwrap_or_default().then(h))
+                    .max()
+                    .unwrap_or_default();
+                if best.is_none_or(|(_, b)| out > b) {
+                    best = Some((m, out));
+                }
+            }
+            let Some((star, worth)) = best else { continue };
+            for &m in &members {
+                value.insert(m.clone(), worth);
+            }
+            if members.len() < 2 || worth.hops == 0 {
+                continue;
+            }
+            // Breadth first from the way out, against the calls.
+            let inside: BTreeSet<&NodeId> = members.iter().copied().collect();
+            let mut callers: BTreeMap<&NodeId, Vec<&NodeId>> = BTreeMap::new();
+            for &m in &members {
+                for h in self.walkable_from(m) {
+                    if let Some(&to) = inside.get(&h.to) {
+                        callers.entry(to).or_default().push(m);
+                    }
+                }
+            }
+            let mut toward: HashMap<&NodeId, &NodeId> = HashMap::new();
+            let mut reached: BTreeSet<&NodeId> = BTreeSet::from([star]);
+            let mut queue = std::collections::VecDeque::from([star]);
+            while let Some(y) = queue.pop_front() {
+                for &x in callers.get(y).into_iter().flatten() {
+                    if reached.insert(x) {
+                        toward.insert(x, y);
+                        queue.push_back(x);
+                    }
+                }
+            }
+            for &m in &members {
+                cycle.insert(
+                    m.clone(),
+                    Route {
+                        exit_at: star.clone(),
+                        toward: toward.get(m).map(|&t| t.clone()),
+                    },
+                );
+            }
         }
-        value
+        self.value = value;
+        self.order = order;
+        self.cycle = cycle;
     }
 
-    fn value(&self, id: &NodeId) -> f64 {
-        self.value.get(id).copied().unwrap_or(0.0)
+    fn value(&self, id: &NodeId) -> Worth {
+        self.value.get(id).copied().unwrap_or_default()
     }
 
-    /// What a hop is worth to the walk: its gain plus the chain after it.
-    fn worth(&self, hop: &Hop) -> f64 {
-        hop.gain() + self.value(&hop.to)
+    /// What a hop is worth to the walk: the hop, then the chain after it.
+    fn worth(&self, hop: &Hop) -> Worth {
+        self.value(&hop.to).then(hop)
     }
 
-    /// The hop the walk takes from `from`, avoiding `seen`.
+    /// The hop the walk takes from `from`, avoiding `seen`: the
+    /// [best](Self::best) one. Inside a cycle that
+    /// can be left, the walk takes the route to the way out, then leaves.
     fn next(&self, from: &NodeId, seen: &BTreeSet<NodeId>) -> Option<&Hop> {
-        self.out
-            .get(from)?
-            .values()
-            .filter(|h| self.walkable(h) && !seen.contains(&h.to))
-            .max_by(|a, b| {
-                self.worth(a)
-                    .total_cmp(&self.worth(b))
-                    .then_with(|| stronger(a, b))
-                    .then_with(|| b.to.cmp(&a.to))
-            })
+        let fresh = |h: &&Hop| !seen.contains(&h.to);
+        if let Some(route) = self.cycle.get(from) {
+            if *from == route.exit_at {
+                let out = self
+                    .walkable_from(from)
+                    .filter(fresh)
+                    .filter(|h| !self.order.same_component(from, &h.to));
+                if let Some(h) = self.best(out) {
+                    return Some(h);
+                }
+            } else if let Some(t) = &route.toward
+                && !seen.contains(t)
+                && let Some(h) = self.out.get(from).and_then(|m| m.get(t))
+            {
+                return Some(h);
+            }
+        }
+        self.best(self.walkable_from(from).filter(fresh))
+    }
+
+    /// The hop worth most, then the strongest, then the first by id.
+    fn best<'s>(&self, hops: impl Iterator<Item = &'s Hop>) -> Option<&'s Hop> {
+        hops.max_by(|a, b| {
+            self.worth(a)
+                .cmp(&self.worth(b))
+                .then_with(|| stronger(a, b))
+                .then_with(|| b.to.cmp(&a.to))
+        })
     }
 
     /// The chain from `entry`, as a path.
     fn follow(&self, c: &Curriculum<'_>, entry: EntryPoint) -> FollowRequest {
         let mut chain: Vec<(NodeId, Option<Hop>)> = vec![(entry.node.clone(), None)];
         let mut seen: BTreeSet<NodeId> = BTreeSet::from([entry.node.clone()]);
-        let mut truncated = false;
+        // The hop the walk would take after the last step, when the path is
+        // cut short.
+        let mut pending: Option<Hop> = None;
         loop {
             let at = &chain[chain.len() - 1].0;
             let Some(hop) = self.next(at, &seen) else {
                 break;
             };
             if chain.len() == MAX_FOLLOW_STEPS {
-                truncated = true;
+                pending = Some(hop.clone());
                 break;
             }
             seen.insert(hop.to.clone());
@@ -427,8 +529,11 @@ impl<'g> Calls<'g> {
         for (i, (id, via)) in chain.iter().enumerate() {
             let node = c.node(id);
             let name = node.map_or_else(|| id.to_string(), |n| self.display(n));
-            let next = chain.get(i + 1).map(|(n, _)| n);
-            let side = self.side_steps(id, next, &seen);
+            let taken = match chain.get(i + 1) {
+                Some((_, via)) => via.as_ref(),
+                None => pending.as_ref(),
+            };
+            let side = self.side_steps(id, taken, &seen);
 
             let title = match via {
                 None => format!("Execution starts in {name}"),
@@ -480,8 +585,8 @@ impl<'g> Calls<'g> {
                     super::step::list(&names)
                 ));
             }
-            if next.is_none() {
-                line.push_str(if truncated {
+            if i + 1 == chain.len() {
+                line.push_str(if pending.is_some() {
                     " The chain goes on; the path stops here to stay short."
                 } else if self.out.get(id).is_some_and(|m| !m.is_empty()) {
                     " The request ends here: what else it calls is already on the path, a utility or a guess."
@@ -508,7 +613,7 @@ impl<'g> Calls<'g> {
             },
             entry,
             steps: extra,
-            truncated,
+            truncated: pending.is_some(),
         }
     }
 
@@ -516,9 +621,11 @@ impl<'g> Calls<'g> {
     fn side_steps(
         &self,
         from: &NodeId,
-        next: Option<&NodeId>,
+        taken: Option<&Hop>,
         on_chain: &BTreeSet<NodeId>,
     ) -> Vec<SideStep> {
+        let next = taken.map(|h| &h.to);
+        let followed = taken.map(|h| self.worth(h)).unwrap_or_default();
         let mut side: Vec<SideStep> = self
             .out
             .get(from)
@@ -534,8 +641,10 @@ impl<'g> Calls<'g> {
                     SideReason::Hub {
                         callers: self.callers.get(*to).map_or(0, |c| c.0),
                     }
-                } else {
+                } else if self.worth(hop).hops < followed.hops {
                     SideReason::Shorter
+                } else {
+                    SideReason::AsLong
                 },
             })
             .collect();
@@ -543,7 +652,7 @@ impl<'g> Calls<'g> {
             b.hop
                 .is_trusted()
                 .cmp(&a.hop.is_trusted())
-                .then_with(|| self.worth(&b.hop).total_cmp(&self.worth(&a.hop)))
+                .then_with(|| self.worth(&b.hop).cmp(&self.worth(&a.hop)))
                 .then_with(|| a.node.cmp(&b.node))
         });
         side.truncate(MAX_SIDE_STEPS);
@@ -600,6 +709,50 @@ impl<'g> Calls<'g> {
     }
 }
 
+/// What a chain is worth: how many hops it has, then how sure they are
+/// (each hop adds [`Hop::gain`]). Length comes first, so the walk goes
+/// where the request goes furthest; sureness breaks ties.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Worth {
+    hops: u32,
+    sure: f64,
+}
+
+impl Worth {
+    /// This chain with `hop` in front of it.
+    fn then(self, hop: &Hop) -> Self {
+        Self {
+            hops: self.hops.saturating_add(1),
+            sure: self.sure + hop.gain(),
+        }
+    }
+}
+
+impl Eq for Worth {}
+
+impl PartialOrd for Worth {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Worth {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.hops
+            .cmp(&other.hops)
+            .then_with(|| self.sure.total_cmp(&other.sure))
+    }
+}
+
+/// How the walk leaves a cycle from one of its members.
+#[derive(Debug, Clone)]
+struct Route {
+    /// The member with the best way out.
+    exit_at: NodeId,
+    /// The next member on a shortest way to `exit_at`. `None` at `exit_at`.
+    toward: Option<NodeId>,
+}
+
 /// A type's name without generics: `NoteService<S>` reads `NoteService`.
 fn type_name(label: &str) -> &str {
     label.split('<').next().unwrap_or(label).trim()
@@ -610,6 +763,8 @@ fn type_name(label: &str) -> &str {
 /// depend on the order of the edges in `graph.json`.
 fn same_pair_order(a: &Hop, b: &Hop) -> Ordering {
     stronger(a, b)
+        .then_with(|| a.file.is_some().cmp(&b.file.is_some()))
+        .then_with(|| a.line.is_some().cmp(&b.line.is_some()))
         .then_with(|| b.file.cmp(&a.file))
         .then_with(|| b.line.cmp(&a.line))
 }
@@ -954,6 +1109,9 @@ mod tests {
         let f = follow(&g, None).unwrap();
         assert_eq!(chain(&f), ["main", "long", "deep", "y"]);
         assert_eq!(f.steps[0].side[0].node.as_str(), "short");
+        assert_eq!(f.steps[0].side[0].reason, SideReason::Shorter);
+        assert_eq!(f.steps[2].side[0].node.as_str(), "x");
+        assert_eq!(f.steps[2].side[0].reason, SideReason::AsLong);
         assert_eq!(f.path.path.steps[3].title, "deep calls y");
     }
 
@@ -1021,6 +1179,8 @@ mod tests {
         assert_eq!(f.path.path.steps.len(), MAX_FOLLOW_STEPS);
         assert!(f.truncated);
         assert!(f.path.why.last().unwrap().contains("The chain goes on"));
+        // Where the chain goes on is not offered as a side step.
+        assert!(f.steps.last().unwrap().side.is_empty());
         assert_sound(&g, &f);
     }
 
@@ -1084,6 +1244,57 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn recursion_does_not_hide_the_long_chain() {
+        // `p` and `q` call each other; only `q` leads on, far. A leaf `b`
+        // with a lower id must not win.
+        let g = synthetic(
+            &[
+                ("main", "src/main.rs"),
+                ("b", "src/b.rs"),
+                ("p", "src/p.rs"),
+                ("q", "src/q.rs"),
+                ("c", "src/c.rs"),
+                ("d", "src/d.rs"),
+                ("e", "src/e.rs"),
+            ],
+            &[
+                ("main", "p", "EXTRACTED", 1.0),
+                ("main", "b", "EXTRACTED", 1.0),
+                ("p", "q", "EXTRACTED", 1.0),
+                ("q", "p", "EXTRACTED", 1.0),
+                ("q", "c", "EXTRACTED", 1.0),
+                ("c", "d", "EXTRACTED", 1.0),
+                ("d", "e", "EXTRACTED", 1.0),
+            ],
+        );
+        let f = follow(&g, None).unwrap();
+        assert_eq!(chain(&f), ["main", "p", "q", "c", "d", "e"]);
+        // A larger cycle is crossed by its shortest way to the exit.
+        let g = synthetic(
+            &[
+                ("main", "src/main.rs"),
+                ("a", "src/a.rs"),
+                ("b", "src/b.rs"),
+                ("c", "src/c.rs"),
+                ("out", "src/out.rs"),
+                ("leaf", "src/leaf.rs"),
+            ],
+            &[
+                ("main", "a", "EXTRACTED", 1.0),
+                ("a", "b", "EXTRACTED", 1.0),
+                ("b", "c", "EXTRACTED", 1.0),
+                ("c", "a", "EXTRACTED", 1.0),
+                ("a", "c", "EXTRACTED", 1.0),
+                ("c", "out", "EXTRACTED", 1.0),
+                ("out", "leaf", "EXTRACTED", 1.0),
+            ],
+        );
+        let f = follow(&g, None).unwrap();
+        assert_eq!(chain(&f), ["main", "a", "c", "out", "leaf"]);
+        assert_sound(&g, &f);
     }
 
     #[test]

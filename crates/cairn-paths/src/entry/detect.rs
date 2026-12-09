@@ -78,16 +78,18 @@ fn is_library_root(file: &str) -> bool {
 }
 
 /// Whether a node of a library root is public. A Rust function is public
-/// when its signature starts with `pub` (unknown before enrichment, so
-/// taken as public); a Python name with a leading `_` is private; anything
-/// else counts as public.
+/// when its signature starts with a bare `pub` (not `pub(crate)` and the
+/// like); before enrichment the signature is unknown and it is taken as
+/// public. A Python name with a leading `_` is private; anything else
+/// counts as public.
 fn is_public(node: &Node) -> bool {
     let file = node.file.as_deref().unwrap_or_default();
     if file.ends_with(".rs") {
-        return node
-            .signature
-            .as_deref()
-            .is_none_or(|s| s.trim_start().starts_with("pub"));
+        return node.signature.as_deref().is_none_or(|s| {
+            s.trim_start()
+                .strip_prefix("pub")
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+        });
     }
     if file.ends_with(".py") {
         return !bare_name(node).starts_with('_');
@@ -148,32 +150,50 @@ impl Detector for BinaryTargets {
             else {
                 continue;
             };
-            let mut run: Vec<&Node> = cx
+            // Calls before imports, `main` before other names, then id.
+            let mut run: Vec<(bool, bool, &Node)> = cx
                 .graph()
                 .edges()
                 .filter(|e| e.source == file_node.id)
-                .filter(|e| {
-                    matches!(e.relation.as_str(), Relation::CALLS | "imports")
-                        && e.confidence != cairn_core::Confidence::Ambiguous
+                .filter(|e| e.confidence != cairn_core::Confidence::Ambiguous)
+                .filter_map(|e| {
+                    let calls = match e.relation.as_str() {
+                        Relation::CALLS => true,
+                        "imports" => false,
+                        _ => return None,
+                    };
+                    let n = cx.node(&e.target)?;
+                    (production_callable(n) && !is_method(n)).then_some((
+                        !calls,
+                        bare_name(n) != "main",
+                        n,
+                    ))
                 })
-                .filter_map(|e| cx.node(&e.target))
-                .filter(|n| production_callable(n) && !is_method(n))
                 .collect();
-            run.sort_by(|a, b| {
-                (bare_name(a) != "main", &a.id).cmp(&(bare_name(b) != "main", &b.id))
-            });
-            run.dedup_by(|a, b| a.id == b.id);
-            if let Some(n) = run.first() {
-                let target = n.file.as_deref().unwrap_or_default();
-                out.push(EntryPoint {
-                    node: n.id.clone(),
-                    kind: EntryKind::Binary,
-                    why: format!(
-                        "`{}` in {target} runs when the program starts: {file} calls it.",
-                        bare_name(n)
-                    ),
-                });
+            run.sort_by(|a, b| (a.0, a.1, &a.2.id).cmp(&(b.0, b.1, &b.2.id)));
+            run.dedup_by(|a, b| a.2.id == b.2.id);
+            let Some(&(imported, other_name, n)) = run.first() else {
+                continue;
+            };
+            // Of several names a root only imports, none called `main`,
+            // which one runs is not known.
+            if imported && other_name && run.len() > 1 {
+                continue;
             }
+            let how = if imported {
+                "imports it to run it"
+            } else {
+                "calls it"
+            };
+            out.push(EntryPoint {
+                node: n.id.clone(),
+                kind: EntryKind::Binary,
+                why: format!(
+                    "`{}` in {} runs when the program starts: {file} {how}.",
+                    bare_name(n),
+                    n.file.as_deref().unwrap_or_default()
+                ),
+            });
         }
         out
     }
@@ -231,6 +251,20 @@ impl Detector for LibraryRoots {
     }
 }
 
+/// Whether a callable is a test: enriched as one; or, in a test file, a
+/// node enrichment found to be a plain function or method named like a test
+/// (`test_x`, `testX`, `TestX`); or, before enrichment, any callable in a
+/// test file. Other functions in test files are helpers.
+fn is_test_fn(node: &Node) -> bool {
+    match node.kind {
+        NodeKind::Test => true,
+        NodeKind::Function | NodeKind::Method => {
+            is_test_node(node) && bare_name(node).to_ascii_lowercase().starts_with("test")
+        }
+        _ => is_test_node(node),
+    }
+}
+
 /// Every test function.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Tests;
@@ -243,7 +277,7 @@ impl Detector for Tests {
     fn detect(&self, cx: &Context<'_>) -> Vec<EntryPoint> {
         cx.nodes()
             .into_iter()
-            .filter(|n| in_repo(n) && is_callable(n) && is_test_node(n))
+            .filter(|n| in_repo(n) && is_callable(n) && is_test_fn(n))
             .map(|n| EntryPoint {
                 node: n.id.clone(),
                 kind: EntryKind::Test,
@@ -282,6 +316,49 @@ mod tests {
         ] {
             assert!(!is_binary_root(f), "{f}");
         }
+    }
+
+    fn node(label: &str, file: &str, kind: NodeKind, signature: Option<&str>) -> Node {
+        Node {
+            id: cairn_core::NodeId::new(label),
+            label: label.into(),
+            kind,
+            file: Some(file.into()),
+            span: None,
+            signature: signature.map(Into::into),
+            doc: None,
+            community: None,
+            content_hash: None,
+            category: NodeCategory::Code,
+            complexity: None,
+            summary: None,
+        }
+    }
+
+    #[test]
+    fn only_a_bare_pub_is_public() {
+        let f = |sig: Option<&str>| is_public(&node("f()", "src/lib.rs", NodeKind::Function, sig));
+        assert!(f(Some("pub fn f()")));
+        assert!(f(Some("pub async fn f()")));
+        assert!(f(None));
+        assert!(!f(Some("pub(crate) fn f()")));
+        assert!(!f(Some("pub(super) fn f()")));
+        assert!(!f(Some("fn f()")));
+        assert!(!f(Some("pubfn()")));
+        let py = |label: &str| is_public(&node(label, "pkg/__init__.py", NodeKind::Function, None));
+        assert!(py("run()"));
+        assert!(!py("_private()"));
+    }
+
+    #[test]
+    fn helpers_in_test_files_are_not_tests() {
+        let t = |label: &str, kind| is_test_fn(&node(label, "tests/helpers.py", kind, None));
+        assert!(t("test_store()", NodeKind::Function));
+        assert!(t("TestStore()", NodeKind::Method));
+        assert!(t("check()", NodeKind::Test));
+        assert!(!t("make_store()", NodeKind::Function));
+        // Before enrichment every callable in a test file counts.
+        assert!(t("make_store()", NodeKind::Unknown));
     }
 
     #[test]

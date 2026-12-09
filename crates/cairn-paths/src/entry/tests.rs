@@ -144,3 +144,72 @@ fn detectors_are_pluggable() {
     );
     assert!(Detectors::empty().detect(&Context::new(&g)).is_empty());
 }
+
+/// A graph where `pkg/__main__.py` relates to `pkg/app.py`'s functions by
+/// `(relation, target)` edges.
+fn dunder_main(edges: &[(&str, &str)]) -> cairn_graph::load::Graph {
+    use serde_json::json;
+    let mut links: Vec<serde_json::Value> = edges
+        .iter()
+        .map(|(rel, t)| {
+            json!({"source": "pkg_main", "target": t, "relation": rel,
+                   "confidence": "EXTRACTED", "confidence_score": 1.0})
+        })
+        .collect();
+    links.push(
+        json!({"source": "pkg_app_run", "target": "pkg_app_parse_args",
+                      "relation": "calls", "confidence": "EXTRACTED", "confidence_score": 1.0}),
+    );
+    let node = |id: &str, label: &str, file: &str| {
+        json!({"id": id, "label": label, "file_type": "code",
+               "source_file": file, "source_location": "L1"})
+    };
+    let doc = json!({
+        "directed": true, "multigraph": false,
+        "graph": {"schema_version": 1, "graphify_version": "0.9.128"},
+        "nodes": [
+            node("pkg_main", "__main__.py", "pkg/__main__.py"),
+            node("pkg_app_parse_args", "parse_args()", "pkg/app.py"),
+            node("pkg_app_run", "run()", "pkg/app.py"),
+        ],
+        "links": links,
+    });
+    cairn_graph::load::parse_graph(doc.to_string().as_bytes()).unwrap()
+}
+
+#[test]
+fn dunder_main_runs_what_it_calls_not_any_import() {
+    let binary = |g: &cairn_graph::load::Graph| {
+        BinaryTargets
+            .detect(&Context::new(g))
+            .into_iter()
+            .map(|e| (e.node.to_string(), e.why))
+            .collect::<Vec<_>>()
+    };
+    // Two imports, neither called `main`: which one runs is not known.
+    let g = dunder_main(&[
+        ("imports", "pkg_app_parse_args"),
+        ("imports", "pkg_app_run"),
+    ]);
+    assert!(binary(&g).is_empty());
+    // A call says which.
+    let g = dunder_main(&[
+        ("imports", "pkg_app_parse_args"),
+        ("imports", "pkg_app_run"),
+        ("calls", "pkg_app_run"),
+    ]);
+    assert_eq!(
+        binary(&g),
+        [(
+            "pkg_app_run".to_owned(),
+            "`run` in pkg/app.py runs when the program starts: pkg/__main__.py calls it."
+                .to_owned()
+        )]
+    );
+    // A single import is what the root runs.
+    let g = dunder_main(&[("imports", "pkg_app_run")]);
+    assert_eq!(
+        binary(&g)[0].1,
+        "`run` in pkg/app.py runs when the program starts: pkg/__main__.py imports it to run it."
+    );
+}
