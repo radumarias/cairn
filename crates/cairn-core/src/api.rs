@@ -232,9 +232,10 @@ pub struct DiffOverlay {
     pub status: DiffStatus,
     /// The commit the files on disk were compared with, as its full hash.
     pub base: Option<String>,
-    /// The nodes with a changed line inside their span, in the order of
-    /// their files and lines. A node that was removed is not in the graph,
-    /// so it is not listed.
+    /// The nodes with a changed line inside their span, or a place inside it
+    /// where lines were removed, in the order of their files and lines. A
+    /// file git does not track yet counts as changed in whole. A node that
+    /// was removed is not in the graph, so it is not listed.
     pub changed: Vec<NodeId>,
     /// The blast radius: the nodes that depend on a changed node, directly or
     /// through other nodes, nearest first. A node depends on another when an

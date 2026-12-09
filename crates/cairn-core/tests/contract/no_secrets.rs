@@ -37,9 +37,10 @@ const FORBIDDEN_WORDS: &[&str] = &[
 
 /// The one field that carries a forbidden word: the list of `Domain` objects
 /// in the domain view, which are parts of the product, not host names. The
-/// allowance holds only while the field is exactly that list.
+/// allowance holds only while the field is exactly that list, and only once.
 const DOMAINS_SCHEMA: &str = "DomainView";
 const DOMAINS_FIELD: &str = "domains";
+const DOMAINS_RUST_FILE: &str = "api.rs";
 const DOMAINS_RUST_LINE: &str = "domains: Vec<Domain>,";
 
 fn assert_field_is_allowed(owner: &str, field: &str) {
@@ -121,6 +122,7 @@ fn no_rust_type_has_a_field_for_a_key_or_a_service_address() {
     let mut sources = Vec::new();
     rust_sources(&src, &mut sources);
     let mut checked = 0;
+    let mut allowed = 0;
     for path in sources {
         let file = path
             .strip_prefix(&src)
@@ -146,7 +148,8 @@ fn no_rust_type_has_a_field_for_a_key_or_a_service_address() {
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
             if is_field {
                 checked += 1;
-                if line == DOMAINS_RUST_LINE {
+                if file == DOMAINS_RUST_FILE && line == DOMAINS_RUST_LINE {
+                    allowed += 1;
                     continue;
                 }
                 assert_field_is_allowed(&file, name);
@@ -156,5 +159,9 @@ fn no_rust_type_has_a_field_for_a_key_or_a_service_address() {
     assert!(
         checked > 40,
         "the scan finds the fields of the contract types, found {checked}"
+    );
+    assert_eq!(
+        allowed, 1,
+        "`{DOMAINS_FIELD}` is allowed once, as the list in `{DOMAINS_SCHEMA}`"
     );
 }

@@ -216,8 +216,11 @@ export interface paths {
          * Diff overlay
          * @description The nodes that changed since a git commit and the nodes that depend on
          *     them. The files are compared as they are on disk, which is the state
-         *     the graph describes, so uncommitted edits count as changes. A changed
-         *     line belongs to every node whose `span` holds it. No agent is involved.
+         *     the graph describes, so uncommitted edits count as changes, and a
+         *     file git does not track yet, unless it is ignored, counts as changed
+         *     in whole. A changed line belongs to every node whose `span` holds it;
+         *     lines that were removed belong to every node whose `span` holds the
+         *     place they were removed from. No agent is involved.
          */
         get: operations["getDiff"];
         put?: never;
@@ -1083,9 +1086,9 @@ export interface components {
             /** @description What happens, in one sentence of plain text. */
             text: string;
             /**
-             * @description The domain the step happens in; one of the response's domains. Two
-             *     steps in a row in different domains are where the flow crosses
-             *     from one domain to the other.
+             * @description The domain the step happens in; one of the response's domains. A
+             *     step is dropped with its domain. Two steps in a row in different
+             *     domains are where the flow crosses from one domain to the other.
              */
             within: components["schemas"]["DomainId"];
             /** @description The nodes the sentence rests on, most important first. Never empty. */
@@ -1123,8 +1126,7 @@ export interface components {
          *     still shown, what cited a node that is gone has been dropped, and code
          *     added since is not in it. `agent_required`: no view is kept and only
          *     a local agent can build one; it does not say whether an agent is
-         *     installed, which `listAgents` does. Everything else in the workspace
-         *     works without the view.
+         *     installed. Everything else in the workspace works without the view.
          * @example ready
          * @enum {string}
          */
@@ -1180,9 +1182,10 @@ export interface components {
             /** @description The commit the files on disk were compared with, as its full hash. */
             base: string | null;
             /**
-             * @description The nodes with a changed line inside their span, in the order of
-             *     their files and lines. A node that was removed is not in the
-             *     graph, so it is not listed.
+             * @description The nodes with a changed line inside their span, or a place inside
+             *     it where lines were removed, in the order of their files and
+             *     lines. A node that was removed is not in the graph, so it is not
+             *     listed.
              */
             changed: components["schemas"]["NodeId"][];
             /**

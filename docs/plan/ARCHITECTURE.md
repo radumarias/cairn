@@ -179,8 +179,9 @@ Taken in T03 on 2026-12-09. Each one is a rule for the tasks that follow.
 ### Decisions for the workspace
 
 Taken in UX0 ([#75](https://github.com/radumarias/cairn/issues/75)) on
-2026-12-09, for the tasks UX1 to UX10. None of these shapes or names is taken
-from Understand-Anything (R5).
+2026-12-09, for the tasks UX1 to UX10. The shapes were designed here, from the
+issue and this repository, without reading Understand-Anything's code or files
+(R5). The category and grade words are the ones the issue lists.
 
 | Decision | Reason |
 | --- | --- |
@@ -191,8 +192,8 @@ from Understand-Anything (R5).
 | Category counts sit on `HierarchyItem`, as a list with one entry for each category present in the item's subtree, the item itself included. | The chips of the current scope read the opened item and each card reads its own item, in the one `getHierarchy` call. A list keeps a new category from changing the shape. |
 | The domain view is `Domain`, `DomainFlow` and `FlowStep`. Flows are not nested in a domain: each step says which domain it is `within`, so a flow can cross domains. A domain's `entities` and a step's `cites` are node ids and are never empty. | A claim with no existing node behind it is dropped, as in narration, so every card leads to code. |
 | A step names its domain as `within`, not `domain`. The guard for R2 and R3 now refuses the plurals as well (`domains`, `hosts`, `endpoints`, `uris`), with one allowance: `DomainView.domains`, for as long as it is the list of `Domain` objects. | A field called `domain` reads as a host name. The list of domains has no other honest name, so the test names it as the exception and checks its type. |
-| `getDomains` only reads the view that is kept. It never starts an agent. `status` is `agent_required` when none is kept, whether or not an agent is installed (`listAgents` says that). | A `GET` that spends the developer's plan limits would be a surprise. What starts the build (`cairn bake`, or an operation added later) is UX8's to settle. |
-| A kept domain view outlives a change of the graph: what cited a node that is gone is dropped and `status` is `stale` until an agent builds the view again. | With live refresh the graph changes on every save; a view that vanished each time would be useless, and one shown as current would mislead. |
+| `getDomains` only reads the view that is kept. It never starts an agent. `status` is `agent_required` when none is kept, whether or not an agent is installed; telling those apart waits for `listAgents`, an M3 sketch. | A `GET` that spends the developer's plan limits would be a surprise. What starts the build (`cairn bake`, or an operation added later) is UX8's to settle. |
+| A kept domain view outlives a change of the graph: what cited a node that is gone is dropped, a step is dropped with its domain, and `status` is `stale` until an agent builds the view again. | With live refresh the graph changes on every save; a view that vanished each time would be useless, and one shown as current would mislead. |
 | `getDiff` compares the files on disk with a commit, and answers `git_required` outside a git work tree instead of failing. It lists hierarchy items as well as nodes (`changed_items`, `affected_items`). | The graph describes the files on disk. A directory or an area stands for no node, so its card can only be marked through the items; an area is marked when one of its `members` is listed. |
 | `base` of `getDiff` goes to git as a revision, never as an option. A value that starts with `-`, or that git cannot resolve to a commit, gets `400`, not `404`. | A request must not be able to add an option to a git command. `404` is what a build that does not serve the operation answers, so a client can tell the two apart. |
 | `affected` in `getDiff` follows every edge backwards except containment (`Relation::is_containment`). | Callers, importers, implementers and tests depend on a node; the file or type that merely holds it does not. |

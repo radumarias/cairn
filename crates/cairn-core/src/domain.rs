@@ -44,8 +44,9 @@ pub struct DomainFlow {
 pub struct FlowStep {
     /// What happens, in one sentence of plain text.
     pub text: String,
-    /// The domain the step happens in. Two steps in a row in different
-    /// domains are where a flow crosses from one domain to the other.
+    /// The domain the step happens in. A step is dropped with its domain.
+    /// Two steps in a row in different domains are where a flow crosses from
+    /// one domain to the other.
     pub within: DomainId,
     /// The nodes the sentence rests on, most important first. Never empty: a
     /// step that cites no existing node is dropped.
