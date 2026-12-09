@@ -16,3 +16,7 @@ describe("routeFor", () => {
     ]);
   });
 });
+
+it("reaches the node view by link without a nav entry", () => {
+  expect(routeFor("#/node?id=a").id).toBe("node");
+});
