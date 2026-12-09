@@ -12,7 +12,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { agentsOn, cleanup, commitAll, copyCairn, copyFixture, git, noAgentEnv, scratchDir, serve, here, type Running } from "./serve";
+import { cleanup, commitAll, copyCairn, copyFixture, fakeGraphify, git, here, noAgentEnv, scratchDir, serve, type Running } from "./serve";
 
 interface Target {
   name: string;
@@ -79,6 +79,8 @@ const crumbHere = (page: Page) => page.getByRole("navigation", { name: "Breadcru
 for (const t of TARGETS) {
   test.describe(`UX gate on ${t.name}`, () => {
     test.describe.configure({ mode: "serial" });
+    // The stand-in graphify only knows rust-notes' graph.
+    test.skip(t.name === "cairn" && fakeGraphify(), "needs the real graphify");
     let scratch: string | undefined;
     let server: Running | undefined;
     let base = "";
@@ -87,7 +89,6 @@ for (const t of TARGETS) {
     test.beforeAll(async () => {
       test.setTimeout(6 * 60_000);
       const env = noAgentEnv();
-      expect(agentsOn(env.PATH ?? ""), "agent CLIs on the server's PATH").toEqual([]);
       scratch = scratchDir(`gate-${t.name}`);
       const repo = t.copy(scratch);
       commitAll(repo);
@@ -96,7 +97,7 @@ for (const t of TARGETS) {
       const text = readFileSync(file, "utf8");
       expect(text, `${t.change.file} still holds the line the gate edits`).toContain(t.change.find);
       writeFileSync(file, text.replace(t.change.find, t.change.replace));
-      git(repo, "commit", "-q", "-am", "the feature change");
+      git(repo, "commit", "-q", "--no-verify", "-am", "the feature change");
       server = await serve(repo, { env, log: join(here, "test-results", `gate-${t.name}.log`) });
       base = server.url;
     });
@@ -194,7 +195,7 @@ for (const t of TARGETS) {
       await expect.poll(async () => { const n = await shown(); return n > 0 && n < all; }, { message: "fewer nodes, but some" }).toBe(true);
       await expect.poll(() => new URL(page.url()).searchParams.get("kind")).toBe("function");
       await page.keyboard.press("Escape");
-      await expect(page.getByRole("button", { name: /^Filter/ })).toContainText("1");
+      await expect(page.getByRole("button", { name: /^Filter/ })).toHaveText(/^\s*Filter\s*1\s*$/);
       await expect(page.locator("[data-card]").first()).toBeVisible();
     });
 

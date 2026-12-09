@@ -11,6 +11,8 @@ export default defineConfig({
   retries: 0,
   timeout: 15 * 60_000,
   reporter: "list",
+  // Keep the gate's test-results (and its server logs) when recording.
+  outputDir: "demo-out/test-results",
   use: {
     launchOptions: executablePath ? { executablePath } : {},
     trace: "off",

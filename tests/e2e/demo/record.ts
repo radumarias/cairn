@@ -14,10 +14,10 @@
 // demo/domains.json, which Cairn validates like any agent's answer. `cairn
 // serve` then runs with no agent reachable; the captions say all of this.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { cairnBin, cleanup, commitAll, copyFixture, git, here, noAgentEnv, scratchDir, serve } from "../serve";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { cairnBin, cleanup, commitAll, copyFixture, git, here, noAgentEnv, scratchDir, serve, type Running } from "../serve";
 
 const OUT = resolve(process.env.CAIRN_DEMO_OUT ?? join(here, "demo-out"));
 const SIZE = { width: 1440, height: 900 };
@@ -152,40 +152,59 @@ test.setTimeout(15 * 60_000);
 
 test("record the UX demo", async ({ browser }) => {
   mkdirSync(OUT, { recursive: true });
+  const mp4 = join(OUT, "cairn-ux-demo.mp4");
+  rmSync(mp4, { force: true });
   const scratch = scratchDir("demo");
-  // A git copy on a feature branch with one change, for diff mode.
-  const repo = copyFixture("rust-notes", scratch);
-  commitAll(repo);
-  git(repo, "checkout", "-q", "-b", "feature");
-  const file = join(repo, "src/validate.rs");
-  writeFileSync(file, readFileSync(file, "utf8").replace("n == 0", "n < 1"));
-  git(repo, "commit", "-q", "-am", "allow titles of one space");
-
-  // Ahead of time: the domain view, built by `cairn bake` with the scripted agent.
-  const bake = execFileSync(cairnBin(), ["bake", repo], {
-    env: noAgentEnv({ CAIRN_CLAUDE_BIN: join(here, "demo/claude") }),
-    encoding: "utf8",
-  });
-  expect(bake).toContain("domain view: baked");
-
-  const server = await serve(repo, { log: join(OUT, "server.log") });
-  const videoDir = join(OUT, "video");
-  const context = await browser.newContext({ viewport: SIZE, recordVideo: { dir: videoDir, size: SIZE }, acceptDownloads: true });
-  await context.addInitScript(() => {
-    localStorage.setItem("cairn.welcome", "seen");
-    localStorage.setItem("cairn.theme", "dark");
-  });
-  await context.addInitScript(installOverlay);
-  const page = await context.newPage();
-  // Nothing may leave the machine during the recording either.
-  await page.route((u) => u.hostname !== "127.0.0.1", (r) => r.abort());
-  const d = new Demo(page);
-  const base = server.url;
-  const card = (id: string) => page.locator(`[data-card="${id}"]`);
-  const tour = page.getByRole("region", { name: /^Tour: / });
-  const pathPanel = page.getByTestId("path-panel");
-
+  let server: Running | undefined;
+  let stills: string[] = [];
   try {
+    // A git copy on a feature branch with one change, for diff mode.
+    const repo = copyFixture("rust-notes", scratch);
+    commitAll(repo);
+    git(repo, "checkout", "-q", "-b", "feature");
+    const file = join(repo, "src/validate.rs");
+    writeFileSync(file, readFileSync(file, "utf8").replace("n == 0", "n < 1"));
+    git(repo, "commit", "-q", "--no-verify", "-am", "allow titles of one space");
+
+    // Ahead of time: the domain view, built by `cairn bake` with the scripted agent.
+    const bake = execFileSync(cairnBin(), ["bake", repo], {
+      env: noAgentEnv({ CAIRN_CLAUDE_BIN: join(here, "demo/claude") }),
+      encoding: "utf8",
+    });
+    expect(bake).toContain("domain view: baked");
+
+    server = await serve(repo, { log: join(OUT, "server.log") });
+    stills = await record(browser, server.url, mp4);
+  } finally {
+    await server?.stop();
+    cleanup(scratch);
+  }
+  console.log(`demo in ${OUT}: ${stills.length} stills${existsSync(mp4) ? ", MP4" : ", no MP4"}`);
+  const copyTo = process.env.CAIRN_DEMO_COPY;
+  if (copyTo) {
+    mkdirSync(copyTo, { recursive: true });
+    for (const f of [...stills, mp4]) if (existsSync(f)) copyFileSync(f, join(copyTo, basename(f)));
+  }
+});
+
+/** Walks the workspace at `base` on camera; returns the stills. The MP4 is written to `mp4` when ffmpeg can. */
+async function record(browser: Browser, base: string, mp4: string): Promise<string[]> {
+  const context = await browser.newContext({ viewport: SIZE, recordVideo: { dir: join(OUT, "video"), size: SIZE }, acceptDownloads: true });
+  let page: Page | undefined;
+  try {
+    await context.addInitScript(() => {
+      localStorage.setItem("cairn.welcome", "seen");
+      localStorage.setItem("cairn.theme", "dark");
+    });
+    await context.addInitScript(installOverlay);
+    page = await context.newPage();
+    // Nothing may leave the machine during the recording either.
+    await page.route((u) => u.hostname !== "127.0.0.1", (r) => r.abort());
+    const d = new Demo(page);
+    const card = (id: string) => page!.locator(`[data-card="${id}"]`);
+    const tour = page.getByRole("region", { name: /^Tour: / });
+    const pathPanel = page.getByTestId("path-panel");
+
     const agents = await (await page.request.get(base + "api/agents")).json();
     expect(agents.agents.every((a: { installed: boolean }) => !a.installed)).toBe(true);
 
@@ -240,9 +259,13 @@ test("record the UX demo", async ({ browser }) => {
     await d.say("Tour", "Follow a request: from main to the leaf it reaches, one call at a time.");
     await d.click(tour.getByRole("button", { name: "Next" }));
     await expect(tour.getByText(/^Step 2 of /)).toBeVisible();
+    await expect(tour).toContainText("main() calls handle_request()");
+    await expect(tour).toContainText("inferred 0.85");
     await d.say("Tour", "Each hop names the call and how sure the graph is of it.", "graphify inferred main -> handle_request with confidence 0.85.", 3600);
     for (let i = 2; i < 5; i++) await d.click(tour.getByRole("button", { name: "Next" }), 200);
     await expect(tour.getByText(/^Step 5 of /)).toBeVisible();
+    await expect(tour).toContainText("weakest hop");
+    await expect(tour).toContainText("inferred 0.80");
     await d.say("Tour", "Step 5 is the weakest hop: a method call Cairn resolved from the receiver's type.", "Inferred, 0.80: shown, and marked, never hidden.", 3800);
     const form = tour.getByRole("form");
     await form.scrollIntoViewIfNeeded();
@@ -266,8 +289,10 @@ test("record the UX demo", async ({ browser }) => {
     await d.type(pathPanel.getByRole("searchbox", { name: /From/ }), "main");
     await d.click(pathPanel.getByRole("list", { name: "From candidates" }).getByRole("button").filter({ hasText: "main()" }).first());
     await d.type(pathPanel.getByRole("searchbox", { name: /To/ }), "check_title");
-    await d.click(pathPanel.getByRole("list", { name: "To candidates" }).getByRole("button").first());
-    await expect(pathPanel.getByTestId("path-summary")).toContainText("weakest is hop");
+    await d.click(pathPanel.getByRole("list", { name: "To candidates" }).getByRole("button", { name: /^check_title\(\)/ }).first());
+    await expect(pathPanel.getByTestId("path-summary")).toContainText("6 hops");
+    await expect(pathPanel.getByTestId("path-summary")).toContainText("weakest is hop 4");
+    await expect(pathPanel.getByTestId("path-hop").nth(3)).toContainText("inferred 0.80");
     await d.say("Path", "The path tool draws the route between any two things: main to check_title, 6 hops.");
     await d.say("Path", "Its weakest hop is marked in amber: hop 4, a call inferred at 0.80.", "", 3200);
     await d.still("path");
@@ -281,6 +306,7 @@ test("record the UX demo", async ({ browser }) => {
     await d.click(page.getByRole("button", { name: /^Diff off$/ }));
     const diff = page.getByRole("region", { name: "Diff" });
     await expect(diff.getByRole("button", { name: /^function check_title\(\)/ })).toBeVisible();
+    await expect(diff.getByText(/^Tests to run/i)).toBeVisible();
     await d.say("Diff", "Diff mode: this branch changed check_title(), and the canvas marks it.");
     await d.say("Diff", "The blast radius: every caller up to main that depends on it, and the tests to run.");
     await d.still("diff");
@@ -323,26 +349,21 @@ test("record the UX demo", async ({ browser }) => {
     expect(download.suggestedFilename()).toMatch(/\.json$/);
     await d.say("Cairn", "Local first: graphify on your machine, no API key, nothing leaves 127.0.0.1.", "", 3600);
     await d.hide();
+    return d.saved;
   } finally {
-    const video = page.video();
+    const video = page?.video();
     await context.close();
-    await server.stop();
-    cleanup(scratch);
     if (video) {
       const webm = join(OUT, "cairn-ux-demo.webm");
       await video.saveAs(webm);
       await video.delete();
       const ffmpeg = process.env.CAIRN_FFMPEG ?? "ffmpeg";
       try {
-        execFileSync(ffmpeg, ["-y", "-loglevel", "error", "-ss", "0.8", "-i", webm, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "slow", "-crf", "20", "-movflags", "+faststart", join(OUT, "cairn-ux-demo.mp4")]);
+        execFileSync(ffmpeg, ["-y", "-loglevel", "error", "-ss", "0.8", "-i", webm, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "slow", "-crf", "20", "-movflags", "+faststart", mp4]);
       } catch (e) {
+        rmSync(mp4, { force: true });
         console.warn(`no MP4: ${(e as Error).message.split("\n")[0]}`);
       }
     }
   }
-  console.log(`demo in ${OUT}: ${d.saved.length} stills`);
-  if (process.env.CAIRN_DEMO_COPY) {
-    mkdirSync(process.env.CAIRN_DEMO_COPY, { recursive: true });
-    for (const f of [...d.saved, join(OUT, "cairn-ux-demo.mp4")]) if (existsSync(f)) copyFileSync(f, join(process.env.CAIRN_DEMO_COPY, f.split("/").pop()!));
-  }
-});
+}

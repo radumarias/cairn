@@ -23,6 +23,9 @@ With graphify installed, that runs against the real graphify. Without it, point
 CAIRN_GRAPHIFY_BIN=$PWD/fake-graphify/graphify npx playwright test
 ```
 
+The stand-in knows only rust-notes, so the UX gate's run on Cairn's own
+repository is skipped with it.
+
 ## UX gate
 
 `ux-gate.spec.ts` walks the workspace on two repositories, each a scratch git
@@ -30,8 +33,9 @@ repository on a `feature` branch with one committed change: a copy of rust-notes
 and `git archive HEAD` of this checkout. On each: drill area -> file -> symbol,
 filter, the path tool, export, the three modes, diff mode, the guided tour
 (Follow a request, a checkpoint answered) and the Domain switch with no agent.
-`serve.ts` starts each `cairn serve` with every directory that holds an agent CLI
-left off `PATH`. Set `CAIRN_SELF_GRAPHIFY_OUT` to an existing `graphify-out` of
+`serve.ts` starts each `cairn serve` with the agent binary variables
+(`CAIRN_CLAUDE_BIN` and the like) pointing at a path that does not exist, so no
+agent is found even where one is installed; the spec checks `GET /api/agents`. Set `CAIRN_SELF_GRAPHIFY_OUT` to an existing `graphify-out` of
 this repository to reuse it instead of extracting again.
 
 ## Demo video

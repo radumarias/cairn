@@ -2,9 +2,9 @@
 // a repository, start the real `cairn serve` on it with no agent CLI reachable,
 // and stop it again.
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
@@ -13,13 +13,15 @@ export const root = resolve(here, "../..");
 
 /** Output a local run may have left in a fixture; a copy starts clean. */
 const LEFTOVERS = new Set(["graphify-out", ".cairn", "target", "node_modules"]);
-/** The agent CLIs Cairn can drive. None may be reachable from the server. */
-const AGENTS = ["claude", "codex", "gemini", "ollama"];
+/** The variables that point Cairn at an agent CLI instead of PATH. */
+const AGENT_BIN_VARS = ["CAIRN_CLAUDE_BIN", "CAIRN_CODEX_BIN", "CAIRN_GEMINI_BIN", "CAIRN_OLLAMA_BIN"];
 /** A real graphify extract of a repository takes seconds; allow for a cold CI runner. */
 const START_TIMEOUT_MS = 5 * 60 * 1000;
 
 export function git(repo: string, ...args: string[]): string {
-  return execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], {
+  // The developer's own hooks and signing never run on a scratch repository.
+  const config = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];
+  return execFileSync("git", ["-C", repo, ...config, ...args], {
     stdio: "pipe",
     encoding: "utf8",
     env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"))),
@@ -66,45 +68,25 @@ export function copyCairn(dir: string): string {
 export function commitAll(repo: string, message = "base"): void {
   git(repo, "init", "-q", "-b", "main");
   git(repo, "add", "-A");
-  git(repo, "commit", "-q", "-m", message);
+  git(repo, "commit", "-q", "--no-verify", "-m", message);
 }
 
-/** PATH with every directory that holds an agent CLI left out. */
-export function pathWithoutAgents(path = process.env.PATH ?? ""): string {
-  const hasAgent = (dir: string) =>
-    AGENTS.some((a) => {
-      try {
-        return statSync(join(dir, a)).isFile();
-      } catch {
-        return false;
-      }
-    });
-  return path
-    .split(delimiter)
-    .filter((d) => d && !hasAgent(d))
-    .join(delimiter);
-}
-
-/** The server's environment: no agent on PATH, no agent binary override, the default graphify-out. */
+/**
+ * The server's environment, with no agent: each agent binary variable points at
+ * a path that does not exist, so Cairn finds none even where one is on PATH (CI
+ * also checks that none is). PATH itself is kept: graphify, git and coreutils
+ * often share a directory with an agent. The default graphify-out is used.
+ */
 export function noAgentEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: pathWithoutAgents() };
+  const missing = join(tmpdir(), "cairn-no-agent-here");
+  const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.GRAPHIFY_OUT;
-  for (const k of Object.keys(env)) if (/^CAIRN_(CLAUDE|CODEX|GEMINI|OLLAMA)_BIN$/.test(k)) delete env[k];
+  for (const k of AGENT_BIN_VARS) env[k] = join(missing, k.toLowerCase());
   return { ...env, ...extra };
 }
 
-/** Whether any agent CLI is reachable on `path`. */
-export function agentsOn(path: string): string[] {
-  return path
-    .split(delimiter)
-    .flatMap((d) => {
-      try {
-        return readdirSync(d).filter((f) => AGENTS.includes(f));
-      } catch {
-        return [];
-      }
-    });
-}
+/** Whether the graphify in use is the stand-in that only knows rust-notes. */
+export const fakeGraphify = () => /fake-graphify[\\/]graphify$/.test(process.env.CAIRN_GRAPHIFY_BIN ?? "");
 
 export const cairnBin = () => process.env.CAIRN_BIN ?? join(root, "target/debug/cairn");
 
