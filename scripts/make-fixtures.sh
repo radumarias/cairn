@@ -55,7 +55,8 @@ for entry in "${TREES[@]}"; do
     IFS='|' read -r qn kind a b <<<"$q"
     [ "$qn" = "$name" ] || continue
     echo "\$ graphify $kind $a ${b:-}" >> "$out/queries.txt"
-    (cd "$work/$name" && "$GRAPHIFY" "$kind" $a ${b:-} 2>&1 || true) >> "$out/queries.txt"
+    # Strip the temp dir so the recorded text is identical across runs.
+    (cd "$work/$name" && "$GRAPHIFY" "$kind" $a ${b:-} 2>&1 || true) | sed "s|$work/||g" >> "$out/queries.txt"
     echo >> "$out/queries.txt"
   done
   echo "wrote $out"
