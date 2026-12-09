@@ -1,6 +1,6 @@
 //! A tiny notes service used as a fixture. Request flow:
 //! `main` -> `app::handle_request` -> `router::dispatch` -> `handler::create_note`
-//! -> `service::NoteService::create` -> `store::Store::save` (leaf: `validate::check_title`).
+//! -> `service::NoteService::create` -> `store::MemoryStore::save` (leaf: `validate::check_title`).
 pub mod app;
 pub mod error;
 pub mod handler;

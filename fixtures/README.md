@@ -13,14 +13,16 @@ graphify output for each, so crates can be tested without running graphify.
 
 - Entry point: `main` in `src/main.rs`.
 - Flow: `main` -> `app::handle_request` -> `router::dispatch` -> `handler::create_note`
-  -> `NoteService::create` -> `MemoryStore::save` (the `Store::save` impl)
+  -> `NoteService::create` -> `MemoryStore::save` (the `Store` impl)
   -> `validate::check_title`.
 - Names are chosen on purpose: graphify 0.9.128's Rust extractor blocklists
   trait-method names such as `insert`, `get`, `run` and `new` and never resolves
   cross-file calls to them, so the flow functions use `save`, `load`,
   `handle_request`, `with_store`, `empty` and `build` instead.
 - Second route: `show` -> `handler::show_note` -> `NoteService::fetch` ->
-  `Store::load`; a non-numeric id is a `BadId` error (400), not id 0.
+  `Store::load`; a non-numeric id is a `BadId` error, not id 0. `handle_request` builds a fresh
+  store per call and maps every error to 400, so `show` is a graph path, not a
+  working lookup through the entry point.
 - Leaf: `validate::check_title` in `src/validate.rs`; it calls nothing else in the crate.
 - Tests: `tests/flow.rs` (integration) and `validate::tests::rejects_empty_title`.
 

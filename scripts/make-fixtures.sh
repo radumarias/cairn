@@ -14,7 +14,7 @@ got="$("$GRAPHIFY" --version | awk '{print $NF}')"
 [ "$got" = "$PINNED" ] || { echo "need graphify $PINNED, found $got" >&2; exit 1; }
 
 # Never let graphify's optional LLM passes start: drop every *API_KEY variable.
-for v in $(compgen -e | grep 'API_KEY$' || true); do unset "$v"; done
+for v in $(compgen -e | grep -E 'API_KEY$|_TOKEN$|_SECRET$' || true); do unset "$v"; done
 # Make graphify write to ./graphify-out in the working directory.
 unset GRAPHIFY_OUT
 
@@ -25,7 +25,7 @@ TREES=("rust-notes:--cargo" "py-inventory:" "ts-shapes:")
 # is a unique symbol name; each query must exit 0 or the script fails.
 QUERIES=(
   "rust-notes|path|main|check_title"
-  "rust-notes|path|dispatch|save"
+  "rust-notes|path|dispatch|check_title"
   "rust-notes|explain|NoteService"
   "rust-notes|affected|check_title"
   "py-inventory|path|build_demo|apply_tax"
@@ -39,20 +39,25 @@ QUERIES=(
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/home" "$work/out" "$work/logs"
-export HOME="$work/home"   # no user config or cache can influence graphify
+# Keep the toolchains findable, then hide the user config and caches from graphify.
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+export HOME="$work/home"
+real_work="$(cd "$work" && pwd -P)"   # macOS: /var/... resolves to /private/var/...
 
 # Sort keys, drop volatile per-file fields (mtime, seen) and scrub the temp dir.
 cat > "$work/norm.py" <<'PY'
 import json, sys
-src, work = sys.argv[1], sys.argv[2]
+src, work, real = sys.argv[1], sys.argv[2], sys.argv[3]
 DROP = {"mtime", "seen"}
 def clean(v):
     if isinstance(v, dict):
-        return {k: clean(x) for k, x in v.items() if k not in DROP}
+        return {clean(k): clean(x) for k, x in v.items() if k not in DROP}
     if isinstance(v, list):
         return [clean(x) for x in v]
     if isinstance(v, str):
-        return v.replace(work + "/", "").replace(work, "")
+        for w in (real, work):
+            v = v.replace(w + "/", "").replace(w, "")
+        return v
     return v
 print(json.dumps(clean(json.load(open(src))), indent=1, sort_keys=True))
 PY
@@ -64,13 +69,15 @@ for entry in "${TREES[@]}"; do
   # Extract from a copy so graphify-out never lands in the source tree and
   # absolute paths of the checkout do not leak into the committed graph.
   cp -R "$src" "$work/$name"
-  rm -rf "$work/$name/target" "$work/$name/graphify-out"
+  rm -rf "$work/$name/target" "$work/$name/graphify-out" "$work/$name/.pytest_cache" "$work/$name/node_modules"
+  find "$work/$name" -name __pycache__ -type d -prune -exec rm -rf {} +
   # shellcheck disable=SC2086
   (cd "$work/$name" && "$GRAPHIFY" extract . --code-only $flags >/dev/null)
   mkdir -p "$out"
   for f in graph.json manifest.json; do
-    python3 -I "$work/norm.py" "$work/$name/graphify-out/$f" "$work" > "$out/$f"
+    python3 -I "$work/norm.py" "$work/$name/graphify-out/$f" "$work" "$real_work" > "$out/$f"
   done
+  if grep -rqF -e "$work" -e "$real_work" "$out"; then echo "temp path leaked into $name output" >&2; exit 1; fi
   : > "$out/queries.txt"
   for q in "${QUERIES[@]}"; do
     IFS='|' read -r qn kind a b <<<"$q"
@@ -86,7 +93,7 @@ for entry in "${TREES[@]}"; do
       cat "$work/logs/$name.err" >&2
       exit 1
     fi
-    sed "s|$work/||g" "$work/q.out" >> "$out/queries.txt"
+    sed -e "s|$real_work/||g" -e "s|$work/||g" "$work/q.out" >> "$out/queries.txt"
     echo >> "$out/queries.txt"
   done
 done
