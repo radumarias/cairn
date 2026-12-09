@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DiffPanel from "../features/diff/DiffPanel.svelte";
   import NodeView from "../features/node/Route.svelte";
   import { live } from "../lib/live";
   import { tabOrder } from "../features/persona/modes";
@@ -25,6 +26,7 @@
 </script>
 
 <aside class="panel" aria-label="Side panel">
+  <DiffPanel />
   <div class="tabs" role="tablist" aria-label="Side panel">
     {#each order as t, i (t)}
       <button

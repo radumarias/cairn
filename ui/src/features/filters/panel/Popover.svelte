@@ -41,9 +41,10 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="pop" bind:this={root} onkeydown={onKey}>
-  <button type="button" class="trigger" bind:this={button} aria-haspopup="dialog" aria-expanded={open} onclick={toggle}>
+  <button type="button" class="trigger" bind:this={button} title={label} aria-haspopup="dialog" aria-expanded={open} onclick={toggle}>
     {@render icon()}
-    <span>{label}</span>
+    <!-- The toolbar hides `.lbl` visually when space is short; the text stays the button's name. -->
+    <span class="lbl">{label}</span>
     {#if badge > 0}<span class="badge" aria-label="{badge} in use">{badge}</span>{/if}
   </button>
   {#if open}
