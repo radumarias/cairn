@@ -199,6 +199,7 @@ describe("cards", () => {
     expect(itemCard(item(), node({ summary: { text: "Creates a note.", source: "agent" } })).summary).toBe("Creates a note.");
     expect(itemCard(item(), node({ doc: null, signature: null })).detail).toBe("line 3");
     expect(itemCard(item(), null)).toMatchObject({ kind: "symbol", summary: null, complexity: null, category: null });
+    expect(itemCard(item(), node({ kind: "unknown" })).kind).toBe("symbol");
   });
 
   it("gives a file its path and a module its size", () => {

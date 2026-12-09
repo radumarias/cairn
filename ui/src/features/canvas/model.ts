@@ -362,7 +362,8 @@ export function itemCard(item: HierarchyItem, node?: Node | null): Card {
   return {
     id: item.id,
     level,
-    kind: level === "symbol" ? (node?.kind ?? "symbol") : level,
+    // The engine says "unknown" for what it could not classify (a Svelte script's bindings): "symbol" says as much.
+    kind: level === "symbol" ? (node?.kind && node.kind !== "unknown" ? node.kind : "symbol") : level,
     label: item.label,
     node: item.node,
     // The doc comment's first line stands in until a summary is written.
