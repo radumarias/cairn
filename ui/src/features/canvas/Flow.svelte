@@ -172,14 +172,14 @@
     const ns: Node[] = [];
     const es: Edge[] = [];
     const total = lv.edges.length + lv.blocks.reduce((n, b) => n + b.innerEdges.length, 0);
-    const edge = (e: CanvasEdge, inner: boolean): Edge => ({
+    const edge = (e: CanvasEdge): Edge => ({
       id: e.id,
       source: e.source,
       target: e.target,
       ...sides(res.placed[e.source], res.placed[e.target]),
       type: "link",
-      // Inside a container edges run under the cards, so they never hide a name.
-      zIndex: inner ? 0 : 0,
+      // Under the cards (a container's cards included), so an edge never hides a name.
+      zIndex: 0,
       selectable: false,
       focusable: false,
       data: { edge: e, mark: canvasHooks.edgeMark(e), label: total <= LABELS_UP_TO, width: edgeWidth(e.count) },
@@ -218,9 +218,9 @@
         data: { block: b, mark: canvasHooks.cardMark(b.card) },
       });
       for (const c of b.inner) ns.push(card(c, b));
-      for (const e of b.innerEdges) es.push(edge(e, true));
+      for (const e of b.innerEdges) es.push(edge(e));
     }
-    for (const e of lv.edges) es.push(edge(e, false));
+    for (const e of lv.edges) es.push(edge(e));
     nodes = ns;
     edges = es;
   }
