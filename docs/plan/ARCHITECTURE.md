@@ -93,7 +93,7 @@ Facts below were checked against graphify 0.9.128 on 2026-12-09.
 | --- | --- |
 | Locate | `CAIRN_GRAPHIFY_BIN` if set, otherwise `graphify` on `PATH`. |
 | Version | `graphify --version` prints `graphify 0.9.128` and exits 0. Supported range starts at `>=0.9.128, <0.10`. A newer minor version is a warning plus a schema check, not a silent pass. |
-| Missing or too old | `cairn` exits non-zero before doing anything else and prints `uv tool install graphifyy` (the PyPI name has a double y; Python 3.11.5 to 3.14). `cairn doctor` prints the same diagnosis. |
+| Missing or too old | `cairn` exits non-zero before doing anything else. A missing graphify prints `uv tool install graphifyy` (the PyPI name has a double y; Python 3.11.5 to 3.14); a graphify older than the supported range prints `uv tool upgrade graphifyy`, because running the install command again leaves an installed version as it is (`GRAPHIFY_INSTALL_COMMAND` and `GRAPHIFY_UPGRADE_COMMAND` in `cairn-core`). `cairn doctor` prints the same diagnosis. |
 | First build | `graphify extract <repo> --code-only`. Code is parsed by tree-sitter with no LLM. Measured: axum 0.8.4, 61 code files, 1,617 nodes, 3,144 edges, about 3 seconds. Add `--cargo` when a `Cargo.toml` is present. |
 | Update | `graphify update <repo>`. Incremental, no LLM. Measured: about 1 second after a one-file change. |
 | Output | `<repo>/graphify-out/graph.json` and `manifest.json`. The directory name follows graphify's `GRAPHIFY_OUT` environment variable. Cairn uses graphify's standard location so the developer's coding agent and Cairn share one graph. |
