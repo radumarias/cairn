@@ -26,3 +26,10 @@ impl IntoResponse for ApiError {
 
 /// The result of a handler.
 pub type ApiResult<T> = Result<Json<T>, ApiError>;
+
+/// The answer to a request whose method the route does not take: status 405
+/// with an `ErrorBody` (the contract has no code of its own for it).
+pub async fn method_not_allowed() -> Response {
+    let body = ErrorBody::from(&Error::InvalidRequest("method not allowed".into()));
+    (StatusCode::METHOD_NOT_ALLOWED, Json(body)).into_response()
+}

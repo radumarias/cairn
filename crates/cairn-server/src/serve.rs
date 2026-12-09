@@ -69,27 +69,31 @@ pub fn random_token() -> Result<String, ServeError> {
         .collect())
 }
 
+/// Whether `token` is 1 or more of `A-Z a-z 0-9 - _`.
+pub(crate) fn token_ok(token: &str) -> bool {
+    !token.is_empty()
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// Binds `127.0.0.1` and prepares the application. Nothing is served until
 /// [`Running::serve`].
 pub async fn bind(config: ServeConfig, state: AppState) -> Result<Running, ServeError> {
     let token = match config.token {
-        Some(t)
-            if !t.is_empty()
-                && t.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
-        {
-            t
-        }
-        Some(_) => return Err(ServeError::BadToken),
+        Some(t) => t,
         None => random_token()?,
     };
+    if !token_ok(&token) {
+        return Err(ServeError::BadToken);
+    }
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, config.port.unwrap_or(0)));
     let listener = TcpListener::bind(addr).await.map_err(ServeError::Bind)?;
     let port = listener.local_addr().map_err(ServeError::Bind)?.port();
     Ok(Running {
         url: format!("http://127.0.0.1:{port}/{token}/"),
         port,
-        router: app(state, &token, port, config.dev_proxy),
+        router: app(state, &token, port, config.dev_proxy)?,
         token,
         listener,
     })

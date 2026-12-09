@@ -18,6 +18,7 @@ use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 use crate::error::{ApiError, ApiResult};
 use crate::source;
@@ -143,9 +144,13 @@ async fn search_nodes(
     let nodes = found
         .nodes
         .into_iter()
-        .map(|n| snap.lift(n))
-        .filter(|n| q.kind.is_none_or(|k| n.kind == k))
+        // Filter on the enriched kind before `lift` clones the enriched node.
+        .filter(|n| {
+            q.kind
+                .is_none_or(|k| snap.node(&n.id).map_or(n.kind, |e| e.kind) == k)
+        })
         .take(limit)
+        .map(|n| snap.lift(n))
         .collect();
     Ok(Json(SearchResults { nodes }))
 }
@@ -191,12 +196,17 @@ async fn get_trace(State(state): State<AppState>, Q(q): Q<TraceQuery>) -> ApiRes
 async fn stream_events(
     State(state): State<AppState>,
 ) -> SseResponse<impl Stream<Item = Result<Sse, Infallible>>> {
-    // A receiver that lags loses events; the client reloads on reconnect anyway.
-    let stream = BroadcastStream::new(state.events().subscribe()).filter_map(|event| async move {
-        let event = event.ok()?;
-        let data = serde_json::to_string(&event).ok()?;
-        Some(Ok(Sse::default().event(event.name()).data(data)))
-    });
+    // A receiver that lags has lost events, so the stream ends and the browser's
+    // EventSource reconnects; the client reloads its data on every open.
+    let stream = BroadcastStream::new(state.events().subscribe())
+        .take_while(|event| {
+            std::future::ready(!matches!(event, Err(BroadcastStreamRecvError::Lagged(_))))
+        })
+        .filter_map(|event| async move {
+            let event = event.ok()?;
+            let data = serde_json::to_string(&event).ok()?;
+            Some(Ok(Sse::default().event(event.name()).data(data)))
+        });
     SseResponse::new(stream).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))

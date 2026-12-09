@@ -10,30 +10,50 @@ use axum::response::{IntoResponse, Response};
 use cairn_core::Error;
 use tower::ServiceExt;
 
-use crate::assets;
-use crate::error::ApiError;
+use crate::assets::{self, Proxy};
+use crate::error::{ApiError, method_not_allowed};
 use crate::routes;
+use crate::serve::{ServeError, token_ok};
 use crate::state::AppState;
 
 #[derive(Clone)]
 struct Front {
     token: Arc<str>,
     port: u16,
+    proxy: Option<Proxy>,
     inner: Router,
 }
 
 /// The whole application for one run: every request must carry `token` as its
-/// first path segment and a `Host` that is this server's own.
-pub fn app(state: AppState, token: &str, port: u16, dev_proxy: Option<String>) -> Router {
+/// first path segment and a `Host` that is this server's own. A `token` that is
+/// empty or has a character outside `A-Z a-z 0-9 - _` is refused.
+///
+/// With `dev_proxy` (the Vite URL), what the API does not claim goes to Vite,
+/// and so do Vite's root paths (`/@vite/`, `/src/`, ...) that the page asks
+/// for outside `/{token}/`. Vite's HMR WebSocket is not forwarded: edits need
+/// a reload of the page.
+pub fn app(
+    state: AppState,
+    token: &str,
+    port: u16,
+    dev_proxy: Option<String>,
+) -> Result<Router, ServeError> {
+    if !token_ok(token) {
+        return Err(ServeError::BadToken);
+    }
+    let proxy = dev_proxy.map(Proxy::new);
+    let assets_proxy = proxy.clone();
     let inner = routes::api()
-        .fallback(move |req: Request| assets::fallback(dev_proxy.clone(), req))
+        .method_not_allowed_fallback(method_not_allowed)
+        .fallback(move |req: Request| assets::fallback(assets_proxy.clone(), req))
         .with_state(state);
     let front = Front {
         token: token.into(),
         port,
+        proxy,
         inner,
     };
-    Router::new().fallback(handle).with_state(front)
+    Ok(Router::new().fallback(handle).with_state(front))
 }
 
 async fn handle(State(front): State<Front>, req: Request) -> Response {
@@ -50,6 +70,11 @@ async fn route(front: &Front, mut req: Request) -> Response {
         return ApiError(Error::Unauthorized).into_response();
     }
     let path = req.uri().path().to_owned();
+    if let Some(proxy) = &front.proxy
+        && assets::is_vite_root(&path)
+    {
+        return proxy.forward(req).await;
+    }
     let Some(rest) = path.strip_prefix('/') else {
         return ApiError(Error::Unauthorized).into_response();
     };
@@ -79,7 +104,8 @@ async fn route(front: &Front, mut req: Request) -> Response {
     }
 }
 
-/// `Host` must be `127.0.0.1` or `localhost` with this server's port.
+/// `Host` must be `127.0.0.1` or `localhost` with this server's port; the bare
+/// name counts when the port is 80.
 fn host_ok(req: &Request, port: u16) -> bool {
     let Some(host) = req
         .headers()
@@ -89,7 +115,9 @@ fn host_ok(req: &Request, port: u16) -> bool {
         return false;
     };
     let host = host.to_ascii_lowercase();
-    host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
+    host == format!("127.0.0.1:{port}")
+        || host == format!("localhost:{port}")
+        || (port == 80 && (host == "127.0.0.1" || host == "localhost"))
 }
 
 /// Constant-time comparison of equal-length byte strings.

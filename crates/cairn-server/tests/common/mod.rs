@@ -98,7 +98,7 @@ pub fn fixture(extra_nodes: Vec<Value>) -> Fixture {
     let graph = parse_graph(graph_json(extra_nodes).to_string().as_bytes()).unwrap();
     let snapshot = Snapshot::build(&root, graph).unwrap();
     let state = AppState::new(root.clone(), snapshot);
-    let router = app(state.clone(), TOKEN, PORT, None);
+    let router = app(state.clone(), TOKEN, PORT, None).unwrap();
     Fixture {
         dir,
         root,

@@ -130,7 +130,7 @@ async fn manifest_files_are_served_and_nothing_is_written() {
     let graph = cairn_graph::load::load_graph(&out).unwrap();
     let snap = cairn_server::Snapshot::build(&root, graph).unwrap();
     let state = cairn_server::AppState::new(root.clone(), snap);
-    let router = cairn_server::app(state, TOKEN, PORT, None);
+    let router = cairn_server::app(state, TOKEN, PORT, None).unwrap();
     let before = listing(dir.path());
     let (s, v) = get(&router, "/api/source?file=a.txt&start=2").await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -153,4 +153,37 @@ fn listing(p: &std::path::Path) -> Vec<(String, u64)> {
     walk(p, &mut out);
     out.sort();
     out
+}
+
+#[tokio::test]
+async fn a_colon_inside_a_name_is_fine_but_a_drive_letter_is_not() {
+    assert_eq!(
+        cairn_server::source::normalise("docs/a:b.md").as_deref(),
+        Some("docs/a:b.md")
+    );
+    assert_eq!(
+        cairn_server::source::normalise("docs/c:/x").as_deref(),
+        Some("docs/c:/x")
+    );
+    assert_eq!(cairn_server::source::normalise("C:/x"), None);
+    assert_eq!(cairn_server::source::normalise("./c:"), None);
+}
+
+#[tokio::test]
+async fn one_over_long_line_is_clipped_not_refused() {
+    let f = fixture(vec![node("wide", "wide.txt")]);
+    fs::write(
+        f.root.join("wide.txt"),
+        format!("{}\nsecond\n", "é".repeat(200_000)),
+    )
+    .unwrap();
+    let (s, v) = get(&f.router, "/api/source?file=wide.txt").await;
+    assert_eq!(s, StatusCode::OK);
+    validate("SourceSlice", &v);
+    // The contract has no `truncated` field: the span still names line 1 and
+    // the text is cut at a character boundary below the cap.
+    assert_eq!(v["span"], json!({"start": 1, "end": 1}));
+    assert_eq!(v["total_lines"], 2);
+    let text = v["text"].as_str().unwrap();
+    assert!(text.len() <= 256 * 1024 && text.chars().all(|c| c == 'é'));
 }

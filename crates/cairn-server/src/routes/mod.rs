@@ -1,7 +1,6 @@
 //! The routes. `explorer` is M1. The other modules belong to later tasks and
-//! are still empty stubs with no `router()`; the task that fills one adds
-//! `pub fn router() -> Router<AppState>` there and one `.merge(..)` line in
-//! [`api`].
+//! are stubs whose `router()` is empty; the task that fills one adds its
+//! routes there.
 
 use axum::Router;
 
@@ -17,5 +16,12 @@ pub mod progress;
 
 /// Every API route, relative to the token.
 pub fn api() -> Router<AppState> {
-    Router::new().merge(explorer::router())
+    Router::new()
+        .merge(explorer::router())
+        .merge(paths::router())
+        .merge(progress::router())
+        .merge(narration::router())
+        .merge(ask::router())
+        .merge(change::router())
+        .merge(agents::router())
 }

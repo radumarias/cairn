@@ -9,7 +9,14 @@ use std::time::UNIX_EPOCH;
 
 fn main() {
     let dist = Path::new("../../ui/dist");
-    println!("cargo:rerun-if-changed=../../ui/dist");
+    // A missing path makes cargo rerun the script on every build, so watch
+    // `ui/dist` only when it exists; otherwise watch `ui`, whose mtime changes
+    // when `dist` appears.
+    if dist.exists() {
+        println!("cargo:rerun-if-changed=../../ui/dist");
+    } else {
+        println!("cargo:rerun-if-changed=../../ui");
+    }
     println!("cargo:rerun-if-changed=build.rs");
     let mut stamp = 0u128;
     walk(dist, &mut stamp);

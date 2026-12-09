@@ -2,11 +2,15 @@ mod common;
 
 use std::time::Duration;
 
+use axum::body::Body;
+use axum::http::Request;
 use axum::http::{StatusCode, header};
 use cairn_core::api::Event;
+use cairn_server::app;
 use common::*;
 use http_body_util::BodyExt;
 use serde_json::Value;
+use tower::ServiceExt;
 
 async fn ok(router: &axum::Router, path: &str, schema: &str) -> Value {
     let (s, v) = get(router, path).await;
@@ -359,4 +363,98 @@ async fn bad_tokens_are_refused() {
         .await;
         assert!(r.is_err(), "{t:?}");
     }
+}
+
+#[tokio::test]
+async fn wrong_methods_answer_with_an_error_body() {
+    let f = fixture(vec![]);
+    for uri in [format!("/{TOKEN}/api/repo"), format!("/{TOKEN}/index.html")] {
+        let req = Request::post(&uri)
+            .header(header::HOST, format!("127.0.0.1:{PORT}"))
+            .body(Body::empty())
+            .unwrap();
+        let res = f.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED, "{uri}");
+        let body = http_body_util::BodyExt::collect(res.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        validate("ErrorBody", &serde_json::from_slice(&body).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn app_refuses_a_bad_token_and_port_80_takes_a_bare_host() {
+    let f = fixture(vec![]);
+    for t in ["", "a/b", "é"] {
+        assert!(app(f.state.clone(), t, PORT, None).is_err(), "{t:?}");
+    }
+    let r = app(f.state.clone(), TOKEN, 80, None).unwrap();
+    for host in ["127.0.0.1", "localhost", "localhost:80"] {
+        let (s, _, _) = send(&r, &format!("/{TOKEN}/api/repo"), Some(host)).await;
+        assert_eq!(s, StatusCode::OK, "{host}");
+    }
+    // the bare name is not the server's own on any other port
+    let (s, _, _) = send(&f.router, &format!("/{TOKEN}/api/repo"), Some("localhost")).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn dev_proxy_serves_vite_root_paths_without_cors_headers() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let up = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_port = up.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut c, _) = up.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let n = c.read(&mut buf).await.unwrap();
+                let first = String::from_utf8_lossy(&buf[..n])
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .to_owned();
+                let body = first.clone();
+                let _ = c
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            });
+        }
+    });
+    let f = fixture(vec![]);
+    let r = app(
+        f.state.clone(),
+        TOKEN,
+        PORT,
+        Some(format!("http://127.0.0.1:{up_port}")),
+    )
+    .unwrap();
+    let host = format!("127.0.0.1:{PORT}");
+    for (uri, want) in [
+        ("/@vite/client", "GET /@vite/client "),
+        ("/src/main.ts?t=1", "GET /src/main.ts?t=1 "),
+        ("/node_modules/.vite/deps/x.js", "GET /node_modules/"),
+        (&format!("/{TOKEN}/something"), "GET /something "),
+    ] {
+        let (s, h, b) = send(&r, uri, Some(&host)).await;
+        assert_eq!(s, StatusCode::OK, "{uri}");
+        assert!(String::from_utf8(b).unwrap().starts_with(want), "{uri}");
+        assert!(
+            h.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none(),
+            "{uri}"
+        );
+    }
+    // the Host check comes first, and the API is still the API
+    let (s, _, _) = send(&r, "/@vite/client", Some("evil.example")).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _, _) = send(&r, "/other", Some(&host)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
 }

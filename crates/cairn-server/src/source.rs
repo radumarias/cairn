@@ -41,14 +41,17 @@ pub fn normalise(file: &str) -> Option<String> {
         match part {
             "" | "." => {}
             ".." => return None,
-            p if p.len() >= 2
-                && p.as_bytes()[1] == b':'
-                && p.as_bytes()[0].is_ascii_alphabetic() =>
-            {
-                return None;
-            }
             p => parts.push(p),
         }
+    }
+    // A drive letter (`C:`) is refused only as the whole first segment, so
+    // `docs/a:b.md` stays a valid name on Unix.
+    if let Some(first) = parts.first()
+        && first.len() == 2
+        && first.as_bytes()[1] == b':'
+        && first.as_bytes()[0].is_ascii_alphabetic()
+    {
+        return None;
     }
     (!parts.is_empty()).then(|| parts.join("/"))
 }
@@ -133,6 +136,10 @@ pub fn read_slice(
         if taken > 0 {
             out.push('\n');
         }
+        // A single line longer than the cap is clipped at a character
+        // boundary. The contract has no field for it: `span` still counts the
+        // line as returned, and `text` ends early. Callers see it by comparing
+        // the text with the file.
         if line.len() > MAX_SLICE_BYTES {
             let mut cut = MAX_SLICE_BYTES;
             while !line.is_char_boundary(cut) {

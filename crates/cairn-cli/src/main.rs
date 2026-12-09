@@ -1,14 +1,113 @@
 //! The `cairn` command line.
 
-use clap::Parser;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::Result;
+use cairn_cli::commands::{
+    self, EXIT_ENGINE, EXIT_FAILURE, EngineUnavailable, serve::ServeOptions,
+};
+use clap::{Parser, Subcommand};
 
 /// Learn an unfamiliar codebase through guided paths, built on the local graphify CLI.
+///
+/// Cairn needs the local `graphify` CLI (set CAIRN_GRAPHIFY_BIN to point at it).
+/// Every command except `doctor`, `--help` and `--version` exits with code 3
+/// and an install hint when graphify is missing or unsupported.
+///
+/// Exit codes: 0 success; 1 the command failed; 2 usage error;
+/// 3 graphify missing or unsupported (also `doctor` when graphify is not usable).
 #[derive(Parser, Debug)]
 #[command(name = "cairn", version)]
-struct Cli {}
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
 
-fn main() {
-    let _cli = Cli::parse();
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Check graphify, the graph's freshness and the agents.
+    ///
+    /// Prints what is found and exits non-zero (3) when something required,
+    /// graphify, is missing or unsupported. A missing or stale graph is only a warning.
+    Doctor {
+        /// Repository to check.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Build the graph, enrich it and print counts.
+    ///
+    /// Reuses an existing graph (graphify update); extracts only when there is none.
+    /// Prints nodes, edges, enriched coverage and areas.
+    Build {
+        /// Repository to build.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Build if needed, then serve the UI on localhost.
+    Serve {
+        /// Repository to serve.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Port to listen on (default: a free port, or `[serve] port` in .cairn/config.toml).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Do not open the browser.
+        #[arg(long)]
+        no_open: bool,
+        /// Proxy the UI from a running Vite dev server, for example http://localhost:5173.
+        #[arg(long, value_name = "VITE_URL")]
+        dev: Option<String>,
+    },
+    /// Bake a static copy of the explorer (not available yet).
+    Bake,
+}
+
+/// Doctor already printed its findings; only the exit code is left.
+#[derive(Debug, thiserror::Error)]
+#[error("doctor found a missing requirement")]
+struct DoctorFailed;
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let doctor = e.downcast_ref::<DoctorFailed>().is_some();
+            if !doctor {
+                eprintln!("error: {e:#}");
+            }
+            if doctor || e.downcast_ref::<EngineUnavailable>().is_some() {
+                ExitCode::from(EXIT_ENGINE)
+            } else {
+                ExitCode::from(EXIT_FAILURE)
+            }
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    // R1: nothing but doctor runs without a compatible graphify, checked first.
+    if let Command::Doctor { path } = &cli.command {
+        let report = commands::doctor::diagnose(path);
+        print!("{}", report.text);
+        if !report.ok {
+            return Err(DoctorFailed.into());
+        }
+        return Ok(());
+    }
+    let engine = commands::require_engine()?;
+    match cli.command {
+        Command::Doctor { .. } => unreachable!("handled above"),
+        Command::Build { path } => commands::build::run(&engine, &path),
+        Command::Serve {
+            path,
+            port,
+            no_open,
+            dev,
+        } => commands::serve::run(&engine, &path, &ServeOptions { port, no_open, dev }),
+        Command::Bake => commands::bake::run(),
+    }
 }
 
 #[cfg(test)]
