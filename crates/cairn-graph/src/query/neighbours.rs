@@ -88,8 +88,9 @@ pub fn callees<'g>(g: &'g Graph, id: &NodeId) -> Vec<&'g Node> {
 fn is_test(n: &Node) -> bool {
     match n.kind {
         NodeKind::Test => return true,
-        // Enrichment has decided; trust it.
-        NodeKind::Unknown => {}
+        // Enrichment cannot tell a test function from another, so judge by
+        // name and file; any other kind is not a test.
+        NodeKind::Unknown | NodeKind::Function | NodeKind::Method => {}
         _ => return false,
     }
     let name = n.label.trim_start_matches('.').trim_end_matches("()");
