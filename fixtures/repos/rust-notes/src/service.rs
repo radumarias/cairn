@@ -8,15 +8,15 @@ pub struct NoteService<S: Store> {
 }
 
 impl<S: Store> NoteService<S> {
-    pub fn new(store: S) -> Self {
+    pub fn with_store(store: S) -> Self {
         NoteService { store }
     }
 
     pub fn create(&mut self, title: &str, body: &str) -> Result<Note, NotesError> {
-        self.store.insert(title, body)
+        self.store.save(title, body)
     }
 
     pub fn fetch(&self, id: u64) -> Result<Note, NotesError> {
-        self.store.get(id).cloned()
+        self.store.load(id).cloned()
     }
 }

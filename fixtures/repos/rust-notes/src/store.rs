@@ -6,8 +6,8 @@ use crate::validate::check_title;
 
 /// Storage abstraction, implemented by `MemoryStore`.
 pub trait Store {
-    fn insert(&mut self, title: &str, body: &str) -> Result<Note, NotesError>;
-    fn get(&self, id: u64) -> Result<&Note, NotesError>;
+    fn save(&mut self, title: &str, body: &str) -> Result<Note, NotesError>;
+    fn load(&self, id: u64) -> Result<&Note, NotesError>;
 }
 
 #[derive(Default)]
@@ -17,13 +17,13 @@ pub struct MemoryStore {
 }
 
 impl MemoryStore {
-    pub fn new() -> Self {
+    pub fn empty() -> Self {
         MemoryStore::default()
     }
 }
 
 impl Store for MemoryStore {
-    fn insert(&mut self, title: &str, body: &str) -> Result<Note, NotesError> {
+    fn save(&mut self, title: &str, body: &str) -> Result<Note, NotesError> {
         check_title(title)?;
         self.next_id += 1;
         let note = Note {
@@ -35,7 +35,7 @@ impl Store for MemoryStore {
         Ok(note)
     }
 
-    fn get(&self, id: u64) -> Result<&Note, NotesError> {
+    fn load(&self, id: u64) -> Result<&Note, NotesError> {
         self.notes.get(&id).ok_or(NotesError::NotFound(id))
     }
 }

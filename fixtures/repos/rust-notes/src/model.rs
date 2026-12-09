@@ -13,7 +13,7 @@ pub struct Request {
 }
 
 impl Request {
-    pub fn new(route: &str, title: &str, body: &str) -> Self {
+    pub fn build(route: &str, title: &str, body: &str) -> Self {
         Request {
             route: route.to_string(),
             title: title.to_string(),

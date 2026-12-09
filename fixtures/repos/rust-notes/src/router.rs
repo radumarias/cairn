@@ -7,7 +7,13 @@ use crate::store::Store;
 pub fn dispatch<S: Store>(svc: &mut NoteService<S>, req: &Request) -> Result<Response, NotesError> {
     match req.route.as_str() {
         "create" => create_note(svc, req),
-        "show" => show_note(svc, req.body.parse().unwrap_or(0)),
+        "show" => {
+            let id = req
+                .body
+                .parse()
+                .map_err(|_| NotesError::BadId(req.body.clone()))?;
+            show_note(svc, id)
+        }
         other => Err(NotesError::UnknownRoute(other.to_string())),
     }
 }
