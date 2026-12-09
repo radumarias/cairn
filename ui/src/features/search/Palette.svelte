@@ -6,7 +6,10 @@
   type Node = Schemas["Node"];
   type Kind = Schemas["NodeKind"];
 
-  const kinds: Kind[] = ["file", "module", "struct", "enum", "trait", "impl", "function", "method", "const", "type", "macro", "test"];
+  const kinds: Record<Kind, true> = {
+    file: true, module: true, struct: true, enum: true, trait: true, impl: true, function: true,
+    method: true, const: true, type: true, macro: true, test: true, external: true, unknown: true,
+  };
 
   let open = $state(false);
   let q = $state("");
@@ -14,13 +17,19 @@
   let results = $state<Node[]>([]);
   let active = $state(0);
   let error = $state("");
+  let searched = $state(false);
+  let fetchedFor = "";
+  let opener: HTMLElement | null = null;
   let input = $state<HTMLInputElement>();
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   async function run() {
+    clearTimeout(timer);
     const term = q.trim();
     const mine = ++seq;
+    fetchedFor = `${kind}\u0000${term}`;
+    searched = false;
     if (!term) {
       results = [];
       error = "";
@@ -32,19 +41,28 @@
       results = r.nodes;
       active = 0;
       error = "";
+      searched = true;
     } catch (e) {
       if (mine !== seq) return;
       results = [];
+      searched = true;
       error = e instanceof Error ? e.message : "search failed";
     }
   }
 
+  $effect(() => {
+    void active;
+    document.querySelector("#palette-results .active")?.scrollIntoView?.({ block: "nearest" });
+  });
+
   function schedule() {
     clearTimeout(timer);
+    searched = false;
     timer = setTimeout(run, 120);
   }
 
   async function show() {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     open = true;
     await tick();
     input?.focus();
@@ -55,6 +73,7 @@
     open = false;
     seq++;
     clearTimeout(timer);
+    opener?.focus();
   }
 
   function choose(n: Node) {
@@ -64,25 +83,27 @@
 
   async function enter() {
     // Enter before the debounce fired: search now so a fast typist still lands on the symbol.
-    clearTimeout(timer);
-    if (!results.length || input?.value.trim() !== q.trim()) await run();
+    if (!q.trim()) return;
+    // Search again unless the list on screen answers exactly what is typed now.
+    if (fetchedFor !== `${kind}\u0000${q.trim()}` || !searched) await run();
     const n = results[active];
     if (n) choose(n);
   }
 
   function onKey(e: KeyboardEvent) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !e.repeat && e.key.toLowerCase() === "k") {
       e.preventDefault();
       if (open) close();
       else void show();
     }
   }
 
-  function onInputKey(e: KeyboardEvent) {
+  function onDialogKey(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === "Escape") close();
     else if (e.key === "ArrowDown") {
       e.preventDefault();
-      active = Math.min(active + 1, results.length - 1);
+      active = Math.max(0, Math.min(active + 1, results.length - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       active = Math.max(active - 1, 0);
@@ -98,14 +119,13 @@
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="backdrop" onclick={close}>
-    <div class="palette" role="dialog" aria-modal="true" aria-label="Search symbols" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+    <div class="palette" role="dialog" aria-modal="true" aria-label="Search symbols" tabindex="-1" onkeydown={onDialogKey} onclick={(e) => e.stopPropagation()}>
       <div class="bar">
         <input
           bind:this={input}
           bind:value={q}
           oninput={schedule}
-          onkeydown={onInputKey}
-          type="text"
+                    type="text"
           role="combobox"
           aria-expanded="true"
           aria-controls="palette-results"
@@ -113,9 +133,9 @@
           placeholder="Search by name or path"
           autocomplete="off"
         />
-        <select bind:value={kind} onchange={run} aria-label="Filter by kind">
+        <select bind:value={kind} onchange={() => { void run(); input?.focus(); }} aria-label="Filter by kind">
           <option value="">All kinds</option>
-          {#each kinds as k (k)}<option value={k}>{k}</option>{/each}
+          {#each Object.keys(kinds) as k (k)}<option value={k}>{k}</option>{/each}
         </select>
       </div>
       {#if error}
@@ -132,8 +152,8 @@
           </li>
         {/each}
       </ul>
-      {#if q.trim() && !results.length && !error}
-        <p class="muted">No symbol matches.</p>
+      {#if q.trim() && searched && !results.length && !error}
+        <p class="muted" role="status">No symbol matches.</p>
       {/if}
     </div>
   </div>

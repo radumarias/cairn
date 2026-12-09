@@ -45,8 +45,17 @@ it("closes on Escape", async () => {
 
 it("renders labels as text", async () => {
   const evil = JSON.stringify({ nodes: [{ ...JSON.parse(search).nodes[0], label: "<img src=x onerror=alert(1)>" }] });
-  vi.mocked(fetch).mockResolvedValue(new Response(evil));
+  vi.mocked(fetch).mockImplementation(async () => new Response(evil));
   await openAndType("x");
   expect(await screen.findByText("<img src=x onerror=alert(1)>")).toBeInTheDocument();
   expect(document.querySelector("img")).toBeNull();
+});
+
+it("Enter after a further keystroke opens the match for what is typed, not the stale list", async () => {
+  const box = await openAndType("stor");
+  await waitFor(() => expect(screen.getAllByRole("option").length).toBeGreaterThan(0));
+  await fireEvent.input(box, { target: { value: "storx" } });
+  await fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect(location.hash).toMatch(/^#\/node\?id=/));
+  expect(lastUrl().searchParams.get("q")).toBe("storx");
 });
