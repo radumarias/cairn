@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use cairn_agent::Provider;
 use cairn_graph::engine::Engine;
-use cairn_narrate::domain::{self, BuildOptions, DomainError, DomainInput};
+use cairn_narrate::domain::{self, BuildOptions, DomainError, DomainInput, Kept};
 use cairn_server::Snapshot;
 use cairn_store::{Store, bundle};
 
@@ -67,11 +67,15 @@ pub async fn bake(
     snapshot: &Snapshot,
     provider: Option<&dyn Provider>,
 ) -> Result<Baked> {
+    let repo = &repo.canonicalize().unwrap_or_else(|_| repo.to_owned());
     let dir = bundle_dir(repo);
     let store = Store::open(repo).context("cannot open the cache")?;
     // Merge what the bundle already holds first, so baking from a checkout with
     // a partial cache adds to the team's lessons instead of replacing them.
-    bundle::import(&store, &dir).context("cannot read the existing bundle")?;
+    // A bundle that cannot be read (a merge conflict, a newer format) is replaced.
+    if let Err(e) = bundle::import(&store, &dir) {
+        eprintln!("warning: the existing bundle cannot be read and is replaced: {e}");
+    }
     let exported = bundle::export(&store, &dir, Some(repo)).context("cannot export narrations")?;
     let names: Vec<(String, String)> = snapshot
         .areas()
@@ -114,9 +118,17 @@ pub async fn bake(
             ),
             Err(e) => (false, Some(e.to_string())),
         };
-    if !domains {
-        // A view left from an earlier bake describes another graph.
-        let _ = std::fs::remove_file(dir.join("domains.json"));
+    // A view from an earlier bake for another graph or prompt describes code
+    // that is gone: remove it. One for this graph stays, whatever went wrong.
+    let old = dir.join("domains.json");
+    if !domains
+        && old.exists()
+        && Kept::read(&old).is_none_or(|k| {
+            k.graph_hash != input.graph_hash || k.prompt_version != domain::PROMPT_VERSION
+        })
+        && let Err(e) = std::fs::remove_file(&old)
+    {
+        eprintln!("warning: cannot remove the outdated {}: {e}", old.display());
     }
     Ok(Baked {
         dir,

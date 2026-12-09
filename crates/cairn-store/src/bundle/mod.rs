@@ -31,6 +31,8 @@ pub const AREAS_FILE: &str = "areas.json";
 const LATEST_MARKER: &str = "@latest";
 /// Largest bundle file read, so a hostile bundle cannot exhaust memory.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Narrations kept per key: the latest and the most recent others.
+const MAX_PER_KEY: usize = 3;
 const SLOT_KINDS: [&str; 4] = ["node", "step", "area", "path_intro"];
 
 /// A bundle could not be written or read.
@@ -87,6 +89,9 @@ pub struct Entry {
     pub language: String,
     /// The stored narration (JSON text), opaque to the bundle.
     pub text: String,
+    /// Whether this is the newest narration of its key, for the stale lookup.
+    #[serde(default)]
+    pub latest: bool,
 }
 
 /// The narrations file.
@@ -219,24 +224,28 @@ pub fn export(
     dir: &Path,
     repo_root: Option<&Path>,
 ) -> Result<Exported, BundleError> {
-    let rows: Vec<Entry> = {
+    let rows: Vec<(Entry, i64)> = {
         let conn = store.conn();
         let mut stmt = conn.prepare(
             "SELECT slot_kind, slot_id, content_hash, prompt_version, provider, model, \
-             level, language, text FROM narration",
+             level, language, text, touched_at FROM narration",
         )?;
         let rows = stmt.query_map([], |r| {
-            Ok(Entry {
-                slot_kind: r.get(0)?,
-                slot_id: r.get(1)?,
-                content_hash: r.get(2)?,
-                prompt_version: r.get(3)?,
-                provider: r.get(4)?,
-                model: r.get(5)?,
-                level: r.get(6)?,
-                language: r.get(7)?,
-                text: r.get(8)?,
-            })
+            Ok((
+                Entry {
+                    slot_kind: r.get(0)?,
+                    slot_id: r.get(1)?,
+                    content_hash: r.get(2)?,
+                    prompt_version: r.get(3)?,
+                    provider: r.get(4)?,
+                    model: r.get(5)?,
+                    level: r.get(6)?,
+                    language: r.get(7)?,
+                    text: r.get(8)?,
+                    latest: false,
+                },
+                r.get(9)?,
+            ))
         })?;
         rows.collect::<Result<_, _>>().map_err(StoreError::from)?
     };
@@ -253,17 +262,14 @@ pub fn export(
     };
     let latest: HashMap<GroupKey, String> = rows
         .iter()
-        .filter(|e| e.content_hash == LATEST_MARKER)
-        .map(|e| (group(e), e.text.clone()))
+        .filter(|(e, _)| e.content_hash == LATEST_MARKER)
+        .map(|(e, _)| (group(e), e.text.clone()))
         .collect();
     let root = repo_root.map(|p| p.to_string_lossy().into_owned());
     let mut out = Exported::default();
-    let mut entries = Vec::new();
-    for e in rows {
+    let mut by_key: HashMap<GroupKey, Vec<(Entry, i64)>> = HashMap::new();
+    for (mut e, touched) in rows {
         if e.content_hash == LATEST_MARKER {
-            continue;
-        }
-        if latest.get(&group(&e)).is_some_and(|h| *h != e.content_hash) {
             continue;
         }
         let whole = format!(
@@ -279,9 +285,24 @@ pub fn export(
         );
         if looks_private(&whole, root.as_deref()) {
             out.skipped += 1;
-        } else {
-            entries.push(e);
+            continue;
         }
+        let g = group(&e);
+        e.latest = latest.get(&g).is_some_and(|h| *h == e.content_hash);
+        by_key.entry(g).or_default().push((e, touched));
+    }
+    // Per key: the latest narration, then the most recently used others, so a
+    // lesson a teammate wrote for newer code is not dropped by an older cache.
+    let mut entries = Vec::new();
+    for (_, mut list) in by_key {
+        list.sort_by(|(a, ta), (b, tb)| {
+            (!a.latest, std::cmp::Reverse(*ta), &a.content_hash).cmp(&(
+                !b.latest,
+                std::cmp::Reverse(*tb),
+                &b.content_hash,
+            ))
+        });
+        entries.extend(list.into_iter().take(MAX_PER_KEY).map(|(e, _)| e));
     }
     entries.sort_by(|a, b| {
         (
@@ -386,26 +407,28 @@ pub fn import(store: &Store, dir: &Path) -> Result<Imported, BundleError> {
                 ],
             )
             .map_err(StoreError::from)?;
-        tx.execute(
-            "INSERT OR IGNORE INTO narration (slot_kind, slot_id, content_hash, \
+        // The newest narration of a key sets its marker (kept when one exists),
+        // and a marker whose narration was pruned moves to it.
+        if e.latest {
+            tx.execute(
+                "INSERT OR IGNORE INTO narration (slot_kind, slot_id, content_hash, \
              prompt_version, provider, model, level, language, text, touched_at) \
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            params![
-                e.slot_kind,
-                e.slot_id,
-                LATEST_MARKER,
-                e.prompt_version,
-                e.provider,
-                e.model,
-                e.level,
-                e.language,
-                e.content_hash,
-                now
-            ],
-        )
-        .map_err(StoreError::from)?;
-        // A marker whose narration was pruned points at nothing: move it here.
-        tx.execute(
+                params![
+                    e.slot_kind,
+                    e.slot_id,
+                    LATEST_MARKER,
+                    e.prompt_version,
+                    e.provider,
+                    e.model,
+                    e.level,
+                    e.language,
+                    e.content_hash,
+                    now
+                ],
+            )
+            .map_err(StoreError::from)?;
+            tx.execute(
             "UPDATE narration SET text=?9 WHERE slot_kind=?1 AND slot_id=?2 AND content_hash=?3 \
              AND prompt_version=?4 AND provider=?5 AND model=?6 AND level=?7 AND language=?8 \
              AND text != ?9 AND NOT EXISTS (SELECT 1 FROM narration o WHERE o.slot_kind=?1 \
@@ -424,6 +447,7 @@ pub fn import(store: &Store, dir: &Path) -> Result<Imported, BundleError> {
             ],
         )
         .map_err(StoreError::from)?;
+        }
         if added > 0 {
             out.added += 1;
         } else {

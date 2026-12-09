@@ -86,8 +86,14 @@ fn markers_and_old_hashes_are_not_exported() {
     let f: Narrations =
         serde_json::from_slice(&std::fs::read(a.path().join(NARRATIONS_FILE)).unwrap()).unwrap();
     assert_eq!(f.format, FORMAT);
-    assert_eq!(f.narrations.len(), 1);
-    assert_eq!(f.narrations[0].content_hash, "new");
+    assert_eq!(f.narrations.len(), 2);
+    let new = f
+        .narrations
+        .iter()
+        .find(|e| e.content_hash == "new")
+        .unwrap();
+    assert!(new.latest);
+    assert!(f.narrations.iter().all(|e| e.content_hash != LATEST_MARKER));
 }
 
 #[test]
@@ -164,6 +170,7 @@ fn hostile_entries_are_skipped() {
         level: "l".into(),
         language: "en".into(),
         text: "t".into(),
+        latest: false,
     };
     write_json(
         &a.path().join(NARRATIONS_FILE),
@@ -253,5 +260,29 @@ fn text_that_is_not_a_narration_is_not_imported() {
             added: 0,
             skipped: 1
         }
+    );
+}
+
+#[test]
+fn bake_after_pulling_newer_lessons_keeps_both() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let src = Store::open(a.path()).unwrap();
+    put(&src, "n1", "h_new", "new");
+    export(&src, a.path(), None).unwrap();
+    // Another cache has older code narrated, imports the bundle, then bakes.
+    let dst = Store::open(b.path()).unwrap();
+    put(&dst, "n1", "h_old", "old");
+    import(&dst, a.path()).unwrap();
+    export(&dst, b.path(), None).unwrap();
+    let f: Narrations =
+        serde_json::from_slice(&std::fs::read(b.path().join(NARRATIONS_FILE)).unwrap()).unwrap();
+    let hashes: Vec<_> = f
+        .narrations
+        .iter()
+        .map(|e| e.content_hash.as_str())
+        .collect();
+    assert!(
+        hashes.contains(&"h_new") && hashes.contains(&"h_old"),
+        "{hashes:?}"
     );
 }
