@@ -1,6 +1,8 @@
 <script lang="ts">
   import { setTheme, theme, type ThemePreference } from "../lib/theme";
-  import { viewHash, type CanvasView } from "../lib/workspace";
+  import ExportMenu from "../features/export/ExportMenu.svelte";
+  import FilterMenu from "../features/filters/panel/FilterMenu.svelte";
+  import { useWorkspace, viewHash, type CanvasView } from "../lib/workspace";
 
   interface Props {
     views: CanvasView[];
@@ -13,6 +15,7 @@
   }
   let { views, active, selection, repoName, onsearch, onhelp, onwelcome }: Props = $props();
 
+  const ws = useWorkspace();
   const primary = $derived(views.filter((v) => v.primary));
   const more = $derived(views.filter((v) => !v.primary));
   const activeInMore = $derived(more.find((v) => v.id === active));
@@ -84,6 +87,22 @@
   </button>
 
   <div class="end">
+    <div class="tools" role="group" aria-label="Canvas tools">
+      <FilterMenu />
+      <ExportMenu />
+      {#if active === "explore"}
+        <button
+          type="button"
+          class="tool"
+          aria-pressed={ws.tool === "path"}
+          title="Pick two things and draw the route between them"
+          onclick={() => ws.setTool(ws.tool === "path" ? "select" : "path")}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="12" r="1.7" /><circle cx="12.5" cy="4" r="1.7" /><path d="M5 11c4 0 2-6 6-6" /></svg>
+          Path
+        </button>
+      {/if}
+    </div>
     <div class="theme" role="group" aria-label="Theme">
       {#each themes as t (t.id)}
         <button
@@ -206,7 +225,7 @@
   .search {
     flex: 1;
     max-width: 36rem;
-    min-width: 12rem;
+    min-width: 7rem;
     height: 2.1rem;
     margin-left: auto;
     justify-content: flex-start;
@@ -221,6 +240,18 @@
   .keys { display: inline-flex; gap: var(--space-1); }
 
   .end { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
+  .tools { display: flex; align-items: center; gap: var(--space-2); margin-right: var(--space-1); }
+  .tool {
+    height: 2.1rem;
+    padding: 0 0.7rem;
+    background: var(--bg);
+    border-color: var(--border);
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .tool svg { width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+  .tool:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
+  .tool[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
   .theme {
     display: flex;
     gap: 2px;
@@ -232,8 +263,10 @@
   .theme button.icon { width: 1.75rem; height: 1.75rem; border-radius: var(--radius-sm); }
   .theme button[aria-pressed="true"] { background: var(--surface-3); color: var(--accent); }
 
+  @media (max-width: 1500px) {
+    .keys { display: none; }
+  }
   @media (max-width: 1100px) {
     .repo { display: none; }
-    .keys { display: none; }
   }
 </style>
