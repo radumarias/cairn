@@ -10,7 +10,10 @@ use crate::load::Graph;
 /// `()` and a leading `.`), the label starts with it, the label contains it,
 /// the file name or path contains it, its letters appear in order in the
 /// label. An ambiguous name returns every candidate, up to `limit`; no match
-/// is empty. Ties go to the shorter label, then label, then id.
+/// is empty. Ties go to a node with source in the repository over an
+/// external or file-less one (graphify adds a file-less stub for an import it
+/// could not resolve, named like the real symbol), then the shorter name, then
+/// label, then id.
 pub fn search(g: &Graph, q: &str, kind: Option<NodeKind>, limit: usize) -> SearchResults {
     let words: Vec<String> = q
         .split_whitespace()
@@ -35,9 +38,12 @@ pub fn search(g: &Graph, q: &str, kind: Option<NodeKind>, limit: usize) -> Searc
                 .map(|s| (s, n))
         })
         .collect();
+    let outside = |n: &cairn_core::Node| n.kind == NodeKind::External || n.file.is_none();
+    let name_len = |n: &cairn_core::Node| normalise(&n.label).len();
     hits.sort_by(|(sa, a), (sb, b)| {
         sb.cmp(sa)
-            .then_with(|| a.label.len().cmp(&b.label.len()))
+            .then_with(|| outside(a).cmp(&outside(b)))
+            .then_with(|| name_len(a).cmp(&name_len(b)))
             .then_with(|| a.label.cmp(&b.label))
             .then_with(|| a.id.as_str().cmp(b.id.as_str()))
     });

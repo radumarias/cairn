@@ -89,12 +89,15 @@ pub fn locate() -> Result<PathBuf> {
 /// [`locate`] with the two inputs passed in, so tests need not touch the process environment.
 ///
 /// A candidate must be an executable file. A file that exists but may not be
-/// executed is reported as such, not as a missing engine.
+/// executed is reported as such, not as a missing engine. The path returned is
+/// absolute: graphify runs with the repository as its working directory, where
+/// a relative path (`CAIRN_GRAPHIFY_BIN=bin/graphify`, `.` in `PATH`) would
+/// name another file.
 pub fn locate_in(bin_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Result<PathBuf> {
     if let Some(bin) = bin_env.filter(|b| !b.is_empty()) {
         let bin = PathBuf::from(bin);
         return match probe(&bin) {
-            Probe::Executable => Ok(bin),
+            Probe::Executable => Ok(absolute(bin)),
             Probe::Denied => Err(denied(&bin)),
             Probe::No => Err(Error::EngineMissing),
         };
@@ -104,13 +107,18 @@ pub fn locate_in(bin_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Result<Pa
     for dir in std::env::split_paths(path) {
         for candidate in candidates(&dir) {
             match probe(&candidate) {
-                Probe::Executable => return Ok(candidate),
+                Probe::Executable => return Ok(absolute(candidate)),
                 Probe::Denied => denied_at = denied_at.or(Some(candidate)),
                 Probe::No => {}
             }
         }
     }
     Err(denied_at.map_or(Error::EngineMissing, |p| denied(&p)))
+}
+
+/// `path` made absolute against the current directory; as given if that fails.
+fn absolute(path: PathBuf) -> PathBuf {
+    std::path::absolute(&path).unwrap_or(path)
 }
 
 fn denied(bin: &Path) -> Error {
@@ -324,6 +332,23 @@ mod tests {
             locate_in(Some(missing.as_os_str()), None).unwrap_err(),
             Error::EngineMissing
         );
+    }
+
+    #[test]
+    fn a_relative_path_is_made_absolute() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = fake_graphify(dir.path(), "echo graphify 0.9.128");
+        // The same file named relative to the current directory.
+        let cwd = std::env::current_dir().unwrap();
+        let up = "../".repeat(cwd.components().count() - 1);
+        let rel = PathBuf::from(up).join(bin.strip_prefix("/").unwrap());
+        assert!(rel.is_relative());
+        let found = locate_in(Some(rel.as_os_str()), None).unwrap();
+        assert!(found.is_absolute(), "{}", found.display());
+        assert_eq!(found.canonicalize().unwrap(), bin.canonicalize().unwrap());
+        let rel_dir = rel.parent().unwrap();
+        let found = locate_in(None, Some(rel_dir.as_os_str())).unwrap();
+        assert!(found.is_absolute(), "{}", found.display());
     }
 
     #[test]
