@@ -6,6 +6,8 @@
 //! snapshot being served and stores what it finds, so a restart or a refresh
 //! gives the same answer.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -21,6 +23,14 @@ use crate::state::AppState;
 /// The routes, relative to the token.
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/progress", get(get_progress).post(mark_progress))
+}
+
+/// Progress is read, changed and written back under this lock, so a stale mark
+/// never overwrites a record written in between.
+static WRITES: Mutex<()> = Mutex::new(());
+
+pub(crate) fn lock() -> MutexGuard<'static, ()> {
+    WRITES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(crate) fn store(root: &std::path::Path) -> Result<Store, Error> {
@@ -55,6 +65,7 @@ async fn get_progress(State(state): State<AppState>) -> ApiResult<ProgressReport
     let (snap, built) = built(&state).await?;
     let root = state.repo_root().to_owned();
     let report = tokio::task::spawn_blocking(move || -> Result<ProgressReport, Error> {
+        let _guard = lock();
         let store = store(&root)?;
         let mut records = store.list_progress(LOCAL_LEARNER).map_err(internal)?;
         for stale in mark_stale(&records, &built.paths, &built.nodes) {
@@ -94,6 +105,7 @@ async fn mark_progress(
         .clone();
     let root = state.repo_root().to_owned();
     let record = tokio::task::spawn_blocking(move || -> Result<Progress, Error> {
+        let _guard = lock();
         let store = store(&root)?;
         let previous = store
             .list_progress(LOCAL_LEARNER)

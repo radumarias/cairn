@@ -94,18 +94,15 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
     let root = state.repo_root().to_owned();
     let s = Arc::clone(&snap);
     let built = tokio::task::spawn_blocking(move || {
-        {
-            let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
-            seen.retain(|(w, _)| w.strong_count() > 0);
-            if let Some((_, b)) = seen.iter().find(|(w, _)| w.as_ptr() == Arc::as_ptr(&s)) {
-                return Arc::clone(b);
-            }
+        // The lock is held across the build, so requests that arrive together
+        // build once.
+        let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.retain(|(w, _)| w.strong_count() > 0);
+        if let Some((_, b)) = seen.iter().find(|(w, _)| w.as_ptr() == Arc::as_ptr(&s)) {
+            return Arc::clone(b);
         }
         let b = Arc::new(build(&s, &root));
-        BUILT
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((Arc::downgrade(&s), Arc::clone(&b)));
+        seen.push((Arc::downgrade(&s), Arc::clone(&b)));
         b
     })
     .await
@@ -229,6 +226,7 @@ async fn answer_checkpoint(
     let record = record_checkpoint(step, verdict.correct, &built.nodes);
     let root = state.repo_root().to_owned();
     tokio::task::spawn_blocking(move || -> Result<(), Error> {
+        let _guard = super::progress::lock();
         super::progress::store(&root)?
             .set_progress(&record)
             .map_err(|e| Error::Internal(e.to_string()))
