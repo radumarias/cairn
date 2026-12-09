@@ -31,11 +31,16 @@
   let busy = $state(false);
   let ranked = $state(0);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let aborter: AbortController | undefined;
 
   async function run() {
     clearTimeout(timer);
     const term = q.trim();
     const mine = ++seq;
+    aborter?.abort();
+    aborter = new AbortController();
+    const signal = aborter.signal;
+    busy = false;
     fetchedFor = `${kind}\u0000${term}`;
     searched = false;
     notice = "";
@@ -51,13 +56,14 @@
       if (mode === "semantic") {
         busy = true;
         try {
-          const r = await semanticSearch(term);
-          nodes = kind ? r.nodes.filter((n) => n.kind === kind) : r.nodes;
+          const r = await semanticSearch(term, kind || undefined, signal);
+          nodes = r.nodes;
           if (mine === seq) ranked = r.ranked;
         } catch (e) {
           // The agent could not rank: show Cairn's own fuzzy results and say why.
           if (mine !== seq) return;
-          notice = `${e instanceof Error ? e.message : "Semantic search failed"} Showing fuzzy results.`;
+          const why = e instanceof Error && e.message ? e.message.replace(/[.\s]+$/, "") : "Semantic search failed";
+          notice = `${why}. Showing fuzzy results.`;
           nodes = (await get("/api/search", { q: term, ...(kind ? { kind } : {}), limit: 20 })).nodes;
         } finally {
           if (mine === seq) busy = false;
@@ -73,6 +79,7 @@
     } catch (e) {
       if (mine !== seq) return;
       busy = false;
+      notice = "";
       results = [];
       searched = true;
       error = e instanceof Error ? e.message : "search failed";
@@ -88,7 +95,11 @@
     clearTimeout(timer);
     searched = false;
     // An agent call is slow and may count against a plan: semantic search runs on Enter.
-    if (mode === "semantic") return;
+    if (mode === "semantic") {
+      notice = "";
+      ranked = 0;
+      return;
+    }
     timer = setTimeout(run, 120);
   }
 
@@ -96,7 +107,7 @@
   export async function show() {
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     open = true;
-    if (!availability) void loadAvailability().then((a) => (availability = a));
+    if (!availability?.ready) void loadAvailability().then((a) => (availability = a));
     await tick();
     input?.focus();
     input?.select();
@@ -105,6 +116,7 @@
   function close() {
     open = false;
     seq++;
+    aborter?.abort();
     busy = false;
     clearTimeout(timer);
     opener?.focus();
@@ -117,7 +129,7 @@
 
   async function enter() {
     // Enter before the debounce fired: search now so a fast typist still lands on the symbol.
-    if (!q.trim()) return;
+    if (!q.trim() || busy) return;
     // Search again unless the list on screen answers exactly what is typed now.
     if (fetchedFor !== `${kind}\u0000${q.trim()}` || !searched) {
       await run();
@@ -150,6 +162,7 @@
       active = Math.max(active - 1, 0);
     } else if (e.key === "Enter") {
       e.preventDefault();
+      if (e.repeat) return;
       void enter();
     }
   }
@@ -174,13 +187,13 @@
           placeholder="Search by name or path"
           autocomplete="off"
         />
-        <select bind:value={kind} onchange={() => { void run(); input?.focus(); }} aria-label="Filter by kind">
+        <select bind:value={kind} onchange={() => { if (mode === "fuzzy") void run(); else { searched = false; notice = ""; ranked = 0; } input?.focus(); }} aria-label="Filter by kind">
           <option value="">All kinds</option>
           {#each Object.keys(kinds) as k (k)}<option value={k}>{k}</option>{/each}
         </select>
       </div>
       <div class="modes">
-        <ModeSwitch bind:mode {availability} onchange={() => { if (q.trim()) void run(); input?.focus(); }} />
+        <ModeSwitch bind:mode {availability} onchange={() => { if (mode === "fuzzy" && q.trim()) void run(); input?.focus(); }} />
         {#if mode === "semantic"}
           <span class="muted hint">Press Enter to rank by meaning</span>
         {/if}

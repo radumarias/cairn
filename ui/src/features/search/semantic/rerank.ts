@@ -15,13 +15,13 @@ export class SemanticError extends Error {}
  * only reorders them. This route is not in `openapi.yaml` yet, so the types are
  * local until a contract change adds it.
  */
-export async function semanticSearch(q: string, signal?: AbortSignal): Promise<SemanticResults> {
+export async function semanticSearch(q: string, kind?: string, signal?: AbortSignal): Promise<SemanticResults> {
   let res: Response;
   try {
     res = await fetch(new URL("api/search/semantic", document.baseURI), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ q, limit: 20 }),
+      body: JSON.stringify({ q, ...(kind ? { kind } : {}), limit: 20 }),
       signal,
     });
   } catch (e) {
@@ -31,7 +31,7 @@ export async function semanticSearch(q: string, signal?: AbortSignal): Promise<S
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw new SemanticError(
-      res.status === 404 ? "This build of Cairn has no semantic search yet." : (body?.message ?? res.statusText),
+      res.status === 404 ? "This build of Cairn has no semantic search yet." : (typeof body?.message === "string" && body.message ? body.message : `HTTP ${res.status}`),
     );
   }
   const body = (await res.json().catch(() => null)) as Partial<SemanticResults> | null;

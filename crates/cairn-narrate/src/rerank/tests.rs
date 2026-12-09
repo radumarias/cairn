@@ -30,7 +30,15 @@ fn candidates_search_each_word_and_add_neighbours() {
     );
     let uniq: HashSet<_> = ids(&c).into_iter().collect();
     assert_eq!(uniq.len(), c.len(), "no duplicates");
-    assert!(candidates(&g, "the and where").is_empty());
+    assert!(candidates(&g, "").is_empty());
+}
+
+#[tokio::test]
+async fn no_candidates_means_no_agent_call() {
+    // A provider with no scripted answers would fail the test if it were called.
+    let p = ScriptedProvider::new(vec![]);
+    let err = rerank(&p, "anything", &[]).await.unwrap_err();
+    assert!(matches!(err, RerankError::NoKnownIds { offered: 0 }));
 }
 
 #[tokio::test]
