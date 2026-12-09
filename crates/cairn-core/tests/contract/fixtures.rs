@@ -7,8 +7,8 @@ use cairn_core::api::{
     Event, HierarchyView, NodeDetail, RepoSummary, SourceSlice, Subgraph, Trace,
 };
 use cairn_core::{
-    AreaId, Edge, ErrorBody, HierarchyId, HierarchyLevel, LOCAL_LEARNER, Link, Node, NodeId,
-    Progress,
+    AreaId, Edge, ErrorBody, HierarchyId, HierarchyLevel, LOCAL_LEARNER, Link, Narration, Node,
+    NodeId, Path, Progress, StepId,
 };
 
 #[test]
@@ -316,6 +316,106 @@ fn m1_fixtures_keep_the_promises_of_the_spec() {
             _ => {}
         }
     }
+}
+
+/// Each node a path's steps and checkpoints name by id.
+fn nodes_named_by(path: &Path) -> Vec<&NodeId> {
+    let mut named = Vec::new();
+    for step in &path.steps {
+        named.extend(&step.focus);
+        if let Some(checkpoint) = &step.checkpoint {
+            named.push(&checkpoint.subject);
+            named.extend(&checkpoint.choices);
+            named.extend(&checkpoint.expected);
+            for edge in &checkpoint.edges {
+                named.extend([&edge.source, &edge.target]);
+            }
+        }
+    }
+    named
+}
+
+/// The M2 and M3 operations are only sketched, but the UI is built against
+/// their mocks, so those keep the promises their schemas make in prose too:
+/// a `nodes` list names each node once, a step id is unique across all paths,
+/// and an answer cites only code inside its subgraph.
+#[test]
+fn sketch_fixtures_keep_the_promises_of_the_spec() {
+    let spec = spec();
+    let operations = operations(&spec);
+    let mut checked = BTreeSet::new();
+    for fixture in fixtures() {
+        let FixtureKind::Response { operation } = &fixture.kind else {
+            continue;
+        };
+        let what = format!("fixtures/api/{}", fixture.name);
+        let (_, schema) = success_schema(&spec, operations[operation.as_str()]);
+        let body = fixture.json();
+        let name = schema_name(schema).expect("a response is a named schema");
+        let paths: Vec<Path> = match name {
+            "PathList" => read(&body["paths"]),
+            "PathView" => {
+                let path: Path = read(&body["path"]);
+                let nodes: Vec<Node> = read(&body["nodes"]);
+                assert_nodes_resolve(&nodes, nodes_named_by(&path), &what);
+                vec![path]
+            }
+            "ChangePrep" => {
+                let reading: Path = read(&body["reading"]);
+                let nodes: Vec<Node> = read(&body["nodes"]);
+                let target: NodeId = read(&body["target"]);
+                let affected: Vec<NodeId> = read(&body["affected"]);
+                let tests: Vec<NodeId> = read(&body["tests"]);
+                let named = nodes_named_by(&reading)
+                    .into_iter()
+                    .chain([&target])
+                    .chain(&affected)
+                    .chain(&tests);
+                assert_nodes_resolve(&nodes, named, &what);
+                vec![reading]
+            }
+            "Answer" => {
+                let subgraph: Subgraph = read(&body["subgraph"]);
+                let ends = subgraph
+                    .edges
+                    .iter()
+                    .flat_map(|edge| [&edge.source, &edge.target]);
+                assert_nodes_resolve(&subgraph.nodes, ends, &what);
+                if !body["answer"].is_null() {
+                    let answer: Narration = read(&body["answer"]);
+                    for citation in answer.sentences.iter().flat_map(|s| &s.citations) {
+                        let inside = subgraph.nodes.iter().any(|node| {
+                            node.file.as_deref() == Some(citation.file.as_str())
+                                && node.span.is_some_and(|span| {
+                                    (span.start..=span.end).contains(&citation.line)
+                                })
+                        });
+                        assert!(
+                            inside,
+                            "{what}: {}:{} is cited but lies in no node of the subgraph",
+                            citation.file, citation.line
+                        );
+                    }
+                }
+                Vec::new()
+            }
+            _ => continue,
+        };
+        let mut steps: BTreeSet<&StepId> = BTreeSet::new();
+        for step in paths.iter().flat_map(|path| &path.steps) {
+            assert!(
+                steps.insert(&step.id),
+                "{what}: the step id `{}` is used twice",
+                step.id
+            );
+        }
+        checked.insert(name);
+    }
+    assert_eq!(
+        checked,
+        BTreeSet::from(["Answer", "ChangePrep", "PathList", "PathView"]),
+        "every sketched response with nodes or steps in it has a fixture"
+    );
 }
 
 #[test]
