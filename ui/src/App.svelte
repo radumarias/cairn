@@ -1,6 +1,7 @@
 <script lang="ts">
   import { views } from "./lib/registry";
   import { routeFor, routes } from "./lib/routes";
+  import Palette from "./features/search/Palette.svelte";
 
   let hash = $state(location.hash);
   const route = $derived(routeFor(hash));
@@ -17,6 +18,8 @@
     {/each}
   </nav>
 </header>
+
+<Palette />
 
 <main>
   <View />

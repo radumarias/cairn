@@ -1,12 +1,701 @@
 //! Tree-sitter enrichment, one module per language.
+//!
+//! graphify gives each code node an id, a label, a file and a start line.
+//! Enrichment reads the file and fills in what graphify leaves out: the
+//! node's [`NodeKind`], its full line range, its signature, its leading doc
+//! comment and a hash of its text. It never changes a node's id, label, file or
+//! community.
+//!
+//! ```no_run
+//! # let mut nodes: Vec<cairn_core::Node> = Vec::new();
+//! let report = cairn_enrich::enrich(std::path::Path::new("."), &mut nodes);
+//! println!("{} of {} code nodes matched", report.matched, report.code_nodes);
+//! ```
+//!
+//! Each language implements [`Language`]; [`lang::LANGUAGES`] lists them. How a
+//! node is matched to a definition is described on [`MatchRule`].
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use cairn_core::{Node, NodeId, NodeKind, Span};
+use rayon::prelude::*;
 
 pub mod concepts;
 pub mod lang;
 
+pub use lang::{Language, Outline, OutlineError, Symbol};
+
+/// Files larger than this are not read; their nodes stay unmatched.
+pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Enriches `nodes` in place from the source files under `repo`, with a fresh
+/// cache. See [`Enricher::enrich`].
+pub fn enrich(repo: &Path, nodes: &mut [Node]) -> EnrichReport {
+    Enricher::new().enrich(repo, nodes)
+}
+
+/// Enriches nodes and keeps parsed files between runs.
+///
+/// Outlines are cached by language and file content hash, so a second run over
+/// an unchanged repository parses nothing. After each run the cache keeps only
+/// the entries that run used, so it stays the size of one repository. Runs on
+/// one `Enricher` may overlap and each stays correct, but a run drops entries
+/// that only another run used; keep one `Enricher` per repository.
+#[derive(Debug, Default)]
+pub struct Enricher {
+    cache: Mutex<HashMap<CacheKey, CachedOutline>>,
+}
+
+type CacheKey = (&'static str, [u8; 32]);
+type CachedOutline = Arc<OnceLock<Result<Outline, OutlineError>>>;
+
+/// What one enrichment run did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnrichReport {
+    /// Nodes whose file is in a registered language and that are not external.
+    pub code_nodes: usize,
+    /// Code nodes that got a kind other than [`NodeKind::Unknown`].
+    pub matched: usize,
+    /// Nodes left alone: external, without a file, or not in a code file.
+    pub skipped: usize,
+    /// Distinct file contents parsed in this run.
+    pub files_parsed: usize,
+    /// Files whose outline was already cached, from an earlier run or from a
+    /// file with the same content in this one.
+    pub files_cached: usize,
+    /// How many code nodes each rule matched.
+    pub rules: BTreeMap<MatchRule, usize>,
+    /// Code nodes left at [`NodeKind::Unknown`], sorted by file, line and id.
+    pub unmatched: Vec<Unmatched>,
+}
+
+impl EnrichReport {
+    /// The share of code nodes that got a kind, from 0 to 1. 1 when there are
+    /// no code nodes.
+    pub fn coverage(&self) -> f64 {
+        if self.code_nodes == 0 {
+            1.0
+        } else {
+            self.matched as f64 / self.code_nodes as f64
+        }
+    }
+}
+
+/// How a node was matched to a definition, tried in this order.
+///
+/// Labels and symbol names are compared through [`match_keys`]. The
+/// candidates are the definitions that share a key with the label. A label
+/// that names an impl block (`impl ...`) only ever matches an impl block.
+/// When several candidates fit a rule, those whose own first key equals the
+/// label's first key are preferred, then, for a label that does not name an
+/// impl block, those that are not impl blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MatchRule {
+    /// The label is the file's name or path: the node is the file.
+    File,
+    /// A candidate whose head (leading docs and attributes down to the line of
+    /// its name) holds the node's start line. Of several, the innermost.
+    LineAndName,
+    /// No candidate heads the line (or the node has none), and exactly one
+    /// candidate is left after the preferences.
+    NameOnly,
+    /// Like [`MatchRule::NameOnly`], but several candidates were left and the
+    /// one whose head is nearest the node's line was taken. A guess.
+    NameNearest,
+    /// No definition in the file shares a key with the label, but exactly one
+    /// heads the line.
+    LineOnly,
+}
+
+/// A code node that enrichment could not match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unmatched {
+    /// The node's id.
+    pub id: NodeId,
+    /// The node's label.
+    pub label: String,
+    /// The node's file.
+    pub file: Option<String>,
+    /// The node's start line.
+    pub line: Option<u32>,
+    /// Why it was not matched.
+    pub reason: UnmatchedReason,
+}
+
+/// Why a code node was not matched.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum UnmatchedReason {
+    /// The file path is absolute, has `..`, or leads outside the repository.
+    #[error("the file is outside the repository")]
+    OutsideRepo,
+    /// The file does not exist.
+    #[error("the file does not exist")]
+    Missing,
+    /// The file could not be read.
+    #[error("the file could not be read: {0}")]
+    Unreadable(String),
+    /// The file is larger than [`MAX_FILE_BYTES`].
+    #[error("the file is larger than {MAX_FILE_BYTES} bytes")]
+    TooLarge,
+    /// The language could not outline the file.
+    #[error(transparent)]
+    Outline(OutlineError),
+    /// No definition in the file fits the node.
+    #[error("no definition fits the label and line")]
+    NoSymbol,
+    /// Several definitions fit equally well.
+    #[error("{0} definitions fit equally well")]
+    Ambiguous(usize),
+}
+
+impl fmt::Display for MatchRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            MatchRule::File => "file",
+            MatchRule::LineAndName => "line_and_name",
+            MatchRule::NameOnly => "name_only",
+            MatchRule::NameNearest => "name_nearest",
+            MatchRule::LineOnly => "line_only",
+        })
+    }
+}
+
+/// What enrichment writes into one node.
+#[derive(Debug)]
+struct Found {
+    kind: NodeKind,
+    span: Span,
+    signature: Option<String>,
+    doc: Option<String>,
+    content_hash: String,
+}
+
+type NodeOutcome = (usize, Result<(Found, MatchRule), UnmatchedReason>);
+
+/// One file's results.
+#[derive(Debug, Default)]
+struct FileOutcome {
+    nodes: Vec<NodeOutcome>,
+    cache_key: Option<CacheKey>,
+    cached: bool,
+    parsed: bool,
+}
+
+impl Enricher {
+    /// An enricher with an empty cache.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Enriches `nodes` in place from the source files under `repo`.
+    ///
+    /// For each node in a registered language this sets `kind`, `span`,
+    /// `signature`, `doc` and `content_hash` when the node matches a
+    /// definition. A node that does not match is reset to what the adapter
+    /// gives: `kind: unknown`, `span` narrowed to its start line, no signature,
+    /// doc or hash, so stale data from an earlier run never survives. External nodes,
+    /// nodes without a file and nodes in files of no registered language are
+    /// skipped. Files are read in parallel. The run never fails as a whole:
+    /// every problem is a per-node entry in [`EnrichReport::unmatched`].
+    pub fn enrich(&self, repo: &Path, nodes: &mut [Node]) -> EnrichReport {
+        let mut report = EnrichReport::default();
+        let mut by_file: BTreeMap<&str, (&'static dyn Language, Vec<usize>)> = BTreeMap::new();
+        for (i, node) in nodes.iter().enumerate() {
+            let lang = node
+                .file
+                .as_deref()
+                .filter(|_| node.kind != NodeKind::External)
+                .and_then(|f| lang::for_path(f).map(|l| (f, l)));
+            match lang {
+                Some((file, lang)) => {
+                    report.code_nodes += 1;
+                    by_file.entry(file).or_insert((lang, Vec::new())).1.push(i);
+                }
+                None => report.skipped += 1,
+            }
+        }
+
+        let root = repo.canonicalize();
+        let view: &[Node] = nodes;
+        let outcomes: Vec<FileOutcome> = by_file
+            .into_par_iter()
+            .map(|(file, (lang, indices))| self.enrich_file(&root, file, lang, &indices, view))
+            .collect();
+
+        let mut used = HashSet::new();
+        for outcome in outcomes {
+            report.files_parsed += usize::from(outcome.parsed);
+            report.files_cached += usize::from(outcome.cached);
+            used.extend(outcome.cache_key);
+            for (i, result) in outcome.nodes {
+                let node = &mut nodes[i];
+                match result {
+                    Ok((found, rule)) => {
+                        report.matched += 1;
+                        *report.rules.entry(rule).or_default() += 1;
+                        node.kind = found.kind;
+                        node.span = Some(found.span);
+                        node.signature = found.signature;
+                        node.doc = found.doc;
+                        node.content_hash = Some(found.content_hash);
+                    }
+                    Err(reason) => {
+                        let line = node.span.map(|s| s.start);
+                        node.kind = NodeKind::Unknown;
+                        node.span = line.map(|l| Span { start: l, end: l });
+                        node.signature = None;
+                        node.doc = None;
+                        node.content_hash = None;
+                        report.unmatched.push(Unmatched {
+                            id: node.id.clone(),
+                            label: node.label.clone(),
+                            file: node.file.clone(),
+                            line,
+                            reason,
+                        });
+                    }
+                }
+            }
+        }
+        report.unmatched.sort_by(|a, b| {
+            (&a.file, a.line, &a.id, &a.label).cmp(&(&b.file, b.line, &b.id, &b.label))
+        });
+        self.lock().retain(|key, _| used.contains(key));
+        report
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<CacheKey, CachedOutline>> {
+        // The cache holds no invariant a panicking thread could break.
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn enrich_file(
+        &self,
+        root: &io::Result<PathBuf>,
+        file: &str,
+        lang: &'static dyn Language,
+        indices: &[usize],
+        nodes: &[Node],
+    ) -> FileOutcome {
+        let fail = |reason: UnmatchedReason| FileOutcome {
+            nodes: indices.iter().map(|&i| (i, Err(reason.clone()))).collect(),
+            ..FileOutcome::default()
+        };
+        let bytes = match read_inside(root, file) {
+            Ok(bytes) => bytes,
+            Err(reason) => return fail(reason),
+        };
+
+        let key = (lang.name(), *blake3::hash(&bytes).as_bytes());
+        let source = String::from_utf8_lossy(&bytes);
+        // One cell per content: the first thread to reach it parses, any other
+        // waits for that result, so each content is parsed once and the counts
+        // do not depend on scheduling.
+        let cell = Arc::clone(self.lock().entry(key).or_default());
+        let mut parsed = false;
+        let outline = cell.get_or_init(|| {
+            parsed = true;
+            lang.outline(&source)
+        });
+        let mut outcome = FileOutcome {
+            cache_key: Some(key),
+            cached: !parsed,
+            parsed,
+            ..FileOutcome::default()
+        };
+        let outline = match outline {
+            Ok(outline) => outline,
+            Err(e) => {
+                outcome.nodes = fail(UnmatchedReason::Outline(e.clone())).nodes;
+                return outcome;
+            }
+        };
+
+        let lines = LineIndex::new(&source);
+        let index = SymbolIndex::new(outline);
+        outcome.nodes = indices
+            .iter()
+            .map(|&i| (i, match_node(&nodes[i], file, &index, &lines)))
+            .collect();
+        outcome
+    }
+}
+
+/// Reads `file` under `root`, refusing anything that leads outside it and
+/// anything that is not a regular file.
+fn read_inside(root: &io::Result<PathBuf>, file: &str) -> Result<Vec<u8>, UnmatchedReason> {
+    let root = root
+        .as_ref()
+        .map_err(|e| UnmatchedReason::Unreadable(format!("repository root: {e}")))?;
+    let rel = Path::new(file);
+    let plain = rel
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if file.is_empty() || !plain {
+        return Err(UnmatchedReason::OutsideRepo);
+    }
+    let path = root.join(rel).canonicalize().map_err(io_reason)?;
+    if !path.starts_with(root) {
+        return Err(UnmatchedReason::OutsideRepo);
+    }
+    // A FIFO or device would block or never end.
+    if !std::fs::metadata(&path).map_err(io_reason)?.is_file() {
+        return Err(UnmatchedReason::Unreadable("not a regular file".to_owned()));
+    }
+    let mut bytes = Vec::new();
+    File::open(&path)
+        .and_then(|f| f.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(io_reason)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(UnmatchedReason::TooLarge);
+    }
+    Ok(bytes)
+}
+
+fn io_reason(e: io::Error) -> UnmatchedReason {
+    if e.kind() == io::ErrorKind::NotFound {
+        UnmatchedReason::Missing
+    } else {
+        UnmatchedReason::Unreadable(e.to_string())
+    }
+}
+
+/// Byte offsets of line starts, for slicing a span's text.
+struct LineIndex<'a> {
+    source: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> LineIndex<'a> {
+    fn new(source: &'a str) -> Self {
+        let starts = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+            .filter(|&i| i < source.len() || i == 0)
+            .collect();
+        Self { source, starts }
+    }
+
+    /// The number of lines, at least 1.
+    fn count(&self) -> u32 {
+        u32::try_from(self.starts.len()).unwrap_or(u32::MAX).max(1)
+    }
+
+    /// The text of lines `span.start..=span.end`, clamped to the file.
+    fn text(&self, span: Span) -> &'a str {
+        let at = |line: u32| {
+            usize::try_from(line)
+                .ok()
+                .and_then(|l| self.starts.get(l.saturating_sub(1)))
+                .copied()
+        };
+        let from = at(span.start).unwrap_or(self.source.len());
+        let to = span
+            .end
+            .checked_add(1)
+            .and_then(at)
+            .unwrap_or(self.source.len());
+        self.source.get(from..to.max(from)).unwrap_or("")
+    }
+}
+
+/// A hash of `text`: BLAKE3, the first 16 bytes in hex. Opaque.
+///
+/// The text is the span's whole lines, as the contract defines `content_hash`,
+/// so other text on the first or last line (a trailing comment) counts too.
+fn content_hash(text: &str) -> String {
+    let hash = blake3::hash(text.as_bytes());
+    hash.as_bytes()[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A file's symbols indexed by match key, built once per file and run.
+struct SymbolIndex<'a> {
+    outline: &'a Outline,
+    /// Each symbol's first key: the first key of its first name.
+    primary: Vec<Option<String>>,
+    by_key: HashMap<String, Vec<usize>>,
+}
+
+impl<'a> SymbolIndex<'a> {
+    fn new(outline: &'a Outline) -> Self {
+        let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut primary = Vec::with_capacity(outline.symbols.len());
+        for (i, symbol) in outline.symbols.iter().enumerate() {
+            let mut keys: Vec<String> = symbol.names.iter().flat_map(|n| match_keys(n)).collect();
+            primary.push(keys.first().cloned());
+            keys.sort();
+            keys.dedup();
+            for key in keys {
+                by_key.entry(key).or_default().push(i);
+            }
+        }
+        Self {
+            outline,
+            primary,
+            by_key,
+        }
+    }
+
+    fn symbol(&self, i: usize) -> &'a Symbol {
+        &self.outline.symbols[i]
+    }
+
+    /// Symbols that share a key with `keys`, each once, in source order.
+    fn named(&self, keys: &[String]) -> Vec<usize> {
+        let mut found: Vec<usize> = keys
+            .iter()
+            .filter_map(|k| self.by_key.get(k))
+            .flatten()
+            .copied()
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// Applies the preferences of [`MatchRule`] to `candidates`: those whose
+    /// first key is `primary`, then non-impl blocks unless `impl_label`. Each
+    /// step only narrows when something is left.
+    fn prefer(&self, candidates: &mut Vec<usize>, primary: Option<&str>, impl_label: bool) {
+        narrow(candidates, |i| {
+            primary.is_some() && self.primary[i].as_deref() == primary
+        });
+        if !impl_label {
+            narrow(candidates, |i| self.symbol(i).kind != NodeKind::Impl);
+        }
+    }
+}
+
+/// Keeps the items that pass `keep`, unless none does.
+fn narrow(items: &mut Vec<usize>, keep: impl Fn(usize) -> bool) {
+    if items.iter().any(|&i| keep(i)) {
+        items.retain(|&i| keep(i));
+    }
+}
+
+/// Matches one node against a file's outline; see [`MatchRule`].
+fn match_node(
+    node: &Node,
+    file: &str,
+    index: &SymbolIndex<'_>,
+    lines: &LineIndex<'_>,
+) -> Result<(Found, MatchRule), UnmatchedReason> {
+    let label = node.label.trim();
+    let base = file.rsplit('/').next().unwrap_or(file);
+    let bare_file = file.strip_prefix("./").unwrap_or(file);
+    if label == base || label == file || label == bare_file {
+        let span = Span {
+            start: 1,
+            end: lines.count(),
+        };
+        let found = Found {
+            kind: NodeKind::File,
+            span,
+            signature: None,
+            doc: index.outline.file_doc.clone(),
+            content_hash: content_hash(lines.text(span)),
+        };
+        return Ok((found, MatchRule::File));
+    }
+
+    let keys = match_keys(label);
+    let primary = keys.first().map(String::as_str);
+    let impl_label = label.starts_with("impl ") || label.starts_with("impl<");
+    let line = node.span.map(|s| s.start);
+    let heads = |i: usize| {
+        let head = index.symbol(i).head;
+        line.is_some_and(|l| head.start <= l && l <= head.end)
+    };
+
+    let mut candidates = index.named(&keys);
+    let any_named = !candidates.is_empty();
+    if impl_label {
+        candidates.retain(|&i| index.symbol(i).kind == NodeKind::Impl);
+    }
+
+    let mut at_line: Vec<usize> = candidates.iter().copied().filter(|&i| heads(i)).collect();
+    index.prefer(&mut at_line, primary, impl_label);
+    let chosen = if let Some(i) = innermost(index, &at_line) {
+        (i, MatchRule::LineAndName)
+    } else {
+        index.prefer(&mut candidates, primary, impl_label);
+        match candidates.as_slice() {
+            [i] => (*i, MatchRule::NameOnly),
+            [] if any_named => return Err(UnmatchedReason::NoSymbol),
+            [] => {
+                let at_line: Vec<usize> = (0..index.outline.symbols.len())
+                    .filter(|&i| heads(i))
+                    .collect();
+                match at_line.as_slice() {
+                    [i] => (*i, MatchRule::LineOnly),
+                    [] => return Err(UnmatchedReason::NoSymbol),
+                    _ => return Err(UnmatchedReason::Ambiguous(at_line.len())),
+                }
+            }
+            _ => match nearest(index, &candidates, line) {
+                Some(i) => (i, MatchRule::NameNearest),
+                None => return Err(UnmatchedReason::Ambiguous(candidates.len())),
+            },
+        }
+    };
+
+    let symbol = index.symbol(chosen.0);
+    let found = Found {
+        kind: symbol.kind,
+        span: symbol.span,
+        signature: symbol.signature.clone(),
+        doc: symbol.doc.clone(),
+        content_hash: content_hash(lines.text(symbol.span)),
+    };
+    Ok((found, chosen.1))
+}
+
+/// The innermost of several symbols: the one that starts last, then the
+/// shortest.
+fn innermost(index: &SymbolIndex<'_>, candidates: &[usize]) -> Option<usize> {
+    candidates.iter().copied().max_by_key(|&i| {
+        let span = index.symbol(i).span;
+        (span.start, std::cmp::Reverse(span.end))
+    })
+}
+
+/// The candidate whose head is nearest `line`, if exactly one is nearest.
+fn nearest(index: &SymbolIndex<'_>, candidates: &[usize], line: Option<u32>) -> Option<usize> {
+    let line = line?;
+    let dist = |i: usize| {
+        let head = index.symbol(i).head;
+        head.start.abs_diff(line).min(head.end.abs_diff(line))
+    };
+    let best = candidates.iter().map(|&i| dist(i)).min()?;
+    match candidates
+        .iter()
+        .filter(|&&i| dist(i) == best)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [i] => Some(**i),
+        _ => None,
+    }
+}
+
+/// The keys a label or a symbol name is compared by.
+///
+/// Generic arguments, a trailing argument list, a leading `impl`, a trailing
+/// `!` and path qualifiers (`a::b`, `.b`) are dropped and whitespace is
+/// collapsed. A `Trait for Type` key also yields `Type`. So `Router<S>` gives
+/// `Router`, `.save()` gives `save`, and `impl fmt::Display for NotesError`
+/// gives `Display for NotesError` and `NotesError`.
+pub fn match_keys(label: &str) -> Vec<String> {
+    let no_generics = strip_generics(label);
+    let head = no_generics.split('(').next().unwrap_or("");
+    let mut tokens: Vec<&str> = head
+        .split_whitespace()
+        .map(|t| {
+            let t = t.rsplit("::").next().unwrap_or(t);
+            let t = t.trim_end_matches('!');
+            t.rsplit('.').find(|s| !s.is_empty()).unwrap_or(t)
+        })
+        .filter(|t| !t.is_empty())
+        .collect();
+    if tokens.first() == Some(&"impl") {
+        tokens.remove(0);
+    }
+    let full = tokens.join(" ");
+    let mut keys = Vec::new();
+    if let Some((_, ty)) = full.split_once(" for ") {
+        keys.push(ty.to_owned());
+    }
+    if !full.is_empty() {
+        keys.insert(0, full);
+    }
+    keys
+}
+
+/// `label` without anything inside angle brackets. An arrow's `>` is kept.
+/// Where brackets were removed a space separates the words around them,
+/// except before `::`, `.`, `(` or `!`, so `Router<S>::route` gives
+/// `Router::route`.
+fn strip_generics(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    let mut depth = 0usize;
+    let mut prev = '\0';
+    let mut gap = false;
+    for c in label.chars() {
+        match c {
+            '<' => depth += 1,
+            '>' if prev != '-' && depth > 0 => {
+                depth -= 1;
+                gap = depth == 0;
+            }
+            _ if depth == 0 => {
+                if gap && !matches!(c, ':' | '.' | '(' | '!') {
+                    out.push(' ');
+                }
+                gap = false;
+                out.push(c);
+            }
+            _ => {}
+        }
+        prev = c;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn crate_compiles() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "cairn-enrich");
+    fn match_keys_normalise_graphify_labels() {
+        assert_eq!(match_keys("Router<S>"), ["Router"]);
+        assert_eq!(match_keys("check_title()"), ["check_title"]);
+        assert_eq!(match_keys(".save()"), ["save"]);
+        assert_eq!(match_keys("NoteService::create"), ["create"]);
+        assert_eq!(match_keys("NoteService<S>::create"), ["create"]);
+        assert_eq!(match_keys("Router<S>::route()"), ["route"]);
+        assert_eq!(match_keys("impl<T>Foo<T>"), ["Foo"]);
+        assert_eq!(
+            match_keys("impl Store for MemoryStore"),
+            ["Store for MemoryStore", "MemoryStore"]
+        );
+        assert_eq!(
+            match_keys("impl fmt::Display for NotesError"),
+            ["Display for NotesError", "NotesError"]
+        );
+        assert_eq!(match_keys("impl<S: Store> NoteService<S>"), ["NoteService"]);
+        assert_eq!(match_keys("my_macro!"), ["my_macro"]);
+        assert_eq!(match_keys("f(x: Vec<u8>) -> u8"), ["f"]);
+        assert!(match_keys("").is_empty());
+        assert!(match_keys("<<<").is_empty());
+    }
+
+    #[test]
+    fn line_index_slices_whole_lines() {
+        let idx = LineIndex::new("a\nbb\nccc\n");
+        assert_eq!(idx.count(), 3);
+        assert_eq!(idx.text(Span { start: 2, end: 3 }), "bb\nccc\n");
+        assert_eq!(idx.text(Span { start: 3, end: 99 }), "ccc\n");
+        assert_eq!(idx.text(Span { start: 50, end: 60 }), "");
+        let empty = LineIndex::new("");
+        assert_eq!(empty.count(), 1);
+        assert_eq!(empty.text(Span { start: 1, end: 1 }), "");
+        let no_nl = LineIndex::new("x\ny");
+        assert_eq!(no_nl.count(), 2);
+        assert_eq!(no_nl.text(Span { start: 2, end: 2 }), "y");
+    }
+
+    #[test]
+    fn content_hash_is_short_hex() {
+        let h = content_hash("fn a() {}\n");
+        assert_eq!(h.len(), 32);
+        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(h, content_hash("fn b() {}\n"));
     }
 }

@@ -15,8 +15,11 @@ export const routes: Route[] = [
   { id: "progress", label: "Progress", path: "/progress" },
 ];
 
+/** Routes reached by link, not shown in the navigation. */
+export const hiddenRoutes: Route[] = [{ id: "node", label: "Node", path: "/node" }];
+
 /** The route a fragment such as `#/map?x=1` names; unknown fragments fall back to Start here. */
 export function routeFor(hash: string): Route {
   const path = hash.replace(/^#/, "").split("?")[0] ?? "";
-  return routes.find((r) => r.path === path) ?? routes[0]!;
+  return [...routes, ...hiddenRoutes].find((r) => r.path === path) ?? routes[0]!;
 }
