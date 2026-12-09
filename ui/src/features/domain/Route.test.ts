@@ -93,6 +93,34 @@ describe("Domain view", () => {
   });
 });
 
+describe("Domain view when the server does not answer", () => {
+  it("asks once per graph version, says why, and asks again only on demand", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL) =>
+        String(url).includes("/api/repo")
+          ? new Response(repo, { status: 200 })
+          : new Response(JSON.stringify({ code: "internal", message: "boom" }), { status: 500 }),
+      ),
+    );
+    render(Route);
+    expect(await screen.findByText("The domain view could not be loaded")).toBeInTheDocument();
+    expect(screen.getByText("The domain view could not be loaded: boom")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    const asked = () => vi.mocked(fetch).mock.calls.filter((c) => String(c[0]).includes("/api/domains")).length;
+    expect(asked()).toBe(1);
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(asked()).toBe(2));
+  });
+
+  it("a kept view with nothing left says it no longer matches the code", async () => {
+    body = JSON.stringify({ status: "stale", domains: [], flows: [], nodes: [] });
+    render(Route);
+    expect(await screen.findByText("The domain view no longer matches the code")).toBeInTheDocument();
+    expect(screen.getByText(/everything it cited is gone/)).toBeInTheDocument();
+  });
+});
+
 describe("Structure / Domain switch", () => {
   it("is disabled with a one-line reason when no agent built the view", async () => {
     body = noAgent;
@@ -107,6 +135,14 @@ describe("Structure / Domain switch", () => {
     location.hash = "#/explore";
     await fireEvent.click(domain);
     expect(location.hash).toBe("#/explore");
+  });
+
+  it("checks neither side on a view that is neither", async () => {
+    const ws = new Workspace({ view: "map" });
+    render(Harness, { ws });
+    await waitFor(() => expect(screen.getByRole("radio", { name: /Domain/ })).not.toHaveAttribute("aria-disabled"));
+    for (const r of screen.getAllByRole("radio")) expect(r).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("radio", { name: "Structure" })).toHaveAttribute("tabindex", "0");
   });
 
   it("opens the Domain view when there is one", async () => {

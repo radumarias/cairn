@@ -107,3 +107,32 @@ async fn a_view_for_another_graph_is_stale_and_loses_what_is_gone() {
     assert_eq!(steps.len(), 1, "steps in the dropped domain go with it");
     assert_eq!(steps[0]["within"], "domain:requests");
 }
+
+#[tokio::test]
+async fn a_bundle_for_this_graph_beats_a_cache_for_an_earlier_one() {
+    let f = fixture(vec![]);
+    kept(&f, Some("an-earlier-graph")).save(&f.root).unwrap();
+    kept(&f, None)
+        .export_to(&f.root.join(".cairn/bundle"))
+        .unwrap();
+    let (s, v) = get(&f.router, "/api/domains").await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["status"], "ready");
+}
+
+#[tokio::test]
+async fn a_kept_view_with_nothing_left_is_stale_and_empty() {
+    let f = fixture(vec![]);
+    let mut k = kept(&f, None);
+    for d in &mut k.domains {
+        d.entities = vec!["gone_since".into()];
+    }
+    k.save(&f.root).unwrap();
+    let (s, v) = get(&f.router, "/api/domains").await;
+    assert_eq!(s, 200, "{v}");
+    validate("DomainView", &v);
+    assert_eq!(
+        v,
+        json!({"status": "stale", "domains": [], "flows": [], "nodes": []})
+    );
+}

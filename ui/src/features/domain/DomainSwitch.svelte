@@ -1,18 +1,23 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { live } from "../../lib/live";
   import { useWorkspace } from "../../lib/workspace";
-  import { NO_AGENT_REASON, domains } from "./domains.svelte";
+  import { domains } from "./domains.svelte";
 
   /** The canvas views the two sides open. */
   const STRUCTURE = "explore";
   const DOMAIN = "domain";
 
   const ws = useWorkspace();
-  $effect(() => void domains.ensure(live.version));
+  $effect(() => {
+    const v = live.version;
+    untrack(() => domains.ensure(v));
+  });
 
   const onDomain = $derived(ws.view === DOMAIN);
+  const onStructure = $derived(ws.view === STRUCTURE);
   const disabled = $derived(!domains.available && !domains.loading);
-  const reason = $derived(domains.error ? `The domain view could not be loaded: ${domains.error}` : NO_AGENT_REASON);
+  const reason = $derived(domains.reason ?? "");
   const reasonId = "domain-switch-reason";
 
   function go(view: string) {
@@ -36,7 +41,7 @@
     type="button"
     role="radio"
     data-side={STRUCTURE}
-    aria-checked={!onDomain}
+    aria-checked={onStructure}
     tabindex={onDomain ? -1 : 0}
     title="The code as it is laid out: areas, directories, files and symbols"
     onclick={() => go(STRUCTURE)}

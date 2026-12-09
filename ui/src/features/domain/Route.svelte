@@ -2,6 +2,7 @@
   // The Domain view: the product's domains as cards, joined where a flow crosses
   // from one to the next, and the flows step by step. Every card and step cites
   // nodes of the graph; a chip opens the node. Text is plain and never HTML.
+  import { untrack } from "svelte";
   import { live } from "../../lib/live";
   import { nodeHash, type CanvasProps } from "../../lib/workspace";
   import { domains } from "./domains.svelte";
@@ -12,10 +13,13 @@
   let { workspace }: Partial<CanvasProps> = $props();
   const selected = $derived(workspace?.selection ?? null);
 
-  $effect(() => void domains.ensure(live.version));
+  $effect(() => {
+    const v = live.version;
+    untrack(() => domains.ensure(v));
+  });
 
   const view = $derived(domains.view);
-  const ready = $derived(view && view.status !== "agent_required" ? view : null);
+  const ready = $derived(view && domains.available ? view : null);
   let stageW = $state(0);
   let stageH = $state(0);
   // Re-laid out only when the stage changes by a noticeable step, not on every pixel of a resize.
@@ -65,11 +69,19 @@
   </header>
 
   {#if domains.error && !view}
-    <div class="empty"><GraphOnly reason="The domain view could not be loaded: {domains.error}" /></div>
+    <div class="empty">
+      <GraphOnly title="The domain view could not be loaded" reason={domains.reason ?? undefined} />
+      <p class="retry"><button type="button" onclick={() => void domains.load()}>Try again</button></p>
+    </div>
   {:else if !view}
     <p class="loading" role="status">Loading the domain view…</p>
   {:else if !ready || !placed}
-    <div class="empty"><GraphOnly /></div>
+    <div class="empty">
+      <GraphOnly
+        title={view.status === "stale" ? "The domain view no longer matches the code" : undefined}
+        reason={domains.reason ?? undefined}
+      />
+    </div>
   {:else}
     {#if ready.status === "stale"}
       <p class="stale" role="status">
@@ -86,7 +98,7 @@
                 <path d="M0,1 L9,5 L0,9 z" />
               </marker>
             </defs>
-            {#each placed.edges as e (e.from + e.to)}
+            {#each placed.edges as e (`${e.from}\u0000${e.to}`)}
               {@const on = flow ? e.flows.includes(flow.id) : focusDomain ? e.from === focusDomain || e.to === focusDomain : false}
               {@const off = (flow || focusDomain) && !on}
               <path class="edge" class:on class:off d={e.path} marker-end="url(#domain-arrow)" />
@@ -209,6 +221,7 @@
   .loading, .muted, .hint { color: var(--muted); font-size: var(--text-sm); }
   .loading { padding: 0 var(--space-5); }
   .empty { overflow: auto; min-height: 0; }
+  .retry { max-width: 64rem; margin: 0 auto; padding: 0 var(--space-6) var(--space-6); }
 
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 21rem; border-top: 1px solid var(--border); }
   .stage {

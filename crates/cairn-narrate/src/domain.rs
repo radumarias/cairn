@@ -29,12 +29,14 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use cairn_agent::{AgentError, DEFAULT_TIMEOUT, Effort, Provider, Request};
 use cairn_core::api::{DomainStatus, DomainView};
 use cairn_core::{
-    Domain, DomainFlow, DomainId, FlowId, FlowStep, Node, NodeId, NodeKind, Summary, SummarySource,
+    Domain, DomainFlow, DomainId, FlowId, FlowStep, Node, NodeCategory, NodeId, NodeKind, Summary,
+    SummarySource,
 };
 use cairn_graph::load::Graph;
 use serde::{Deserialize, Serialize};
@@ -125,8 +127,8 @@ pub struct DomainInput {
     pub nodes: Vec<String>,
     /// One line per listed edge: `source -> target | relation`.
     pub edges: Vec<String>,
-    /// The ids a claim may cite: every node of the graph that is not
-    /// external and has a file.
+    /// The ids a claim may cite: every node of the graph that has a file and
+    /// is neither external nor a test.
     citeable: HashSet<NodeId>,
 }
 
@@ -163,12 +165,15 @@ impl DomainInput {
         let mut ranked: Vec<&Node> = all
             .iter()
             .filter(|n| citeable.contains(&n.id) && PROMPT_KINDS.contains(&n.kind))
+            .filter(|n| PROMPT_CATEGORIES.contains(&n.category))
             .collect();
         ranked.sort_by(|a, b| {
             let (da, db) = (degree.get(&a.id), degree.get(&b.id));
             db.cmp(&da).then_with(|| a.id.cmp(&b.id))
         });
         ranked.truncate(MAX_PROMPT_NODES);
+        let rank: HashMap<&NodeId, usize> =
+            ranked.iter().enumerate().map(|(i, n)| (&n.id, i)).collect();
         // Shown in file order, which reads better than rank order.
         ranked.sort_by(|a, b| {
             (&a.file, a.span.map(|s| s.start), &a.id).cmp(&(
@@ -177,7 +182,6 @@ impl DomainInput {
                 &b.id,
             ))
         });
-        let shown: HashSet<&NodeId> = ranked.iter().map(|n| &n.id).collect();
         let node_lines = ranked
             .iter()
             .map(|n| {
@@ -202,12 +206,18 @@ impl DomainInput {
         let mut edges: Vec<(&NodeId, &NodeId, &str)> = graph
             .edges()
             .filter(|e| !e.relation.is_containment() && e.source != e.target)
-            .filter(|e| shown.contains(&e.source) && shown.contains(&e.target))
+            .filter(|e| rank.contains_key(&e.source) && rank.contains_key(&e.target))
             .map(|e| (&e.source, &e.target, e.relation.as_str()))
             .collect();
         edges.sort();
         edges.dedup();
-        edges.truncate(MAX_PROMPT_EDGES);
+        // Past the cap, keep the edges between the most connected nodes, so a
+        // node late in the alphabet does not lose all of its edges.
+        if edges.len() > MAX_PROMPT_EDGES {
+            edges.sort_by_key(|(s, t, _)| rank[s].max(rank[t]));
+            edges.truncate(MAX_PROMPT_EDGES);
+            edges.sort();
+        }
         let edge_lines = edges
             .into_iter()
             .map(|(s, t, r)| clean_text(&format!("{s} -> {t} | {r}")))
@@ -237,11 +247,18 @@ impl DomainInput {
     }
 }
 
-/// Whether a claim may cite `node`: it is code in the repository, not an
-/// external symbol or a concept with no file.
+/// Whether a claim may cite `node`: it is part of the product in the
+/// repository, not an external symbol, a concept with no file, or a test.
 fn is_citeable(node: &Node) -> bool {
-    node.kind != NodeKind::External && node.file.as_deref().is_some_and(|f| !f.is_empty())
+    node.kind != NodeKind::External
+        && node.kind != NodeKind::Test
+        && node.category != NodeCategory::Test
+        && node.file.as_deref().is_some_and(|f| !f.is_empty())
 }
+
+/// Categories listed in the prompt: what the product is made of, not its
+/// docs, build or deployment files.
+const PROMPT_CATEGORIES: [NodeCategory; 2] = [NodeCategory::Code, NodeCategory::Data];
 
 fn kind_word(kind: NodeKind) -> String {
     serde_json::to_value(kind)
@@ -757,11 +774,19 @@ impl Kept {
         repo.join(".cairn").join("bundle").join(KEPT_FILE)
     }
 
-    /// The view kept for the repository at `repo`: the cache, or else the
-    /// bundle. A missing, unreadable, oversized or unknown-format file counts
-    /// as none.
-    pub fn load(repo: &Path) -> Option<Kept> {
-        Self::read(&Self::cache_path(repo)).or_else(|| Self::read(&Self::bundle_path(repo)))
+    /// The view kept for the repository at `repo`, for the graph whose
+    /// [`graph_hash`] is `graph_hash`: the cache or the bundle, whichever was
+    /// built for that graph (the cache first), and otherwise whichever exists
+    /// (the cache first). A missing, unreadable, oversized or unknown-format
+    /// file counts as none.
+    pub fn load(repo: &Path, graph_hash: &str) -> Option<Kept> {
+        let cache = Self::read(&Self::cache_path(repo));
+        let bundle = Self::read(&Self::bundle_path(repo));
+        let current = |k: &Option<Kept>| k.as_ref().is_some_and(|k| k.graph_hash == graph_hash);
+        if !current(&cache) && current(&bundle) {
+            return bundle;
+        }
+        cache.or(bundle)
     }
 
     /// The view in the file at `path`, if it is one this build can read.
@@ -805,7 +830,9 @@ impl Kept {
     /// reader never sees half a file.
     pub fn write_to(&self, path: &Path) -> Result<(), DomainError> {
         let json = serde_json::to_vec_pretty(self).map_err(|e| DomainError::Io(e.to_string()))?;
-        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("json.{}.{n}.tmp", std::process::id()));
         std::fs::write(&tmp, json).map_err(io)?;
         std::fs::rename(&tmp, path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
@@ -898,8 +925,10 @@ pub fn prune(
 
 /// The `getDomains` answer from what is kept, for the graph whose
 /// [`graph_hash`] is `graph_hash`. `node` finds a node of that graph,
-/// enriched; a claim may cite a node it finds that is code in the
-/// repository. Never starts an agent.
+/// enriched; a claim may cite a node it finds that is product code in the
+/// repository. Never starts an agent. Nothing kept is `agent_required`; a
+/// view for another graph is `stale`, and so is one in which nothing still
+/// cites the graph (its lists are then empty).
 pub fn view(
     kept: Option<&Kept>,
     graph_hash: &str,
@@ -928,9 +957,13 @@ pub fn view(
         }
     }
     let (domains, flows) = prune(&kept.domains, &kept.flows, &|id| found.contains_key(id));
-    if domains.is_empty() {
-        return empty;
-    }
+    let status = if kept.graph_hash == graph_hash && !domains.is_empty() {
+        DomainStatus::Ready
+    } else {
+        // A view is kept, but nothing in it may survive the graph it is shown
+        // with: still `stale`, with empty lists, not `agent_required`.
+        DomainStatus::Stale
+    };
     let mut seen = HashSet::new();
     let nodes: Vec<Node> = domains
         .iter()
@@ -944,11 +977,7 @@ pub fn view(
         .filter_map(|id| found.get(id).cloned())
         .collect();
     DomainView {
-        status: if kept.graph_hash == graph_hash {
-            DomainStatus::Ready
-        } else {
-            DomainStatus::Stale
-        },
+        status,
         domains,
         flows,
         nodes,
@@ -991,6 +1020,9 @@ pub struct Built {
     pub dropped: Vec<Dropped>,
     /// The cited ids that are not code nodes of the graph.
     pub unknown: Vec<NodeId>,
+    /// Why the view could not be saved to the cache, if it could not. The
+    /// view is still returned, so a caller can export what it paid for.
+    pub save_error: Option<String>,
 }
 
 /// Asks `provider` once for the domain view of `input` and validates the
@@ -1030,16 +1062,18 @@ pub async fn build(
         },
         dropped: v.dropped,
         unknown: v.unknown,
+        save_error: None,
     })
 }
 
 /// What [`ensure`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ensured {
-    /// The cache already held a view for this graph and prompt version; no
-    /// agent was asked.
+    /// The cache or the bundle already held a view for this graph and prompt
+    /// version; no agent was asked.
     Current(Kept),
-    /// The agent built the view and it was saved to the cache.
+    /// The agent built the view; it was saved to the cache unless
+    /// [`Built::save_error`] says otherwise.
     Built(Built),
 }
 
@@ -1053,24 +1087,24 @@ impl Ensured {
     }
 }
 
-/// The domain view for `input`, built once per graph hash: when the cache of
-/// `repo` holds one for `input.graph_hash` and this [`PROMPT_VERSION`], it is
-/// returned and no agent is asked; otherwise `provider` builds it and it is
-/// saved. A failed build keeps whatever was kept before.
+/// The domain view for `input`, built once per graph hash: when the cache or
+/// the bundle of `repo` holds one for `input.graph_hash` and this
+/// [`PROMPT_VERSION`], it is returned and no agent is asked; otherwise
+/// `provider` builds it and it is saved to the cache. A failed build keeps
+/// whatever was kept before; a failed save is reported in
+/// [`Built::save_error`].
 pub async fn ensure(
     repo: &Path,
     input: &DomainInput,
     provider: Option<&dyn Provider>,
     options: &BuildOptions,
 ) -> Result<Ensured, DomainError> {
-    let cached = {
-        let path = Kept::cache_path(repo);
-        tokio::task::spawn_blocking(move || Kept::read(&path))
-            .await
-            .ok()
-            .flatten()
-    };
-    if let Some(k) = cached
+    let (root, hash) = (repo.to_owned(), input.graph_hash.clone());
+    let kept = tokio::task::spawn_blocking(move || Kept::load(&root, &hash))
+        .await
+        .ok()
+        .flatten();
+    if let Some(k) = kept
         && k.graph_hash == input.graph_hash
         && k.prompt_version == PROMPT_VERSION
     {
@@ -1081,11 +1115,13 @@ pub async fn ensure(
     if options.repo.is_none() {
         options.repo = Some(repo.to_owned());
     }
-    let built = build(provider, input, &options).await?;
+    let mut built = build(provider, input, &options).await?;
     let (kept, root) = (built.kept.clone(), repo.to_owned());
-    tokio::task::spawn_blocking(move || kept.save(&root))
-        .await
-        .map_err(|e| DomainError::Io(e.to_string()))??;
+    built.save_error = match tokio::task::spawn_blocking(move || kept.save(&root)).await {
+        Ok(Ok(())) => None,
+        Ok(Err(e)) => Some(e.to_string()),
+        Err(e) => Some(e.to_string()),
+    };
     Ok(Ensured::Built(built))
 }
 
@@ -1330,6 +1366,11 @@ mod tests {
         assert!(!inp.citeable(&"formatter".into()), "no file");
         assert!(!inp.citeable(&"btreemap".into()), "external");
         assert!(!inp.citeable(&"nope".into()));
+        assert!(!inp.citeable(&"tests_flow".into()), "a test file");
+        assert!(
+            !inp.citeable(&"tests_flow_create_flow_reaches_the_store".into()),
+            "a test"
+        );
         assert!(
             inp.nodes
                 .iter()
@@ -1337,7 +1378,7 @@ mod tests {
                     .starts_with("src_store_memorystore | struct | MemoryStore | src/store.rs"))
         );
         assert!(
-            !inp.nodes.iter().any(|l| l.starts_with("tests_flow_")),
+            !inp.nodes.iter().any(|l| l.starts_with("tests_flow")),
             "tests are not listed"
         );
         assert!(inp.edges.iter().any(|l| l.ends_with("| calls")));
@@ -1483,8 +1524,126 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(rebuilt, Ensured::Built(_)));
-        assert_eq!(Kept::load(repo.path()).unwrap().graph_hash, "other");
+        assert_eq!(
+            Kept::load(repo.path(), "other").unwrap().graph_hash,
+            "other"
+        );
         assert_eq!(p.requests().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn ensure_uses_a_current_bundle_and_returns_a_view_it_could_not_save() {
+        let repo = tempfile::tempdir().unwrap();
+        let g = graph();
+        let inp = input(&g);
+        let kept = kept_for(&g);
+        kept.export_to(&repo.path().join(".cairn/bundle")).unwrap();
+        let got = ensure(repo.path(), &inp, None, &BuildOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(got, Ensured::Current(kept), "no agent is needed");
+
+        let blocked = tempfile::tempdir().unwrap();
+        std::fs::create_dir(blocked.path().join(".cairn")).unwrap();
+        std::fs::write(blocked.path().join(".cairn/cache"), "a file, not a dir").unwrap();
+        let p = ScriptedProvider::new([Ok(recorded())]);
+        let Ensured::Built(built) =
+            ensure(blocked.path(), &inp, Some(&p), &BuildOptions::default())
+                .await
+                .unwrap()
+        else {
+            panic!("expected a build");
+        };
+        assert!(built.save_error.is_some());
+        assert_eq!(
+            built.kept.domains.len(),
+            3,
+            "the paid-for view is still returned"
+        );
+    }
+
+    /// A stand-in for `claude` that keeps the prompt and prints a recorded
+    /// Claude Code envelope whose `structured_output` is `answer`. Unix only:
+    /// it is a shell script.
+    #[cfg(unix)]
+    fn fake_claude(dir: &Path, answer: &Value) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let envelope = json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": "",
+            "session_id": "00000000-0000-4000-8000-000000000002",
+            "total_cost_usd": 0.02,
+            "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 1, "outputTokens": 1, "costUSD": 0.02}},
+            "structured_output": answer,
+        });
+        std::fs::write(dir.join("envelope.json"), envelope.to_string()).unwrap();
+        let script = format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"-p\" ]; then /bin/cat >> '{d}/stdin.txt'; /bin/cat '{d}/envelope.json'; exit 0; fi\n\
+             echo unexpected >&2; exit 2\n",
+            d = dir.display()
+        );
+        let tmp = dir.join("claude.tmp");
+        std::fs::write(&tmp, script).unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = dir.join("claude");
+        std::fs::rename(&tmp, &bin).unwrap();
+        bin
+    }
+
+    /// A recorded answer replayed through the real Claude Code adapter: the
+    /// fabricated and external ids are dropped, the view is cached, and the
+    /// same graph never runs the agent again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_replayed_agent_answer_is_checked_cached_and_not_asked_again() {
+        use cairn_agent::ClaudeCode;
+        let g = graph();
+        let inp = input(&g);
+        let bin_dir = tempfile::tempdir().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let claude = ClaudeCode::with_binary(fake_claude(bin_dir.path(), &recorded()))
+            .scratch_root(scratch.path());
+
+        let Ensured::Built(built) =
+            ensure(repo.path(), &inp, Some(&claude), &BuildOptions::default())
+                .await
+                .unwrap()
+        else {
+            panic!("expected a build");
+        };
+        assert_eq!(built.kept.provider, "claude-code");
+        assert_eq!(built.save_error, None);
+        let names: Vec<_> = built.kept.domains.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["Requests", "Notes", "Storage"]);
+        assert_eq!(
+            ids(&built.unknown),
+            ["src_payments_charge", "formatter", "btreemap"]
+        );
+        let prompt = std::fs::read_to_string(bin_dir.path().join("stdin.txt")).unwrap();
+        assert!(prompt.starts_with("BEGIN REPOSITORY\n- name: rust-notes\n"));
+        assert!(prompt.contains("\nBEGIN NODES\n- "));
+
+        let view = view(
+            Kept::load(repo.path(), &inp.graph_hash).as_ref(),
+            &inp.graph_hash,
+            &|id| g.node(id).cloned(),
+        );
+        assert_eq!(view.status, DomainStatus::Ready);
+        assert_eq!(view.domains, built.kept.domains);
+
+        std::fs::remove_file(bin_dir.path().join("stdin.txt")).unwrap();
+        let again = ensure(repo.path(), &inp, Some(&claude), &BuildOptions::default())
+            .await
+            .unwrap();
+        assert!(matches!(again, Ensured::Current(_)));
+        assert!(
+            !bin_dir.path().join("stdin.txt").exists(),
+            "the agent was not run"
+        );
     }
 
     fn kept_for(g: &Graph) -> Kept {
@@ -1550,8 +1709,13 @@ mod tests {
         );
         assert!(stale.nodes.iter().all(|n| !gone.contains(&n.id.as_str())));
 
-        let nothing = view(Some(&kept), "newer", &|_| None);
-        assert_eq!(nothing.status, DomainStatus::AgentRequired);
+        let nothing = view(Some(&kept), &hash, &|_| None);
+        assert_eq!(
+            nothing.status,
+            DomainStatus::Stale,
+            "a kept view whose every claim is gone is stale, not missing"
+        );
+        assert!(nothing.domains.is_empty() && nothing.flows.is_empty() && nothing.nodes.is_empty());
     }
 
     #[test]
@@ -1574,29 +1738,43 @@ mod tests {
     fn kept_files_load_from_the_cache_then_the_bundle() {
         let repo = tempfile::tempdir().unwrap();
         let root = repo.path();
-        assert_eq!(Kept::load(root), None);
         let kept = kept_for(&graph());
+        let current = kept.graph_hash.clone();
+        assert_eq!(Kept::load(root, &current), None);
 
         let path = kept.export_to(&root.join(".cairn/bundle")).unwrap();
         assert_eq!(path, Kept::bundle_path(root));
         assert_eq!(
-            Kept::load(root).as_ref(),
+            Kept::load(root, &current).as_ref(),
             Some(&kept),
             "a teammate's bundle is read"
         );
 
-        let mut newer = kept.clone();
-        newer.graph_hash = "newer".into();
-        newer.save(root).unwrap();
+        let mut older = kept.clone();
+        older.graph_hash = "older".into();
+        older.save(root).unwrap();
         assert_eq!(
-            Kept::load(root).unwrap().graph_hash,
-            "newer",
-            "the cache wins"
+            Kept::load(root, &current).as_ref(),
+            Some(&kept),
+            "a bundle for this graph beats a cache for an earlier one"
+        );
+        assert_eq!(
+            Kept::load(root, "neither").unwrap().graph_hash,
+            "older",
+            "with no match, the cache wins"
+        );
+        let mut mine = kept.clone();
+        mine.provider = "mine".into();
+        mine.save(root).unwrap();
+        assert_eq!(
+            Kept::load(root, &current).unwrap().provider,
+            "mine",
+            "with both current, the cache wins"
         );
 
         std::fs::write(Kept::cache_path(root), "{not json").unwrap();
         assert_eq!(
-            Kept::load(root).as_ref(),
+            Kept::load(root, "neither").as_ref(),
             Some(&kept),
             "a broken cache is ignored"
         );

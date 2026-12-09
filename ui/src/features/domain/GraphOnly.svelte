@@ -7,7 +7,7 @@
   import { crumbHash } from "../canvas/url";
   import { NO_AGENT_REASON } from "./domains.svelte";
 
-  let { reason = NO_AGENT_REASON }: { reason?: string } = $props();
+  let { title = "The domain view needs a local agent", reason = NO_AGENT_REASON }: { title?: string; reason?: string } = $props();
 
   let repo = $state.raw<Schemas["RepoSummary"] | null>(null);
   let error = $state<string | null>(null);
@@ -27,7 +27,7 @@
   <div class="notice" role="status">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2.5" /><circle cx="18" cy="7" r="2.5" /><circle cx="12" cy="17.5" r="2.5" /><path d="M8.3 8.2l2.4 7M15.7 8.2l-2.4 7M8.5 7h7" /></svg>
     <div>
-      <h3>The domain view needs a local agent</h3>
+      <h3>{title}</h3>
       <p class="reason">{reason}</p>
       <p class="how">Run <code>cairn bake</code> with a signed-in local agent (such as Claude Code) to build it. Every domain and step it writes must cite code in the graph; the rest is dropped.</p>
     </div>
