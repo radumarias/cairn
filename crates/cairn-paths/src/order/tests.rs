@@ -156,16 +156,37 @@ fn rust_notes_files_read_from_the_model_up() {
 #[test]
 fn which_relations_are_dependencies() {
     use cairn_core::{Confidence, Edge, Relation};
-    let edge = |relation: &str, confidence| Edge {
+    let scored = |relation: &str, confidence, score| Edge {
         source: NodeId::new("a"),
         target: NodeId::new("b"),
         relation: Relation::new(relation),
         confidence,
-        score: None,
+        score,
         file: None,
         line: None,
         context: None,
     };
+    let edge = |relation: &str, confidence| scored(relation, confidence, None);
+    assert!(is_dependency(&scored(
+        "calls",
+        Confidence::Inferred,
+        Some(0.85)
+    )));
+    assert!(is_dependency(&scored(
+        "calls",
+        Confidence::Inferred,
+        Some(0.8)
+    )));
+    assert!(!is_dependency(&scored(
+        "calls",
+        Confidence::Inferred,
+        Some(0.5)
+    )));
+    assert!(is_dependency(&scored(
+        "calls",
+        Confidence::Extracted,
+        Some(0.1)
+    )));
     for r in DEPENDENCY_RELATIONS {
         assert!(is_dependency(&edge(r, Confidence::Extracted)));
         assert!(is_dependency(&edge(r, Confidence::Inferred)));

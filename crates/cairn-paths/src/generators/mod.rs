@@ -16,8 +16,10 @@
 //! before a step it depends on, unless the two are in one cycle. Ids are built
 //! from what a step is about, not from its position, so progress on a step
 //! survives a regenerated path: a path id is `orientation`,
-//! `core-abstractions` or `area-deep-dive/<area id>`, and a step id is
-//! `<path id>/<area, node or hierarchy id>`.
+//! `core-abstractions` or `area-deep-dive/<area id>`. A step id is
+//! `orientation/<area id>`, `core-abstractions/<node id>`, or
+//! `area-deep-dive/<file item id>` (the file alone, not its area, so progress
+//! survives the areas being re-cut).
 //!
 //! | Generator | Module | State |
 //! | --- | --- | --- |
@@ -36,9 +38,10 @@ mod step;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::fmt;
 
-use cairn_core::{AreaId, Node, NodeId, Path, PathKind};
+use cairn_core::{AreaId, HierarchyId, Node, NodeId, Path, PathKind};
 use cairn_graph::load::Graph;
 
 use crate::areas::Areas;
@@ -93,6 +96,13 @@ pub fn area_deep_dive_id(area: &AreaId) -> String {
     format!("area-deep-dive/{area}")
 }
 
+/// The id of the Area deep dive step for a file item. It names the file
+/// alone, as a file lies in exactly one area, so the id survives the areas
+/// being re-cut.
+pub fn deep_dive_step_id(file: &HierarchyId) -> String {
+    format!("area-deep-dive/{file}")
+}
+
 /// A generated path and, for each step, one line that says why the step is
 /// in the path and why it stands where it does.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,7 +114,7 @@ pub struct GeneratedPath {
 }
 
 /// Looks up the enriched version of a node.
-pub type NodeLookup<'a> = &'a dyn Fn(&NodeId) -> Option<&'a Node>;
+pub type NodeLookup<'a> = &'a (dyn Fn(&NodeId) -> Option<&'a Node> + Sync);
 
 /// Everything the generators read, with the learning orders computed once.
 pub struct Curriculum<'a> {
@@ -112,6 +122,7 @@ pub struct Curriculum<'a> {
     tree: &'a Hierarchy,
     areas: &'a Areas,
     lookup: Option<NodeLookup<'a>>,
+    file_lines: HashMap<String, u32>,
     symbols: LearningOrder,
     area_order: Order<AreaId>,
 }
@@ -122,6 +133,7 @@ impl fmt::Debug for Curriculum<'_> {
             .field("symbols", &self.symbols.order().len())
             .field("areas", &self.area_order.len())
             .field("enriched", &self.lookup.is_some())
+            .field("files_counted", &self.file_lines.len())
             .finish_non_exhaustive()
     }
 }
@@ -134,6 +146,7 @@ impl<'a> Curriculum<'a> {
             tree,
             areas,
             lookup: None,
+            file_lines: HashMap::new(),
             symbols: LearningOrder::build(graph, tree, Granularity::Symbol),
             area_order: area_order(graph, areas),
         }
@@ -144,6 +157,24 @@ impl<'a> Curriculum<'a> {
     /// change: it comes from the graph's edges only.
     pub fn with_nodes(mut self, lookup: NodeLookup<'a>) -> Self {
         self.lookup = Some(lookup);
+        self
+    }
+
+    /// Counts the lines of each file the graph names under `repo_root`, so a
+    /// step that shows a whole file shows all of it. Without this, a file ends
+    /// where its last node's span ends, which before enrichment is the line
+    /// that node starts on. Only plain relative paths that stay inside
+    /// `repo_root` are read.
+    pub fn with_repo(mut self, repo_root: &std::path::Path) -> Self {
+        let files: std::collections::BTreeSet<&str> = self
+            .graph
+            .nodes()
+            .filter_map(|n| n.file.as_deref())
+            .collect();
+        self.file_lines = files
+            .into_iter()
+            .filter_map(|f| Some((f.to_owned(), step::count_lines(repo_root, f)?)))
+            .collect();
         self
     }
 
@@ -188,6 +219,11 @@ impl<'a> Curriculum<'a> {
     /// The learning order of the areas.
     pub fn area_order(&self) -> &Order<AreaId> {
         &self.area_order
+    }
+
+    /// How many lines a file has, when [`Curriculum::with_repo`] counted it.
+    fn file_lines(&self, file: &str) -> Option<u32> {
+        self.file_lines.get(file).copied()
     }
 
     /// The node with this id: the enriched one when there is a lookup.

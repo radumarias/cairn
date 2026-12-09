@@ -2,9 +2,6 @@
 //! layers, PageRank. [`LearningOrder`](super::LearningOrder) and the area order
 //! both run on it.
 
-use petgraph::algo::tarjan_scc;
-use petgraph::graph::{DiGraph, NodeIndex};
-
 /// The damping factor of PageRank: the share of rank that follows edges.
 pub(crate) const DAMPING: f64 = 0.85;
 
@@ -48,22 +45,19 @@ pub(crate) fn rank<K: Ord>(n: usize, deps: &[(usize, usize, u32)], key: &[K]) ->
 
     let pr = pagerank(n, &edges);
 
-    // Components. Tarjan's output order is not used: components are ordered
-    // below by layer, rank and key only.
-    let mut g: DiGraph<(), ()> = DiGraph::with_capacity(n, edges.len());
-    for _ in 0..n {
-        g.add_node(());
-    }
+    // Components. Their numbering is not used for reading: components are
+    // ordered below by layer, rank and key only.
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
     for &(u, v, _) in &edges {
         if u != v {
-            g.add_edge(NodeIndex::new(u), NodeIndex::new(v), ());
+            adj[u].push(v);
         }
     }
-    let sccs = tarjan_scc(&g);
+    let sccs = components(&adj);
     let mut comp_of = vec![0usize; n];
     for (c, members) in sccs.iter().enumerate() {
-        for m in members {
-            comp_of[m.index()] = c;
+        for &m in members {
+            comp_of[m] = c;
         }
     }
 
@@ -98,7 +92,7 @@ pub(crate) fn rank<K: Ord>(n: usize, deps: &[(usize, usize, u32)], key: &[K]) ->
     let comps: Vec<Vec<usize>> = sccs
         .iter()
         .map(|members| {
-            let mut m: Vec<usize> = members.iter().map(|i| i.index()).collect();
+            let mut m = members.clone();
             m.sort_by(by_rank);
             m
         })
@@ -128,6 +122,67 @@ pub(crate) fn rank<K: Ord>(n: usize, deps: &[(usize, usize, u32)], key: &[K]) ->
         layer,
         rank: pr,
     }
+}
+
+/// The strongly connected components of a graph given by adjacency lists,
+/// by Tarjan's algorithm with an explicit stack, so a long chain cannot
+/// overflow the thread's stack. A component is emitted after every component
+/// it reaches, so the dependencies of a component always come before it.
+fn components(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    const UNSEEN: usize = usize::MAX;
+    let n = adj.len();
+    let mut index = vec![UNSEEN; n];
+    let mut low = vec![0usize; n];
+    let mut on_stack = vec![false; n];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut next = 0usize;
+    // The depth-first path: a unit and how many of its edges are done.
+    let mut path: Vec<(usize, usize)> = Vec::new();
+    for root in 0..n {
+        if index[root] != UNSEEN {
+            continue;
+        }
+        index[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root);
+        on_stack[root] = true;
+        path.push((root, 0));
+        while let Some(top) = path.last_mut() {
+            let v = top.0;
+            if let Some(&w) = adj[v].get(top.1) {
+                top.1 += 1;
+                if index[w] == UNSEEN {
+                    index[w] = next;
+                    low[w] = next;
+                    next += 1;
+                    stack.push(w);
+                    on_stack[w] = true;
+                    path.push((w, 0));
+                } else if on_stack[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+                continue;
+            }
+            path.pop();
+            if let Some(&(parent, _)) = path.last() {
+                low[parent] = low[parent].min(low[v]);
+            }
+            if low[v] == index[v] {
+                let mut members = Vec::new();
+                while let Some(w) = stack.pop() {
+                    on_stack[w] = false;
+                    members.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                out.push(members);
+            }
+        }
+    }
+    out
 }
 
 /// Weighted PageRank over "depends on" edges, so rank flows towards what many
@@ -224,6 +279,41 @@ mod tests {
     fn ties_fall_to_the_key() {
         let r = rank(3, &[], &["c", "a", "b"]);
         assert_eq!(r.sequence, vec![1, 2, 0]);
+    }
+
+    #[test]
+    fn a_long_chain_does_not_overflow_the_stack() {
+        // 200 000 units in a line, ranked on a small stack: a recursive
+        // depth-first search would overflow it.
+        let n = 200_000;
+        let r = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let deps: Vec<(usize, usize, u32)> = (0..n - 1).map(|u| (u, u + 1, 1)).collect();
+                let keys: Vec<usize> = (0..n).collect();
+                rank(n, &deps, &keys)
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(r.sequence[0], n - 1);
+        assert_eq!(r.layer[0], (n - 1) as u32);
+    }
+
+    #[test]
+    fn components_are_found() {
+        // 0 -> 1 -> 2 -> 0, 2 -> 3, 4 alone.
+        let adj = vec![vec![1], vec![2], vec![0, 3], vec![], vec![]];
+        let mut c: Vec<Vec<usize>> = components(&adj)
+            .into_iter()
+            .map(|mut m| {
+                m.sort_unstable();
+                m
+            })
+            .collect();
+        assert_eq!(c[0], vec![3], "a sink comes before what reaches it");
+        c.sort();
+        assert_eq!(c, vec![vec![0, 1, 2], vec![3], vec![4]]);
     }
 
     #[test]

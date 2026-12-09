@@ -4,7 +4,10 @@
 //! The order is computed over the area alone, so an edge that leaves the area
 //! does not push a file back: the reader is already past the other areas by
 //! Orientation. A step shows the whole file and names the file node, then its
-//! most depended-on top-level symbols.
+//! most depended-on top-level symbols that are not test code.
+//!
+//! A step's id names the file only, not the area, so progress on a file
+//! survives the file moving to another area when the areas are re-cut.
 
 use std::collections::HashSet;
 
@@ -13,12 +16,17 @@ use cairn_core::{
     SourceSpan, Span, Step, StepId,
 };
 
-use super::step::{dedup, minutes_for_lines, placement, step_id, well_formed};
-use super::{Curriculum, GeneratedPath, area_deep_dive_id};
+use super::step::{dedup, is_test, minutes_for_lines, placement, well_formed};
+use super::{Curriculum, GeneratedPath, area_deep_dive_id, deep_dive_step_id};
 use crate::order::{Granularity, LearningOrder};
 
 /// How many symbols one step names after its file.
 const SYMBOLS_PER_FILE: usize = 3;
+
+/// The repository path of a file item: its id without the `file:` prefix.
+fn file_path(id: &HierarchyId) -> &str {
+    id.as_str().strip_prefix("file:").unwrap_or(id.as_str())
+}
 
 pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPath> {
     let area = c.areas.get(area)?;
@@ -48,26 +56,40 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
         let Some(file) = c.tree.get(&entry.id) else {
             continue;
         };
-        // The file node, then its top-level symbols, most depended-on first.
-        let mut top: Vec<(&HierarchyId, NodeId)> = c
+        // The file node, then its top-level symbols that something depends
+        // on, most depended-on first; test code is left out.
+        let mut top: Vec<(&HierarchyId, NodeId, bool)> = c
             .tree
             .children(&entry.id)
             .into_iter()
             .filter(|i| i.level == HierarchyLevel::Symbol)
-            .filter_map(|i| Some((&i.id, i.node.clone()?)))
-            .filter(|(_, n)| c.node(n).is_some())
+            .filter_map(|i| {
+                let node = c.node(i.node.as_ref()?)?;
+                let wanted = !is_test(node) && !symbols.dependents(&i.id).is_empty();
+                Some((&i.id, node.id.clone(), wanted))
+            })
             .collect();
-        top.sort_by(|(a, _), (b, _)| {
+        top.sort_by(|(a, _, _), (b, _, _)| {
             let rank = |id| symbols.get(id).map_or(0.0, |e| e.rank);
             rank(b).total_cmp(&rank(a)).then_with(|| a.cmp(b))
         });
         let own = file.node.clone().filter(|n| c.node(n).is_some());
-        let focus: Vec<NodeId> = dedup(
+        let wanted = top.iter().filter(|t| t.2).take(SYMBOLS_PER_FILE);
+        let mut focus: Vec<NodeId> = dedup(
             own.iter()
                 .cloned()
-                .chain(top.into_iter().take(SYMBOLS_PER_FILE).map(|(_, n)| n))
+                .chain(wanted.map(|t| t.1.clone()))
                 .collect(),
         );
+        if focus.is_empty() {
+            // A file with no node of its own and no used symbol still cites
+            // its symbols.
+            focus = top
+                .iter()
+                .take(SYMBOLS_PER_FILE)
+                .map(|t| t.1.clone())
+                .collect();
+        }
         if focus.is_empty() {
             continue;
         }
@@ -87,15 +109,17 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
             .map(|s| well_formed(s).end)
             .max()
             .unwrap_or(1);
-        let source = path.map(|file| SourceSpan {
-            file,
-            span: Span {
-                start: 1,
-                end: last,
-            },
+        let source = path.map(|file| {
+            // The file's real length when it was counted; else as far as its
+            // nodes reach.
+            let end = c.file_lines(&file).unwrap_or(last).max(1);
+            SourceSpan {
+                file,
+                span: Span { start: 1, end },
+            }
         });
         let minutes = minutes_for_lines(source.as_ref().map_or(1, |s| s.span.end));
-        let id = step_id(&path_id, entry.id.as_str());
+        let id = deep_dive_step_id(&entry.id);
         let slot = match &own {
             Some(n) => NarrationSlot {
                 kind: SlotKind::Node,
@@ -119,11 +143,7 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
             minutes,
         });
 
-        let label = |id: &HierarchyId| {
-            c.tree
-                .get(id)
-                .map_or_else(|| id.to_string(), |i| i.label.clone())
-        };
+        let label = |id: &HierarchyId| file_path(id).to_owned();
         let uses: Vec<String> = order
             .depends_on(&entry.id)
             .into_iter()

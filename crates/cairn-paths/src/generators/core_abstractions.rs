@@ -7,16 +7,35 @@
 //! picked, then read in learning order. Test code and symbols nothing depends
 //! on are never hubs.
 
-use cairn_core::{NarrationSlot, NodeKind, Path, PathId, PathKind, SlotKind, Step, StepId};
+use std::collections::HashSet;
+
+use cairn_core::{
+    HierarchyId, NarrationSlot, NodeKind, Path, PathId, PathKind, SlotKind, Step, StepId,
+};
 
 use super::step::{is_test, lines, minutes_for_lines, name, placement, source_of, step_id};
 use super::{CORE_ABSTRACTIONS_ID, Curriculum, GeneratedPath};
+use crate::order::Order;
 
 /// The most steps the Core abstractions path has.
 pub const MAX_CORE_STEPS: usize = 8;
 
 /// The fewest steps it aims for, when there are that many hubs.
 const MIN_CORE_STEPS: usize = 3;
+
+/// The units `from` depends on through any chain, in reading order.
+fn reachable<'o>(order: &'o Order<HierarchyId>, from: &HierarchyId) -> Vec<&'o HierarchyId> {
+    let mut seen: HashSet<&HierarchyId> = HashSet::new();
+    let mut todo = order.depends_on(from);
+    while let Some(id) = todo.pop() {
+        if seen.insert(id) {
+            todo.extend(order.depends_on(id));
+        }
+    }
+    let mut out: Vec<_> = seen.into_iter().collect();
+    out.sort_by_key(|id| order.position(id));
+    out
+}
 
 pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
     let order = c.symbol_order().order();
@@ -50,6 +69,19 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
     candidates.sort_by_key(|(e, _)| order.position(&e.id));
 
     let picked: Vec<_> = candidates.iter().map(|(e, _)| &e.id).collect();
+    // A pick's name, with its file when another pick has the same name.
+    let label_of = |id: &HierarchyId| {
+        let Some((_, node)) = candidates.iter().find(|(e, _)| &e.id == id) else {
+            return id.to_string();
+        };
+        let clash = candidates
+            .iter()
+            .any(|(e, n)| &e.id != id && name(n) == name(node));
+        match (&node.file, clash) {
+            (Some(file), true) => format!("{} in {file}", name(node)),
+            _ => name(node).to_owned(),
+        }
+    };
     let mut steps = Vec::with_capacity(candidates.len());
     let mut why = Vec::with_capacity(candidates.len());
     for (entry, node) in &candidates {
@@ -68,30 +100,24 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
             minutes,
         });
 
-        let label_of = |id| {
-            c.tree
-                .get(id)
-                .and_then(|i| i.node.as_ref())
-                .and_then(|n| c.node(n))
-                .map_or_else(|| id.to_string(), |n| name(n).to_owned())
-        };
-        let used_by = order.dependents(&entry.id).len();
-        let builds_on: Vec<String> = order
-            .depends_on(&entry.id)
+        // Every earlier pick this one reaches through any chain of
+        // dependencies: what the reader has met that it builds on.
+        let builds_on: Vec<String> = reachable(order, &entry.id)
             .into_iter()
             .filter(|d| picked.contains(d) && !order.same_component(d, &entry.id))
-            .map(label_of)
+            .map(&label_of)
             .collect();
         let cycle: Vec<String> = picked
             .iter()
             .filter(|p| **p != &entry.id && order.same_component(p, &entry.id))
             .map(|p| label_of(p))
             .collect();
+        let used_by = order.dependents(&entry.id).len();
         let place = placement(
-            "uses",
+            "builds on",
             &builds_on,
             &cycle,
-            "uses no other core abstraction, so it can come first",
+            "builds on no other core abstraction, so it can come first",
         );
         let plural = if used_by == 1 { "" } else { "s" };
         let line = format!(

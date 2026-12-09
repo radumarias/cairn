@@ -14,7 +14,6 @@ workspace = true
 cairn-core.workspace = true
 cairn-enrich.workspace = true
 cairn-graph.workspace = true
-petgraph = { version = "0.8", default-features = false }
 
 [dev-dependencies]
 serde_json.workspace = true

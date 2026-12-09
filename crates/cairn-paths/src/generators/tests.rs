@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cairn_core::{Node, NodeId, PathKind, SlotKind};
+use cairn_core::{HierarchyId, Node, NodeId, PathKind, SlotKind};
 use cairn_graph::load::Graph;
 
 use super::*;
@@ -46,6 +46,7 @@ impl Fixture {
         let lookup = |id: &NodeId| self.enriched.get(id);
         Curriculum::new(&self.graph, &self.tree, &self.areas)
             .with_nodes(&lookup)
+            .with_repo(&repo(self.name))
             .paths()
     }
 }
@@ -67,7 +68,13 @@ fn assert_cites(f: &Fixture, paths: &[GeneratedPath]) {
         assert_eq!(g.why.len(), p.steps.len());
         for (s, why) in p.steps.iter().zip(&g.why) {
             assert!(step_ids.insert(s.id.clone()), "{}: step {}", f.name, s.id);
-            assert!(s.id.as_str().starts_with(&format!("{}/", p.id)));
+            if p.kind == PathKind::AreaDeepDive {
+                let file = s.source.as_ref().expect("a deep dive step shows its file");
+                let item = HierarchyId::new(format!("file:{}", file.file));
+                assert_eq!(s.id.as_str(), deep_dive_step_id(&item));
+            } else {
+                assert!(s.id.as_str().starts_with(&format!("{}/", p.id)));
+            }
             assert!(!s.title.is_empty() && !why.is_empty() && !why.contains('\n'));
             assert!(!s.focus.is_empty(), "{}: {} cites nothing", f.name, s.id);
             for n in &s.focus {
@@ -217,14 +224,33 @@ fn every_fixture_has_sound_paths() {
                 .count();
             assert_eq!(seen.len(), all_files, "{}", f.name);
         }
-        // Test code is never a core abstraction, once it is known.
-        for s in &f.enriched()[1].path.steps {
-            assert!(
-                !step::is_test(&f.enriched[&s.focus[0]]),
-                "{}: {}",
-                f.name,
-                s.id
-            );
+        // Test code is never a core abstraction, enriched or not.
+        for paths in [f.plain(), f.enriched()] {
+            for s in &paths[1].path.steps {
+                assert!(
+                    !step::is_test(&f.enriched[&s.focus[0]]),
+                    "{}: {}",
+                    f.name,
+                    s.id
+                );
+            }
+        }
+        // With the repository, a deep dive shows each file to its last line.
+        for g in &f.enriched()[2..] {
+            for s in &g.path.steps {
+                let src = s.source.as_ref().unwrap();
+                let text = std::fs::read_to_string(repo(f.name).join(&src.file)).unwrap();
+                let lines = text.lines().count().max(1) as u32;
+                assert_eq!(
+                    src.span,
+                    cairn_core::Span {
+                        start: 1,
+                        end: lines
+                    },
+                    "{}",
+                    src.file
+                );
+            }
         }
     }
 }
@@ -241,6 +267,48 @@ fn paths_are_identical_across_runs_and_input_orders() {
             assert_eq!(f.enriched(), other.enriched(), "{} seed {seed}", f.name);
         }
     }
+}
+
+#[test]
+fn a_test_helper_is_never_a_core_abstraction() {
+    use crate::hierarchy::testing::GraphJson;
+    let mut j = GraphJson::new();
+    let lib = j.file("src/store.py", Some(0));
+    let tests = j.file("tests/test_store.py", Some(1));
+    let helpers = j.file("tests/helpers.py", Some(1));
+    let store = j.sym("store_store", "Store", "src/store.py", 1, Some(0));
+    j.edge(&lib, &store, "contains", "EXTRACTED");
+    let helper = j.sym(
+        "helpers_make_store",
+        "make_store()",
+        "tests/helpers.py",
+        1,
+        Some(1),
+    );
+    j.edge(&helpers, &helper, "contains", "EXTRACTED");
+    j.edge(&helper, &store, "calls", "EXTRACTED");
+    for k in 0..6 {
+        let t = j.sym(
+            &format!("t{k}"),
+            &format!("test_{k}()"),
+            "tests/test_store.py",
+            k + 1,
+            Some(1),
+        );
+        j.edge(&tests, &t, "contains", "EXTRACTED");
+        j.edge(&t, &helper, "calls", "EXTRACTED");
+    }
+    let g = j.graph();
+    let tree = Hierarchy::build(&g, None);
+    let areas = Areas::build(&g, &tree);
+    let core = Curriculum::new(&g, &tree, &areas).core_abstractions();
+    let ids: Vec<&str> = core
+        .path
+        .steps
+        .iter()
+        .map(|s| s.focus[0].as_str())
+        .collect();
+    assert_eq!(ids, ["store_store"]);
 }
 
 #[test]

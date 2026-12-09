@@ -1,6 +1,6 @@
 //! Shared pieces of a step: ids, source spans, reading time, wording.
 
-use cairn_core::{Node, NodeId, NodeKind, SourceSpan, Span};
+use cairn_core::{Node, NodeCategory, NodeId, NodeKind, SourceSpan, Span};
 
 /// No single step is estimated at more than this many minutes.
 pub const MAX_STEP_MINUTES: u32 = 15;
@@ -46,9 +46,48 @@ pub(super) fn lines(span: Span) -> u32 {
     s.end - s.start + 1
 }
 
-/// Whether a node is test code, as far as is known: a test, or in a test file.
+/// Whether a node is test code: a test, or in a test file. The file is
+/// classified from its path, so this holds before enrichment too.
 pub(super) fn is_test(node: &Node) -> bool {
-    node.kind == NodeKind::Test || node.category == cairn_core::NodeCategory::Test
+    node.kind == NodeKind::Test
+        || node.category == NodeCategory::Test
+        || node
+            .file
+            .as_deref()
+            .is_some_and(|f| cairn_enrich::classify(f) == NodeCategory::Test)
+}
+
+/// Files larger than this are not read to count their lines.
+const MAX_COUNTED_BYTES: u64 = 10 * 1024 * 1024;
+
+/// How many lines the file at `file` under `root` has, counting a last line
+/// with no line break. `None` when the path is not a plain relative path
+/// inside `root` (absolute, `..`, a link that leads out), or the file cannot
+/// be read or is too large.
+pub(super) fn count_lines(root: &std::path::Path, file: &str) -> Option<u32> {
+    if file.is_empty() || file.starts_with('/') || file.contains(['\\', '\0']) {
+        return None;
+    }
+    let mut path = root.to_path_buf();
+    for part in file.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return None,
+            p => path.push(p),
+        }
+    }
+    let root = root.canonicalize().ok()?;
+    let path = path.canonicalize().ok()?;
+    if !path.starts_with(&root) || !path.is_file() {
+        return None;
+    }
+    if path.metadata().ok()?.len() > MAX_COUNTED_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let breaks = bytes.iter().filter(|&&b| b == b'\n').count();
+    let tail = usize::from(bytes.last().is_some_and(|&b| b != b'\n'));
+    u32::try_from(breaks + tail).ok()
 }
 
 /// A name for a node in prose: its label without a trailing `()`.
@@ -133,6 +172,48 @@ mod tests {
             placement("uses", &s(&["a"]), &s(&["b"]), "first"),
             "uses a, shown before it; in a cycle with b, read together"
         );
+    }
+
+    #[test]
+    fn test_code_is_known_from_its_path() {
+        let node = |file: &str| Node {
+            id: NodeId::new("n"),
+            label: "helper()".into(),
+            kind: NodeKind::Unknown,
+            file: Some(file.into()),
+            span: None,
+            signature: None,
+            doc: None,
+            community: None,
+            content_hash: None,
+            category: NodeCategory::Code,
+            complexity: None,
+            summary: None,
+        };
+        assert!(is_test(&node("tests/helpers.py")));
+        assert!(is_test(&node("src/foo.test.ts")));
+        assert!(!is_test(&node("src/store.rs")));
+    }
+
+    #[test]
+    fn lines_are_counted_inside_the_root_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "one\ntwo\nthree").unwrap();
+        std::fs::write(root.join("src/b.rs"), "one\ntwo\n").unwrap();
+        std::fs::write(dir.path().join("secret.txt"), "x\n").unwrap();
+        assert_eq!(count_lines(&root, "src/a.rs"), Some(3));
+        assert_eq!(count_lines(&root, "./src//b.rs"), Some(2));
+        assert_eq!(count_lines(&root, "src/missing.rs"), None);
+        assert_eq!(count_lines(&root, "../secret.txt"), None);
+        assert_eq!(count_lines(&root, "/etc/passwd"), None);
+        assert_eq!(count_lines(&root, "src"), None);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("link")).unwrap();
+            assert_eq!(count_lines(&root, "link"), None);
+        }
     }
 
     #[test]

@@ -28,9 +28,11 @@
 //!    `method`, `case_of`) is not dependency: it is already inside the unit,
 //!    and across units it only says where code lives. Relations Cairn does not
 //!    know, and `rationale_for` (a comment explaining code), are left out
-//!    rather than guessed at. `INFERRED` edges count: a wrong one can only move
-//!    a unit, never drop it, while leaving them out would leave Rust call
-//!    chains, which graphify infers, with no order at all.
+//!    rather than guessed at. `INFERRED` edges count from a score of
+//!    [`MIN_INFERRED_SCORE`]: graphify infers every Rust call (at 0.85), so
+//!    leaving them all out would give call chains no order, while a weak
+//!    guess pointing backwards would close a cycle and fold a whole chain
+//!    into one component. The threshold is the one checkpoints use (#71).
 //! 3. **Cycles.** Units that depend on each other through a cycle form a
 //!    strongly connected component (Tarjan) and are read together; no order
 //!    inside a cycle can respect every edge, so none is claimed.
@@ -79,11 +81,21 @@ pub const DEPENDENCY_RELATIONS: [&str; 7] = [
     "inherits",
 ];
 
+/// The lowest score at which an `INFERRED` edge counts as a dependency: the
+/// threshold checkpoints use. Name-only call guesses score below it.
+pub const MIN_INFERRED_SCORE: f64 = 0.8;
+
 /// Whether `edge` makes its source depend on its target: its relation is one
-/// of [`DEPENDENCY_RELATIONS`] and graphify did not mark it ambiguous.
+/// of [`DEPENDENCY_RELATIONS`], and it was extracted, or inferred with a score
+/// of at least [`MIN_INFERRED_SCORE`] (an inferred edge with no score is
+/// taken at its word, as graphify always gives one).
 pub fn is_dependency(edge: &Edge) -> bool {
-    edge.confidence != Confidence::Ambiguous
-        && DEPENDENCY_RELATIONS.contains(&edge.relation.as_str())
+    let trusted = match edge.confidence {
+        Confidence::Extracted => true,
+        Confidence::Inferred => edge.score.is_none_or(|s| s >= MIN_INFERRED_SCORE),
+        Confidence::Ambiguous => false,
+    };
+    trusted && DEPENDENCY_RELATIONS.contains(&edge.relation.as_str())
 }
 
 /// What one unit of a [`LearningOrder`] is.
