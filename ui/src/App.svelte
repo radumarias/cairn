@@ -20,7 +20,9 @@
   </nav>
 </header>
 
-<Palette />
+{#key live.version}
+  <Palette />
+{/key}
 <LiveNotice />
 
 <main>

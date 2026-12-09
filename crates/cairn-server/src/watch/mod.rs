@@ -50,7 +50,9 @@ pub struct WatchConfig {
     pub debounce: Duration,
     /// How long `graphify update` may run.
     pub timeout: Duration,
-    /// Where graphify writes; `None` is `GRAPHIFY_OUT`, or `graphify-out`.
+    /// Where graphify writes; `None` is `GRAPHIFY_OUT`, or `graphify-out`. A
+    /// relative path is taken from the repository root. It must be where
+    /// graphify really writes (set `GRAPHIFY_OUT` to match).
     pub out_dir: Option<PathBuf>,
 }
 
@@ -58,7 +60,7 @@ impl Default for WatchConfig {
     fn default() -> Self {
         Self {
             debounce: Duration::from_millis(500),
-            timeout: Duration::from_secs(120),
+            timeout: engine::DEFAULT_TIMEOUT,
             out_dir: None,
         }
     }
@@ -94,7 +96,7 @@ pub fn spawn_with(
         .canonicalize()
         .map_err(|e| WatchError::Root(state.repo_root().to_path_buf(), e))?;
     let out_dir = match &config.out_dir {
-        Some(o) => o.clone(),
+        Some(o) => root.join(o),
         None => match std::env::var_os(engine::OUT_ENV).filter(|o| !o.is_empty()) {
             Some(o) => root.join(o),
             None => root.join("graphify-out"),
@@ -102,14 +104,22 @@ pub fn spawn_with(
     };
     let filter = Filter::new(&root, &out_dir);
 
-    let (tx, rx) = mpsc::unbounded_channel::<PathBuf>();
+    let (tx, rx) = mpsc::unbounded_channel::<Msg>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        if let Ok(ev) = res
-            && !matches!(ev.kind, EventKind::Access(_))
-        {
-            for p in ev.paths {
-                let _ = tx.send(p);
+        match res {
+            // A lost or failed watch may have missed changes: refresh to be safe.
+            Err(_) => {
+                let _ = tx.send(Msg::Rescan);
             }
+            Ok(ev) if ev.need_rescan() => {
+                let _ = tx.send(Msg::Rescan);
+            }
+            Ok(ev) if !matches!(ev.kind, EventKind::Access(_)) => {
+                for p in ev.paths {
+                    let _ = tx.send(Msg::Path(p));
+                }
+            }
+            Ok(_) => {}
         }
     })?;
     watcher.watch(&root, RecursiveMode::Recursive)?;
@@ -136,17 +146,22 @@ async fn run(
     root: PathBuf,
     out_dir: PathBuf,
     filter: Filter,
-    mut rx: mpsc::UnboundedReceiver<PathBuf>,
+    mut rx: mpsc::UnboundedReceiver<Msg>,
 ) {
     let mut files: BTreeSet<String> = BTreeSet::new();
     while let Some(first) = rx.recv().await {
-        files.extend(filter.relative(&first));
-        // Debounce: wait until the repository has been quiet for `debounce`.
-        while let Ok(Some(p)) = tokio::time::timeout(config.debounce, rx.recv()).await {
-            files.extend(filter.relative(&p));
-        }
+        files.extend(filter.accept(first));
         if files.is_empty() {
             continue;
+        }
+        // Debounce: wait until no relevant change has come for `debounce`.
+        // Noise in ignored paths does not restart the wait.
+        let mut deadline = tokio::time::Instant::now() + config.debounce;
+        while let Ok(Some(msg)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+            if let Some(f) = filter.accept(msg) {
+                files.insert(f);
+                deadline = tokio::time::Instant::now() + config.debounce;
+            }
         }
         let changed_files: Vec<String> = std::mem::take(&mut files).into_iter().collect();
         let events = state.events();
@@ -208,6 +223,13 @@ fn diff(old: &Snapshot, new: &Snapshot) -> Vec<NodeId> {
     ids.into_iter().collect()
 }
 
+/// What the watcher callback hands to the task.
+enum Msg {
+    Path(PathBuf),
+    /// Changes may have been missed.
+    Rescan,
+}
+
 /// Decides which paths are worth an update.
 struct Filter {
     root: PathBuf,
@@ -225,6 +247,13 @@ impl Filter {
             root: root.to_path_buf(),
             out_dir: out_dir.to_path_buf(),
             gitignore: b.build().unwrap_or_else(|_| Gitignore::empty()),
+        }
+    }
+
+    fn accept(&self, msg: Msg) -> Option<String> {
+        match msg {
+            Msg::Path(p) => self.relative(&p),
+            Msg::Rescan => Some(".".to_owned()),
         }
     }
 

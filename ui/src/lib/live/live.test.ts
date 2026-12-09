@@ -43,6 +43,8 @@ it("uses a relative url and bumps the version on graph_updated", () => {
   expect(live.version).toBe(1);
   expect(live.status).toBe("updated");
   expect(live.message).toContain("2 nodes");
+  mock.emit("graph_updated", { changed: [] });
+  expect(live.version).toBe(1);
   stop();
   expect(mock.closed).toBe(true);
 });
@@ -61,4 +63,14 @@ it("shows the error on update_failed and keeps the version", async () => {
   expect(live.version).toBe(0);
   render(LiveNotice);
   expect(await screen.findByRole("alert")).toHaveTextContent("boom");
+});
+
+it("loads again when the stream reopens, not on the first open", () => {
+  const { mock } = start();
+  mock.emit("open", {});
+  expect(live.version).toBe(0);
+  mock.emit("update_started", { files: [] });
+  mock.emit("open", {});
+  expect(live.version).toBe(1);
+  expect(live.status).toBe("idle");
 });

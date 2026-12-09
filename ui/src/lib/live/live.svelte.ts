@@ -12,9 +12,11 @@ const NOTICE_MS = 4000;
 
 /** The part of `EventSource` this module uses, so tests can pass a mock. */
 export interface Source {
-  addEventListener(type: string, listener: (e: MessageEvent<string>) => void): void;
+  addEventListener(type: string, listener: Listener): void;
   close(): void;
 }
+
+type Listener = (e: MessageEvent<string>) => void;
 
 function parse(e: MessageEvent<string>): Record<string, unknown> {
   try {
@@ -33,6 +35,17 @@ function parse(e: MessageEvent<string>): Record<string, unknown> {
 export function connect(open: (url: string) => Source = (u) => new EventSource(u)): () => void {
   const src = open("api/events");
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // The server ends the stream when a client lags, and the browser reconnects: events may
+  // have been missed, so load the open view again on every open after the first.
+  let opened = false;
+  src.addEventListener("open", () => {
+    if (opened) {
+      clearTimeout(timer);
+      live.status = "idle";
+      live.version += 1;
+    }
+    opened = true;
+  });
   src.addEventListener("update_started", () => {
     clearTimeout(timer);
     live.status = "updating";
@@ -41,7 +54,8 @@ export function connect(open: (url: string) => Source = (u) => new EventSource(u
   src.addEventListener("graph_updated", (e) => {
     const changed = parse(e)["changed"];
     const n = Array.isArray(changed) ? changed.length : 0;
-    live.version += 1;
+    // Nothing changed in the graph: no reason to reload the open view.
+    if (n > 0) live.version += 1;
     live.status = "updated";
     live.message = `Graph updated, ${n} ${n === 1 ? "node" : "nodes"} changed.`;
     clearTimeout(timer);

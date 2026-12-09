@@ -10,8 +10,9 @@
     {#if live.status === "updating"}
       Updating the graph...
     {:else if live.status === "failed"}
-      Update failed, showing the previous graph: {live.message}
       <button type="button" onclick={() => (live.status = "idle")}>Dismiss</button>
+      <p>Update failed, showing the previous graph:</p>
+      <pre>{live.message}</pre>
     {:else}
       {live.message}
     {/if}
@@ -30,5 +31,7 @@
     background: var(--surface);
     color: var(--text);
   }
-  .failed { border-color: #c0392b; }
+  .failed { border-color: var(--danger); max-height: 40vh; overflow: auto; }
+  pre { margin: 0; white-space: pre-wrap; }
+  p { margin: 0.25rem 0; }
 </style>
