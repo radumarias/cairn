@@ -1,0 +1,331 @@
+//! Tests of the generators on the saved fixture graphs: the properties that
+//! must hold on every fixture, plain and enriched, and the Rust fixture's
+//! paths in full.
+
+use std::collections::{HashMap, HashSet};
+
+use cairn_core::{Node, NodeId, PathKind, SlotKind};
+use cairn_graph::load::Graph;
+
+use super::*;
+use crate::areas::Areas;
+use crate::hierarchy::Hierarchy;
+use crate::order::testing::{TREES, graph, repo, shuffled};
+use crate::order::{Granularity, LearningOrder, is_dependency};
+
+/// The graph, hierarchy and areas of one fixture, and its enriched nodes.
+struct Fixture {
+    name: &'static str,
+    graph: Graph,
+    tree: Hierarchy,
+    areas: Areas,
+    enriched: HashMap<NodeId, Node>,
+}
+
+impl Fixture {
+    fn load(name: &'static str, graph: Graph) -> Self {
+        let tree = Hierarchy::build(&graph, Some(&repo(name)));
+        let areas = Areas::build(&graph, &tree);
+        let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
+        cairn_enrich::enrich(&repo(name), &mut nodes);
+        let enriched = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
+        Self {
+            name,
+            graph,
+            tree,
+            areas,
+            enriched,
+        }
+    }
+
+    fn plain(&self) -> Vec<GeneratedPath> {
+        Curriculum::new(&self.graph, &self.tree, &self.areas).paths()
+    }
+
+    fn enriched(&self) -> Vec<GeneratedPath> {
+        let lookup = |id: &NodeId| self.enriched.get(id);
+        Curriculum::new(&self.graph, &self.tree, &self.areas)
+            .with_nodes(&lookup)
+            .paths()
+    }
+}
+
+fn fixtures() -> Vec<Fixture> {
+    TREES.iter().map(|t| Fixture::load(t, graph(t))).collect()
+}
+
+/// Every step cites nodes that exist, code that exists, and a slot; ids are
+/// unique across all paths; every step has its line of justification.
+fn assert_cites(f: &Fixture, paths: &[GeneratedPath]) {
+    let files: HashSet<&str> = f.graph.nodes().filter_map(|n| n.file.as_deref()).collect();
+    let mut step_ids = HashSet::new();
+    let mut path_ids = HashSet::new();
+    for g in paths {
+        let p = &g.path;
+        assert!(path_ids.insert(p.id.clone()), "{}: path {}", f.name, p.id);
+        assert!(!p.steps.is_empty(), "{}: {} is empty", f.name, p.id);
+        assert_eq!(g.why.len(), p.steps.len());
+        for (s, why) in p.steps.iter().zip(&g.why) {
+            assert!(step_ids.insert(s.id.clone()), "{}: step {}", f.name, s.id);
+            assert!(s.id.as_str().starts_with(&format!("{}/", p.id)));
+            assert!(!s.title.is_empty() && !why.is_empty() && !why.contains('\n'));
+            assert!(!s.focus.is_empty(), "{}: {} cites nothing", f.name, s.id);
+            for n in &s.focus {
+                let node = f.graph.node(n).unwrap_or_else(|| panic!("{}: {n}", f.name));
+                assert!(node.file.is_some(), "{}: {n} is external", f.name);
+            }
+            if let Some(src) = &s.source {
+                assert!(
+                    files.contains(src.file.as_str()),
+                    "{}: {}",
+                    f.name,
+                    src.file
+                );
+                assert!(1 <= src.span.start && src.span.start <= src.span.end);
+            }
+            assert!((1..=MAX_STEP_MINUTES).contains(&s.minutes));
+            assert!(s.checkpoint.is_none());
+            match s.slot.kind {
+                SlotKind::Area => assert!(f.areas.get(&s.slot.id.as_str().into()).is_some()),
+                SlotKind::Node => assert!(f.graph.node(&s.slot.id.as_str().into()).is_some()),
+                SlotKind::Step => assert_eq!(s.slot.id, s.id.as_str()),
+                SlotKind::PathIntro => panic!("a step never has an intro slot"),
+            }
+        }
+    }
+}
+
+/// The unit a node falls in, as text.
+type UnitOf<'a> = Box<dyn Fn(&NodeId) -> Option<String> + 'a>;
+
+/// Whether two units share a cycle.
+type SameCycle<'a> = Box<dyn Fn(&str, &str) -> bool + 'a>;
+
+/// Nothing precedes a dependency outside its component: for each dependency
+/// edge whose ends fall in two steps of a path, the target's step comes
+/// first unless the generator's order puts the two in one cycle.
+fn assert_ordered(f: &Fixture, c: &Curriculum<'_>, paths: &[GeneratedPath]) {
+    let symbols = c.symbol_order();
+    for g in paths {
+        let p = &g.path;
+        // Which unit each step is about, the unit of each node, and whether
+        // two units share a component, per kind of path.
+        let (step_unit, unit_of, cycle): (Vec<String>, UnitOf<'_>, SameCycle<'_>) = match p.kind {
+            PathKind::Orientation => {
+                let order = c.area_order().clone();
+                (
+                    p.steps.iter().map(|s| s.slot.id.clone()).collect(),
+                    Box::new(|n| f.areas.area_of(n).map(|a| a.id.to_string())),
+                    Box::new(move |a, b| order.same_component(&a.into(), &b.into())),
+                )
+            }
+            PathKind::CoreAbstractions => (
+                p.steps
+                    .iter()
+                    .map(|s| symbols.unit_of(&s.focus[0]).unwrap().to_string())
+                    .collect(),
+                Box::new(|n| symbols.unit_of(n).map(|u| u.to_string())),
+                Box::new(|a, b| symbols.order().same_component(&a.into(), &b.into())),
+            ),
+            PathKind::AreaDeepDive => {
+                let files = LearningOrder::build(&f.graph, &f.tree, Granularity::File);
+                let ids: Vec<String> = p
+                    .steps
+                    .iter()
+                    .map(|s| files.unit_of(&s.focus[0]).unwrap().to_string())
+                    .collect();
+                // The steps' own order: one cycle where the generator saw one.
+                let inner =
+                    LearningOrder::build_within(&f.graph, &f.tree, Granularity::File, |i| {
+                        ids.contains(&i.id.to_string())
+                    });
+                let o = inner.order().clone();
+                (
+                    ids,
+                    Box::new(move |n| files.unit_of(n).map(|u| u.to_string())),
+                    Box::new(move |a, b| o.same_component(&a.into(), &b.into())),
+                )
+            }
+            other => panic!("not generated here: {other:?}"),
+        };
+        let pos: HashMap<&str, usize> = step_unit
+            .iter()
+            .enumerate()
+            .map(|(i, u)| (u.as_str(), i))
+            .collect();
+        assert_eq!(pos.len(), step_unit.len(), "{}: one step per unit", p.id);
+        for e in f.graph.edges().filter(|e| is_dependency(e)) {
+            let (Some(a), Some(b)) = (unit_of(&e.source), unit_of(&e.target)) else {
+                continue;
+            };
+            let (Some(&pa), Some(&pb)) = (pos.get(a.as_str()), pos.get(b.as_str())) else {
+                continue;
+            };
+            if a != b && !cycle(&a, &b) {
+                assert!(
+                    pb < pa,
+                    "{}: {} uses {b} ({}) but comes first",
+                    f.name,
+                    p.id,
+                    e.relation
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_fixture_has_sound_paths() {
+    for f in fixtures() {
+        for (paths, c) in [
+            (f.plain(), Curriculum::new(&f.graph, &f.tree, &f.areas)),
+            (f.enriched(), Curriculum::new(&f.graph, &f.tree, &f.areas)),
+        ] {
+            assert_cites(&f, &paths);
+            assert_ordered(&f, &c, &paths);
+            let kinds: Vec<PathKind> = paths.iter().map(|g| g.path.kind).collect();
+            assert_eq!(kinds[0], PathKind::Orientation, "{}", f.name);
+            assert_eq!(kinds[1], PathKind::CoreAbstractions, "{}", f.name);
+            assert!(kinds[2..].iter().all(|k| *k == PathKind::AreaDeepDive));
+
+            // Orientation: every area once, ten to fifteen minutes.
+            let o = &paths[0].path;
+            assert_eq!(o.steps.len(), f.areas.areas.len(), "{}", f.name);
+            let total: u32 = o.steps.iter().map(|s| s.minutes).sum();
+            assert!((10..=15).contains(&total), "{}: {total} minutes", f.name);
+
+            // Core abstractions: three to eight, no test code.
+            let core = &paths[1].path;
+            assert!(
+                (3..=MAX_CORE_STEPS).contains(&core.steps.len()),
+                "{}",
+                f.name
+            );
+
+            // Deep dives: every file of the hierarchy in exactly one.
+            let mut seen = HashSet::new();
+            for g in &paths[2..] {
+                for s in &g.path.steps {
+                    let file = s.source.as_ref().map(|x| x.file.clone()).unwrap();
+                    assert!(seen.insert(file.clone()), "{}: {file} twice", f.name);
+                }
+            }
+            let all_files = f
+                .tree
+                .items()
+                .filter(|i| i.level == cairn_core::HierarchyLevel::File)
+                .count();
+            assert_eq!(seen.len(), all_files, "{}", f.name);
+        }
+        // Test code is never a core abstraction, once it is known.
+        for s in &f.enriched()[1].path.steps {
+            assert!(
+                !step::is_test(&f.enriched[&s.focus[0]]),
+                "{}: {}",
+                f.name,
+                s.id
+            );
+        }
+    }
+}
+
+#[test]
+fn paths_are_identical_across_runs_and_input_orders() {
+    for f in fixtures() {
+        let want = f.plain();
+        assert_eq!(want, f.plain(), "{}", f.name);
+        assert_eq!(f.enriched(), f.enriched(), "{}", f.name);
+        for seed in 1..=8 {
+            let other = Fixture::load(f.name, shuffled(f.name, seed));
+            assert_eq!(want, other.plain(), "{} seed {seed}", f.name);
+            assert_eq!(f.enriched(), other.enriched(), "{} seed {seed}", f.name);
+        }
+    }
+}
+
+#[test]
+fn an_unknown_area_has_no_deep_dive() {
+    let f = Fixture::load("rust-notes", graph("rust-notes"));
+    let c = Curriculum::new(&f.graph, &f.tree, &f.areas);
+    assert!(c.area_deep_dive(&"area:nowhere".into()).is_none());
+}
+
+#[test]
+fn the_registry_lists_follow_request_as_not_implemented() {
+    let kinds: Vec<_> = GENERATORS.iter().map(|g| (g.kind, g.implemented)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (PathKind::Orientation, true),
+            (PathKind::CoreAbstractions, true),
+            (PathKind::FollowRequest, false),
+            (PathKind::AreaDeepDive, true),
+            (PathKind::Task, false),
+        ]
+    );
+}
+
+#[test]
+fn an_empty_graph_has_no_path() {
+    let g = cairn_graph::load::parse_graph(
+        br#"{"directed":false,"multigraph":false,"graph":{"schema_version":1},"nodes":[],"links":[]}"#,
+    )
+    .unwrap();
+    let tree = Hierarchy::build(&g, None);
+    let areas = Areas::build(&g, &tree);
+    assert!(Curriculum::new(&g, &tree, &areas).paths().is_empty());
+}
+
+/// Renders paths as text: one line per step with its justification.
+fn render(paths: &[GeneratedPath]) -> String {
+    let mut out = String::new();
+    for g in paths {
+        out.push_str(&format!("# {} ({})\n", g.path.title, g.path.id));
+        for (i, (s, why)) in g.path.steps.iter().zip(&g.why).enumerate() {
+            let src = s
+                .source
+                .as_ref()
+                .map(|x| format!("{}:{}-{}", x.file, x.span.start, x.span.end))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "{}. {} [{}] {} min, {src}: {why}\n",
+                i + 1,
+                s.title,
+                s.focus
+                    .iter()
+                    .map(|n| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                s.minutes,
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn rust_notes_core_abstractions() {
+    let f = Fixture::load("rust-notes", graph("rust-notes"));
+    let paths = f.enriched();
+    println!("{}", render(&paths));
+    let core = &paths[1].path;
+    let ids: Vec<&str> = core.steps.iter().map(|s| s.focus[0].as_str()).collect();
+    let at = |id: &str| {
+        ids.iter()
+            .position(|x| *x == id)
+            .unwrap_or_else(|| panic!("{id} in {ids:?}"))
+    };
+    // The error type and the request and response types come before the
+    // functions that use them, and the call chain reads from its leaf up.
+    for user in [
+        "src_validate_check_title",
+        "src_router_dispatch",
+        "src_app_handle_request",
+    ] {
+        assert!(at("src_error_noteserror") < at(user), "{user}");
+    }
+    assert!(at("src_model_request") < at("src_router_dispatch"));
+    assert!(at("src_model_response") < at("src_app_handle_request"));
+    assert!(at("src_router_dispatch") < at("src_app_handle_request"));
+    assert!(ids.contains(&"src_model_note"));
+}

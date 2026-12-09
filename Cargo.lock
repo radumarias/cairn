@@ -327,6 +327,7 @@ dependencies = [
  "cairn-core",
  "cairn-enrich",
  "cairn-graph",
+ "petgraph",
  "serde_json",
  "tempfile",
 ]
