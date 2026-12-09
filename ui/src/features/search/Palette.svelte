@@ -119,7 +119,11 @@
     // Enter before the debounce fired: search now so a fast typist still lands on the symbol.
     if (!q.trim()) return;
     // Search again unless the list on screen answers exactly what is typed now.
-    if (fetchedFor !== `${kind}\u0000${q.trim()}` || !searched) await run();
+    if (fetchedFor !== `${kind}\u0000${q.trim()}` || !searched) {
+      await run();
+      // Semantic ranking takes a moment: show the ranked list and let the next Enter open one.
+      if (mode === "semantic") return;
+    }
     if (!open || fetchedFor !== `${kind}\u0000${q.trim()}` || !searched) return;
     const n = results[active];
     if (n) choose(n);
