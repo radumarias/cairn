@@ -140,11 +140,15 @@ pub(crate) async fn detect(root: &Path, fresh: bool) -> Detected {
         detections,
         provider,
     };
-    DETECTED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(HashMap::new)
-        .insert(root.to_owned(), (Instant::now(), found.clone()));
+    // Only a ready agent is remembered: a developer who signs in or installs
+    // one must not wait out the TTL to be believed.
+    if found.provider.is_some() {
+        DETECTED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(HashMap::new)
+            .insert(root.to_owned(), (Instant::now(), found.clone()));
+    }
     found
 }
 
