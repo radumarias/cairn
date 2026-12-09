@@ -9,7 +9,8 @@ use petgraph::visit::EdgeRef;
 use crate::load::Graph;
 
 /// The shortest chain of edges from `from` to `to` (fewest hops; among equal
-/// chains, the one found first in file order). `directed` follows edges from
+/// chains, the one found first in file order; between parallel edges, the
+/// strongest). `directed` follows edges from
 /// source to target only; otherwise they may also be walked backwards, and an
 /// edge in the result can point against the direction of travel.
 ///
@@ -32,6 +33,16 @@ pub fn trace(g: &Graph, from: &NodeId, to: &NodeId, directed: bool) -> Option<Tr
         if !directed {
             steps.extend(pg.edges_directed(u, Incoming).map(|e| (e.id(), e.source())));
         }
+        // Among parallel edges to one neighbour keep the strongest (then the
+        // earliest), so the trace does not flag a hop weaker than it is.
+        steps.sort_by(|&(ea, va), &(eb, vb)| {
+            let (a, b) = (&pg[ea], &pg[eb]);
+            va.cmp(&vb)
+                .then_with(|| b.confidence.cmp(&a.confidence))
+                .then_with(|| b.score.unwrap_or(0.0).total_cmp(&a.score.unwrap_or(0.0)))
+                .then_with(|| ea.cmp(&eb))
+        });
+        steps.dedup_by_key(|(_, v)| *v);
         steps.sort_by_key(|(e, _)| *e);
         for (e, v) in steps {
             if v != s && !prev.contains_key(&v) {

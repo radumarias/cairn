@@ -68,7 +68,7 @@ fn related<'g>(g: &'g Graph, id: &NodeId, dir: petgraph::Direction, rel: &str) -
                 e.target()
             }
         })
-        .filter(|n| seen.insert(*n))
+        .filter(|n| *n != start && seen.insert(*n))
         .map(|n| &pg[n])
         .collect()
 }
@@ -86,21 +86,33 @@ pub fn callees<'g>(g: &'g Graph, id: &NodeId) -> Vec<&'g Node> {
 }
 
 fn is_test(n: &Node) -> bool {
-    if n.kind == NodeKind::Test {
-        return true;
+    match n.kind {
+        NodeKind::Test => return true,
+        // Enrichment has decided; trust it.
+        NodeKind::Unknown => {}
+        _ => return false,
     }
-    let label = n.label.trim_start_matches('.').to_ascii_lowercase();
+    let name = n.label.trim_start_matches('.').trim_end_matches("()");
+    let name = name.rsplit("::").next().unwrap_or(name);
+    let test_named = name.starts_with("test_")
+        || name.eq_ignore_ascii_case("test")
+        || name
+            .strip_prefix("test")
+            .or_else(|| name.strip_prefix("Test"))
+            .and_then(|r| r.chars().next())
+            .is_some_and(char::is_uppercase);
     let in_test_file = n.file.as_deref().is_some_and(|f| {
         let f = f.to_ascii_lowercase();
         let base = f.rsplit('/').next().unwrap_or(&f);
         f.split('/')
-            .any(|s| s == "tests" || s == "test" || s == "__tests__")
+            .any(|s| matches!(s, "tests" | "test" | "__tests__"))
+            || matches!(base, "tests.rs" | "tests.py" | "conftest.py")
             || base.starts_with("test_")
             || base.contains("_test.")
             || base.contains(".test.")
             || base.contains(".spec.")
     });
-    label.starts_with("test") || (in_test_file && n.kind != NodeKind::File)
+    test_named || in_test_file
 }
 
 /// The tests that call or reference `id`: nodes with a `calls` or
@@ -125,12 +137,13 @@ pub fn tests_for<'g>(g: &'g Graph, id: &NodeId) -> Vec<&'g Node> {
     edges
         .into_iter()
         .map(|e| e.source())
-        .filter(|n| seen.insert(*n) && is_test(&pg[*n]))
+        .filter(|n| *n != start && seen.insert(*n) && is_test(&pg[*n]))
         .map(|n| &pg[n])
         .collect()
 }
 
-/// The nodes defined in `file` (repo-relative, `/` separated), by start line;
+/// The nodes defined in `file` (repo-relative, `/` separated, as in
+/// [`Node::file`]; not normalised here), by start line;
 /// nodes with no line come last. Empty for an unknown file.
 pub fn outline<'g>(g: &'g Graph, file: &str) -> Vec<&'g Node> {
     let mut v: Vec<&Node> = g
@@ -157,8 +170,11 @@ pub struct Affected<'g> {
 }
 
 /// What is affected by a change to `id`: the nodes that reach it by following
-/// edges backwards (callers, importers, ...), nearest first, then in file
-/// order. `max_depth` limits the distance (`None` is no limit); `relations`
+/// edges backwards (callers, importers, ...), nearest first (within one
+/// distance, in the order the traversal found them). With no `relations`
+/// filter, structural edges such as `contains` count too; pass the relations
+/// you mean (for example `calls`).
+/// `max_depth` limits the distance (`None` is no limit); `relations`
 /// keeps only edges with one of these relations (empty is all). The start
 /// node is not in the result, also on a cycle. `None` when `id` is unknown.
 pub fn affected<'g>(

@@ -237,6 +237,74 @@ fn search_ranks_and_returns_all_ambiguous_candidates() {
 }
 
 #[test]
+fn search_accepts_labels_as_displayed() {
+    let g = notes();
+    assert_eq!(ids(&search(&g, "main()", None, 5).nodes), ["main"]);
+    assert_eq!(search(&g, ".create()", None, 5).nodes.len(), 2 + 2);
+    assert_eq!(ids(&search(&g, "MAIN()", None, 5).nodes), ["main"]);
+}
+
+#[test]
+fn tests_for_is_strict() {
+    let doc = json!({
+        "graph": {"schema_version": 1},
+        "nodes": [
+            node("foo", "foo()", "src/web.rs", 1),
+            node("testimonial", "testimonial_page()", "src/web.rs", 5),
+            node("in_file", "creates_note()", "src/query/tests.rs", 3),
+            node("camel", "TestFoo", "src/web.rs", 9),
+            {"id": "typed", "label": "test_helper()", "kind": "x", "source_file": "src/web.rs"},
+        ],
+        "links": [
+            edge("testimonial", "foo", "calls", "EXTRACTED", 1.0),
+            edge("in_file", "foo", "calls", "EXTRACTED", 1.0),
+            edge("camel", "foo", "calls", "EXTRACTED", 1.0),
+            edge("foo", "foo", "calls", "EXTRACTED", 1.0),
+        ],
+    });
+    let g = parse_graph(doc.to_string().as_bytes()).unwrap();
+    assert_eq!(ids(tests_for(&g, &id("foo"))), ["in_file", "camel"]);
+    assert!(
+        callers(&g, &id("foo")).iter().all(|n| n.id != id("foo")),
+        "no self-caller"
+    );
+}
+
+#[test]
+fn trace_prefers_the_strongest_parallel_edge() {
+    let doc = json!({
+        "graph": {"schema_version": 1},
+        "nodes": [node("a","a","a.rs",1), node("b","b","a.rs",2)],
+        "links": [
+            edge("a","b","references","INFERRED",0.4),
+            edge("a","b","calls","EXTRACTED",1.0),
+        ],
+    });
+    let g = parse_graph(doc.to_string().as_bytes()).unwrap();
+    let t = trace(&g, &id("a"), &id("b"), true).unwrap();
+    assert_eq!(t.edges[0].relation, Relation::new("calls"));
+}
+
+#[test]
+fn outline_puts_nodes_without_a_line_last_and_affected_names_the_edge() {
+    let doc = json!({
+        "graph": {"schema_version": 1},
+        "nodes": [
+            {"id": "z", "label": "z", "source_file": "f.rs"},
+            node("b", "b", "f.rs", 9), node("a", "a", "f.rs", 2),
+        ],
+        "links": [edge("a", "b", "calls", "EXTRACTED", 1.0)],
+    });
+    let g = parse_graph(doc.to_string().as_bytes()).unwrap();
+    assert_eq!(ids(outline(&g, "f.rs")), ["a", "b", "z"]);
+    let aff = affected(&g, &id("b"), None, &[]).unwrap();
+    assert_eq!(
+        (aff[0].node.id.as_str(), aff[0].via.relation.as_str()),
+        ("a", "calls")
+    );
+}
+
+#[test]
 fn queries_do_not_mutate() {
     let g = notes();
     let (n, e) = (g.node_count(), g.edge_count());
@@ -252,8 +320,7 @@ fn queries_do_not_mutate() {
 /// Each `fixtures/graphs/<name>/` holds `graph.json` and `queries.txt`. The
 /// format read here, one per line (`#` comments and blank lines skipped):
 /// `path <from> <to> <hops>` (undirected hop count, `-` for no path) and
-/// `callers <id> <id,id,...>` (`-` for none). Lines of another shape are
-/// ignored.
+/// `callers <id> <id,id,...>` (`-` for none). Any other line fails the test.
 #[test]
 fn matches_recorded_graphify_queries() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/graphs");
@@ -265,6 +332,7 @@ fn matches_recorded_graphify_queries() {
         return;
     };
     let mut checked = 0;
+    let mut seen_queries = false;
     for entry in entries.flatten() {
         let (graph_json, queries) = (
             entry.path().join("graph.json"),
@@ -273,6 +341,7 @@ fn matches_recorded_graphify_queries() {
         let (Ok(bytes), Ok(text)) = (fs::read(&graph_json), fs::read_to_string(&queries)) else {
             continue;
         };
+        seen_queries = true;
         let g = parse_graph(&bytes).unwrap();
         for line in text
             .lines()
@@ -306,9 +375,14 @@ fn matches_recorded_graphify_queries() {
                     assert_eq!(got, want, "{line}");
                     checked += 1;
                 }
-                _ => {}
+                _ => panic!("unrecognised line in {}: {line}", queries.display()),
             }
         }
     }
     eprintln!("checked {checked} recorded queries");
+    // A queries.txt that is found must be used; zero means the format drifted.
+    assert!(
+        checked > 0 || !seen_queries,
+        "queries.txt present but no query checked"
+    );
 }

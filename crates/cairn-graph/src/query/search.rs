@@ -12,7 +12,11 @@ use crate::load::Graph;
 /// label. An ambiguous name returns every candidate, up to `limit`; no match
 /// is empty. Ties go to the shorter label, then label, then id.
 pub fn search(g: &Graph, q: &str, kind: Option<NodeKind>, limit: usize) -> SearchResults {
-    let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+    let words: Vec<String> = q
+        .split_whitespace()
+        .map(|w| normalise(&w.to_lowercase()).to_owned())
+        .filter(|w| !w.is_empty())
+        .collect();
     if words.is_empty() {
         return SearchResults { nodes: vec![] };
     }
@@ -21,7 +25,7 @@ pub fn search(g: &Graph, q: &str, kind: Option<NodeKind>, limit: usize) -> Searc
         .filter(|n| kind.is_none_or(|k| n.kind == k))
         .filter_map(|n| {
             let label = n.label.to_lowercase();
-            let label = label.trim_start_matches('.').trim_end_matches("()");
+            let label = normalise(&label);
             let file = n.file.as_deref().map(str::to_lowercase);
             words
                 .iter()
@@ -69,4 +73,10 @@ fn word_score(w: &str, label: &str, file: Option<&str>) -> u32 {
 fn is_subsequence(needle: &str, hay: &str) -> bool {
     let mut it = hay.chars();
     needle.chars().all(|c| it.any(|h| h == c))
+}
+
+/// A label as typed or as graphify shows it, without a leading `.` or a
+/// trailing `()`, so `.create()` and `create` are the same name.
+fn normalise(s: &str) -> &str {
+    s.trim_start_matches('.').trim_end_matches("()")
 }
