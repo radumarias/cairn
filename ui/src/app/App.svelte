@@ -3,6 +3,7 @@
   import { DEFAULT_PERSONA, applyPersona, loadPersona, modeOf, personaFromHash, savePersona } from "../features/persona/modes";
   import PersonaSwitch from "../features/persona/PersonaSwitch.svelte";
   import "../features/persona/density.css";
+  import PathPanel from "../features/trace/PathPanel.svelte";
   import Palette from "../features/search/Palette.svelte";
   import Overlay from "../features/shortcuts/Overlay.svelte";
   import { commandFor } from "../features/shortcuts/shortcuts";
@@ -20,6 +21,7 @@
     type WorkspaceApi,
   } from "../lib/workspace";
   import Breadcrumb from "./Breadcrumb.svelte";
+  import FilterBar from "../features/filters/categories/FilterBar.svelte";
   import SidePanel from "./SidePanel.svelte";
   import Toolbar from "./Toolbar.svelte";
   import { DEFAULT_VIEW, canvasViews, viewById } from "./views";
@@ -213,6 +215,7 @@
       <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
     {/snippet}
   </Toolbar>
+  <FilterBar {data} />
   <Breadcrumb trail={ws.trail} onjump={jump} />
   <div class="body">
     <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id} data-persona={ws.persona}>
@@ -222,6 +225,9 @@
           <View workspace={ws} />
         {/key}
       {/key}
+      {#if ws.tool === "path" && view.id === "explore"}
+        <PathPanel workspace={ws} />
+      {/if}
     </main>
     <SidePanel {data} />
   </div>
@@ -238,7 +244,7 @@
   .shell {
     height: 100vh;
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
     overflow: hidden;
   }
   .body {
