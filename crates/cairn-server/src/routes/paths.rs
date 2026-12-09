@@ -111,7 +111,7 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
 }
 
 /// `Query` whose failure is an `invalid_request` `ErrorBody`.
-struct Q<T>(T);
+pub(crate) struct Q<T>(pub T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Q<T> {
     type Rejection = ApiError;
