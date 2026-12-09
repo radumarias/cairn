@@ -328,10 +328,16 @@ dependencies = [
 name = "cairn-narrate"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "cairn-agent",
  "cairn-core",
+ "cairn-enrich",
  "cairn-graph",
+ "cairn-paths",
+ "cairn-store",
+ "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
 ]
