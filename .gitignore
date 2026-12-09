@@ -1,6 +1,7 @@
 /target
 node_modules/
-.cairn/
+**/.cairn/*
+!**/.cairn/bundle/
 graphify-out/
 ui/dist/
 .DS_Store

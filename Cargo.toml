@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Fixture source trees may carry their own Cargo.toml; keep them out of this workspace.
+exclude = ["fixtures"]
 
 [workspace.package]
 version = "0.1.0"
