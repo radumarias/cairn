@@ -1,0 +1,193 @@
+use cairn_core::{NarrationSlot, SlotKind};
+
+use super::*;
+use crate::NarrationKey;
+
+fn key(id: &str, hash: &str) -> NarrationKey {
+    NarrationKey {
+        slot: NarrationSlot {
+            kind: SlotKind::Node,
+            id: id.into(),
+        },
+        content_hash: hash.into(),
+        prompt_version: "p1".into(),
+        provider: "claude-code".into(),
+        model: "default".into(),
+        level: "intermediate".into(),
+        language: "en".into(),
+    }
+}
+
+/// Puts a narration and the latest marker the way the narration cache does.
+fn put(s: &Store, id: &str, hash: &str, text: &str) {
+    s.put_narration(&key(id, hash), text).unwrap();
+    s.put_narration(&key(id, LATEST_MARKER), hash).unwrap();
+}
+
+#[test]
+fn round_trip_keeps_hash_and_marks_changed_code_stale() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let dir = a.path().join(".cairn/bundle");
+    let src = Store::open(a.path()).unwrap();
+    put(&src, "n1", "h1", "one");
+    put(&src, "n2", "h2", "two");
+    let out = export(&src, &dir, Some(a.path())).unwrap();
+    assert_eq!(
+        out,
+        Exported {
+            narrations: 2,
+            skipped: 0
+        }
+    );
+
+    let dst = Store::open(b.path()).unwrap();
+    let got = import(&dst, &dir).unwrap();
+    assert_eq!(
+        got,
+        Imported {
+            added: 2,
+            skipped: 0
+        }
+    );
+    assert_eq!(
+        dst.get_narration(&key("n1", "h1")).unwrap().as_deref(),
+        Some("one")
+    );
+    // Changed code: no entry for the new hash, but the old one is the latest.
+    assert_eq!(dst.get_narration(&key("n1", "h9")).unwrap(), None);
+    assert_eq!(
+        dst.get_narration(&key("n1", LATEST_MARKER))
+            .unwrap()
+            .as_deref(),
+        Some("h1")
+    );
+    // Importing twice adds nothing.
+    assert_eq!(
+        import(&dst, &dir).unwrap(),
+        Imported {
+            added: 0,
+            skipped: 2
+        }
+    );
+}
+
+#[test]
+fn markers_and_old_hashes_are_not_exported() {
+    let a = tempfile::tempdir().unwrap();
+    let s = Store::open(a.path()).unwrap();
+    put(&s, "n1", "old", "old text");
+    put(&s, "n1", "new", "new text");
+    export(&s, a.path(), None).unwrap();
+    let f: Narrations =
+        serde_json::from_slice(&std::fs::read(a.path().join(NARRATIONS_FILE)).unwrap()).unwrap();
+    assert_eq!(f.format, FORMAT);
+    assert_eq!(f.narrations.len(), 1);
+    assert_eq!(f.narrations[0].content_hash, "new");
+}
+
+#[test]
+fn local_marker_wins_over_the_bundle() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let src = Store::open(a.path()).unwrap();
+    put(&src, "n1", "h1", "one");
+    export(&src, a.path(), None).unwrap();
+    let dst = Store::open(b.path()).unwrap();
+    put(&dst, "n1", "h2", "local newer");
+    import(&dst, a.path()).unwrap();
+    assert_eq!(
+        dst.get_narration(&key("n1", LATEST_MARKER))
+            .unwrap()
+            .as_deref(),
+        Some("h2")
+    );
+}
+
+#[test]
+fn entries_with_paths_or_emails_are_skipped() {
+    let a = tempfile::tempdir().unwrap();
+    let s = Store::open(a.path()).unwrap();
+    put(&s, "ok", "h", "reads src/config.rs and http://x.dev/a");
+    put(&s, "home", "h", "see /home/ana/work/app/src/a.rs");
+    put(&s, "mac", "h", "in /Users/ana/app");
+    put(&s, "win", "h", r"C:\Users\ana\app");
+    put(&s, "root", "h", &format!("in {}", a.path().display()));
+    put(&s, "mail", "h", "ask ana@example.com");
+    let out = export(&s, a.path(), Some(a.path())).unwrap();
+    assert_eq!(
+        out,
+        Exported {
+            narrations: 1,
+            skipped: 5
+        }
+    );
+    let text = std::fs::read_to_string(a.path().join(NARRATIONS_FILE)).unwrap();
+    assert!(!text.contains("/home/") && !text.contains("example.com"));
+}
+
+#[test]
+fn unreadable_bundles_are_errors_and_missing_is_empty() {
+    let a = tempfile::tempdir().unwrap();
+    let s = Store::open(a.path()).unwrap();
+    assert_eq!(import(&s, a.path()).unwrap(), Imported::default());
+    std::fs::write(
+        a.path().join(NARRATIONS_FILE),
+        r#"{"format":2,"narrations":[]}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        import(&s, a.path()),
+        Err(BundleError::UnsupportedFormat { found: 2, .. })
+    ));
+    std::fs::write(a.path().join(NARRATIONS_FILE), "nope").unwrap();
+    assert!(matches!(
+        import(&s, a.path()),
+        Err(BundleError::Malformed { .. })
+    ));
+}
+
+#[test]
+fn hostile_entries_are_skipped() {
+    let a = tempfile::tempdir().unwrap();
+    let s = Store::open(a.path()).unwrap();
+    let mk = |kind: &str, hash: &str| Entry {
+        slot_kind: kind.into(),
+        slot_id: "n".into(),
+        content_hash: hash.into(),
+        prompt_version: "p".into(),
+        provider: "x".into(),
+        model: "m".into(),
+        level: "l".into(),
+        language: "en".into(),
+        text: "t".into(),
+    };
+    write_json(
+        &a.path().join(NARRATIONS_FILE),
+        &Narrations {
+            format: FORMAT,
+            narrations: vec![mk("bogus", "h"), mk("node", LATEST_MARKER), mk("node", "")],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        import(&s, a.path()).unwrap(),
+        Imported {
+            added: 0,
+            skipped: 3
+        }
+    );
+}
+
+#[test]
+fn area_names_round_trip() {
+    let a = tempfile::tempdir().unwrap();
+    let n = write_areas(
+        a.path(),
+        &[("b".into(), "Beta".into()), ("a".into(), "Alpha".into())],
+    )
+    .unwrap();
+    assert_eq!(n, 2);
+    let got = read_areas(a.path()).unwrap();
+    assert_eq!(got[0].id, "a");
+    assert_eq!(got[1].name, "Beta");
+    assert!(read_areas(&a.path().join("none")).unwrap().is_empty());
+}

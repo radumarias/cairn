@@ -13,11 +13,14 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+cairn-agent.workspace = true
 cairn-core.workspace = true
 cairn-enrich.workspace = true
 cairn-graph.workspace = true
+cairn-narrate.workspace = true
 cairn-paths.workspace = true
 cairn-server.workspace = true
+cairn-store.workspace = true
 clap.workspace = true
 open = "5"
 serde.workspace = true

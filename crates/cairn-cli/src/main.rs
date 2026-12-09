@@ -59,8 +59,15 @@ enum Command {
         #[arg(long, value_name = "VITE_URL")]
         dev: Option<String>,
     },
-    /// Bake a static copy of the explorer (not available yet).
-    Bake,
+    /// Export narrations, area names and the domain view to .cairn/bundle for the team.
+    ///
+    /// Commit the bundle: a checkout with no agent then shows the lessons for
+    /// unchanged code and marks the lessons of changed code stale.
+    Bake {
+        /// Repository to bake.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
 }
 
 /// Doctor already printed its findings; only the exit code is left.
@@ -106,7 +113,7 @@ fn run(cli: Cli) -> Result<()> {
             no_open,
             dev,
         } => commands::serve::run(&engine, &path, &ServeOptions { port, no_open, dev }),
-        Command::Bake => commands::bake::run(),
+        Command::Bake { path } => commands::bake::run(&engine, &path),
     }
 }
 

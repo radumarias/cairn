@@ -272,11 +272,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
+ "cairn-agent",
  "cairn-core",
  "cairn-enrich",
  "cairn-graph",
+ "cairn-narrate",
  "cairn-paths",
  "cairn-server",
+ "cairn-store",
  "clap",
  "open",
  "serde",
@@ -388,6 +391,8 @@ version = "0.1.0"
 dependencies = [
  "cairn-core",
  "rusqlite",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]

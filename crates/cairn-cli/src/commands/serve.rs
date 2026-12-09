@@ -118,6 +118,7 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
         graph,
         config,
     } = prepared;
+    super::bake::import_bundle(&repo);
     let snapshot = Snapshot::build(&repo, graph).context("cannot build the server snapshot")?;
     let state = AppState::new(repo, snapshot);
     let serve_config = ServeConfig {
