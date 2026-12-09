@@ -10,8 +10,8 @@
   const scopeId = $derived(ws.scope && ws.scope.level !== "area" && ws.scope.level !== "repo" ? ws.scope.id : undefined);
   $effect(() => {
     let live = true;
-    const id = scopeId;
-    data.hierarchy(id).catch(() => data.hierarchy()).then(
+    counts = [];
+    data.hierarchy(scopeId).then(
       (v) => live && (counts = v.item.counts ?? []),
       () => {},
     );
@@ -31,8 +31,9 @@
     { id: "symbols", label: "+ Symbols", hint: "Show files and the symbols inside them" },
   ];
 
-  // Only categories the repository has, in the contract's order.
-  const present = $derived(CATEGORIES.filter((c) => counts.some((n) => n.category === c)));
+  // Categories of this scope, in the contract's order.
+  // A hidden category keeps its chip, so it can be shown again from any scope.
+  const present = $derived(CATEGORIES.filter((c) => ws.hidden.includes(c) || counts.some((n) => n.category === c)));
   const countOf = (c: Category) => {
     const n = counts.find((x) => x.category === c);
     return ws.granularity === "files" ? (n?.files ?? 0) : (n?.files ?? 0) + (n?.symbols ?? 0);

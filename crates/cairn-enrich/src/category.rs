@@ -25,7 +25,7 @@ pub fn classify(path: &str) -> NodeCategory {
     }
     if matches!(ext, "md" | "mdx" | "markdown" | "rst" | "adoc")
         || matches!(*name, "robots.txt" | "license.txt" | "licence.txt")
-        || ext.is_empty() && is_docs_stem(stem)
+        || (ext.is_empty() || ext == "txt") && is_docs_stem(stem)
     {
         return NodeCategory::Docs;
     }
@@ -253,6 +253,7 @@ mod tests {
             ("requirements.txt", Config),
             ("CMakeLists.txt", Config),
             ("LICENSE-MIT", Docs),
+            ("README.txt", Docs),
             ("CONTRIBUTING", Docs),
             ("SRC/MAIN.RS", Code),
             ("", Code),
