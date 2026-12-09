@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { DEFAULT_PERSONA, applyPersona, loadPersona, modeOf, personaFromHash, savePersona } from "../features/persona/modes";
   import PersonaSwitch from "../features/persona/PersonaSwitch.svelte";
+  import DomainSwitch from "../features/domain/DomainSwitch.svelte";
   import "../features/persona/density.css";
   import PathPanel from "../features/trace/PathPanel.svelte";
   import Palette from "../features/search/Palette.svelte";
@@ -213,6 +214,7 @@
   />
   <FilterBar {data}>
     {#snippet controls()}
+      <DomainSwitch />
       <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
     {/snippet}
   </FilterBar>

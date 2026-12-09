@@ -10,6 +10,7 @@ pub mod agents;
 pub mod ask;
 pub mod change;
 pub mod diff;
+pub mod domains;
 pub mod explorer;
 pub mod export;
 pub mod narration;
@@ -26,6 +27,7 @@ pub fn api() -> Router<AppState> {
         .merge(ask::router())
         .merge(change::router())
         .merge(diff::router())
+        .merge(domains::router())
         .merge(export::router())
         .merge(agents::router())
 }

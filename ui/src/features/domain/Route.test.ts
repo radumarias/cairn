@@ -1,0 +1,172 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import ready from "../../../../fixtures/api/getDomains.json?raw";
+import noAgent from "../../../../fixtures/api/getDomains.no-agent.json?raw";
+import stale from "../../../../fixtures/api/getDomains.stale.json?raw";
+import repo from "../../../../fixtures/api/getRepo.json?raw";
+import { Workspace } from "../../lib/workspace";
+import { domains } from "./domains.svelte";
+import Route from "./Route.svelte";
+import Harness from "./Switch.harness.svelte";
+
+let body = ready;
+beforeEach(() => {
+  domains.reset();
+  body = ready;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: URL) => new Response(String(url).includes("/api/repo") ? repo : body, { status: 200 })),
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("Domain view", () => {
+  it("shows each domain as a card whose code chips open the nodes they cite", async () => {
+    render(Route);
+    const card = (await screen.findByText("Requests")).closest("article")!;
+    expect(card).toHaveTextContent("Reads a request line and decides what it asks for.");
+    expect(card).toHaveTextContent("agent");
+    const chips = within(within(card).getByRole("list", { name: "Code in Requests" })).getAllByRole("link");
+    expect(chips.map((a) => a.textContent)).toEqual(["Router<S>", "handle()", "run()"]);
+    expect(chips[0]).toHaveAttribute("href", "#/node?id=router_router");
+    expect(chips[0]).toHaveAttribute("title", "src/router.rs:5");
+    expect(card).toHaveTextContent("3 steps · 2 flows");
+    expect(screen.getByText("Built by a local agent")).toBeInTheDocument();
+    expect(document.querySelectorAll("path.edge")).toHaveLength(1);
+    expect(document.querySelector("text.count")?.textContent).toBe("2 flows");
+  });
+
+  it("follows a flow step by step, marking where it crosses into another domain", async () => {
+    render(Route);
+    const flow = await screen.findByRole("button", { name: /Answer a read/ });
+    expect(flow).toHaveTextContent("Requests → Storage");
+    await fireEvent.click(flow);
+    expect(flow).toHaveAttribute("aria-pressed", "true");
+    const steps = within(screen.getByRole("list", { name: "Steps of Answer a read" })).getAllByRole("listitem");
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toHaveTextContent("A line arrives on standard input");
+    expect(steps[2]).toHaveTextContent("into Storage");
+    expect(steps[1]).not.toHaveTextContent("into");
+    expect(within(steps[2]!).getByRole("link")).toHaveAttribute("href", "#/node?id=store_memorystore_get");
+    expect(document.querySelector("path.edge.on")).not.toBeNull();
+    await fireEvent.click(flow);
+    expect(screen.queryByRole("list", { name: /Steps of/ })).toBeNull();
+  });
+
+  it("marks the node the workspace has selected wherever it is cited", async () => {
+    const ws = new Workspace({ view: "domain" });
+    ws.select("router_router_route");
+    render(Route, { workspace: ws });
+    await fireEvent.click(await screen.findByRole("button", { name: /Store a value/ }));
+    const marked = document.querySelectorAll('a[aria-current="true"]');
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toHaveAttribute("href", "#/node?id=router_router_route");
+  });
+
+  it("says when the view was built for an earlier graph", async () => {
+    body = stale;
+    render(Route);
+    expect(await screen.findByText("Built for an earlier graph")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("The code changed since this view was built");
+  });
+
+  it("without an agent says why and offers what the graph alone shows", async () => {
+    body = noAgent;
+    render(Route);
+    expect(await screen.findByText("The domain view needs a local agent")).toBeInTheDocument();
+    expect(screen.getByText(/built by a local agent, and none has built one/)).toBeInTheDocument();
+    const areas = await screen.findByRole("list", { name: "Areas" });
+    const first = within(areas).getAllByRole("link")[0]!;
+    expect(first).toHaveTextContent("server and router");
+    expect(first).toHaveAttribute("href", "#/explore?in=area%3Aserving");
+    expect(screen.getByText("Where execution starts")).toBeInTheDocument();
+    expect(document.querySelector("article")).toBeNull();
+  });
+
+  it("text from the agent is shown as text, never as HTML", async () => {
+    const v = JSON.parse(ready);
+    v.domains[0].name = "<img src=x onerror=alert(1)>";
+    body = JSON.stringify(v);
+    render(Route);
+    expect(await screen.findByText("<img src=x onerror=alert(1)>")).toBeInTheDocument();
+    expect(document.querySelector("article img")).toBeNull();
+  });
+});
+
+describe("Domain view when the server does not answer", () => {
+  it("asks once per graph version, says why, and asks again only on demand", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL) =>
+        String(url).includes("/api/repo")
+          ? new Response(repo, { status: 200 })
+          : new Response(JSON.stringify({ code: "internal", message: "boom" }), { status: 500 }),
+      ),
+    );
+    render(Route);
+    expect(await screen.findByText("The domain view could not be loaded")).toBeInTheDocument();
+    expect(screen.getByText("The domain view could not be loaded: boom")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    const asked = () => vi.mocked(fetch).mock.calls.filter((c) => String(c[0]).includes("/api/domains")).length;
+    expect(asked()).toBe(1);
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(asked()).toBe(2));
+  });
+
+  it("a kept view with nothing left says it no longer matches the code", async () => {
+    body = JSON.stringify({ status: "stale", domains: [], flows: [], nodes: [] });
+    render(Route);
+    expect(await screen.findByText("The domain view no longer matches the code")).toBeInTheDocument();
+    expect(screen.getByText(/everything it cited is gone/)).toBeInTheDocument();
+  });
+});
+
+describe("Structure / Domain switch", () => {
+  it("is disabled with a one-line reason when no agent built the view", async () => {
+    body = noAgent;
+    const ws = new Workspace({ view: "explore" });
+    render(Harness, { ws });
+    const domain = screen.getByRole("radio", { name: /Domain/ });
+    await waitFor(() => expect(domain).toHaveAttribute("aria-disabled", "true"));
+    expect(screen.getByRole("radio", { name: "Structure" })).toHaveAttribute("aria-checked", "true");
+    const reason = screen.getByRole("tooltip");
+    expect(domain).toHaveAttribute("aria-describedby", reason.id);
+    expect(reason.textContent).toMatch(/^No domain view yet: it is built by a local agent/);
+    location.hash = "#/explore";
+    await fireEvent.click(domain);
+    expect(location.hash).toBe("#/explore");
+  });
+
+  it("checks neither side on a view that is neither", async () => {
+    const ws = new Workspace({ view: "map" });
+    render(Harness, { ws });
+    await waitFor(() => expect(screen.getByRole("radio", { name: /Domain/ })).not.toHaveAttribute("aria-disabled"));
+    for (const r of screen.getAllByRole("radio")) expect(r).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("radio", { name: "Structure" })).toHaveAttribute("tabindex", "0");
+  });
+
+  it("opens the Domain view when there is one", async () => {
+    const ws = new Workspace({ view: "explore" });
+    render(Harness, { ws });
+    const domain = screen.getByRole("radio", { name: /Domain/ });
+    await waitFor(() => expect(domain).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await fireEvent.click(domain);
+    expect(location.hash).toBe("#/domain");
+    ws.setView("domain");
+    await fireEvent.keyDown(domain, { key: "ArrowLeft" });
+    expect(location.hash).toBe("#/explore");
+  });
+
+  it("goes back to the level the reader left on the card canvas", async () => {
+    location.hash = "#/explore?in=area%3Aserving";
+    const ws = new Workspace({ view: "explore" });
+    render(Harness, { ws });
+    const domain = screen.getByRole("radio", { name: /Domain/ });
+    await waitFor(() => expect(domain).not.toHaveAttribute("aria-disabled"));
+    await fireEvent.click(domain);
+    ws.setView("domain");
+    await fireEvent.click(screen.getByRole("radio", { name: "Structure" }));
+    expect(location.hash).toBe("#/explore?in=area%3Aserving");
+  });
+});
