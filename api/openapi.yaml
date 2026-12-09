@@ -67,7 +67,19 @@ info:
     An operation or schema marked `x-unstable: true` is a sketch for milestone M2
     or M3. The server does not implement it yet and its shape can change in the
     contract pull request that promotes it (T24 for M2, T36 for M3). Everything
-    without the marker is the M1 contract.
+    without the marker is settled: the M1 contract and the workspace contract.
+
+    ## Workspace operations
+
+    The operations tagged `workspace` (`getDomains`, `getDiff`, `exportGraph`)
+    and the `category`, `complexity`, `summary` and `counts` properties were
+    settled for the workspace milestone, before the code that fills them. Until
+    the task that serves an operation has merged, the server answers it with
+    `404` and the code `not_found`. Until the task that fills a property has
+    merged, the property holds its empty value: `code` for a category, `null`
+    for a complexity or a summary, `[]` for counts. A client is built to show
+    that state, because a node that cannot be graded or summarised keeps it
+    for good.
 
     ## Mock responses
 
@@ -95,6 +107,8 @@ servers:
 tags:
   - name: explorer
     description: M1. Read-only views of the graph, the hierarchy and the source.
+  - name: workspace
+    description: Workspace milestone. The domain view, the diff overlay and the export of a filtered graph.
   - name: paths
     description: M2 sketch. Learning paths, checkpoints and progress.
   - name: prose
@@ -372,6 +386,103 @@ paths:
             text/event-stream:
               schema:
                 $ref: "#/components/schemas/Event"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/domains:
+    get:
+      operationId: getDomains
+      tags: [workspace]
+      summary: Domain view
+      description: |
+        What the product does, as domains and the flows through them. The view
+        is built by the developer's local agent, once for each graph, and kept;
+        every domain and every step cites nodes of the graph, and a claim that
+        cites none is dropped before it is stored. This operation never starts
+        an agent and never waits for one: it answers with what is kept.
+      responses:
+        "200":
+          description: |
+            The view. When none is kept for the graph being served, `status` is
+            `agent_required` and the lists are empty; that is an answer, not
+            an error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainView"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/diff:
+    get:
+      operationId: getDiff
+      tags: [workspace]
+      summary: Diff overlay
+      description: |
+        The nodes that changed since a git commit and the nodes that depend on
+        them. The files are compared as they are on disk, which is the state
+        the graph describes, so uncommitted edits count as changes. A changed
+        line belongs to every node whose `span` holds it. No agent is involved.
+      parameters:
+        - name: base
+          in: query
+          required: false
+          description: |
+            The git revision to compare with: a branch, a tag or a commit.
+            Omitted, the merge base of `HEAD` and the repository's default
+            branch is used, or `HEAD` itself when no default branch is found,
+            so that only uncommitted edits count. The server hands the value
+            to git as a revision and never as an option: one that starts with
+            `-` gets `400`, and one git cannot resolve to a commit gets `404`.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: |
+            The overlay. Outside a git work tree, in one with no commit yet,
+            or with no git on the machine, `status` is `git_required` and the
+            lists are empty; that is an answer, not an error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiffOverlay"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/export:
+    post:
+      operationId: exportGraph
+      tags: [workspace]
+      summary: Export the graph
+      description: |
+        The graph, or the part of it a filter keeps, in a JSON format of
+        Cairn's own, for another tool to read. It changes nothing; it is a
+        `POST` so that the filter, which holds ids, travels in the body. The
+        format is not graphify's `graph.json`, and Cairn does not read an
+        export back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GraphFilter"
+      responses:
+        "200":
+          description: The export. A filter that keeps nothing gives empty `nodes` and `edges`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GraphExport"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         default:
@@ -661,6 +772,18 @@ components:
       minLength: 1
       examples:
         - area:serving
+    DomainId:
+      description: The id of a domain, minted by Cairn. Opaque.
+      type: string
+      minLength: 1
+      examples:
+        - domain:requests
+    FlowId:
+      description: The id of a flow of the domain view, minted by Cairn. Opaque.
+      type: string
+      minLength: 1
+      examples:
+        - flow:answer-a-read
     PathId:
       x-unstable: true
       description: The id of a learning path, minted by Cairn. Opaque.
@@ -716,11 +839,65 @@ components:
         - unknown
       examples:
         - method
+    NodeCategory:
+      description: |
+        What the file a node lives in is for. A symbol has the category of its
+        file, so hiding a category hides whole files. graphify does not say;
+        enrichment works it out from the file's path and extension.
+
+        | Category | Holds |
+        | --- | --- |
+        | `code` | Source code that ships: the program itself. Also a node that was never classified, and an external name. |
+        | `config` | Settings for the build, the tools or the program, such as a manifest or a lock file. |
+        | `docs` | Prose for people, such as a README. |
+        | `infra` | What builds, ships or runs the program, such as a container file or a CI workflow. |
+        | `data` | Stored data and its shape, such as SQL or a data file. |
+        | `test` | Code that tests other code. |
+      type: string
+      enum: [code, config, docs, infra, data, test]
+      examples:
+        - code
+    Complexity:
+      description: |
+        How much there is to hold in mind to read a node, as a grade. From
+        least to most: `simple`, `moderate`, `complex`. It is worked out from
+        the source and the graph with no model.
+      type: string
+      enum: [simple, moderate, complex]
+      examples:
+        - moderate
+    SummarySource:
+      description: |
+        Where the text of a summary came from. `doc_comment`: the first
+        sentence of the doc comment in the source. `graph`: built from the
+        graph with no model. `agent`: written by the developer's local agent.
+      type: string
+      enum: [doc_comment, graph, agent]
+      examples:
+        - doc_comment
+    Summary:
+      description: One line that says what a node or an area is, and where the line came from.
+      type: object
+      additionalProperties: false
+      required: [text, source]
+      properties:
+        text:
+          description: The line, as plain text with no line break.
+          type: string
+          minLength: 1
+        source:
+          description: Where the line came from. A client shows it beside the line.
+          $ref: "#/components/schemas/SummarySource"
+      examples:
+        - text: Picks the store call that answers a request.
+          source: doc_comment
+        - text: Method of MemoryStore in store.rs; called by .route() in router.rs.
+          source: graph
     Node:
       description: One node of the graph, as graphify extracted it and Cairn enriched it.
       type: object
       additionalProperties: false
-      required: [id, label, kind, file, span, signature, doc, community, content_hash]
+      required: [id, label, kind, file, span, signature, doc, community, content_hash, category, complexity, summary]
       properties:
         id:
           description: graphify's id for the node, verbatim.
@@ -756,6 +933,26 @@ components:
             A hash of the text inside `span`. Equal hashes mean unchanged text;
             compare for equality and nothing else. `null` until enrichment has run.
           type: [string, "null"]
+        category:
+          description: |
+            What the node's file is for. `code` until enrichment has classified
+            the file, and for an external name.
+          $ref: "#/components/schemas/NodeCategory"
+        complexity:
+          description: |
+            How much there is to hold in mind to read the node. `null` until it
+            is graded, and for a node with no source to grade, such as an
+            external name.
+          oneOf:
+            - $ref: "#/components/schemas/Complexity"
+            - type: "null"
+        summary:
+          description: |
+            One line that says what the node is. `null` until one is written,
+            and for a node nothing can be said about.
+          oneOf:
+            - $ref: "#/components/schemas/Summary"
+            - type: "null"
       examples:
         - id: router_router_route
           label: .route()
@@ -768,6 +965,11 @@ components:
           doc: Picks the store call that answers a request.
           community: 0
           content_hash: "168a30ae90b12880"
+          category: code
+          complexity: moderate
+          summary:
+            text: Picks the store call that answers a request.
+            source: doc_comment
         - id: std_collections_hashmap
           label: HashMap
           kind: external
@@ -777,6 +979,9 @@ components:
           doc: null
           community: null
           content_hash: null
+          category: code
+          complexity: null
+          summary: null
     Relation:
       description: |
         How an edge relates its source to its target, in graphify's own word.
@@ -849,11 +1054,34 @@ components:
       enum: [repo, package, module, file, symbol]
       examples:
         - file
+    CategoryCount:
+      description: How many files and symbols of one category lie in a hierarchy item.
+      type: object
+      additionalProperties: false
+      required: [category, files, symbols]
+      properties:
+        category:
+          description: The category that was counted.
+          $ref: "#/components/schemas/NodeCategory"
+        files:
+          description: How many files of the category the item holds. A file item counts itself.
+          type: integer
+          minimum: 0
+        symbols:
+          description: |
+            How many symbols of the category the item holds, at any depth. A
+            symbol item counts itself.
+          type: integer
+          minimum: 0
+      examples:
+        - category: code
+          files: 5
+          symbols: 9
     HierarchyItem:
       description: One item of the readable tree Cairn builds over the graph.
       type: object
       additionalProperties: false
-      required: [id, level, label, parent, children, node]
+      required: [id, level, label, parent, children, node, counts]
       properties:
         id:
           description: The item's id.
@@ -881,6 +1109,15 @@ components:
           oneOf:
             - $ref: "#/components/schemas/NodeId"
             - type: "null"
+        counts:
+          description: |
+            The files and symbols in the item's subtree, the item itself
+            included, by category. There is one entry for each category that
+            has a file or a symbol there, in the order of `NodeCategory`.
+            `[]` until the hierarchy has been counted.
+          type: array
+          items:
+            $ref: "#/components/schemas/CategoryCount"
       examples:
         - id: file:src/router.rs
           level: file
@@ -888,13 +1125,17 @@ components:
           parent: mod:src
           children: ["sym:router_router"]
           node: router_rs
+          counts:
+            - category: code
+              files: 1
+              symbols: 2
     Area:
       description: |
         A named part of the codebase: graphify's communities rolled up along the
         module tree. A repository has five to nine areas where its size allows.
       type: object
       additionalProperties: false
-      required: [id, name, members, size, cohesion, hubs]
+      required: [id, name, members, size, cohesion, hubs, summary, complexity]
       properties:
         id:
           description: The area's id.
@@ -926,6 +1167,18 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/NodeId"
+        summary:
+          description: One line that says what the area holds. `null` until one is written.
+          oneOf:
+            - $ref: "#/components/schemas/Summary"
+            - type: "null"
+        complexity:
+          description: |
+            The grade of the area, taken from the grades of its members.
+            `null` until the members are graded.
+          oneOf:
+            - $ref: "#/components/schemas/Complexity"
+            - type: "null"
       examples:
         - id: area:serving
           name: server and router
@@ -933,6 +1186,10 @@ components:
           size: 9
           cohesion: 0.71
           hubs: [router_router_route, server_handle]
+          summary:
+            text: "Holds main.rs, server.rs and router.rs; most used: .route() and handle()."
+            source: graph
+          complexity: moderate
     Link:
       description: |
         The graph edges between two items shown side by side on the map, rolled
@@ -1079,6 +1336,10 @@ components:
             parent: mod:src
             children: []
             node: lib_rs
+            counts:
+              - category: code
+                files: 1
+                symbols: 0
           children: []
           links: []
           nodes:
@@ -1093,6 +1354,11 @@ components:
               doc: "pebble: a tiny key-value service."
               community: 0
               content_hash: "c1d02880de240dec"
+              category: code
+              complexity: simple
+              summary:
+                text: "pebble: a tiny key-value service."
+                source: doc_comment
     NodeDetail:
       description: One node and where it sits in the hierarchy.
       type: object
@@ -1121,6 +1387,9 @@ components:
             doc: null
             community: null
             content_hash: null
+            category: code
+            complexity: null
+            summary: null
           ancestors: []
     SourceSlice:
       description: Lines of one source file.
@@ -1227,6 +1496,296 @@ components:
       default: both
       examples:
         - both
+    Domain:
+      description: |
+        One part of what the product does, such as "Checkout", and the code
+        that models it. A local agent proposes it; Cairn keeps it only while
+        it cites nodes that exist.
+      type: object
+      additionalProperties: false
+      required: [id, name, summary, entities]
+      properties:
+        id:
+          description: The domain's id.
+          $ref: "#/components/schemas/DomainId"
+        name:
+          description: The domain's name, in the product's own words.
+          type: string
+          minLength: 1
+        summary:
+          description: One line that says what the domain is responsible for, as plain text.
+          type: string
+        entities:
+          description: |
+            The nodes that model the domain, most central first. The name and
+            the summary rest on them. Never empty.
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/NodeId"
+      examples:
+        - id: domain:storage
+          name: Storage
+          summary: Keeps the values and gives them back by name.
+          entities: [store_store, store_memorystore]
+    FlowStep:
+      description: One thing that happens in a flow, and the code that does it.
+      type: object
+      additionalProperties: false
+      required: [text, within, cites]
+      properties:
+        text:
+          description: What happens, in one sentence of plain text.
+          type: string
+          minLength: 1
+        within:
+          description: |
+            The domain the step happens in; one of the response's domains. Two
+            steps in a row in different domains are where the flow crosses
+            from one domain to the other.
+          $ref: "#/components/schemas/DomainId"
+        cites:
+          description: The nodes the sentence rests on, most important first. Never empty.
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/NodeId"
+      examples:
+        - text: The store looks the name up and returns its value.
+          within: domain:storage
+          cites: [store_memorystore_get]
+    DomainFlow:
+      description: |
+        Something the product does from start to end, such as "Place an
+        order", as steps through the domains.
+      type: object
+      additionalProperties: false
+      required: [id, name, steps]
+      properties:
+        id:
+          description: The flow's id.
+          $ref: "#/components/schemas/FlowId"
+        name:
+          description: The flow's name.
+          type: string
+          minLength: 1
+        steps:
+          description: The steps, in the order they happen. Never empty.
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/FlowStep"
+      examples:
+        - id: flow:answer-a-read
+          name: Answer a read
+          steps:
+            - text: The store looks the name up and returns its value.
+              within: domain:storage
+              cites: [store_memorystore_get]
+    DomainStatus:
+      description: |
+        Whether there is a domain view to show. `ready`: a local agent built
+        the view for the graph being served. `agent_required`: no view is kept
+        for this graph and only a local agent can build one; everything else
+        in the workspace works without it.
+      type: string
+      enum: [ready, agent_required]
+      examples:
+        - ready
+    DomainView:
+      description: |
+        What the product does, as domains and the flows through them, each
+        tied to the code it rests on.
+      type: object
+      additionalProperties: false
+      required: [status, domains, flows, nodes]
+      properties:
+        status:
+          description: Whether there is a view. With `agent_required` the three lists are empty.
+          $ref: "#/components/schemas/DomainStatus"
+        domains:
+          description: The domains, in display order.
+          type: array
+          items:
+            $ref: "#/components/schemas/Domain"
+        flows:
+          description: The flows, in display order. Every step is within one of `domains`.
+          type: array
+          items:
+            $ref: "#/components/schemas/DomainFlow"
+        nodes:
+          description: Each node named by the domains' `entities` and the steps' `cites`, once.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+      examples:
+        - status: agent_required
+          domains: []
+          flows: []
+          nodes: []
+    DiffStatus:
+      description: |
+        Whether the repository could be compared with a commit. `ready`: the
+        comparison was made. `git_required`: the repository is not a git work
+        tree with a commit in it, or git is not installed, so there is
+        nothing to compare with.
+      type: string
+      enum: [ready, git_required]
+      examples:
+        - ready
+    DiffOverlay:
+      description: |
+        What changed in the repository since a commit, and what the change
+        touches, for the canvas to mark.
+      type: object
+      additionalProperties: false
+      required: [status, base, changed, affected, changed_items, affected_items, nodes]
+      properties:
+        status:
+          description: |
+            Whether the comparison was made. With `git_required`, `base` is
+            `null` and every list is empty.
+          $ref: "#/components/schemas/DiffStatus"
+        base:
+          description: The commit the files on disk were compared with, as its full hash.
+          type: [string, "null"]
+        changed:
+          description: |
+            The nodes with a changed line inside their span, in the order of
+            their files and lines. A node that was removed is not in the
+            graph, so it is not listed.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        affected:
+          description: |
+            The blast radius: the nodes that depend on a changed node, directly
+            or through other nodes, nearest first. A changed node is not
+            repeated here.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        changed_items:
+          description: |
+            Every hierarchy item with a changed node in its subtree, the item
+            of the node itself included, a parent before its children. It is
+            what marks a card that stands for no node, such as a directory; an
+            area is marked when one of its `members` is listed.
+          type: array
+          items:
+            $ref: "#/components/schemas/HierarchyId"
+        affected_items:
+          description: The same for `affected`. An item can be in both lists.
+          type: array
+          items:
+            $ref: "#/components/schemas/HierarchyId"
+        nodes:
+          description: Each node named by `changed` and `affected`, once.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+      examples:
+        - status: git_required
+          base: null
+          changed: []
+          affected: []
+          changed_items: []
+          affected_items: []
+          nodes: []
+    GraphFilter:
+      description: |
+        Which part of the graph to keep. An empty list does not filter. A node
+        is kept when it passes every list about nodes (`kinds`, `categories`,
+        `complexities`, `areas`). An edge is kept when both its ends are kept
+        and it passes `confidences`.
+      type: object
+      additionalProperties: false
+      required: [kinds, categories, complexities, areas, confidences]
+      properties:
+        kinds:
+          description: Keep nodes of these kinds.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeKind"
+        categories:
+          description: Keep nodes of these categories.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeCategory"
+        complexities:
+          description: |
+            Keep nodes with these grades. A node with no grade passes only
+            when the list is empty.
+          type: array
+          items:
+            $ref: "#/components/schemas/Complexity"
+        areas:
+          description: |
+            Keep nodes inside these areas. A node in no area, such as an
+            external name, passes only when the list is empty. An id that
+            names no area matches no node.
+          type: array
+          items:
+            $ref: "#/components/schemas/AreaId"
+        confidences:
+          description: Keep edges with these confidences.
+          type: array
+          items:
+            $ref: "#/components/schemas/Confidence"
+      examples:
+        - kinds: [function, method]
+          categories: [code]
+          complexities: []
+          areas: []
+          confidences: [EXTRACTED, INFERRED]
+    GraphExport:
+      description: |
+        The graph, or the part of it a filter keeps, as a file of Cairn's own
+        to hand to another tool. It is not graphify's `graph.json`, and Cairn
+        does not read it back.
+      type: object
+      additionalProperties: false
+      required: [schema_version, name, graphify_version, filter, nodes, edges]
+      properties:
+        schema_version:
+          description: |
+            The version of this format, `1` today. It goes up when a reader of
+            the previous version would misread the file.
+          type: integer
+          minimum: 1
+        name:
+          description: The repository's name, taken from its directory.
+          type: string
+        graphify_version:
+          description: The version of the local graphify CLI that wrote the graph.
+          type: string
+        filter:
+          description: The filter that was applied. All lists empty means the whole graph.
+          $ref: "#/components/schemas/GraphFilter"
+        nodes:
+          description: The nodes that passed the filter, in the order of the graph.
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+        edges:
+          description: |
+            The edges that passed the filter, in the order of the graph. Both
+            ends of each are in `nodes`.
+          type: array
+          items:
+            $ref: "#/components/schemas/Edge"
+      examples:
+        - schema_version: 1
+          name: pebble
+          graphify_version: "0.9.128"
+          filter:
+            kinds: []
+            categories: []
+            complexities: []
+            areas: []
+            confidences: []
+          nodes: []
+          edges: []
     Event:
       description: One live-refresh event. `type` says which.
       oneOf:

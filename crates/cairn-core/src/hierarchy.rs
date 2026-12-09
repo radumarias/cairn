@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::graph::{Confidence, Relation};
+use crate::graph::{Complexity, Confidence, NodeCategory, Relation, Summary};
 use crate::id::{AreaId, HierarchyId, NodeId};
 
 /// How deep a hierarchy item sits.
@@ -25,7 +25,23 @@ pub enum HierarchyLevel {
     Symbol,
 }
 
+/// How many files and symbols of one category lie in a hierarchy item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CategoryCount {
+    /// The category that was counted.
+    pub category: NodeCategory,
+    /// How many files of the category the item holds. A file item counts
+    /// itself.
+    pub files: u32,
+    /// How many symbols of the category the item holds, at any depth. A
+    /// symbol item counts itself.
+    pub symbols: u32,
+}
+
 /// One item of the hierarchy.
+///
+/// `counts` came with the workspace. An item written before it still reads,
+/// with no counts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HierarchyItem {
     /// The item's id.
@@ -41,10 +57,19 @@ pub struct HierarchyItem {
     /// The graph node this item stands for. `None` for an item with no node of
     /// its own, such as a directory.
     pub node: Option<NodeId>,
+    /// The files and symbols in the item's subtree, the item itself included,
+    /// by category. There is one entry for each category that has a file or a
+    /// symbol there, in the order of [`NodeCategory`]. Empty until the
+    /// hierarchy has been counted.
+    #[serde(default)]
+    pub counts: Vec<CategoryCount>,
 }
 
 /// A named part of the codebase: graphify's communities rolled up along the
 /// module tree.
+///
+/// `summary` and `complexity` came with the workspace. An area written before
+/// them still reads, with both `None`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Area {
     /// The area's id.
@@ -63,6 +88,13 @@ pub struct Area {
     pub cohesion: f64,
     /// The area's most connected nodes, most connected first.
     pub hubs: Vec<NodeId>,
+    /// One line that says what the area holds. `None` until one is written.
+    #[serde(default)]
+    pub summary: Option<Summary>,
+    /// The grade of the area, taken from the grades of its members. `None`
+    /// until the members are graded.
+    #[serde(default)]
+    pub complexity: Option<Complexity>,
 }
 
 /// The graph edges between two items shown side by side on the map, rolled up.

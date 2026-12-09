@@ -2,11 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use cairn_core::api::{Direction, Event};
+use cairn_core::api::{
+    DiffStatus, Direction, DomainStatus, EXPORT_SCHEMA_VERSION, Event, GraphFilter,
+};
 use cairn_core::{
-    Confidence, Error, ErrorBody, ErrorCode, GRAPHIFY_INSTALL_COMMAND, GRAPHIFY_UPGRADE_COMMAND,
-    HierarchyLevel, Node, NodeId, NodeKind, PathKind, ProgressState, QuestionTemplate, Relation,
-    SlotKind,
+    Area, Complexity, Confidence, Error, ErrorBody, ErrorCode, GRAPHIFY_INSTALL_COMMAND,
+    GRAPHIFY_UPGRADE_COMMAND, HierarchyItem, HierarchyLevel, Node, NodeCategory, NodeId, NodeKind,
+    PathKind, ProgressState, QuestionTemplate, Relation, SlotKind, SummarySource,
 };
 use serde_json::{Value, json};
 
@@ -120,6 +122,45 @@ fn enums_match_spec() {
     );
     assert_enum_matches_spec!(
         spec,
+        "NodeCategory",
+        NodeCategory {
+            Code,
+            Config,
+            Docs,
+            Infra,
+            Data,
+            Test,
+        }
+    );
+    assert_enum_matches_spec!(
+        spec,
+        "Complexity",
+        Complexity {
+            Simple,
+            Moderate,
+            Complex,
+        }
+    );
+    assert_enum_matches_spec!(
+        spec,
+        "SummarySource",
+        SummarySource {
+            DocComment,
+            Graph,
+            Agent,
+        }
+    );
+    assert_enum_matches_spec!(
+        spec,
+        "DomainStatus",
+        DomainStatus {
+            Ready,
+            AgentRequired,
+        }
+    );
+    assert_enum_matches_spec!(spec, "DiffStatus", DiffStatus { Ready, GitRequired });
+    assert_enum_matches_spec!(
+        spec,
         "Confidence",
         Confidence {
             Extracted,
@@ -209,6 +250,114 @@ fn confidence_orders_from_weakest_to_strongest() {
 }
 
 #[test]
+fn complexity_orders_from_least_to_most() {
+    assert!(Complexity::Simple < Complexity::Moderate);
+    assert!(Complexity::Moderate < Complexity::Complex);
+}
+
+#[test]
+fn categories_order_as_the_spec_lists_them() {
+    let spec = spec();
+    let listed: Vec<NodeCategory> = read(&schemas(&spec)["NodeCategory"]["enum"]);
+    assert!(
+        listed.is_sorted(),
+        "`HierarchyItem.counts` is in the order of `NodeCategory`: {listed:?}"
+    );
+}
+
+/// JSON written before the workspace fields existed still reads, and each
+/// field takes its documented empty value. Writing always includes them, so
+/// the spec keeps every property required.
+#[test]
+fn a_document_without_the_workspace_fields_still_reads() {
+    let spec = spec();
+    let all = schemas(&spec);
+    // Each field the workspace added, and what it is when a document leaves
+    // it out.
+    let added = [
+        ("Node", "category", json!("code")),
+        ("Node", "complexity", Value::Null),
+        ("Node", "summary", Value::Null),
+        ("HierarchyItem", "counts", json!([])),
+        ("Area", "summary", Value::Null),
+        ("Area", "complexity", Value::Null),
+    ];
+    for (name, field, empty) in added {
+        let schema = &all[name];
+        assert!(
+            schema["required"]
+                .as_array()
+                .is_some_and(|required| required.contains(&json!(field))),
+            "`{name}.{field}` is always written"
+        );
+        let mut old = schema["examples"][0].clone();
+        let shown = old
+            .as_object_mut()
+            .expect("an example of an object schema is an object")
+            .remove(field);
+        assert!(shown.is_some(), "example 0 of `{name}` shows `{field}`");
+        let back = rust_type(name).expect("the schema has a Rust type")(&old)
+            .unwrap_or_else(|e| panic!("`{name}` without `{field}` does not read: {e}"));
+        assert_eq!(back[field], empty, "`{name}.{field}` when it is missing");
+        validate(
+            &spec,
+            &schema_ref(name),
+            &back,
+            &format!("`{name}` read without `{field}` and written back"),
+        );
+    }
+    assert_eq!(json!(NodeCategory::default()), json!("code"));
+
+    // The same, as the types themselves see it.
+    let node: Node = read(&json!({
+        "id": "main_main", "label": "main()", "kind": "function", "file": "src/main.rs",
+        "span": { "start": 3, "end": 5 }, "signature": "fn main()", "doc": null,
+        "community": 0, "content_hash": null,
+    }));
+    assert_eq!(
+        (node.category, node.complexity, node.summary),
+        (NodeCategory::Code, None, None)
+    );
+    let item: HierarchyItem = read(&json!({
+        "id": "repo", "level": "repo", "label": "pebble", "parent": null, "children": [],
+        "node": null,
+    }));
+    assert!(item.counts.is_empty());
+    let area: Area = read(&json!({
+        "id": "area:serving", "name": "server and router", "members": [], "size": 0,
+        "cohesion": 0.0, "hubs": [],
+    }));
+    assert_eq!((area.summary, area.complexity), (None, None));
+}
+
+/// A request body may leave a list out; a list left out does not filter.
+#[test]
+fn a_graph_filter_reads_with_lists_left_out() {
+    let all: GraphFilter = read(&json!({}));
+    assert_eq!(all, GraphFilter::default());
+    let some: GraphFilter = read(&json!({ "kinds": ["function"] }));
+    assert_eq!(some.kinds, [NodeKind::Function]);
+    assert!(some.categories.is_empty() && some.areas.is_empty());
+}
+
+#[test]
+fn the_export_version_is_the_one_in_the_spec() {
+    let spec = spec();
+    let export = &schemas(&spec)["GraphExport"];
+    assert_eq!(
+        export["examples"][0]["schema_version"],
+        json!(EXPORT_SCHEMA_VERSION)
+    );
+    let said = export["properties"]["schema_version"]["description"]
+        .as_str()
+        .expect("schema_version is described");
+    assert!(
+        said.contains(&format!("`{EXPORT_SCHEMA_VERSION}` today")),
+        "the description names the current version: {said}"
+    );
+}
+
+#[test]
 fn ids_and_relations_are_kept_verbatim() {
     let raw = " Router<S>::route / (impl #2)\t";
     let id = NodeId::new(raw);
@@ -234,6 +383,9 @@ fn an_absent_value_is_written_as_null() {
         doc: None,
         community: None,
         content_hash: None,
+        category: NodeCategory::Code,
+        complexity: None,
+        summary: None,
     };
     let written = json!(node);
     for field in [
@@ -243,6 +395,8 @@ fn an_absent_value_is_written_as_null() {
         "doc",
         "community",
         "content_hash",
+        "complexity",
+        "summary",
     ] {
         assert_eq!(written.get(field), Some(&Value::Null), "`{field}`");
     }

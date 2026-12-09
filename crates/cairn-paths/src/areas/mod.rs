@@ -129,6 +129,8 @@ impl Areas {
                 size: d.size,
                 cohesion: stats.cohesion(a),
                 hubs: stats.hubs(a),
+                summary: None,
+                complexity: None,
             })
             .collect();
         Self {

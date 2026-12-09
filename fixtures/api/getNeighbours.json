@@ -12,7 +12,13 @@
       "signature": "pub fn route(&self, request: &Request) -> Response",
       "doc": "Picks the store call that answers a request.",
       "community": 0,
-      "content_hash": "168a30ae90b12880"
+      "content_hash": "168a30ae90b12880",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "Picks the store call that answers a request.",
+        "source": "doc_comment"
+      }
     },
     {
       "id": "server_handle",
@@ -26,7 +32,13 @@
       "signature": "fn handle(router: &Router<MemoryStore>, line: &str) -> Response",
       "doc": "Parses one line and hands the request to the router.",
       "community": 0,
-      "content_hash": "14b20c7c2b9e6ee3"
+      "content_hash": "14b20c7c2b9e6ee3",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Parses one line and hands the request to the router.",
+        "source": "doc_comment"
+      }
     },
     {
       "id": "router_router",
@@ -40,7 +52,13 @@
       "signature": "pub struct Router<S: Store>",
       "doc": "Maps a request to a call on the store.",
       "community": 0,
-      "content_hash": "c024b41024887862"
+      "content_hash": "c024b41024887862",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Maps a request to a call on the store.",
+        "source": "doc_comment"
+      }
     },
     {
       "id": "store_memorystore_get",
@@ -54,7 +72,13 @@
       "signature": "fn get(&self, key: &str) -> Option<String>",
       "doc": null,
       "community": 1,
-      "content_hash": "56b9094ca3bf31ac"
+      "content_hash": "56b9094ca3bf31ac",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Method of MemoryStore in store.rs; called by .route() in router.rs.",
+        "source": "graph"
+      }
     },
     {
       "id": "store_memorystore_put",
@@ -68,7 +92,13 @@
       "signature": "fn put(&self, key: &str, value: &str)",
       "doc": null,
       "community": 1,
-      "content_hash": "8887bae0c080269a"
+      "content_hash": "8887bae0c080269a",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Method of MemoryStore in store.rs; called by .route() in router.rs.",
+        "source": "graph"
+      }
     }
   ],
   "edges": [

@@ -4,12 +4,15 @@ use std::collections::BTreeSet;
 
 use crate::support::*;
 use cairn_core::api::{
-    Event, HierarchyView, NodeDetail, RepoSummary, SourceSlice, Subgraph, Trace,
+    DiffOverlay, DiffStatus, DomainStatus, DomainView, EXPORT_SCHEMA_VERSION, Event, GraphExport,
+    GraphFilter, HierarchyView, NodeDetail, RepoSummary, SourceSlice, Subgraph, Trace,
 };
 use cairn_core::{
-    AreaId, Edge, ErrorBody, HierarchyId, HierarchyLevel, LOCAL_LEARNER, Link, Narration, Node,
-    NodeId, Path, Progress, StepId,
+    AreaId, CategoryCount, DomainId, Edge, ErrorBody, HierarchyId, HierarchyItem, HierarchyLevel,
+    LOCAL_LEARNER, Link, Narration, Node, NodeCategory, NodeId, NodeKind, Path, Progress, StepId,
+    Summary, SummarySource,
 };
+use serde_json::Value;
 
 #[test]
 fn every_fixture_validates_against_the_spec_and_round_trips() {
@@ -216,6 +219,7 @@ fn m1_fixtures_keep_the_promises_of_the_spec() {
                     .chain([&view.item])
                     .filter_map(|item| item.node.as_ref());
                 assert_nodes_resolve(&view.nodes, named, &what);
+                assert_counts_add_up(&view, &what);
             }
             "NodeDetail" => {
                 let detail: NodeDetail = read(&body);
@@ -316,6 +320,312 @@ fn m1_fixtures_keep_the_promises_of_the_spec() {
             _ => {}
         }
     }
+}
+
+/// The category of the file or symbol an item stands for, and the one file
+/// or symbol it adds to its own counts. A directory adds nothing.
+fn own_count(item: &HierarchyItem, nodes: &[Node]) -> Option<CategoryCount> {
+    let (files, symbols) = match item.level {
+        HierarchyLevel::File => (1, 0),
+        HierarchyLevel::Symbol => (0, 1),
+        _ => return None,
+    };
+    let node = nodes
+        .iter()
+        .find(|node| Some(&node.id) == item.node.as_ref())?;
+    Some(CategoryCount {
+        category: node.category,
+        files,
+        symbols,
+    })
+}
+
+/// The counts of an opened item are its own file or symbol plus the counts
+/// of its children, with one entry for each category, in category order.
+fn assert_counts_add_up(view: &HierarchyView, what: &str) {
+    let mut sum: std::collections::BTreeMap<NodeCategory, (u32, u32)> = Default::default();
+    let parts = view
+        .children
+        .iter()
+        .flat_map(|child| child.counts.iter().copied())
+        .chain(own_count(&view.item, &view.nodes));
+    for part in parts {
+        let total = sum.entry(part.category).or_default();
+        total.0 += part.files;
+        total.1 += part.symbols;
+    }
+    let expected: Vec<CategoryCount> = sum
+        .into_iter()
+        .map(|(category, (files, symbols))| CategoryCount {
+            category,
+            files,
+            symbols,
+        })
+        .collect();
+    assert_eq!(
+        view.item.counts, expected,
+        "{what}: the counts of `{}`",
+        view.item.id
+    );
+    for item in view.children.iter().chain([&view.item]) {
+        assert!(
+            item.counts.iter().all(|c| c.files + c.symbols > 0),
+            "{what}: `{}` lists a category that has nothing in it",
+            item.id
+        );
+    }
+}
+
+/// Every node anywhere inside a JSON value, as the Rust type reads it.
+fn nodes_within(value: &Value, out: &mut Vec<(Node, Value)>) {
+    match value {
+        Value::Object(map) => {
+            if ["id", "kind", "label", "content_hash"]
+                .iter()
+                .all(|field| map.contains_key(*field))
+            {
+                out.push((read(value), value.clone()));
+            }
+            map.values().for_each(|inner| nodes_within(inner, out));
+        }
+        Value::Array(items) => items.iter().for_each(|inner| nodes_within(inner, out)),
+        _ => {}
+    }
+}
+
+fn assert_summary_is_one_line(summary: &Summary, what: &str) {
+    assert!(
+        !summary.text.trim().is_empty() && !summary.text.contains(['\n', '\r']),
+        "{what}: a summary is one line of text"
+    );
+}
+
+/// What the spec says of the category, grade and summary of a node, checked
+/// on every node of every mock response. A UI moving between mocked views
+/// also meets one node the same way each time.
+#[test]
+fn nodes_in_fixtures_keep_the_promises_of_the_spec() {
+    let mut seen: std::collections::BTreeMap<NodeId, (Value, String)> = Default::default();
+    let mut sources = Vec::new();
+    let mut categories = BTreeSet::new();
+    for fixture in fixtures() {
+        if !matches!(fixture.kind, FixtureKind::Response { .. }) {
+            continue;
+        }
+        let mut found = Vec::new();
+        nodes_within(&fixture.json(), &mut found);
+        for (node, written) in found {
+            let what = format!("fixtures/api/{}: `{}`", fixture.name, node.id);
+            if node.kind == NodeKind::External {
+                assert_eq!(
+                    (node.category, node.complexity, &node.summary),
+                    (NodeCategory::Code, None, &None),
+                    "{what}: an external name is `code` with no grade and no summary"
+                );
+            }
+            if let Some(summary) = &node.summary {
+                assert_summary_is_one_line(summary, &what);
+                if summary.source == SummarySource::DocComment {
+                    assert!(
+                        node.doc
+                            .as_deref()
+                            .is_some_and(|doc| doc.starts_with(&summary.text)),
+                        "{what}: a `doc_comment` summary opens the doc comment"
+                    );
+                }
+                sources.push(summary.source);
+            }
+            categories.insert(node.category);
+            let (first, at) = seen
+                .entry(node.id.clone())
+                .or_insert_with(|| (written.clone(), fixture.name.clone()));
+            assert_eq!(
+                &written, first,
+                "{what}: the node is written differently in fixtures/api/{at}"
+            );
+        }
+    }
+    assert!(
+        sources.contains(&SummarySource::DocComment) && sources.contains(&SummarySource::Graph),
+        "the mocks show a summary from a doc comment and one from the graph"
+    );
+    assert!(
+        categories.len() > 1,
+        "the mocks show more than one category"
+    );
+}
+
+/// The promises the spec makes in prose about the workspace operations,
+/// checked on their mock responses.
+#[test]
+fn workspace_fixtures_keep_the_promises_of_the_spec() {
+    let spec = spec();
+    let operations = operations(&spec);
+    let mut checked = BTreeSet::new();
+    for mock in fixtures() {
+        let FixtureKind::Response { operation } = &mock.kind else {
+            continue;
+        };
+        let what = format!("fixtures/api/{}", mock.name);
+        let (_, schema) = success_schema(&spec, operations[operation.as_str()]);
+        let body = mock.json();
+        match schema_name(schema).expect("a response is a named schema") {
+            "RepoSummary" => {
+                let repo: RepoSummary = read(&body);
+                for summary in repo.areas.iter().filter_map(|area| area.summary.as_ref()) {
+                    assert_summary_is_one_line(summary, &what);
+                    assert_ne!(
+                        summary.source,
+                        SummarySource::DocComment,
+                        "{what}: an area has no doc comment to quote"
+                    );
+                }
+            }
+            "DomainView" => {
+                let view: DomainView = read(&body);
+                let domains: BTreeSet<&DomainId> = view.domains.iter().map(|d| &d.id).collect();
+                assert_eq!(
+                    domains.len(),
+                    view.domains.len(),
+                    "{what}: a domain id is used twice"
+                );
+                let flows: BTreeSet<_> = view.flows.iter().map(|flow| &flow.id).collect();
+                assert_eq!(
+                    flows.len(),
+                    view.flows.len(),
+                    "{what}: a flow id is used twice"
+                );
+                let steps = || view.flows.iter().flat_map(|flow| &flow.steps);
+                for step in steps() {
+                    assert!(
+                        domains.contains(&step.within),
+                        "{what}: a step is within `{}`, which is not a domain of the view",
+                        step.within
+                    );
+                }
+                let named = view
+                    .domains
+                    .iter()
+                    .flat_map(|domain| &domain.entities)
+                    .chain(steps().flat_map(|step| &step.cites));
+                assert_nodes_resolve(&view.nodes, named, &what);
+                match view.status {
+                    DomainStatus::Ready => assert!(
+                        !view.domains.is_empty(),
+                        "{what}: the mock of a view that is ready shows domains"
+                    ),
+                    DomainStatus::AgentRequired => assert!(
+                        view.domains.is_empty() && view.flows.is_empty() && view.nodes.is_empty(),
+                        "{what}: with no view the lists are empty"
+                    ),
+                }
+                checked.insert(format!("DomainView {:?}", view.status));
+            }
+            "DiffOverlay" => {
+                let diff: DiffOverlay = read(&body);
+                assert_nodes_resolve(
+                    &diff.nodes,
+                    diff.changed.iter().chain(&diff.affected),
+                    &what,
+                );
+                let marked: BTreeSet<&NodeId> = diff.changed.iter().chain(&diff.affected).collect();
+                assert_eq!(
+                    marked.len(),
+                    diff.changed.len() + diff.affected.len(),
+                    "{what}: a node is listed once, as changed or as affected"
+                );
+                assert_eq!(
+                    marked.len(),
+                    diff.nodes.len(),
+                    "{what}: `nodes` holds no other node"
+                );
+                for items in [&diff.changed_items, &diff.affected_items] {
+                    let once: BTreeSet<&HierarchyId> = items.iter().collect();
+                    assert_eq!(once.len(), items.len(), "{what}: an item is listed twice");
+                }
+                assert_eq!(
+                    diff.changed.is_empty(),
+                    diff.changed_items.is_empty(),
+                    "{what}: a changed node lies in at least one item"
+                );
+                assert_eq!(
+                    diff.affected.is_empty(),
+                    diff.affected_items.is_empty(),
+                    "{what}: an affected node lies in at least one item"
+                );
+                match diff.status {
+                    DiffStatus::Ready => {
+                        let base = diff.base.as_deref().unwrap_or_default();
+                        assert!(
+                            base.len() >= 40 && base.chars().all(|c| c.is_ascii_hexdigit()),
+                            "{what}: `base` is a full commit hash"
+                        );
+                    }
+                    DiffStatus::GitRequired => assert!(
+                        diff.base.is_none() && marked.is_empty(),
+                        "{what}: with no git there is no base and nothing is marked"
+                    ),
+                }
+                checked.insert(format!("DiffOverlay {:?}", diff.status));
+            }
+            "GraphExport" => {
+                let export: GraphExport = read(&body);
+                assert_eq!(export.schema_version, EXPORT_SCHEMA_VERSION, "{what}");
+                let request: GraphFilter = read(&fixture("exportGraph.request.json").json());
+                assert_eq!(
+                    export.filter, request,
+                    "{what}: the export records the filter of exportGraph.request.json"
+                );
+                let ends = export
+                    .edges
+                    .iter()
+                    .flat_map(|edge| [&edge.source, &edge.target]);
+                assert_nodes_resolve(&export.nodes, ends, &what);
+                let filter = &export.filter;
+                let passes = |list_is_empty: bool, listed: bool| list_is_empty || listed;
+                for node in &export.nodes {
+                    assert!(
+                        passes(filter.kinds.is_empty(), filter.kinds.contains(&node.kind))
+                            && passes(
+                                filter.categories.is_empty(),
+                                filter.categories.contains(&node.category)
+                            )
+                            && passes(
+                                filter.complexities.is_empty(),
+                                node.complexity
+                                    .is_some_and(|grade| filter.complexities.contains(&grade))
+                            ),
+                        "{what}: `{}` does not pass the filter",
+                        node.id
+                    );
+                }
+                for edge in &export.edges {
+                    assert!(
+                        passes(
+                            filter.confidences.is_empty(),
+                            filter.confidences.contains(&edge.confidence)
+                        ),
+                        "{what}: an edge of `{}` does not pass the filter",
+                        edge.source
+                    );
+                }
+                checked.insert("GraphExport".to_owned());
+            }
+            _ => {}
+        }
+    }
+    let expected = [
+        "DiffOverlay GitRequired",
+        "DiffOverlay Ready",
+        "DomainView AgentRequired",
+        "DomainView Ready",
+        "GraphExport",
+    ];
+    assert_eq!(
+        checked,
+        expected.map(str::to_owned).into(),
+        "each workspace response has a mock for each of its states"
+    );
 }
 
 /// Each node a path's steps and checkpoints name by id.
