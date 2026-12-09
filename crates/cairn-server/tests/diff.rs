@@ -1,0 +1,102 @@
+mod common;
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use axum::http::StatusCode;
+use common::*;
+use serde_json::Value;
+
+fn git(root: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn ids(v: &Value, key: &str) -> Vec<String> {
+    v[key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn diff_marks_changed_nodes_and_their_blast_radius() {
+    let f = fixture(vec![]);
+    let root = &f.root;
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "base"]);
+    git(root, &["checkout", "-q", "-b", "feature"]);
+    // A committed change inside check_title (validate.rs, lines 6 to 15).
+    let path = root.join("src/validate.rs");
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("n == 0", "n < 1");
+    fs::write(&path, text).unwrap();
+    git(root, &["commit", "-q", "-am", "change"]);
+    // An uncommitted change and an untracked file.
+    let svc = root.join("src/service.rs");
+    fs::write(&svc, fs::read_to_string(&svc).unwrap() + "\n// edit\n").unwrap();
+    fs::write(root.join("src/new.rs"), "fn x() {}\n").unwrap();
+
+    let (s, v) = get(&f.router, "/api/diff").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    validate("DiffOverlay", &v);
+    assert_eq!(v["status"], "ready");
+    let changed = ids(&v, "changed");
+    assert!(
+        changed.contains(&"validate_check_title".to_owned()),
+        "{changed:?}"
+    );
+    assert!(
+        changed.contains(&"file_validate.rs".to_owned()),
+        "{changed:?}"
+    );
+    assert!(!changed.contains(&"store_save".to_owned()));
+    let affected = ids(&v, "affected");
+    // nearest first: the caller, then the rest of the flow up to main
+    assert_eq!(affected[0], "store_save", "{affected:?}");
+    assert!(affected.contains(&"main_main".to_owned()));
+    assert!(affected.iter().all(|a| !changed.contains(a)));
+    assert!(ids(&v, "changed_items").contains(&"file:src/validate.rs".to_owned()));
+
+    // Against HEAD only the uncommitted edit counts.
+    let (s, v) = get(&f.router, "/api/diff?base=HEAD").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!ids(&v, "changed").contains(&"validate_check_title".to_owned()));
+
+    for bad in ["--output=x", "no-such-ref", "-"] {
+        let (s, v) = get(&f.router, &format!("/api/diff?base={bad}")).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {v}");
+    }
+}
+
+#[tokio::test]
+async fn diff_outside_git_is_git_required() {
+    let f = fixture(vec![]);
+    let (s, v) = get(&f.router, "/api/diff").await;
+    assert_eq!(s, StatusCode::OK);
+    validate("DiffOverlay", &v);
+    assert_eq!(v["status"], "git_required");
+    assert!(v["changed"].as_array().unwrap().is_empty());
+}

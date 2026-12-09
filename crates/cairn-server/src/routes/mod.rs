@@ -9,6 +9,7 @@ use crate::state::AppState;
 pub mod agents;
 pub mod ask;
 pub mod change;
+pub mod diff;
 pub mod explorer;
 pub mod narration;
 pub mod paths;
@@ -23,5 +24,6 @@ pub fn api() -> Router<AppState> {
         .merge(narration::router())
         .merge(ask::router())
         .merge(change::router())
+        .merge(diff::router())
         .merge(agents::router())
 }

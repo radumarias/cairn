@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DiffToggle from "../features/diff/DiffToggle.svelte";
   import { setTheme, theme, type ThemePreference } from "../lib/theme";
   import { viewHash, type CanvasView } from "../lib/workspace";
 
@@ -84,6 +85,7 @@
   </button>
 
   <div class="end">
+    <DiffToggle />
     <div class="theme" role="group" aria-label="Theme">
       {#each themes as t (t.id)}
         <button
