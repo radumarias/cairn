@@ -14,9 +14,12 @@
 //! ```
 //!
 //! A step's *hash* is a digest of the `content_hash` of each node in its
-//! `focus`, in order. A focus node that has left the graph, or lost its hash,
-//! counts as changed. `content_hash` is opaque, so only equality is used.
-//! A step with no focus node that has a hash has no hash and never goes stale.
+//! `focus`, whatever their order. A focus node that has left the graph changes
+//! the hash. `content_hash` is opaque, so only equality is used. A step has no
+//! hash while a focus node is unhashed (enrichment failed, or the language is
+//! not enriched); it is never marked stale then, and staleness is unavailable
+//! for such code. `coverage` trusts the stored states: run `mark_stale` and
+//! store its output first. A stale record is cleared by reading the step again.
 
 use std::collections::{HashMap, HashSet};
 
@@ -33,30 +36,36 @@ pub type Nodes = HashMap<NodeId, Node>;
 #[cfg(test)]
 mod tests;
 
-/// The hash of a step's code in `nodes`, or `None` when no focus node has one.
+/// The hash of a step's code in `nodes`, or `None` when it cannot be known:
+/// the step has no focus node, or a focus node is still in the graph but has
+/// no `content_hash` (enrichment failed). A focus node that has left the graph
+/// is part of the hash, so its leaving changes it. The order of `focus` does
+/// not matter.
 pub fn step_hash(step: &Step, nodes: &Nodes) -> Option<String> {
-    let mut any = false;
+    let mut pairs: Vec<(&str, Option<&str>)> = Vec::with_capacity(step.focus.len());
+    for id in &step.focus {
+        match nodes.get(id) {
+            Some(n) => pairs.push((id.as_str(), Some(n.content_hash.as_deref()?))),
+            None => pairs.push((id.as_str(), None)),
+        }
+    }
+    if pairs.is_empty() {
+        return None;
+    }
+    pairs.sort_unstable();
     // FNV-1a, 64 bit: stable across Rust versions, unlike `DefaultHasher`.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
-        for &b in bytes {
+        for &b in bytes.iter().chain(&[0xff]) {
             h ^= u64::from(b);
             h = h.wrapping_mul(0x0100_0000_01b3);
         }
-        h ^= 0xff;
-        h = h.wrapping_mul(0x0100_0000_01b3);
     };
-    for id in &step.focus {
-        feed(id.as_str().as_bytes());
-        match nodes.get(id).and_then(|n| n.content_hash.as_deref()) {
-            Some(c) => {
-                any = true;
-                feed(c.as_bytes());
-            }
-            None => feed(b"\0missing"),
-        }
+    for (id, hash) in pairs {
+        feed(id.as_bytes());
+        feed(hash.unwrap_or("\0gone").as_bytes());
     }
-    any.then(|| format!("{h:016x}"))
+    Some(format!("{h:016x}"))
 }
 
 /// The record for a learner who has just read `step`. `previous` is the stored
@@ -65,7 +74,9 @@ pub fn step_hash(step: &Step, nodes: &Nodes) -> Option<String> {
 pub fn record_read(previous: Option<&Progress>, step: &Step, nodes: &Nodes) -> Progress {
     let hash = step_hash(step, nodes);
     let keep = previous.filter(|p| {
-        matches!(p.state, ProgressState::Passed | ProgressState::Failed) && p.content_hash == hash
+        p.step == step.id
+            && matches!(p.state, ProgressState::Passed | ProgressState::Failed)
+            && p.content_hash == hash
     });
     keep.cloned().unwrap_or_else(|| Progress {
         learner: LOCAL_LEARNER.to_owned(),
@@ -92,7 +103,8 @@ pub fn record_checkpoint(step: &Step, passed: bool, nodes: &Nodes) -> Progress {
 /// After a graph update: the records that must now be `Stale`, because the
 /// hash of their step differs from the hash the learner saw. Records already
 /// stale, records of steps not in `paths`, and unchanged steps are not
-/// returned. The hash seen is kept, so the record says what was read.
+/// returned, nor are records with no stored hash or a step that has no hash
+/// now. The hash seen is kept, so the record says what was read.
 pub fn mark_stale(records: &[Progress], paths: &[Path], nodes: &Nodes) -> Vec<Progress> {
     let steps: HashMap<&StepId, &Step> = paths
         .iter()
@@ -105,7 +117,10 @@ pub fn mark_stale(records: &[Progress], paths: &[Path], nodes: &Nodes) -> Vec<Pr
         .filter(|r| {
             steps
                 .get(&r.step)
-                .is_some_and(|s| step_hash(s, nodes) != r.content_hash)
+                .is_some_and(|s| match (&r.content_hash, step_hash(s, nodes)) {
+                    (Some(seen), Some(now)) => *seen != now,
+                    _ => false,
+                })
         })
         .map(|r| Progress {
             state: ProgressState::Stale,

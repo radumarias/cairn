@@ -123,16 +123,46 @@ fn reading_again_after_a_change_clears_stale_and_keeps_results_while_current() {
 }
 
 #[test]
-fn a_focus_node_that_left_the_graph_makes_the_step_stale() {
+fn leaving_the_graph_marks_stale_but_a_missing_hash_or_order_does_not() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
     copy_dir(&root().join("fixtures/repos/rust-notes"), &repo);
     let (_, v1) = enriched(&repo);
-    let s = step("s", &[CHECK, "gone"]);
+    let s = step("s", &[CHECK, CREATE]);
+    let paths = vec![path(vec![s.clone()])];
     let r = record_read(None, &s, &v1);
-    let mut s2 = s.clone();
-    s2.focus.pop();
-    assert_ne!(step_hash(&s2, &v1), r.content_hash);
+
+    // Reordered focus: same hash.
+    let mut rev = s.clone();
+    rev.focus.reverse();
+    assert_eq!(step_hash(&rev, &v1), r.content_hash);
+
+    // A node left the graph: stale.
+    let mut gone = v1.clone();
+    gone.remove(&NodeId::new(CREATE));
+    let stale = mark_stale(std::slice::from_ref(&r), &paths, &gone);
+    assert_eq!(stale.len(), 1);
+
+    // A node lost its hash (enrichment failed): unknown, not stale.
+    let mut unhashed = v1.clone();
+    unhashed.get_mut(&NodeId::new(CHECK)).unwrap().content_hash = None;
+    assert_eq!(step_hash(&s, &unhashed), None);
+    assert!(mark_stale(std::slice::from_ref(&r), &paths, &unhashed).is_empty());
+
+    // Stale is cleared by reading again; Failed is kept while current.
+    let again = record_read(Some(&stale[0]), &s, &v1);
+    assert_eq!(again.state, ProgressState::Read);
+    let failed = record_checkpoint(&s, false, &v1);
+    assert_eq!(
+        record_read(Some(&failed), &s, &v1).state,
+        ProgressState::Failed
+    );
+    // A record of another step is never returned.
+    let other = step("other", &[CHECK, CREATE]);
+    assert_eq!(
+        record_read(Some(&failed), &other, &v1).step.as_str(),
+        "other"
+    );
 }
 
 #[test]
