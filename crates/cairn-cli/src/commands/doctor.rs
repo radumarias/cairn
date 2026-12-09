@@ -52,6 +52,18 @@ pub fn diagnose(repo: &Path) -> Report {
         }
     }
 
+    if !repo.is_dir() {
+        ok = false;
+        line(format!(
+            "repository {}\n  [fail] not a directory",
+            repo.display()
+        ));
+        return Report { text, ok };
+    }
+    if let Err(e) = crate::config::Config::load(repo) {
+        ok = false;
+        line(format!("config\n  [fail] {e}"));
+    }
     line(format!("graph for {}", repo.display()));
     let graph = out_dir(repo).join("graph.json");
     match std::fs::metadata(&graph).and_then(|m| m.modified()) {
@@ -60,7 +72,8 @@ pub fn diagnose(repo: &Path) -> Report {
             graph.display()
         )),
         Ok(built) => match newest_source(repo) {
-            Some(src) if src > built => line(
+            Some(Newest::Partial) => line("  [info] too many files to check freshness".into()),
+            Some(Newest::At(src)) if src > built => line(
                 "  [warn] stale: source files changed after the graph; run `cairn build`".into(),
             ),
             _ => line("  [ok]   up to date".into()),
@@ -74,7 +87,7 @@ pub fn diagnose(repo: &Path) -> Report {
 
 /// Newest modification time of a source file under `repo`, skipping hidden
 /// directories, `target`, `node_modules` and graphify's output.
-fn newest_source(repo: &Path) -> Option<SystemTime> {
+fn newest_source(repo: &Path) -> Option<Newest> {
     const MAX_ENTRIES: usize = 100_000;
     let out = out_dir(repo);
     let mut stack = vec![repo.to_path_buf()];
@@ -87,7 +100,7 @@ fn newest_source(repo: &Path) -> Option<SystemTime> {
         for entry in entries.flatten() {
             seen += 1;
             if seen > MAX_ENTRIES {
-                return newest;
+                return Some(Newest::Partial);
             }
             let name = entry.file_name();
             let name = name.to_string_lossy();
@@ -104,11 +117,28 @@ fn newest_source(repo: &Path) -> Option<SystemTime> {
                     stack.push(path);
                 }
             } else if kind.is_file()
+                && is_source(&path)
                 && let Ok(m) = entry.metadata().and_then(|m| m.modified())
             {
                 newest = newest.max(Some(m));
             }
         }
     }
-    newest
+    newest.map(Newest::At)
+}
+
+enum Newest {
+    At(SystemTime),
+    Partial,
+}
+
+/// Files graphify indexes, by extension (code and docs).
+fn is_source(path: &Path) -> bool {
+    const EXTS: &[&str] = &[
+        "rs", "py", "ts", "tsx", "js", "jsx", "mjs", "go", "java", "kt", "c", "h", "cc", "cpp",
+        "hpp", "cs", "rb", "php", "swift", "scala", "svelte", "vue", "toml",
+    ];
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXTS.contains(&e))
 }

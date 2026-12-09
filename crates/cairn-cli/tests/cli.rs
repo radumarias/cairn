@@ -161,8 +161,17 @@ fn doctor_reports_version_and_freshness() {
     assert!(text.contains("up to date"), "{text}");
 
     // A source file newer than the graph makes it stale.
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    std::fs::write(repo.path().join("src/new.rs"), "fn x() {}").unwrap();
+    let new = repo.path().join("src/new.rs");
+    std::fs::write(&new, "fn x() {}").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&new)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    // A non-source file does not count.
+    std::fs::write(repo.path().join("README.md"), "x").unwrap();
     let text = stdout(
         &cairn(Some(&bin))
             .arg("doctor")
@@ -171,6 +180,28 @@ fn doctor_reports_version_and_freshness() {
             .unwrap(),
     );
     assert!(text.contains("stale"), "{text}");
+}
+
+#[test]
+fn doctor_flags_bad_config_and_missing_repo() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let bin = fake(bin_dir.path(), "0.9.128");
+    let repo = repo();
+    std::fs::create_dir(repo.path().join(".cairn")).unwrap();
+    std::fs::write(repo.path().join(".cairn/config.toml"), "bad = 1").unwrap();
+    let out = cairn(Some(&bin))
+        .arg("doctor")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stdout(&out).contains("config.toml"));
+    assert!(stderr(&out).is_empty(), "{}", stderr(&out));
+    let out = cairn(Some(&bin))
+        .args(["doctor", "/no/such/dir"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
 }
 
 #[test]

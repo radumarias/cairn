@@ -15,7 +15,7 @@ pub const CONFIG_PATH: &str = ".cairn/config.toml";
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     /// The file exists but could not be read.
-    #[error("cannot read {path}: {source}")]
+    #[error("cannot read {path}")]
     Read {
         /// The file.
         path: String,
@@ -86,10 +86,26 @@ impl Config {
 
     /// Parses config text; `path` is only used in the error.
     pub fn parse(text: &str, path: &str) -> Result<Self, ConfigError> {
-        toml::from_str(text).map_err(|e| ConfigError::Parse {
-            path: path.to_string(),
-            message: e.to_string(),
-        })
+        // Never echo the source text: a pasted key would reach the terminal.
+        let config: Self = toml::from_str(text).map_err(|e| {
+            let line = e
+                .span()
+                .map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+            ConfigError::Parse {
+                path: path.to_string(),
+                message: match line {
+                    Some(l) => format!("line {l}: {}", e.message()),
+                    None => e.message().to_string(),
+                },
+            }
+        })?;
+        if config.graph.timeout_secs == Some(0) {
+            return Err(ConfigError::Parse {
+                path: path.to_string(),
+                message: "graph.timeout_secs must be at least 1".into(),
+            });
+        }
+        Ok(config)
     }
 
     /// The graphify run limit.
@@ -131,5 +147,13 @@ mod tests {
         assert!(Config::parse("[serve]\napi_key = \"x\"", "x").is_err());
         let err = Config::parse("[serve]\nport = \"a\"", "p").unwrap_err();
         assert!(err.to_string().starts_with("invalid p"));
+        assert!(Config::parse("[graph]\ntimeout_secs = 0", "x").is_err());
+    }
+
+    #[test]
+    fn errors_never_echo_the_source_text() {
+        let err = Config::parse("\napi_key = \"sk-SECRET\"", "x").unwrap_err();
+        assert!(!err.to_string().contains("SECRET"), "{err}");
+        assert!(err.to_string().contains("line 2"), "{err}");
     }
 }

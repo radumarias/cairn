@@ -63,13 +63,21 @@ enum Command {
     Bake,
 }
 
+/// Doctor already printed its findings; only the exit code is left.
+#[derive(Debug, thiserror::Error)]
+#[error("doctor found a missing requirement")]
+struct DoctorFailed;
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
-            if e.downcast_ref::<EngineUnavailable>().is_some() {
+            let doctor = e.downcast_ref::<DoctorFailed>().is_some();
+            if !doctor {
+                eprintln!("error: {e:#}");
+            }
+            if doctor || e.downcast_ref::<EngineUnavailable>().is_some() {
                 ExitCode::from(EXIT_ENGINE)
             } else {
                 ExitCode::from(EXIT_FAILURE)
@@ -84,10 +92,7 @@ fn run(cli: Cli) -> Result<()> {
         let report = commands::doctor::diagnose(path);
         print!("{}", report.text);
         if !report.ok {
-            return Err(EngineUnavailable(cairn_core::Error::Internal(
-                "doctor found a missing requirement".into(),
-            ))
-            .into());
+            return Err(DoctorFailed.into());
         }
         return Ok(());
     }
