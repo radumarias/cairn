@@ -5,6 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="no-referrer" />
     <title>Cairn</title>
+    <script>
+      // Before the first paint: a stored light theme is applied at once (dark needs nothing).
+      // The full logic is in src/lib/theme/theme.svelte.ts.
+      try {
+        var t = localStorage.getItem("cairn.theme");
+        if (t === "light" || (t === "system" && matchMedia("(prefers-color-scheme: light)").matches))
+          document.documentElement.setAttribute("data-theme", "light");
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="app"></div>

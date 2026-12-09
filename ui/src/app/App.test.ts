@@ -1,0 +1,352 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import repo from "../../../fixtures/api/getRepo.json?raw";
+import hierarchy from "../../../fixtures/api/getHierarchy.json?raw";
+import moduleView from "../../../fixtures/api/getHierarchy.module.json?raw";
+import neighbours from "../../../fixtures/api/getNeighbours.json?raw";
+import node from "../../../fixtures/api/getNode.json?raw";
+import search from "../../../fixtures/api/searchNodes.json?raw";
+import source from "../../../fixtures/api/getSource.json?raw";
+import trace from "../../../fixtures/api/getTrace.json?raw";
+import { THEME_KEY, initTheme } from "../lib/theme";
+import App from "./App.svelte";
+import { WELCOME_KEY } from "./Welcome.svelte";
+
+function leaf(id: string) {
+  const item = { id, level: "symbol", label: id, parent: null, children: [], node: null };
+  return JSON.stringify({ item, children: [], links: [], nodes: [] });
+}
+
+function serve(u: URL): [number, string] {
+  const id = u.searchParams.get("id");
+  switch (u.pathname.split("/").pop()) {
+    case "repo":
+      return [200, repo];
+    case "node": {
+      // The fixture's node, or one of its ancestors when asked for by id.
+      const d = JSON.parse(node) as { node: { id: string; label: string }; ancestors: { node: string | null; label: string }[] };
+      const at = d.ancestors.findIndex((a) => a.node === id);
+      if (at >= 0 && id !== d.node.id) {
+        d.ancestors = d.ancestors.slice(0, at + 1);
+        d.node = { ...d.node, id: id!, label: d.ancestors[at]!.label };
+      }
+      return [200, JSON.stringify(d)];
+    }
+    case "neighbours":
+      return [200, neighbours];
+    case "source":
+      return [200, source];
+    case "search":
+      return [200, search];
+    case "trace":
+      return [200, trace];
+    case "hierarchy":
+      if (!id) return [200, hierarchy];
+      if (id === "mod:src") return [200, moduleView];
+      return [200, leaf(id)];
+    default:
+      return [404, JSON.stringify({ code: "not_found", message: "no such endpoint" })];
+  }
+}
+
+const at = (hash: string) => history.replaceState(null, "", hash || location.pathname);
+const go = async (hash: string) => {
+  location.hash = hash;
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+};
+const crumbs = () => within(screen.getByRole("navigation", { name: "Breadcrumb" })).getAllByRole("listitem").map((li) => li.textContent?.trim().replace(/^(Repository|Area|Module|File|Symbol)/, ""));
+const viewTab = (name: string) => within(screen.getByRole("navigation", { name: "Views" })).getByRole("link", { name });
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  localStorage.setItem(WELCOME_KEY, "seen");
+  vi.stubGlobal("fetch", vi.fn(async (u: URL) => {
+    const [status, body] = serve(new URL(String(u)));
+    return new Response(body, { status });
+  }));
+  at("");
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("shell", () => {
+  it("renders the toolbar, the canvas and the side panel on one route", async () => {
+    render(App);
+    for (const label of ["Start here", "Map", "Trace"]) expect(viewTab(label)).toBeInTheDocument();
+    expect(viewTab("Start here")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: /Search symbols and files/ })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Start here canvas" })).toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Info", "Files", "Tour"]);
+    expect(await screen.findByRole("heading", { name: "pebble" })).toBeInTheDocument();
+    expect(screen.getByText("Nothing selected")).toBeInTheDocument();
+    await waitFor(() => expect(crumbs()).toEqual(["pebble"]));
+  });
+
+  it("keeps the placeholder views under More", async () => {
+    render(App);
+    const nav = screen.getByRole("navigation", { name: "Views" });
+    for (const label of ["Paths", "Ask", "Change prep", "Progress"]) {
+      expect(within(nav).getByRole("link", { name: label, hidden: true })).toHaveAttribute("href", expect.stringMatching(/^#\//));
+    }
+    await go("#/paths");
+    expect(await screen.findByRole("main", { name: "Paths canvas" })).toBeInTheDocument();
+    expect(within(nav).getByText("Paths", { selector: "summary" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("falls back to Start here for an unknown view", async () => {
+    at("#/nowhere");
+    render(App);
+    expect(await screen.findByRole("main", { name: "Start here canvas" })).toBeInTheDocument();
+  });
+});
+
+describe("deep links", () => {
+  for (const hash of ["#/node?id=router_router_route", "#/node/router_router_route"]) {
+    it(`${hash} opens the node in Info with its breadcrumb`, async () => {
+      at(hash);
+      render(App);
+      expect(await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(crumbs()).toEqual(["pebble", "server and router", "src", "router.rs", "Router<S>", ".route()"]),
+      );
+      // The canvas keeps its view.
+      expect(screen.getByRole("main", { name: "Start here canvas" })).toBeInTheDocument();
+    });
+  }
+
+  it("#/map?node= shows the map and selects the node", async () => {
+    at("#/map?node=router_router_route");
+    render(App);
+    expect(await screen.findByRole("main", { name: "Map canvas" })).toBeInTheDocument();
+    expect(viewTab("Map")).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ })).toBeInTheDocument();
+  });
+
+  it("#/trace?from=&to= opens Trace with both ends picked", async () => {
+    at("#/trace?from=main_main&to=router_router_route");
+    render(App);
+    expect(await screen.findByRole("main", { name: "Trace canvas" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("Picked:")).toHaveLength(2));
+    const chain = await screen.findByRole("list", { name: "Trace" });
+    expect(within(chain).getAllByRole("link").map((a) => a.textContent)).toEqual(["main()", "run()", "handle()", ".route()", ".get()"]);
+    const asked = vi.mocked(fetch).mock.calls.map((c) => new URL(String(c[0]))).filter((u) => u.pathname.endsWith("/node"));
+    expect(asked.map((u) => u.searchParams.get("id"))).toEqual(expect.arrayContaining(["main_main", "router_router_route"]));
+  });
+
+  it("a map fragment with no node clears the selection, so Info follows the map", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ });
+    await go("#/map?item=area%3Aserving");
+    await waitFor(() => expect(screen.queryByRole("heading", { level: 2, name: /\.route\(\)/ })).not.toBeInTheDocument());
+    expect(screen.getByRole("main", { name: "Map canvas" })).toBeInTheDocument();
+  });
+
+  it("an area on Start here selects the area on the map, not a node", async () => {
+    render(App);
+    const area = await screen.findByRole("link", { name: "server and router" });
+    expect(area).toHaveAttribute("href", "#/map?item=area%3Aserving");
+  });
+
+  it("a trace link with an end that does not load keeps it in the URL", async () => {
+    vi.mocked(fetch).mockImplementation(async (u) => {
+      const url = new URL(String(u));
+      if (url.pathname.endsWith("/node") && url.searchParams.get("id") === "gone") {
+        return new Response(JSON.stringify({ code: "not_found", message: "no node gone" }), { status: 404 });
+      }
+      const [status, body] = serve(url);
+      return new Response(body, { status });
+    });
+    at("#/trace?from=main_main&to=gone");
+    render(App);
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not open the linked node");
+    expect(screen.getAllByText("Picked:")).toHaveLength(1);
+    expect(location.hash).toBe("#/trace?from=router_router_route&to=gone");
+  });
+
+  it("a node link reopens the view of the last visit in this tab", async () => {
+    sessionStorage.setItem("cairn.view", "trace");
+    at("#/node?id=router_router_route");
+    const first = render(App);
+    expect(await screen.findByRole("main", { name: "Trace canvas" })).toBeInTheDocument();
+    first.unmount();
+    // The map keeps its place in the fragment: it is written before the map opens.
+    sessionStorage.setItem("cairn.view", "map");
+    at("#/node?id=router_router_route");
+    render(App);
+    expect(await screen.findByRole("main", { name: "Map canvas" })).toBeInTheDocument();
+    expect(location.hash).toMatch(/^#\/map\?.*node=router_router_route/);
+    expect(await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ })).toBeInTheDocument();
+  });
+
+  it("a fragment that repeats the selection leaves the panel on its tab", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await waitFor(() => expect(crumbs()).toHaveLength(6));
+    await fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    await go("#/map?node=router_router_route");
+    expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("the Map tab opens the map at the selection", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ });
+    expect(viewTab("Map")).toHaveAttribute("href", "#/map?node=router_router_route");
+  });
+});
+
+describe("keyboard", () => {
+  it("Esc goes up one breadcrumb level at a time", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await waitFor(() => expect(crumbs()).toHaveLength(6));
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(location.hash).toBe("#/node?id=router_router");
+    expect(crumbs().at(-1)).toBe("Router<S>");
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(location.hash).toBe("#/node?id=router_rs");
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    // The module stands for no node: nothing is selected and the module is the scope.
+    expect(crumbs()).toEqual(["pebble", "server and router", "src"]);
+    expect(location.hash).toBe("#/node");
+    expect(await screen.findByRole("heading", { name: "src" })).toBeInTheDocument();
+    // The URL no longer names the old node, so a link to it selects it again.
+    await go("#/node?id=router_rs");
+    await waitFor(() => expect(crumbs().at(-1)).toBe("router.rs"));
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(crumbs()).toEqual(["pebble"]);
+    // At the root there is nowhere left to go.
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(crumbs()).toEqual(["pebble"]);
+  });
+
+  it("a breadcrumb step goes straight to that level", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await waitFor(() => expect(crumbs()).toHaveLength(6));
+    await fireEvent.click(screen.getByRole("button", { name: "router.rs" }));
+    expect(location.hash).toBe("#/node?id=router_rs");
+    expect(crumbs()).toHaveLength(4);
+  });
+
+  it("? opens the shortcut list, and Esc closes it without leaving the node", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await waitFor(() => expect(crumbs()).toHaveLength(6));
+    await fireEvent.keyDown(document.body, { key: "?" });
+    const dialog = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    await fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(crumbs()).toHaveLength(6);
+    expect(location.hash).toBe("#/node?id=router_router_route");
+  });
+
+  it("an open dialog takes the keys; Esc closes it even when focus has left it", async () => {
+    localStorage.removeItem(WELCOME_KEY);
+    render(App);
+    await screen.findByRole("dialog", { name: /Learn this codebase/ });
+    document.body.focus();
+    await fireEvent.keyDown(document.body, { key: "/" });
+    await fireEvent.keyDown(document.body, { key: "?" });
+    expect(screen.queryByLabelText("Search by name or path")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(localStorage.getItem(WELCOME_KEY)).toBe("seen");
+  });
+
+  it("/ focuses search, and so does the toolbar field", async () => {
+    render(App);
+    await fireEvent.keyDown(document.body, { key: "/" });
+    await waitFor(() => expect(screen.getByLabelText("Search by name or path")).toHaveFocus());
+    await fireEvent.keyDown(screen.getByLabelText("Search by name or path"), { key: "Escape" });
+    expect(screen.queryByLabelText("Search by name or path")).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: /Search symbols and files/ }));
+    await waitFor(() => expect(screen.getByLabelText("Search by name or path")).toHaveFocus());
+  });
+
+  it("/ typed into a field is just a character", async () => {
+    at("#/trace");
+    render(App);
+    const box = await screen.findByLabelText("From");
+    box.focus();
+    await fireEvent.keyDown(box, { key: "/" });
+    expect(screen.queryByLabelText("Search by name or path")).not.toBeInTheDocument();
+  });
+});
+
+describe("side panel", () => {
+  it("Files lists the folder around the selection, with the way to it open", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await waitFor(() => expect(crumbs()).toHaveLength(6));
+    await fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    const tree = await screen.findByRole("list", { name: "Files" });
+    expect(within(tree).getByRole("link", { name: "main.rs" })).toHaveAttribute("href", "#/node?id=main_rs");
+    expect(within(tree).getByRole("button", { name: "Collapse router.rs" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("Tour shows its empty state; arrow keys move between tabs", async () => {
+    render(App);
+    const info = screen.getByRole("tab", { name: "Info" });
+    info.focus();
+    await fireEvent.keyDown(info, { key: "ArrowLeft" });
+    expect(screen.getByRole("tab", { name: "Tour" })).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "No tour yet" })).toBeInTheDocument();
+  });
+});
+
+describe("theme and welcome", () => {
+  it("is dark by default and the switch persists", async () => {
+    initTheme();
+    render(App);
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    expect(screen.getByRole("button", { name: "Dark theme" })).toHaveAttribute("aria-pressed", "true");
+    await fireEvent.click(screen.getByRole("button", { name: "Light theme" }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+    expect(localStorage.getItem(THEME_KEY)).toBe("light");
+    await fireEvent.click(screen.getByRole("button", { name: "Follow the system theme" }));
+    expect(localStorage.getItem(THEME_KEY)).toBe("system");
+    await fireEvent.click(screen.getByRole("button", { name: "Dark theme" }));
+  });
+
+  it("welcomes on the first run with at most four cards, then never again", async () => {
+    localStorage.removeItem(WELCOME_KEY);
+    const first = render(App);
+    const dialog = await screen.findByRole("dialog", { name: /Learn this codebase/ });
+    const cards = within(dialog).getAllByRole("listitem");
+    expect(cards.length).toBeGreaterThan(0);
+    expect(cards.length).toBeLessThanOrEqual(4);
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Start exploring" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(localStorage.getItem(WELCOME_KEY)).toBe("seen");
+    first.unmount();
+    render(App);
+    await screen.findByRole("heading", { name: "pebble" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // It can still be opened from the toolbar.
+    await fireEvent.click(screen.getByRole("button", { name: "Show the welcome" }));
+    expect(screen.getByRole("dialog", { name: /Learn this codebase/ })).toBeInTheDocument();
+  });
+
+  it("a welcome nobody closed shows again", async () => {
+    localStorage.removeItem(WELCOME_KEY);
+    const first = render(App);
+    await screen.findByRole("dialog", { name: /Learn this codebase/ });
+    first.unmount();
+    expect(localStorage.getItem(WELCOME_KEY)).toBeNull();
+  });
+
+  it("Esc closes the welcome for good without moving the breadcrumb", async () => {
+    localStorage.removeItem(WELCOME_KEY);
+    render(App);
+    const dialog = await screen.findByRole("dialog", { name: /Learn this codebase/ });
+    await fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(localStorage.getItem(WELCOME_KEY)).toBe("seen");
+  });
+});

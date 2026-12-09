@@ -1,0 +1,121 @@
+/*
+ * Cairn design tokens. Every colour the UI paints comes from here, so the light
+ * theme is a token swap. Dark is the default: `:root` alone is dark, and
+ * `data-theme="light"` on <html> switches. System fonts only; nothing is
+ * fetched from a third party.
+ *
+ * Palette: graphite ink surfaces, one teal accent, warm amber for warnings and
+ * the weakest hop. Text pairs meet WCAG AA (4.5:1) on every surface they sit on;
+ * `theme.test.ts` checks the main pairs.
+ */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0e1116;
+  --surface: #141920;
+  --surface-2: #1a2028;
+  --surface-3: #212833;
+  --overlay: rgb(5 7 10 / 0.62);
+
+  --border: #262e39;
+  --border-strong: #36404d;
+
+  --text: #e4e9ef;
+  --muted: #98a3b0;
+  --faint: #848f9c;
+
+  --accent: #3cc8b4;
+  --accent-hover: #5cd6c4;
+  --accent-text: #04201c;
+  --accent-soft: rgb(60 200 180 / 0.14);
+  --accent-line: rgb(60 200 180 / 0.45);
+
+  --warn: #f0b44c;
+  --warn-soft: rgb(240 180 76 / 0.14);
+  --danger: #f2837b;
+  --danger-soft: rgb(242 131 123 / 0.12);
+
+  --shadow: 0 12px 32px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+
+  /* Syntax colours for the code view. */
+  --syn-keyword: #c3a6f7;
+  --syn-fn: #7cc4f5;
+  --syn-type: #5fd8c6;
+  --syn-string: #e9c07f;
+  --syn-number: #f4a2b0;
+  --syn-comment: #848f9c;
+  --syn-macro: #e7a5f0;
+  --syn-meta: #a8b3bf;
+  --syn-invalid: #f2837b;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --surface-2: #f0f3f6;
+  --surface-3: #e6eaef;
+  --overlay: rgb(20 26 33 / 0.38);
+
+  --border: #dde3e9;
+  --border-strong: #c5cdd6;
+
+  --text: #151b22;
+  --muted: #525e6b;
+  --faint: #5f6b78;
+
+  --accent: #0d7469;
+  --accent-hover: #0a5f56;
+  --accent-text: #ffffff;
+  --accent-soft: rgb(13 116 105 / 0.1);
+  --accent-line: rgb(13 116 105 / 0.4);
+
+  --warn: #955405;
+  --warn-soft: rgb(217 140 30 / 0.14);
+  --danger: #b4231b;
+  --danger-soft: rgb(180 35 27 / 0.08);
+
+  --shadow: 0 12px 32px rgb(20 30 40 / 0.14), 0 2px 6px rgb(20 30 40 / 0.08);
+
+  --syn-keyword: #6d3fc7;
+  --syn-fn: #0b5f97;
+  --syn-type: #0d7469;
+  --syn-string: #8a5a05;
+  --syn-number: #b0204a;
+  --syn-comment: #5f6b78;
+  --syn-macro: #9b2f9e;
+  --syn-meta: #525e6b;
+  --syn-invalid: #b4231b;
+}
+
+/* Values that do not change with the theme. */
+:root {
+  --font: "Inter", "InterVariable", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --radius: 8px;
+  --radius-sm: 6px;
+  --radius-lg: 12px;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.25rem;
+
+  --toolbar-h: 3.25rem;
+  --crumbs-h: 2.5rem;
+  --panel-w: 27rem;
+
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}

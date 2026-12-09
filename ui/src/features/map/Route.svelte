@@ -197,6 +197,8 @@
       case "Escape":
       case "Backspace":
       case "-":
+        // At the top there is nothing to go up to: leave the key to the workspace.
+        if (frame.id === null) return;
         void up();
         break;
       default:

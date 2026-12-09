@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type Schemas } from "../../api/client";
+  import { mapHash } from "../map/url";
   import { nodeHref } from "../search/nav";
 
   const repo = api.getRepo();
@@ -28,7 +29,7 @@
       <ul class="areas">
         {#each r.areas as a (a.id)}
           <li>
-            <a href={"#/map?node=" + encodeURIComponent(a.id)}>{a.name}</a>
+            <a href={mapHash({ frame: null, node: null, item: a.id })}>{a.name}</a>
             <span class="muted">{a.size} nodes</span>
           </li>
         {/each}

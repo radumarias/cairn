@@ -7,6 +7,8 @@ import { synthetic, syntheticResponse } from "../src/features/map/testing/synthe
 const API = /\/api\/(repo|hierarchy|node)(\?.*)?$/;
 
 test.beforeEach(async ({ page }) => {
+  // The first-run welcome is a dialog; these tests start past it.
+  await page.addInitScript(() => localStorage.setItem("cairn.welcome", "seen"));
   const s = synthetic();
   await page.route(API, (route) => {
     const r = syntheticResponse(s, new URL(route.request().url()));
