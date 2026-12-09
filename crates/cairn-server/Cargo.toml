@@ -15,6 +15,7 @@ cairn-core.workspace = true
 cairn-graph.workspace = true
 cairn-enrich.workspace = true
 cairn-paths.workspace = true
+cairn-narrate.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
 tokio.workspace = true
 tokio-stream = { version = "0.1", features = ["sync"] }
