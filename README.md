@@ -6,7 +6,7 @@ It is built on the local [graphify](https://github.com/Graphify-Labs/graphify) C
 
 ## Status
 
-Milestone 1, the read-only explorer, is built: open a repository, start from its entry points and areas, search any symbol, read it with its code and relationships, find it on the map and trace how two symbols connect. Guided paths and questions come in later milestones.
+Milestone 1, the read-only explorer, and the explorer workspace are built: open a repository and explore it as cards from areas down to symbols, filter it, draw the path between two symbols, see what a branch changed and what that touches, take a guided tour with questions checked against the graph, and export what you see. All of it works with no agent. With a local agent CLI you are signed in to, Cairn adds a domain view and semantic search.
 
 - [docs/plan/PLAN.md](docs/plan/PLAN.md): milestones, tasks, parallel waves
 - [docs/plan/ARCHITECTURE.md](docs/plan/ARCHITECTURE.md): design and hard requirements
@@ -26,7 +26,7 @@ Milestone 1, the read-only explorer, is built: open a repository, start from its
 
   (The package is `graphifyy`, the command is `graphify`. To use a graphify that is not on `PATH`, set `CAIRN_GRAPHIFY_BIN` to its path.)
 
-No API key, account or agent CLI is needed for milestone 1.
+No API key, account or agent CLI is needed.
 
 ### Build and install
 
@@ -50,13 +50,17 @@ cairn serve path/to/repo    # builds the graph if needed and opens the browser
 
 `cairn build path/to/repo` builds the graph without serving and prints the node, edge, enrichment and area counts.
 
-In the browser:
+In the browser (dark theme by default):
 
-- **Start here** shows the repository, its areas, entry points and hubs.
-- **Ctrl+K** (Cmd+K on Mac) searches any symbol by name or path.
-- A **node** page shows a symbol's code and its relationships, each with graphify's confidence.
-- The **map** zooms from areas to modules, files and symbols.
-- **Trace** finds how two symbols connect and marks the weakest hop.
+- **Explore** is the workspace: the repository as cards, from areas (code that belongs together by its calls and imports) to directories, files and symbols. Click to drill down, Esc to go back up; the side panel's **Info** tab shows the selected symbol's code and relationships, each with graphify's confidence.
+- The category chips hide config, docs, infra or tests; **Filter** narrows by kind, category, complexity or confidence, and the URL keeps the filter.
+- **Overview**, **Learn** and **Deep dive** set how much each card and edge says.
+- The **Tour** tab walks a path step by step (Orientation, Core abstractions, Follow a request, one per area); each step moves the canvas, and checkpoints are graded against the graph.
+- **Path** draws the route between two symbols and marks its weakest hop. **Diff** marks what the current branch changed and lists what depends on it and the tests to run. **Export** saves the filtered graph as JSON or the canvas as PNG or SVG.
+- **Ctrl+K** (Cmd+K on Mac) searches any symbol by name or path. **Start here**, the overview **map** and **Trace** are still there.
+- The **Domain** lens shows the product's domains and flows. A local agent builds it ahead of time with `cairn bake path/to/repo`, which writes `.cairn/bundle/` to commit; anyone who serves the repository afterwards sees it with no agent. Every domain and step must cite code in the graph, or it is dropped.
+
+A captioned walkthrough is recorded by `tests/e2e/demo/record.ts`.
 
 Every command except `doctor`, `--help` and `--version` exits with code 3 and the install hint when graphify is missing or too old.
 
@@ -69,11 +73,11 @@ cargo test --workspace
 cd ui && npm run check && npm run lint && npm test
 ```
 
-The end-to-end test runs the real binary in a browser; see [tests/e2e/README.md](tests/e2e/README.md).
+The end-to-end tests run the real binary in a browser, on the fixtures and on a copy of this repository; see [tests/e2e/README.md](tests/e2e/README.md).
 
-## What a later milestone adds
+## Local agents
 
-- Optional, for explanations and questions in plain language: an agent CLI you are already signed in to, such as Claude Code. Cairn uses your existing login and never asks for an API key.
+Optional, for the domain view, semantic search and (in a later milestone) explanations and questions in plain language: an agent CLI you are already signed in to, such as Claude Code. Cairn uses your existing login and never asks for an API key. Without one, everything else works, and each place that would use it says why it is off.
 
 ## Licence
 
