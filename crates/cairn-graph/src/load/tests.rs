@@ -155,7 +155,7 @@ fn loose_values_do_not_fail_the_load() {
 fn graph_lookup_follows_edges() {
     let g = load(&sample("links")).unwrap();
     let i = g.index_of(&NodeId::new("app_handle_request")).unwrap();
-    assert_eq!(g.graph.neighbors(i).count(), 2);
+    assert_eq!(g.graph().neighbors(i).count(), 2);
 }
 
 #[test]
@@ -208,6 +208,9 @@ fn bad_json_is_invalid_graph() {
     assert!(matches!(parse_graph(b"{nope"), Err(Error::InvalidGraph(_))));
     let v = json!({"graph": {"schema_version": 1}, "nodes": [{"label": "no id"}]});
     assert!(matches!(load(&v), Err(Error::InvalidGraph(_))));
+    let v = json!({"graph": {"schema_version": 1}, "nodes": {"a": 1}});
+    assert!(matches!(load(&v), Err(Error::InvalidGraph(_))));
+    assert!(parse_graph(b"[]").is_err());
 }
 
 #[test]
@@ -223,14 +226,21 @@ fn line_parsing() {
 
 #[test]
 fn manifest_shapes() {
-    let a =
-        parse_manifest(br#"{"files": {"src/a.rs": "h1", "src/b.rs": {"hash": "h2"}}}"#).unwrap();
+    let a = parse_manifest(
+        br#"{"files": {"src/a.rs": {"ast_hash": "h1"}, "src/b.rs": {"hash": "h2"}}}"#,
+        &[],
+    )
+    .unwrap();
     assert_eq!(a.hash("src/a.rs"), Some("h1"));
     assert_eq!(a.hash("src/b.rs"), Some("h2"));
-    let b = parse_manifest(br#"{"src/a.rs": {"sha256": "h3", "mtime": 1}, "x": 5}"#).unwrap();
+    let b = parse_manifest(
+        br#"{"src/a.rs": {"sha256": "h3", "mtime": 1}, "x": 5}"#,
+        &[],
+    )
+    .unwrap();
     assert_eq!(b.hash("src/a.rs"), Some("h3"));
     assert_eq!(b.hash("x"), None);
-    assert!(parse_manifest(b"[]").is_err());
+    assert!(parse_manifest(b"[]", &[]).is_err());
 }
 
 /// The shape graphify 0.9.128 writes: flat, `ast_hash` and `semantic_hash`.
@@ -244,6 +254,7 @@ fn manifest_graphify_shape() {
             "files": {"mtime": 1.5, "ast_hash": "h4", "semantic_hash": ""},
             "src/d.rs": ""
         }"#,
+        &[],
     )
     .unwrap();
     assert_eq!(m.hash("src/a.rs"), Some("h1"));
@@ -251,6 +262,177 @@ fn manifest_graphify_shape() {
     assert_eq!(m.hash("src/c.rs"), Some("h3"));
     assert_eq!(m.hash("files"), Some("h4")); // a file named `files`, not a wrapper
     assert_eq!(m.hash("src/d.rs"), None);
+}
+
+#[test]
+fn nulls_and_numbers_are_lenient() {
+    let v = json!({
+        "graph": {"schema_version": 1},
+        "nodes": [
+            {"id": 1, "label": 5, "source_file": 7, "community": "x", "source_location": true},
+            {"id": 2, "community": -1},
+            {"id": "c", "community": 3}
+        ],
+        "links": [
+            {"source": 1, "target": 2, "relation": "calls", "confidence": 3,
+             "context": [], "source_file": {}, "confidence_score": null},
+            {"source": 2, "target": "c", "relation": null},
+            {"source": 2, "target": "c", "relation": ""},
+            {"source": 2, "relation": "calls"},
+            "junk"
+        ],
+        "hyperedges": null
+    });
+    let g = load(&v).unwrap();
+    assert_eq!(g.node_count(), 3);
+    let n = g.node(&NodeId::new("1")).unwrap();
+    assert_eq!(
+        (n.label.as_str(), n.file.as_deref(), n.community),
+        ("1", None, None)
+    );
+    assert_eq!(g.node(&NodeId::new("2")).unwrap().community, None);
+    assert_eq!(g.node(&NodeId::new("c")).unwrap().community, Some(3));
+    assert_eq!(g.edge_count(), 1);
+    assert_eq!(g.invalid_edges, 4);
+    let e = g.edges().next().unwrap();
+    assert_eq!(
+        (e.confidence, e.context.as_deref(), e.file.as_deref()),
+        (Confidence::Inferred, None, None)
+    );
+    assert!(g.hyperedges.is_empty());
+
+    let v = json!({"graph": {"schema_version": 1}, "nodes": null, "links": null, "edges": null});
+    let g = load(&v).unwrap();
+    assert_eq!((g.node_count(), g.edge_count()), (0, 0));
+}
+
+#[test]
+fn links_and_edges_are_merged() {
+    let v = json!({
+        "graph": {"schema_version": 1},
+        "nodes": [{"id": "a"}, {"id": "b"}],
+        "links": [{"source": "a", "target": "b", "relation": "calls"}],
+        "edges": [{"source": "b", "target": "a", "relation": "uses"}]
+    });
+    assert_eq!(load(&v).unwrap().edge_count(), 2);
+}
+
+#[test]
+fn direction_follows_markers_then_arc_order() {
+    let v = json!({
+        "directed": false,
+        "graph": {"schema_version": 1},
+        "nodes": [{"id": "a"}, {"id": "b"}, {"id": "c"}],
+        "links": [
+            {"source": "a", "target": "b", "relation": "calls"},
+            // legacy canonicalised file: stored order is not the true direction
+            {"source": "b", "target": "c", "_src": "c", "_tgt": "b", "relation": "calls"}
+        ]
+    });
+    let g = load(&v).unwrap();
+    let e: Vec<_> = g.edges().collect();
+    assert_eq!((e[0].source.as_str(), e[0].target.as_str()), ("a", "b"));
+    assert_eq!((e[1].source.as_str(), e[1].target.as_str()), ("c", "b"));
+    assert_eq!(g.extra["directed"], false);
+    let c = g.index_of(&NodeId::new("c")).unwrap();
+    assert_eq!(g.graph().neighbors(c).count(), 1);
+    // markers are consumed, not left in the extras
+    assert!(g.edge_extra(EdgeIndex::new(1)).is_none());
+}
+
+#[test]
+fn scores_outside_unit_range_are_dropped() {
+    let v = json!({
+        "graph": {"schema_version": 1},
+        "nodes": [{"id": "a"}, {"id": "b"}],
+        "links": [
+            {"source": "a", "target": "b", "relation": "calls", "confidence_score": 1.5},
+            {"source": "a", "target": "b", "relation": "calls", "confidence_score": -0.1},
+            {"source": "a", "target": "b", "relation": "calls", "confidence_score": 0.0}
+        ]
+    });
+    let s: Vec<_> = load(&v).unwrap().edges().map(|e| e.score).collect();
+    assert_eq!(s, [None, None, Some(0.0)]);
+}
+
+#[test]
+fn source_file_paths_are_normalised() {
+    use super::paths::normalize;
+    let roots = vec!["/work/repo".to_owned()];
+    assert_eq!(normalize("./src/a.rs", &roots), "src/a.rs");
+    assert_eq!(normalize("src\\a.rs", &roots), "src/a.rs");
+    assert_eq!(normalize("/work/repo/src/a.rs", &roots), "src/a.rs");
+    assert_eq!(
+        normalize("/work/repository/a.rs", &roots),
+        "/work/repository/a.rs"
+    );
+    assert_eq!(normalize("/elsewhere/a.rs", &roots), "/elsewhere/a.rs");
+    assert_eq!(normalize("/work/repo/a.rs", &[]), "/work/repo/a.rs");
+
+    let m = parse_manifest(
+        br#"{"./src/a.rs": {"ast_hash": "h"}, "/work/repo/b.rs": "g"}"#,
+        &roots,
+    )
+    .unwrap();
+    assert_eq!((m.hash("src/a.rs"), m.hash("b.rs")), (Some("h"), Some("g")));
+}
+
+#[test]
+fn directory_load_makes_paths_repo_relative() {
+    let repo = tempfile::tempdir().unwrap();
+    let out = repo.path().join("graphify-out");
+    fs::create_dir(&out).unwrap();
+    let abs = format!("{}/src/a.rs", repo.path().display());
+    let v = json!({
+        "graph": {"schema_version": 1},
+        "nodes": [{"id": "a", "source_file": abs}, {"id": "b", "source_file": ".\\src\\b.rs"}],
+        "links": [{"source": "a", "target": "b", "relation": "calls", "source_file": abs}]
+    });
+    fs::write(out.join("graph.json"), v.to_string()).unwrap();
+    let g = load_graph(&out).unwrap();
+    assert_eq!(
+        g.node(&NodeId::new("a")).unwrap().file.as_deref(),
+        Some("src/a.rs")
+    );
+    assert_eq!(
+        g.node(&NodeId::new("b")).unwrap().file.as_deref(),
+        Some("src/b.rs")
+    );
+    assert_eq!(g.edges().next().unwrap().file.as_deref(), Some("src/a.rs"));
+}
+
+#[test]
+fn broken_manifest_does_not_fail_the_graph() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("graph.json"), sample("links").to_string()).unwrap();
+    fs::write(dir.path().join("manifest.json"), "{nope").unwrap();
+    let g = load_graph(dir.path()).unwrap();
+    assert_eq!(g.node_count(), 4);
+    assert!(g.manifest.is_none());
+    assert!(
+        g.manifest_error
+            .as_deref()
+            .is_some_and(|e| e.contains("manifest.json"))
+    );
+    // a manifest that is a directory is not a file: no manifest, no error
+    fs::remove_file(dir.path().join("manifest.json")).unwrap();
+    fs::create_dir(dir.path().join("manifest.json")).unwrap();
+    let g = load_graph(dir.path()).unwrap();
+    assert!(g.manifest.is_none() && g.manifest_error.is_none());
+}
+
+#[test]
+fn manifest_wrapper_needs_every_value_an_entry() {
+    // `files` holds scalars: it is a file's entry, not a wrapper
+    let m = parse_manifest(
+        br#"{"files": {"ast_hash": "h", "mtime": 1}, "a": {"ast_hash": "x"}}"#,
+        &[],
+    )
+    .unwrap();
+    assert_eq!((m.hash("files"), m.hash("a")), (Some("h"), Some("x")));
+    // mixed values: not a wrapper either
+    let m = parse_manifest(br#"{"files": {"a": {"ast_hash": "x"}, "b": 1}}"#, &[]).unwrap();
+    assert_eq!(m.hash("a"), None);
 }
 
 #[test]

@@ -187,7 +187,6 @@ version = "0.1.0"
 dependencies = [
  "cairn-core",
  "petgraph",
- "serde",
  "serde_json",
  "tempfile",
 ]

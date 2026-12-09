@@ -1,92 +1,216 @@
-//! Serde model of NetworkX node-link JSON. Unknown fields are kept in `extra`.
+//! Lenient reading of NetworkX node-link JSON from one parsed [`Value`].
+//!
+//! The file is parsed once. Fields Cairn reads are taken from the `Value`
+//! with a forgiving rule each (a field of an unexpected type is `None`, not an
+//! error); everything else is kept in `extra`.
 
-use serde::{Deserialize, Deserializer};
+use cairn_core::{Error, Result};
 use serde_json::{Map, Value};
 
-/// Only the graph-level attributes. Read before anything else so the schema
-/// version is checked before the nodes and edges have to parse: a graph in
-/// another schema is refused as such, not as malformed.
-#[derive(Debug, Deserialize)]
-pub(super) struct RawHeader {
-    #[serde(default)]
-    pub graph: Value,
-}
-
-#[derive(Debug, Deserialize)]
 pub(super) struct RawGraph {
-    /// Graph-level attributes (`schema_version`, `graphify_version`, ...).
-    #[serde(default)]
     pub graph: Map<String, Value>,
-    #[serde(default)]
     pub nodes: Vec<RawNode>,
-    /// networkx before 3.4 writes `links`, later versions `edges`.
-    #[serde(default, alias = "edges")]
-    pub links: Vec<RawEdge>,
-    #[serde(default)]
+    /// `links` entries followed by `edges` entries.
+    pub links: Vec<Map<String, Value>>,
+    /// Link entries that were not JSON objects.
+    pub malformed_links: usize,
     pub hyperedges: Vec<Value>,
-    #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
 pub(super) struct RawNode {
     pub id: String,
-    #[serde(default)]
     pub label: Option<String>,
-    #[serde(default)]
     pub source_file: Option<String>,
-    #[serde(default, deserialize_with = "location")]
     pub source_location: Option<String>,
-    #[serde(default)]
     pub community: Option<u32>,
-    #[serde(default, deserialize_with = "flag")]
     pub external: bool,
-    #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
 pub(super) struct RawEdge {
-    pub source: String,
-    pub target: String,
-    #[serde(default)]
+    pub source: Option<String>,
+    pub target: Option<String>,
     pub relation: Option<String>,
-    #[serde(default)]
     pub confidence: Option<String>,
-    #[serde(default, deserialize_with = "score")]
     pub confidence_score: Option<f64>,
-    #[serde(default)]
     pub source_file: Option<String>,
-    #[serde(default, deserialize_with = "location")]
     pub source_location: Option<String>,
-    #[serde(default)]
     pub context: Option<String>,
-    /// `weight`, `also_seen` (the other sites of a collapsed edge), ...
-    #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// An id written as text or as a number.
+fn id_text(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn text(v: Option<&Value>) -> Option<String> {
+    v?.as_str().map(str::to_owned)
 }
 
 /// `"L609"` as written, or a bare line number (some graphify passes write one).
-/// Anything else is no location rather than a graph that fails to load.
-fn location<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    Ok(match Value::deserialize(d)? {
-        Value::String(s) => Some(s),
+fn location(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
         _ => None,
-    })
+    }
 }
 
-/// `true` only for JSON `true`; `null` or any other value is `false`.
-fn flag<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    Ok(matches!(Value::deserialize(d)?, Value::Bool(true)))
-}
-
-/// A number, or a number written as text. Anything else is no score.
-fn score<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
-    Ok(match Value::deserialize(d)? {
+/// A finite number, or a number written as text. Anything else is no score.
+fn score(v: Option<&Value>) -> Option<f64> {
+    match v? {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.trim().parse().ok(),
         _ => None,
     }
-    .filter(|f: &f64| f.is_finite()))
+    .filter(|f| f.is_finite())
+}
+
+/// An array, with `null` or any other type as empty.
+fn array(v: Option<Value>) -> Vec<Value> {
+    match v {
+        Some(Value::Array(a)) => a,
+        _ => Vec::new(),
+    }
+}
+
+/// Moves the keys in `keys` out of `o`, leaving the rest as `extra`.
+fn take(o: &mut Map<String, Value>, keys: &[&str]) -> Vec<Option<Value>> {
+    keys.iter().map(|k| o.remove(*k)).collect()
+}
+
+/// Reads the graph-level shape. Fails only if the document is not an object,
+/// `nodes` or `links`/`edges` is neither an array nor `null`, or a node has
+/// no usable id.
+pub(super) fn read_graph(root: Value) -> Result<RawGraph> {
+    let Value::Object(mut top) = root else {
+        return Err(Error::InvalidGraph("graph.json: not an object".into()));
+    };
+    let kind_ok = |k: &str, top: &Map<String, Value>| match top.get(k) {
+        None | Some(Value::Null | Value::Array(_)) => Ok(()),
+        Some(_) => Err(Error::InvalidGraph(format!(
+            "graph.json: `{k}` is not an array"
+        ))),
+    };
+    for k in ["nodes", "links", "edges"] {
+        kind_ok(k, &top)?;
+    }
+    let graph = match top.remove("graph") {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    let mut nodes = Vec::new();
+    for n in array(top.remove("nodes")) {
+        nodes.push(read_node(n)?);
+    }
+    let mut links = Vec::new();
+    let mut malformed_links = 0;
+    // graphify's clustered writer says `links`, its raw writer `edges`; take both.
+    for key in ["links", "edges"] {
+        for l in array(top.remove(key)) {
+            match l {
+                Value::Object(o) => links.push(o),
+                _ => malformed_links += 1,
+            }
+        }
+    }
+    let hyperedges = array(top.remove("hyperedges"));
+    Ok(RawGraph {
+        graph,
+        nodes,
+        links,
+        malformed_links,
+        hyperedges,
+        extra: top,
+    })
+}
+
+fn read_node(v: Value) -> Result<RawNode> {
+    let Value::Object(o) = v else {
+        return Err(Error::InvalidGraph(
+            "graph.json: a node is not an object".into(),
+        ));
+    };
+    let mut extra = o;
+    let [id, label, source_file, loc, community, external] = take(
+        &mut extra,
+        &[
+            "id",
+            "label",
+            "source_file",
+            "source_location",
+            "community",
+            "external",
+        ],
+    )
+    .try_into()
+    .expect("six keys");
+    let id = id_text(id.as_ref())
+        .ok_or_else(|| Error::InvalidGraph("graph.json: a node has no id".into()))?;
+    Ok(RawNode {
+        id,
+        label: text(label.as_ref()),
+        source_file: text(source_file.as_ref()),
+        source_location: location(loc.as_ref()),
+        community: community
+            .and_then(|c| c.as_u64())
+            .and_then(|c| u32::try_from(c).ok()),
+        external: matches!(external, Some(Value::Bool(true))),
+        extra,
+    })
+}
+
+pub(super) fn read_edge(mut o: Map<String, Value>) -> RawEdge {
+    let [
+        source,
+        target,
+        src_marker,
+        tgt_marker,
+        relation,
+        confidence,
+        conf_score,
+        source_file,
+        loc,
+        context,
+    ] = take(
+        &mut o,
+        &[
+            "source",
+            "target",
+            "_src",
+            "_tgt",
+            "relation",
+            "confidence",
+            "confidence_score",
+            "source_file",
+            "source_location",
+            "context",
+        ],
+    )
+    .try_into()
+    .expect("ten keys");
+    // graphify keeps the true direction of an edge in `_src`/`_tgt` when its
+    // stored `source`/`target` may have been re-ordered; the markers win.
+    let end = |marker: &Option<Value>, plain: &Option<Value>| {
+        id_text(marker.as_ref())
+            .filter(|s| !s.is_empty())
+            .or_else(|| id_text(plain.as_ref()))
+    };
+    RawEdge {
+        source: end(&src_marker, &source),
+        target: end(&tgt_marker, &target),
+        relation: text(relation.as_ref()),
+        confidence: text(confidence.as_ref()),
+        confidence_score: score(conf_score.as_ref()),
+        source_file: text(source_file.as_ref()),
+        source_location: location(loc.as_ref()),
+        context: text(context.as_ref()),
+        extra: o,
+    }
 }

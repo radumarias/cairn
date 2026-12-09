@@ -6,21 +6,34 @@ use serde_json::{Map, Value};
 
 use super::SUPPORTED_SCHEMA_VERSION;
 use super::manifest::Manifest;
-use super::raw::{RawEdge, RawGraph, RawNode};
+use super::paths::normalize;
+use super::raw::{RawEdge, RawGraph, RawNode, read_edge};
 
 /// graphify's graph as petgraph, with lookup by [`NodeId`].
 ///
-/// Node weights are [`Node`], edge weights [`Edge`]. Edge direction is
-/// source to target as graphify wrote it.
+/// Node weights are [`Node`], edge weights [`Edge`].
+///
+/// Edge direction: graphify writes `graph.json` with `"directed": false`, but
+/// the stored order of `source`/`target` is the true direction (graphify's own
+/// readers rely on it), and legacy files carry it in `_src`/`_tgt` markers.
+/// Cairn reads the markers when present, else `source` to `target`, and ignores
+/// the `directed` flag (kept in [`Graph::extra`]). The petgraph is always directed.
+///
+/// `source_file` paths (nodes, edges, manifest keys) are normalised to
+/// repo-relative `/` form: graphify writes them that way; a leading `./` is
+/// stripped, `\` becomes `/`, and an absolute path under the repo root is made
+/// relative when the root is known.
 #[derive(Debug)]
 pub struct Graph {
-    /// The underlying petgraph. Read it for traversals.
-    pub graph: DiGraph<Node, Edge>,
+    graph: DiGraph<Node, Edge>,
     index: HashMap<NodeId, NodeIndex>,
     /// `graph.graphify_version` from the file, if present.
     pub graphify_version: Option<String>,
-    /// Hash per file from `manifest.json`; `None` if there was no manifest.
+    /// Hash per file from `manifest.json`; `None` if there was no manifest or it
+    /// could not be read (see [`Graph::manifest_error`]).
     pub manifest: Option<Manifest>,
+    /// Why `manifest.json` was not loaded, when it exists but is unreadable.
+    pub manifest_error: Option<String>,
     /// Hyperedges, kept as written (Cairn does not use them yet).
     pub hyperedges: Vec<Value>,
     /// Graph-level attributes and top-level fields Cairn does not read.
@@ -31,6 +44,9 @@ pub struct Graph {
     pub duplicate_nodes: usize,
     /// Edges dropped because an endpoint is not a node of the graph.
     pub dangling_edges: usize,
+    /// Edges dropped because they are not objects, lack an endpoint, or have
+    /// no relation.
+    pub invalid_edges: usize,
 }
 
 /// Refuses any `graph.schema_version` other than [`SUPPORTED_SCHEMA_VERSION`].
@@ -48,7 +64,7 @@ pub(super) fn check_schema_version(found: Option<&Value>) -> Result<()> {
 }
 
 impl Graph {
-    pub(super) fn from_raw(raw: RawGraph) -> Result<Self> {
+    pub(super) fn from_raw(raw: RawGraph, roots: &[String]) -> Result<Self> {
         check_schema_version(raw.graph.get("schema_version"))?;
         let graphify_version = raw
             .graph
@@ -66,23 +82,33 @@ impl Graph {
                 duplicate_nodes += 1; // first entry wins
                 continue;
             }
-            let (node, extra) = convert_node(n);
+            let (node, extra) = convert_node(n, roots);
             if !extra.is_empty() {
                 node_extra.insert(id.clone(), extra);
             }
             index.insert(id, graph.add_node(node));
         }
         let mut dangling_edges = 0;
+        let mut invalid_edges = raw.malformed_links;
         let mut edge_extra = HashMap::new();
         for e in raw.links {
+            let e = read_edge(e);
+            let (Some(src), Some(tgt)) = (e.source.clone(), e.target.clone()) else {
+                invalid_edges += 1;
+                continue;
+            };
+            if e.relation.as_deref().is_none_or(str::is_empty) {
+                invalid_edges += 1;
+                continue;
+            }
             let (Some(&s), Some(&t)) = (
-                index.get(&NodeId::new(e.source.as_str())),
-                index.get(&NodeId::new(e.target.as_str())),
+                index.get(&NodeId::new(src.as_str())),
+                index.get(&NodeId::new(tgt.as_str())),
             ) else {
                 dangling_edges += 1;
                 continue;
             };
-            let (edge, extra) = convert_edge(e);
+            let (edge, extra) = convert_edge(e, src, tgt, roots);
             let i = graph.add_edge(s, t, edge);
             if !extra.is_empty() {
                 edge_extra.insert(i, extra);
@@ -101,13 +127,20 @@ impl Graph {
             index,
             graphify_version,
             manifest: None,
+            manifest_error: None,
             hyperedges: raw.hyperedges,
             extra,
             node_extra,
             edge_extra,
             duplicate_nodes,
             dangling_edges,
+            invalid_edges,
         })
+    }
+
+    /// The underlying petgraph, for traversals.
+    pub fn graph(&self) -> &DiGraph<Node, Edge> {
+        &self.graph
     }
 
     /// Number of nodes.
@@ -164,7 +197,7 @@ fn non_empty(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.is_empty())
 }
 
-fn convert_node(n: RawNode) -> (Node, Map<String, Value>) {
+fn convert_node(n: RawNode, roots: &[String]) -> (Node, Map<String, Value>) {
     let line = n.source_location.as_deref().and_then(parse_line);
     let node = Node {
         label: non_empty(n.label).unwrap_or_else(|| n.id.clone()),
@@ -174,7 +207,9 @@ fn convert_node(n: RawNode) -> (Node, Map<String, Value>) {
         } else {
             NodeKind::Unknown
         },
-        file: non_empty(n.source_file),
+        file: non_empty(n.source_file)
+            .map(|f| normalize(&f, roots))
+            .filter(|f| !f.is_empty()),
         span: line.map(|l| Span { start: l, end: l }),
         signature: None,
         doc: None,
@@ -184,7 +219,12 @@ fn convert_node(n: RawNode) -> (Node, Map<String, Value>) {
     (node, n.extra)
 }
 
-fn convert_edge(e: RawEdge) -> (Edge, Map<String, Value>) {
+fn convert_edge(
+    e: RawEdge,
+    source: String,
+    target: String,
+    roots: &[String],
+) -> (Edge, Map<String, Value>) {
     let confidence = match e
         .confidence
         .as_deref()
@@ -197,12 +237,15 @@ fn convert_edge(e: RawEdge) -> (Edge, Map<String, Value>) {
         _ => Confidence::Inferred,
     };
     let edge = Edge {
-        source: NodeId::new(e.source),
-        target: NodeId::new(e.target),
+        source: NodeId::new(source),
+        target: NodeId::new(target),
         relation: Relation::new(e.relation.unwrap_or_default()),
         confidence,
-        score: e.confidence_score,
-        file: non_empty(e.source_file),
+        // A score outside 0..=1 is not a score.
+        score: e.confidence_score.filter(|s| (0.0..=1.0).contains(s)),
+        file: non_empty(e.source_file)
+            .map(|f| normalize(&f, roots))
+            .filter(|f| !f.is_empty()),
         line: e.source_location.as_deref().and_then(parse_line),
         context: non_empty(e.context),
     };

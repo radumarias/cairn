@@ -13,7 +13,6 @@ workspace = true
 [dependencies]
 cairn-core.workspace = true
 petgraph = { version = "0.8", default-features = false }
-serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
