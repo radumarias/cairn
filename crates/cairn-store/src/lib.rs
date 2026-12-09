@@ -189,6 +189,9 @@ fn name_words(name: &str) -> Vec<String> {
         prev_lower = c.is_lowercase() || c.is_ascii_digit();
         words.last_mut().unwrap().extend(c.to_lowercase());
     }
+    for w in &mut words {
+        w.truncate(w.trim_end_matches(|c: char| c.is_ascii_digit()).len());
+    }
     words.retain(|w| !w.is_empty());
     words
 }
@@ -204,10 +207,25 @@ fn name_looks_secret(name: &str) -> bool {
 fn value_looks_secret(value: &str) -> bool {
     let v = value.trim();
     let lower = v.to_ascii_lowercase();
-    ["sk-", "ghp_", "github_pat_", "bearer "]
-        .iter()
-        .any(|p| lower.starts_with(p))
-        || lower.contains("api_key=")
+    // Prefixed tokens need a plausible length so `sk-SK` (a locale) passes.
+    let prefixed = [
+        "sk-",
+        "ghp_",
+        "gho_",
+        "ghs_",
+        "github_pat_",
+        "xoxb-",
+        "xoxp-",
+        "akia",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p) && v.len() >= 16 && !v.contains(char::is_whitespace));
+    prefixed
+        || lower.starts_with("bearer ")
+        || v.starts_with("eyJ") && v.matches('.').count() == 2
+        || ["api_key=", "token=", "secret=", "password="]
+            .iter()
+            .any(|p| lower.contains(p))
 }
 
 fn parse_state(s: &str) -> Result<ProgressState, StoreError> {
@@ -231,12 +249,17 @@ impl Store {
         }
         let dir = repo.join(".cairn");
         match std::fs::create_dir(&dir) {
-            Ok(()) => {
-                // Best effort: a lost race means another opener wrote it.
-                let _ = std::fs::write(dir.join(".gitignore"), "cairn.db*\n");
-            }
+            Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
+        }
+        // Best effort, and never overwrites an existing file.
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(".gitignore"))
+        {
+            let _ = std::io::Write::write_all(&mut f, b"cairn.db*\n");
         }
         Self::open_file(&dir.join("cairn.db"))
     }
@@ -262,14 +285,33 @@ impl Store {
 
     /// Look up a narration by its full key and mark it as used.
     pub fn get_narration(&self, k: &NarrationKey) -> Result<Option<String>, StoreError> {
-        Ok(self
-            .conn()
+        let conn = self.conn();
+        let args = params![
+            slot_kind_str(k.slot.kind),
+            k.slot.id,
+            k.content_hash,
+            k.prompt_version,
+            k.provider,
+            k.model,
+            k.level,
+            k.language
+        ];
+        let text: Option<String> = conn
             .query_row(
-                "UPDATE narration SET touched_at=?1 WHERE slot_kind=?2 AND slot_id=?3 \
-                 AND content_hash=?4 AND prompt_version=?5 AND provider=?6 AND model=?7 \
-                 AND level=?8 AND language=?9 RETURNING text",
+                "SELECT text FROM narration WHERE slot_kind=?1 AND slot_id=?2 \
+                 AND content_hash=?3 AND prompt_version=?4 AND provider=?5 AND model=?6 \
+                 AND level=?7 AND language=?8",
+                args,
+                |r| r.get(0),
+            )
+            .optional()?;
+        if text.is_some() {
+            // Best effort: a busy or read-only database still serves the hit.
+            let _ = conn.execute(
+                "UPDATE narration SET touched_at=?9 WHERE slot_kind=?1 AND slot_id=?2 \
+                 AND content_hash=?3 AND prompt_version=?4 AND provider=?5 AND model=?6 \
+                 AND level=?7 AND language=?8",
                 params![
-                    now_secs(),
                     slot_kind_str(k.slot.kind),
                     k.slot.id,
                     k.content_hash,
@@ -277,11 +319,12 @@ impl Store {
                     k.provider,
                     k.model,
                     k.level,
-                    k.language
+                    k.language,
+                    now_secs()
                 ],
-                |r| r.get(0),
-            )
-            .optional()?)
+            );
+        }
+        Ok(text)
     }
 
     /// Store a narration, replacing one with the same key.
@@ -328,7 +371,8 @@ impl Store {
     /// Delete every narration not read or written in the last `max_age`.
     /// Returns how many were removed.
     pub fn prune_narrations(&self, max_age: Duration) -> Result<usize, StoreError> {
-        let cutoff = now_secs().saturating_sub(max_age.as_secs() as i64);
+        let age = i64::try_from(max_age.as_secs()).unwrap_or(i64::MAX);
+        let cutoff = now_secs().saturating_sub(age);
         Ok(self
             .conn()
             .execute("DELETE FROM narration WHERE touched_at < ?1", [cutoff])?)
@@ -641,10 +685,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::open(dir.path()).unwrap();
         for v in [
-            "sk-abc",
-            "sk-ant-api03-x",
-            "ghp_abc",
-            "github_pat_x",
+            "sk-abcdefghijklmnop",
+            "sk-ant-api03-abcdefghij",
+            "ghp_abcdefghijklmnopqrst",
+            "github_pat_abcdefghijkl",
+            "token=abc",
             "Bearer abc",
             "OPENAI_API_KEY=abc",
         ] {
@@ -657,6 +702,9 @@ mod tests {
             );
         }
         s.set_setting("note", "a skeleton key-less value").unwrap();
+        s.set_setting("language", "sk-SK").unwrap();
+        assert!(s.set_setting("OPENAI_API_KEY_2", "x").is_err());
+        assert_eq!(s.prune_narrations(Duration::MAX).unwrap(), 0);
     }
 
     #[test]
