@@ -1,8 +1,10 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import type { Schemas } from "../../../api/client";
   import { CATEGORIES, useWorkspace, type Category, type Granularity, type WorkspaceData } from "../../../lib/workspace";
 
-  let { data }: { data: WorkspaceData } = $props();
+  // `controls` renders before the granularity switch (App puts the mode switch there).
+  let { data, controls }: { data: WorkspaceData; controls?: Snippet } = $props();
   const ws = useWorkspace();
 
   let counts = $state<Schemas["CategoryCount"][]>([]);
@@ -51,12 +53,15 @@
       </button>
     {/each}
   </div>
-  <div class="seg" role="group" aria-label="Granularity">
-    {#each modes as m (m.id)}
-      <button type="button" title={m.hint} aria-pressed={ws.granularity === m.id} onclick={() => ws.setGranularity(m.id)}>
-        {m.label}
-      </button>
-    {/each}
+  <div class="end">
+    {@render controls?.()}
+    <div class="seg" role="group" aria-label="Granularity">
+      {#each modes as m (m.id)}
+        <button type="button" title={m.hint} aria-pressed={ws.granularity === m.id} onclick={() => ws.setGranularity(m.id)}>
+          {m.label}
+        </button>
+      {/each}
+    </div>
   </div>
 </div>
 
@@ -70,6 +75,7 @@
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
+  .end { display: flex; align-items: center; gap: var(--space-3); }
   .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .chip {
     display: inline-flex;
