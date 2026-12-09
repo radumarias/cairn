@@ -6,6 +6,9 @@
   let hash = $state(location.hash);
   const id = $derived(new URLSearchParams(hash.split("?")[1] ?? "").get("id"));
 
+  /** Lines of context shown around the node's span. */
+  const CONTEXT = 3;
+
   type State =
     | { status: "empty" }
     | { status: "loading" }
@@ -41,7 +44,7 @@
         let sourceError: string | null = null;
         if (node.file && node.span) {
           try {
-            source = await get("/api/source", { file: node.file, start: node.span.start, end: node.span.end }, { signal: ctl.signal });
+            source = await get("/api/source", { file: node.file, start: Math.max(1, node.span.start - CONTEXT), end: node.span.end + CONTEXT }, { signal: ctl.signal });
           } catch (e) {
             if (ctl.signal.aborted) return;
             sourceError = e instanceof Error ? e.message : "could not load the code";
@@ -93,10 +96,14 @@
           highlight={node.span}
           oncite={(c) => (cited = `${c.file}:${c.line}`)}
         />
-        {#if cited}<p class="muted" aria-live="polite">Cited {cited}</p>{/if}
+        {#if vs.source.span.end < node.span.end}
+          <p class="muted">The code is cut short: showing lines {vs.source.span.start} to {vs.source.span.end}.</p>
+        {/if}
       {:else if vs.sourceError}
         <p role="alert" class="error">Could not load the code: {vs.sourceError}</p>
       {/if}
+    {:else if node.file}
+      <p class="where"><code>{node.file}</code>, line unknown</p>
     {:else}
       <p class="muted">No source in this repository (an external or generated node).</p>
     {/if}
@@ -108,7 +115,7 @@
     {#each groups as g (g.relation)}
       <h4>{g.relation}</h4>
       <ul>
-        {#each g.links as l (l.edge.source + l.edge.target + (l.edge.line ?? ""))}
+        {#each g.links as l (`${l.direction}\u0000${l.otherId}\u0000${l.edge.line ?? ""}\u0000${l.edge.context ?? ""}`)}
           <li class={l.edge.confidence.toLowerCase()}>
             <span class="dir">{l.direction === "out" ? "to" : "from"}</span>
             <a href={"#/node?id=" + encodeURIComponent(l.otherId)}>{l.other?.label ?? l.otherId}</a>
@@ -120,6 +127,7 @@
       </ul>
     {/each}
   {/if}
+  <p class="muted" aria-live="polite">{cited ? `Cited ${cited}` : ""}</p>
 </section>
 
 <style>

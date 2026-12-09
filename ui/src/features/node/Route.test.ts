@@ -26,6 +26,9 @@ it("shows the node, its highlighted code and grouped relationships", async () =>
   // inferred edges carry their score and differ from extracted ones
   const inferred = screen.getAllByText("INFERRED 0.80");
   expect(inferred).toHaveLength(2);
+  const src = vi.mocked(fetch).mock.calls.map((c) => c[0] as URL).find((u) => u.pathname.endsWith("/source"))!;
+  expect(src.searchParams.get("start")).toBe("10");
+  expect(src.searchParams.get("end")).toBe("24");
   expect(inferred[0]).toHaveClass("inferred");
   const calls = screen.getByRole("heading", { name: "calls" }).nextElementSibling as HTMLElement;
   expect(within(calls).getByText("EXTRACTED")).not.toHaveClass("inferred");

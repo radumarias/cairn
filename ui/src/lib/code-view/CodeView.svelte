@@ -3,7 +3,8 @@
   import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
   import { Decoration, EditorView, lineNumbers } from "@codemirror/view";
   import { onMount } from "svelte";
-  import { languageFor, type Citation } from "./language";
+  import { languageFor } from "./language";
+  import type { Citation } from "./types";
 
   interface Props {
     /** Repository text. Shown as plain text; it is never parsed as HTML. */
@@ -70,6 +71,7 @@
         doc: text,
         extensions: [
           EditorState.readOnly.of(true),
+          EditorState.lineSeparator.of("\n"),
           EditorView.editable.of(false),
           syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           EditorView.domEventHandlers({

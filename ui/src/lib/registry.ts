@@ -2,7 +2,7 @@ import type { Component } from "svelte";
 import Ask from "../features/ask/Route.svelte";
 import Change from "../features/change/Route.svelte";
 import MapView from "../features/map/Route.svelte";
-import Node from "../features/node/Route.svelte";
+import NodeView from "../features/node/Route.svelte";
 import Paths from "../features/paths/Route.svelte";
 import Progress from "../features/progress/Route.svelte";
 import Start from "../features/start/Route.svelte";
@@ -17,5 +17,5 @@ export const views: Record<string, Component> = {
   ask: Ask,
   change: Change,
   progress: Progress,
-  node: Node,
+  node: NodeView,
 };
