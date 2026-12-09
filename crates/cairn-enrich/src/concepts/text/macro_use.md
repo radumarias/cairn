@@ -1,0 +1,1 @@
+A name followed by `!`, like `println!` or `vec!`, is a macro call, which expands into more code at compile time before type checking. Macros can take a variable number of arguments or a custom syntax that ordinary functions cannot.

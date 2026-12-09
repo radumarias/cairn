@@ -1,0 +1,27 @@
+3-3 trait | trait Shape {
+9-9 trait_impl | impl Shape for Circle {
+15-15 inherent_impl | impl Circle {
+21-21 generics | fn show<T: Display>(x: T) -> String {
+21-21 trait_bounds | fn show<T: Display>(x: T) -> String {
+22-22 macro_use | format!("{x}")
+25-25 generics | fn pick<T, U>(a: T, _b: U) -> T
+26-26 trait_bounds | where
+32-32 lifetimes | fn longest<'a>(a: &'a str, b: &'a str) -> &'a str {
+36-36 lifetimes | const NAME: &'static str = "cairn";
+38-38 dyn_trait | fn boxed() -> Box<dyn Shape> {
+42-42 impl_trait | fn make() -> impl Fn(i32) -> i32 {
+43-43 closure | |x| x + 1
+46-46 async_fn | async fn fetch() -> u8 {
+50-50 async_fn | async fn run() -> u8 {
+51-51 await | let a = fetch().await;
+52-52 async_fn | let b = async { 2 }.await;
+52-52 await | let b = async { 2 }.await;
+56-56 macro_definition | macro_rules! twice {
+63-63 try_operator | let n = s.trim().parse::<i32>()?;
+64-64 macro_use | println!("{n}");
+65-65 macro_use | Ok(twice!(n))
+68-68 lifetimes | fn classify(v: Option<i32>) -> &'static str {
+69-69 match | match v {
+77-77 if_let | if let Some(x) = v.first() {
+81-81 if_let | while let Some(x) = it.next() {
+84-84 closure | v.iter().map(|a| a * 2).sum()

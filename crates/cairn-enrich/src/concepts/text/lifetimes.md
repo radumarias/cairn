@@ -1,0 +1,1 @@
+A lifetime such as `'a` or `'static` names how long a borrowed reference stays valid, so the compiler can prove it never outlives the data it points to. Lifetimes exist only at compile time and are often left out because the compiler infers them.

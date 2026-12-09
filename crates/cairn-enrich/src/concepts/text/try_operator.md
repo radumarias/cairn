@@ -1,0 +1,1 @@
+The `?` operator returns early from the function with the error if the `Result` or `Option` is an error or `None`, and otherwise unwraps the success value. It also converts the error into the function's error type through `From`.

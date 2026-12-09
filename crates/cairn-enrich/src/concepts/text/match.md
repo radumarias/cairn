@@ -1,0 +1,1 @@
+`match` compares a value against a list of patterns and runs the arm of the first one that fits. The compiler requires the arms to cover every possible case, so a forgotten enum variant is a compile error.
