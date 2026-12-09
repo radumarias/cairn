@@ -94,8 +94,12 @@ test("a 3-step tour: each step focuses the canvas, opens the node in Info and sa
   await expect(page.locator("section.node")).toBeVisible();
 
   // Progress was saved: the server lists the three steps as read.
-  const progress = await page.evaluate(async () => (await fetch("api/progress")).json());
-  expect(progress.progress.filter((p: { state: string }) => p.state !== "stale").length).toBeGreaterThanOrEqual(3);
+  await expect
+    .poll(async () => {
+      const progress = await page.evaluate(async () => (await fetch("api/progress")).json());
+      return progress.progress.filter((p: { state: string }) => p.state !== "stale").length;
+    })
+    .toBeGreaterThanOrEqual(3);
 });
 
 test("dark screenshots of the tour and of a graded checkpoint", async ({ page }) => {

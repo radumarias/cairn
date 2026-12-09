@@ -35,7 +35,7 @@
     <div class="verdict" class:ok={result.correct} role="status" data-testid="verdict">
       <p><strong>{result.correct ? "Correct." : "Not quite."}</strong> The graph says:</p>
       <ul class="edges">
-        {#each result.edges as e (`${e.source}|${e.relation}|${e.target}|${e.line}`)}
+        {#each result.edges as e (`${e.source}|${e.relation}|${e.target}|${e.file}:${e.line}`)}
           <li>
             <span class="l">{label(e.source)} {e.relation} {label(e.target)}</span>
             <span class="chip" class:inferred={e.confidence === "INFERRED"} class:ambiguous={e.confidence === "AMBIGUOUS"}>{confidenceLabel(e)}</span>

@@ -106,19 +106,61 @@ export class Tour {
       this.hops = {};
       this.answers = {};
       this.results = {};
-      this.#stop?.();
-      this.#stop = addCanvasOverlay({
-        id: "tour",
-        card: (card) => {
-          const step = this.step;
-          if (!step || !card.node || !step.focus.includes(card.node)) return null;
-          return { tone: "accent", badge: `step ${this.index + 1}` };
-        },
-      });
+      this.#attach();
       void this.#loadHops(view, token);
       await this.goto(Math.min(at, view.path.steps.length - 1));
     } catch (e) {
       if (token === this.#token) this.error = message(e);
+    }
+  }
+
+  #attach() {
+    this.#stop?.();
+    this.#stop = addCanvasOverlay({
+      id: "tour",
+      card: (card) => {
+        const step = this.step;
+        if (!step || !card.node || !step.focus.includes(card.node)) return null;
+        return { tone: "accent", badge: `step ${this.index + 1}` };
+      },
+    });
+  }
+
+  /** The Tour tab was left: the canvas goes back to normal; the step is kept. */
+  suspend() {
+    this.#stop?.();
+    this.#stop = null;
+    if (this.view) focusCanvas(null);
+  }
+
+  /** The Tour tab is shown again: ring the step's cards once more. */
+  resume() {
+    if (!this.view) return;
+    this.#attach();
+    focusCanvas(this.step?.focus ?? null);
+  }
+
+  /**
+   * The graph changed while a path was open: read the path and progress again.
+   * A step that went stale stays marked for this visit.
+   */
+  async refresh(): Promise<void> {
+    const id = this.path?.id;
+    if (!id) return;
+    const token = this.#token;
+    try {
+      const [view, report] = await Promise.all([this.#api.path(id), this.#api.progress()]);
+      if (token !== this.#token) return;
+      const before = this.stale;
+      this.#readProgress(report.progress);
+      this.stale = { ...before, ...this.stale };
+      this.view = view;
+      this.index = Math.min(this.index, view.path.steps.length - 1);
+      this.answers = {};
+      this.results = {};
+      if (this.step) focusCanvas(this.step.focus);
+    } catch {
+      /* the next change tries again; the open step stays readable */
     }
   }
 

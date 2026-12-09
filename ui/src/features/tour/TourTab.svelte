@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { live } from "../../lib/live";
   import { useWorkspace } from "../../lib/workspace";
   import type { TourApi } from "./api";
-  import { confidenceLabel, Tour } from "./tour.svelte";
+  import { confidenceLabel } from "./tour.svelte";
   import Checkpoint from "./Checkpoint.svelte";
 
-  let { api, tour: given }: { api?: TourApi; tour?: Tour } = $props();
+  let { api, tour: given }: { api?: TourApi; tour?: TourClass } = $props();
   const ws = useWorkspace();
   // One tour for the page: leaving the tab keeps the step the learner was on.
   // svelte-ignore state_referenced_locally
@@ -14,16 +14,20 @@
   const nodes = $derived(tour.nodes);
   const label = (id: string) => nodes[id]?.label ?? id;
 
-  // The list is read again each time it is shown, and when the graph changes.
-  onMount(() => {
-    if (!tour.view) void tour.load();
-  });
+  // The list is read again each time the tab is shown and when the graph changes; a path
+  // that is open is read again too, and gets its canvas focus back.
+  let first = true;
   $effect(() => {
     void live.version;
     untrack(() => {
-      if (!tour.view && tour.list) void tour.load();
+      if (tour.view) {
+        if (first) tour.resume();
+        else void tour.refresh();
+      } else void tour.load();
+      first = false;
     });
   });
+  onDestroy(() => tour.suspend());
 
   const KIND: Record<string, string> = { orientation: "Orientation", follow_request: "Follow a request", core_abstractions: "Core ideas", deep_dive: "Deep dive" };
   const minutes = (steps: readonly { minutes: number }[]) => steps.reduce((n, s) => n + s.minutes, 0);

@@ -133,6 +133,17 @@ describe("tour tab", () => {
     expect(text).toHaveTextContent("src/main.rs:3");
   });
 
+  it("leaving the tab clears the canvas focus and coming back restores it", async () => {
+    const api = fakeApi();
+    const first = mount(api);
+    await fireEvent.click(await screen.findByRole("button", { name: /Follow a request/ }));
+    await screen.findByRole("heading", { name: "Execution starts in main" });
+    expect(canvasHooks.focus?.ids).toEqual(["main_main"]);
+    first.unmount();
+    expect(canvasHooks.focus).toBeNull();
+    expect(canvasHooks.overlays).toHaveLength(0);
+  });
+
   it("closing the path clears the canvas focus and goes back to the list", async () => {
     mount(fakeApi());
     await fireEvent.click(await screen.findByRole("button", { name: /Follow a request/ }));
