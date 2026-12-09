@@ -15,12 +15,13 @@ use common::{fixture, get, graph_json};
 use serde_json::Value;
 use tempfile::TempDir;
 
-/// A graphify whose `update` copies `next-graph.json` over the graph, or fails.
+/// A graphify whose `update` copies `next-graph.json` (kept next to the fake
+/// binary, outside the watched repository) over the graph, or fails.
 fn fake_engine(dir: &Path, fail: bool) -> Engine {
     let body = if fail {
         "echo 'extractor exploded' >&2; exit 1"
     } else {
-        "mkdir -p graphify-out && cp next-graph.json graphify-out/graph.json"
+        "mkdir -p graphify-out && cp \"$(dirname \"$0\")/next-graph.json\" graphify-out/graph.json"
     };
     let tmp = dir.join(".tmp");
     fs::write(&tmp, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -67,7 +68,9 @@ async fn an_edit_produces_events_and_the_new_span_is_served() {
             n["source_location"] = "L9".into();
         }
     }
-    fs::write(fx.root.join("next-graph.json"), graph.to_string()).unwrap();
+    // Outside the watched root: FSEvents on macOS can report a write made just
+    // before the watcher starts, which would pollute `UpdateStarted.files`.
+    fs::write(bin.path().join("next-graph.json"), graph.to_string()).unwrap();
 
     let mut rx = fx.state.events().subscribe();
     let _watch = spawn_with(fx.state.clone(), fake_engine(bin.path(), false), config()).unwrap();
