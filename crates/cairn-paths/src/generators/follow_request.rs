@@ -17,7 +17,10 @@
 //! **Entry.** The [entry points](crate::entry) are detected, and the path
 //! starts at the strongest one that calls anything: an entry with at least
 //! one hop comes first, then the stronger [kind](crate::entry::EntryKind),
-//! then the one whose chain leads furthest, then the node id.
+//! then a package's own `src/main.rs` before an extra binary in `src/bin/`,
+//! then the one whose chain leads furthest, then the node id. Fixtures,
+//! examples and build scripts give no entry point (see
+//! [`is_beside_the_program`](crate::entry::is_beside_the_program)).
 //!
 //! **Hops.** A hop is a `calls` edge. An [`Confidence::Ambiguous`] edge is
 //! never one. A hop on the chain must be trusted: `EXTRACTED`, or `INFERRED`
@@ -80,6 +83,13 @@ pub const HUB_MIN_CALLERS: usize = 5;
 
 /// ...in at least this many files is a utility hub, never a hop on the chain.
 pub const HUB_MIN_FILES: usize = 3;
+
+/// Whether `file` is in a Cargo package's `src/bin/`: an extra binary, such
+/// as a helper or a stand-in for tests, rather than the package's own
+/// `src/main.rs`.
+fn is_extra_binary(file: &str) -> bool {
+    file.starts_with("src/bin/") || file.contains("/src/bin/")
+}
 
 /// The step id of a node on the Follow a request path.
 pub fn follow_request_step_id(node: &NodeId) -> String {
@@ -234,15 +244,20 @@ impl<'a> Curriculum<'a> {
             .map(|e| {
                 let value = calls.value(&e.node);
                 let moves = calls.next(&e.node, &BTreeSet::new()).is_some();
-                (e, moves, value)
+                let extra_bin = self
+                    .node(&e.node)
+                    .and_then(|n| n.file.as_deref())
+                    .is_some_and(is_extra_binary);
+                (e, moves, extra_bin, value)
             })
-            .min_by(|(a, am, av), (b, bm, bv)| {
+            .min_by(|(a, am, ax, av), (b, bm, bx, bv)| {
                 bm.cmp(am)
                     .then(a.kind.cmp(&b.kind))
+                    .then(ax.cmp(bx))
                     .then(bv.cmp(av))
                     .then_with(|| a.node.cmp(&b.node))
             })
-            .filter(|(_, moves, _)| *moves)?
+            .filter(|(_, moves, _, _)| *moves)?
             .0;
         Some(calls.follow(self, entry))
     }
@@ -1005,12 +1020,18 @@ mod tests {
     /// A small graph: `(id, file)` nodes, each a function, and
     /// `(source, target, confidence, score)` calls.
     fn synthetic(nodes: &[(&str, &str)], calls: &[(&str, &str, &str, f64)]) -> Graph {
+        let named: Vec<(&str, &str, &str)> = nodes.iter().map(|(id, f)| (*id, *id, *f)).collect();
+        synthetic_named(&named, calls)
+    }
+
+    /// As [`synthetic`], with each node's name given apart from its id.
+    fn synthetic_named(nodes: &[(&str, &str, &str)], calls: &[(&str, &str, &str, f64)]) -> Graph {
         let nodes: Vec<Value> = nodes
             .iter()
             .enumerate()
-            .map(|(i, (id, file))| {
+            .map(|(i, (id, name, file))| {
                 json!({
-                    "id": id, "label": format!("{id}()"), "file_type": "code",
+                    "id": id, "label": format!("{name}()"), "file_type": "code",
                     "source_file": file, "source_location": format!("L{}", i + 1),
                 })
             })
@@ -1336,6 +1357,63 @@ mod tests {
         assert_eq!(f.steps[0].side[0].node.as_str(), "a");
         assert_eq!(f.steps[0].side[0].reason, SideReason::Shorter);
         assert_sound(&g, &f);
+    }
+
+    /// On a workspace that holds a sample program under `fixtures/` (and an
+    /// example, a build script and a helper in `src/bin/`), the request
+    /// starts at the package's own `main` even when another chain is longer,
+    /// and says where it stops (#114).
+    #[test]
+    fn a_fixture_main_is_never_where_the_request_starts() {
+        let g = synthetic_named(
+            &[
+                ("app_main", "main", "crates/app/src/main.rs"),
+                ("app_run", "run", "crates/app/src/main.rs"),
+                ("fx_main", "main", "fixtures/repos/notes/src/main.rs"),
+                ("fx_a", "a", "fixtures/repos/notes/src/a.rs"),
+                ("fx_b", "b", "fixtures/repos/notes/src/b.rs"),
+                ("fx_c", "c", "fixtures/repos/notes/src/c.rs"),
+                ("ex_main", "main", "crates/app/examples/demo/src/main.rs"),
+                ("ex_a", "x", "crates/app/examples/demo/src/x.rs"),
+                ("ex_b", "y", "crates/app/examples/demo/src/y.rs"),
+                ("build_main", "main", "crates/app/build.rs"),
+                ("build_a", "gen", "crates/app/build.rs"),
+                ("fake_main", "main", "crates/agent/src/bin/fake-agent.rs"),
+                ("fake_a", "call", "crates/agent/src/bin/fake-agent.rs"),
+                ("fake_b", "now_ms", "crates/agent/src/bin/fake-agent.rs"),
+            ],
+            &[
+                ("app_main", "app_run", "EXTRACTED", 1.0),
+                ("fx_main", "fx_a", "EXTRACTED", 1.0),
+                ("fx_a", "fx_b", "EXTRACTED", 1.0),
+                ("fx_b", "fx_c", "EXTRACTED", 1.0),
+                ("ex_main", "ex_a", "EXTRACTED", 1.0),
+                ("ex_a", "ex_b", "EXTRACTED", 1.0),
+                ("build_main", "build_a", "EXTRACTED", 1.0),
+                ("fake_main", "fake_a", "EXTRACTED", 1.0),
+                ("fake_a", "fake_b", "EXTRACTED", 1.0),
+            ],
+        );
+        let f = follow(&g, None).unwrap();
+        assert_eq!(chain(&f), ["app_main", "app_run"]);
+        assert!(
+            f.path
+                .why
+                .last()
+                .unwrap()
+                .ends_with("so the request ends here."),
+            "{:?}",
+            f.path.why
+        );
+        // A repository that is only a sample still gets its request.
+        let g = synthetic_named(
+            &[
+                ("fx_main", "main", "fixtures/repos/notes/src/main.rs"),
+                ("fx_a", "a", "fixtures/repos/notes/src/a.rs"),
+            ],
+            &[("fx_main", "fx_a", "EXTRACTED", 1.0)],
+        );
+        assert_eq!(chain(&follow(&g, None).unwrap()), ["fx_main", "fx_a"]);
     }
 
     #[test]

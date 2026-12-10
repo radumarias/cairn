@@ -72,6 +72,21 @@ fn is_tooling(file: &str) -> bool {
             .any(|s| matches!(s, "examples" | "benches" | "benchmarks"))
 }
 
+/// Whether `file` stands beside the program rather than in it: a build
+/// script, an example or benchmark (see `is_tooling`), or fixtures and test
+/// data (a directory named `fixtures`, `testdata`, `test-data`, `test_data`
+/// or `__fixtures__`). Its `main` is another program, such as a sample
+/// repository a test reads, and not where this one starts.
+pub fn is_beside_the_program(file: &str) -> bool {
+    is_tooling(file)
+        || file.split('/').any(|s| {
+            matches!(
+                s,
+                "fixtures" | "testdata" | "test-data" | "test_data" | "__fixtures__"
+            )
+        })
+}
+
 /// Whether `file` is the root of a library: `lib.rs`, a Python package's
 /// `__init__.py`, or a JavaScript or TypeScript `index` file.
 fn is_library_root(file: &str) -> bool {

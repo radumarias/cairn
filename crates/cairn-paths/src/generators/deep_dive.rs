@@ -7,6 +7,12 @@
 //! two ends. A step shows the whole file and names the file node, then its
 //! most depended-on top-level symbols that are not test code.
 //!
+//! A big area is not read whole in one sitting: the path holds at most
+//! [`MAX_DEEP_DIVE_STEPS`] files, the most connected ones within the area
+//! (most files of the area using or used by it, then the highest rank, then
+//! the id), still in dependency order. The last step's line says how many
+//! files are left to the canvas.
+//!
 //! A step's id names the file only, not the area, so progress on a file
 //! survives the file moving to another area when the areas are re-cut.
 
@@ -23,6 +29,26 @@ use crate::order::Order;
 
 /// How many symbols one step names after its file.
 const SYMBOLS_PER_FILE: usize = 3;
+
+/// The most files one area deep dive walks through.
+pub const MAX_DEEP_DIVE_STEPS: usize = 12;
+
+/// The files of `order` a deep dive walks through: all of them when there
+/// are at most [`MAX_DEEP_DIVE_STEPS`], else the most connected ones.
+fn chosen(order: &Order<HierarchyId>) -> HashSet<&HierarchyId> {
+    let mut all: Vec<&crate::order::Entry<HierarchyId>> = order.entries().iter().collect();
+    if all.len() > MAX_DEEP_DIVE_STEPS {
+        let links = |id: &HierarchyId| order.depends_on(id).len() + order.dependents(id).len();
+        all.sort_by(|a, b| {
+            links(&b.id)
+                .cmp(&links(&a.id))
+                .then_with(|| b.rank.total_cmp(&a.rank))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        all.truncate(MAX_DEEP_DIVE_STEPS);
+    }
+    all.into_iter().map(|e| &e.id).collect()
+}
 
 /// The order of an area's files. A file depends on another file of the area
 /// when it uses it directly or through files of other areas, so a chain that
@@ -76,9 +102,13 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
     let order = &order;
     let symbols = c.symbol_order().order();
 
-    let mut steps = Vec::with_capacity(order.len());
-    let mut why = Vec::with_capacity(order.len());
+    let chosen = chosen(order);
+    let mut steps = Vec::with_capacity(chosen.len());
+    let mut why: Vec<String> = Vec::with_capacity(chosen.len());
     for entry in order.entries() {
+        if !chosen.contains(&entry.id) {
+            continue;
+        }
         let Some(file) = c.tree.get(&entry.id) else {
             continue;
         };
@@ -197,6 +227,17 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
         why.push(line);
     }
 
+    let left = order.len() - chosen.len();
+    if left > 0
+        && let Some(last) = why.last_mut()
+    {
+        let files = if left == 1 { "file" } else { "files" };
+        last.push_str(&format!(
+            " The tour stops at the {} most connected files; the other {left} {files} of this area are on the canvas.",
+            steps.len()
+        ));
+    }
+
     Some(GeneratedPath {
         path: Path {
             id: PathId::new(path_id),
@@ -206,4 +247,36 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
         },
         why,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(i: usize) -> HierarchyId {
+        HierarchyId::new(format!("file:src/f{i:02}.rs"))
+    }
+
+    /// A big area keeps its most connected files: a hub every other file
+    /// uses, then the files with the most links, never more than the cap
+    /// (#114: "Deep dive: ui/src" had 172 steps).
+    #[test]
+    fn a_big_area_keeps_its_most_connected_files() {
+        let n = 40;
+        // f00 is used by every file; f01..f11 also use each other in a ring;
+        // f12.. use only f00.
+        let mut deps: Vec<(HierarchyId, HierarchyId)> = (1..n).map(|i| (id(i), id(0))).collect();
+        for i in 1..12 {
+            deps.push((id(i), id(i % 11 + 1)));
+        }
+        let order = Order::new((0..n).map(id), deps);
+        let got = chosen(&order);
+        assert_eq!(got.len(), MAX_DEEP_DIVE_STEPS);
+        for i in 0..12 {
+            assert!(got.contains(&id(i)), "f{i:02} missing from {got:?}");
+        }
+        // A small area is read whole.
+        let small = Order::new((0..5).map(id), [(id(1), id(0))]);
+        assert_eq!(chosen(&small).len(), 5);
+    }
 }

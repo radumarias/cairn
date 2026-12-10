@@ -149,7 +149,10 @@ fn assert_ordered(f: &Fixture, c: &Curriculum<'_>, paths: &[GeneratedPath]) {
                 // areas too.
                 for (k, s) in ids.iter().enumerate() {
                     for d in o.depends_on(&s.as_str().into()) {
-                        let at = ids.iter().position(|x| x == d.as_str()).unwrap();
+                        // A file the capped tour leaves out has no place.
+                        let Some(at) = ids.iter().position(|x| x == d.as_str()) else {
+                            continue;
+                        };
                         assert!(
                             at < k || o.same_component(&s.as_str().into(), d),
                             "{}: {s} before {d}",

@@ -51,6 +51,7 @@ use crate::hierarchy::Hierarchy;
 use crate::order::{Granularity, LearningOrder, Order, area_order};
 
 pub use core_abstractions::MAX_CORE_STEPS;
+pub use deep_dive::MAX_DEEP_DIVE_STEPS;
 pub use orientation::ORIENTATION_MINUTES;
 pub use step::{MAX_STEP_MINUTES, minutes_for_lines};
 
