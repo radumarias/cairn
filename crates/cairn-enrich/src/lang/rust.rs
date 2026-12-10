@@ -147,6 +147,24 @@ const EXTERNAL_ROOTS: &[&str] = &["std", "core", "alloc"];
 ///
 /// Like [`Language::outline`], it never panics on broken input.
 pub fn call_sites(source: &str) -> Result<Vec<CallSite>, OutlineError> {
+    file_calls(source).map(|f| f.sites)
+}
+
+/// A Rust file's [`call_sites`] and the lines no module path reaches into.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileCalls {
+    /// The file's [`call_sites`].
+    pub sites: Vec<CallSite>,
+    /// The bodies of the file's functions and inline modules (`mod x { .. }`),
+    /// as first and last line. A function that starts strictly between them
+    /// is not a free function of the file's module, so a module path such as
+    /// `m::f()` never names it.
+    pub nested: Vec<(u32, u32)>,
+}
+
+/// The [`call_sites`] of `source` and its [`FileCalls::nested`] lines, from
+/// one parse. Like [`Language::outline`], it never panics on broken input.
+pub fn file_calls(source: &str) -> Result<FileCalls, OutlineError> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_rust::LANGUAGE.into())
@@ -165,12 +183,37 @@ pub fn call_sites(source: &str) -> Result<Vec<CallSite>, OutlineError> {
             ..Scope::default()
         }],
         out: Vec::new(),
+        nested: Vec::new(),
         parser,
     };
     walker.walk(root, src, 0, 0, 0);
-    let mut out = walker.out;
-    out.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
-    Ok(out)
+    let mut sites = walker.out;
+    sites.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
+    let mut nested = walker.nested;
+    nested.sort_unstable();
+    Ok(FileCalls { sites, nested })
+}
+
+/// The modules a file declares at its top level with `mod x;`, which live in
+/// files of their own. Inline modules (`mod x { .. }`) are left out. Like
+/// [`Language::outline`], it never panics on broken input.
+pub fn declared_modules(source: &str) -> Result<HashSet<String>, OutlineError> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .map_err(|_| OutlineError::Parser("rust"))?;
+    let tree = parser
+        .parse(source, None)
+        .ok_or(OutlineError::NoTree("rust"))?;
+    let root = tree.root_node();
+    let src = source.as_bytes();
+    let mut cursor = root.walk();
+    Ok(root
+        .named_children(&mut cursor)
+        .filter(|n| n.kind() == "mod_item" && n.child_by_field_name("body").is_none())
+        .filter_map(|n| n.child_by_field_name("name"))
+        .map(|n| text(n, src).to_owned())
+        .collect())
 }
 
 /// The state of one [`call_sites`] run.
@@ -182,6 +225,8 @@ struct Walker<'t> {
     file_src: &'t [u8],
     scopes: Vec<Scope>,
     out: Vec<CallSite>,
+    /// The function and inline module bodies seen, for [`FileCalls::nested`].
+    nested: Vec<(u32, u32)>,
     /// Reused for macro arguments.
     parser: Parser,
 }
@@ -200,9 +245,23 @@ impl Walker<'_> {
         let mut stack = vec![(root, scope)];
         while let Some((node, mut s)) = stack.pop() {
             match node.kind() {
+                "mod_item" => {
+                    if let Some(body) = node.child_by_field_name("body") {
+                        self.nested.push(rows(body, row_offset));
+                        // An inline module sees none of the code around it
+                        // but the file's imports.
+                        self.scopes.push(Scope {
+                            externals: Rc::clone(&self.scopes[s].externals),
+                            mod_depth: self.scopes[s].mod_depth + 1,
+                            ..Scope::default()
+                        });
+                        s = self.scopes.len() - 1;
+                    }
+                }
                 "impl_item" | "trait_item" => {
                     let mut scope = Scope {
                         externals: Rc::clone(&self.scopes[s].externals),
+                        mod_depth: self.scopes[s].mod_depth,
                         ..Scope::default()
                     };
                     add_bounds(node, src, &mut scope.bounds);
@@ -222,10 +281,12 @@ impl Walker<'_> {
                         bounds: self.scopes[s].bounds.clone(),
                         vars: HashMap::new(),
                         externals: Rc::clone(&self.scopes[s].externals),
+                        mod_depth: self.scopes[s].mod_depth,
                     };
                     add_bounds(node, src, &mut scope.bounds);
                     bind_parameters(node, &mut scope, src);
                     if let Some(body) = node.child_by_field_name("body") {
+                        self.nested.push(rows(body, row_offset));
                         bind_lets(body, &mut scope, src);
                     }
                     self.scopes.push(scope);
@@ -312,6 +373,8 @@ struct Scope {
     /// Names the file imports from `std`, `core` or `alloc` (`Command` after
     /// `use std::process::Command`, `io` after `use std::io`).
     externals: Rc<HashSet<String>>,
+    /// How many inline modules (`mod tests { .. }`) hold the code.
+    mod_depth: usize,
 }
 
 /// A struct's generic bounds and its named fields' type nodes.
@@ -404,6 +467,7 @@ impl Cx<'_, '_> {
                     bounds,
                     vars: HashMap::new(),
                     externals: Rc::clone(&self.scope.externals),
+                    mod_depth: self.scope.mod_depth,
                 };
                 type_receiver(ty, &scope, self.file_src)
             }
@@ -546,6 +610,7 @@ fn module_receiver(
     if !segs.iter().all(|s| is_module_name(s)) {
         return None;
     }
+    let segs = out_of_inline(segs, scope.mod_depth)?;
     // `module_uses` binds no keyword and nothing from std.
     let mut out = uses
         .get(&segs[0])
@@ -553,6 +618,28 @@ fn module_receiver(
         .unwrap_or_else(|| vec![segs[0].clone()]);
     out.extend(segs.into_iter().skip(1));
     Some(Receiver::Module(out))
+}
+
+/// A module path written inside `depth` inline modules (`mod tests { .. }`),
+/// as seen from the file's own module: the `super`s that leave the inline
+/// modules become one `self`, so `super::f()` in `mod tests` names the file's
+/// `f`. `None` for a path that stays in an inline module (`self::f()`, or too
+/// few `super`s), as those are not followed. A path that starts with a name
+/// is kept: `use super::*` in a test module brings the file's child modules.
+fn out_of_inline(mut segs: Vec<String>, depth: usize) -> Option<Vec<String>> {
+    if depth == 0 {
+        return Some(segs);
+    }
+    let supers = segs.iter().take_while(|s| s.as_str() == "super").count();
+    if segs.first().is_some_and(|s| s == "self") || (supers > 0 && supers < depth) {
+        return None;
+    }
+    if supers == depth {
+        segs.splice(..supers, ["self".to_owned()]);
+    } else if supers > depth {
+        segs.drain(..depth);
+    }
+    Some(segs)
 }
 
 /// The segments of a path such as `crate::a::b`, trimmed. `None` when it is
@@ -577,11 +664,16 @@ fn is_module_name(seg: &str) -> bool {
 /// `alloc`: each bound lowercase name and the full path it stands for
 /// (`serve` to `[crate, commands, serve]` for `use crate::commands::serve`,
 /// `cmd` for `use crate::commands as cmd`). Glob imports bind nothing here.
-/// Lists are walked with a stack, so nesting cannot overflow.
+/// A `use` inside an inline module has its path seen from the file's module
+/// (see [`out_of_inline`]). Lists are walked with a stack, so nesting cannot
+/// overflow.
 fn module_uses(root: SyntaxNode<'_>, src: &[u8]) -> HashMap<String, Vec<String>> {
     let mut out = HashMap::new();
-    let mut bind = |segs: Vec<String>, name: Option<String>| {
+    let mut bind = |segs: Vec<String>, name: Option<String>, depth: usize| {
         let Some(name) = name.or_else(|| segs.last().cloned()) else {
+            return;
+        };
+        let Some(segs) = out_of_inline(segs, depth) else {
             return;
         };
         if is_module_name(&name)
@@ -593,11 +685,15 @@ fn module_uses(root: SyntaxNode<'_>, src: &[u8]) -> HashMap<String, Vec<String>>
             out.insert(name, segs);
         }
     };
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
+    let mut stack = vec![(root, 0)];
+    while let Some((node, depth)) = stack.pop() {
         if node.kind() != "use_declaration" {
+            let inner = depth
+                + usize::from(
+                    node.kind() == "mod_item" && node.child_by_field_name("body").is_some(),
+                );
             let mut cursor = node.walk();
-            stack.extend(node.named_children(&mut cursor));
+            stack.extend(node.named_children(&mut cursor).map(|c| (c, inner)));
             continue;
         }
         let Some(arg) = node.child_by_field_name("argument") else {
@@ -617,7 +713,7 @@ fn module_uses(root: SyntaxNode<'_>, src: &[u8]) -> HashMap<String, Vec<String>>
                     if let Some(segs) = join(tree)
                         && segs.len() > 1
                     {
-                        bind(segs, None);
+                        bind(segs, None, depth);
                     }
                 }
                 "use_as_clause" => {
@@ -628,7 +724,7 @@ fn module_uses(root: SyntaxNode<'_>, src: &[u8]) -> HashMap<String, Vec<String>>
                         continue;
                     };
                     if let Some(segs) = join(path) {
-                        bind(segs, Some(text(alias, src).to_owned()));
+                        bind(segs, Some(text(alias, src).to_owned()), depth);
                     }
                 }
                 "scoped_use_list" => {
@@ -642,7 +738,7 @@ fn module_uses(root: SyntaxNode<'_>, src: &[u8]) -> HashMap<String, Vec<String>>
                     let mut cursor = list.walk();
                     for item in list.named_children(&mut cursor) {
                         if item.kind() == "self" {
-                            bind(segs.clone(), None);
+                            bind(segs.clone(), None, depth);
                         } else {
                             trees.push((item, segs.clone()));
                         }
@@ -1443,6 +1539,15 @@ fn line(row: usize) -> u32 {
     u32::try_from(row).unwrap_or(u32::MAX - 1).saturating_add(1)
 }
 
+/// The first and last line in the file of a node of a tree whose first row is
+/// `row_offset` in the file.
+fn rows(node: SyntaxNode<'_>, row_offset: usize) -> (u32, u32) {
+    (
+        line(node.start_position().row + row_offset),
+        line(node.end_position().row + row_offset),
+    )
+}
+
 fn text<'a>(node: SyntaxNode<'_>, src: &'a [u8]) -> &'a str {
     src.get(node.byte_range())
         .and_then(|b| std::str::from_utf8(b).ok())
@@ -1989,6 +2094,65 @@ fn f<T: Tr>() {
                 "{other}: {got:#?}"
             );
         }
+    }
+
+    /// In an inline module, `super` leads back to the file's module, also in
+    /// a `use`; a path that stays in the inline module is left out. The
+    /// bodies of functions and inline modules are listed as nested.
+    #[test]
+    fn module_paths_in_inline_modules_are_seen_from_the_file() {
+        let src = "\
+use crate::x::y as z;
+fn a() {
+    fn inner() {}
+    super::up();
+}
+mod tests {
+    use super::b;
+    use self::c as d;
+    fn t() {
+        super::parse();
+        self::helper();
+        b::h();
+        super::super::up();
+        d::x();
+    }
+    mod deeper {
+        fn u() { super::k(); super::super::f(); }
+    }
+}
+";
+        let got = sites(src);
+        let at = |line: u32, name: &str| {
+            got.iter()
+                .find(|(l, n, _)| *l == line && n == name)
+                .map(|(_, _, r)| r.clone())
+        };
+        let m = |p: &[&str]| {
+            Some(Receiver::Module(
+                p.iter().map(|s| (*s).to_owned()).collect(),
+            ))
+        };
+        assert_eq!(at(4, "up"), m(&["super"]));
+        assert_eq!(at(10, "parse"), m(&["self"]));
+        assert_eq!(at(11, "helper"), None);
+        assert_eq!(at(12, "h"), m(&["self", "b"]));
+        assert_eq!(at(13, "up"), m(&["super"]));
+        assert_eq!(at(14, "x"), m(&["d"]));
+        assert_eq!(at(17, "k"), None);
+        assert_eq!(at(17, "f"), m(&["self"]));
+        let nested = file_calls(src).unwrap().nested;
+        assert_eq!(
+            nested,
+            [(2, 5), (3, 3), (6, 19), (9, 15), (16, 18), (17, 17)]
+        );
+    }
+
+    #[test]
+    fn declared_modules_are_the_file_modules_at_the_top_level() {
+        let src = "pub mod a;\n#[cfg(test)]\nmod b;\nmod inline { mod c; }\nfn f() {}\n";
+        let got = declared_modules(src).unwrap();
+        assert_eq!(got, HashSet::from(["a".to_owned(), "b".to_owned()]));
     }
 
     #[test]

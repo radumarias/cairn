@@ -682,6 +682,7 @@ impl<'g> Calls<'g> {
                 let way = match hop.context.as_deref() {
                     Some(cairn_enrich::calls::CONTEXT_TYPED) => " from the receiver's type",
                     Some(cairn_enrich::calls::CONTEXT_BY_NAME) => " by name only",
+                    Some(cairn_enrich::calls::CONTEXT_PATH) => " from the module path",
                     _ => "",
                 };
                 format!(
