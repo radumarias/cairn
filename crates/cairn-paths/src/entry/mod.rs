@@ -23,7 +23,10 @@
 //!
 //! A node found by several detectors is kept once, with its strongest kind.
 //! Test code is never an entry point of another kind, and an external name
-//! never is one at all.
+//! never is one at all. Code that only stands beside the program (fixtures
+//! and test data, examples, benchmarks, build scripts; see
+//! [`is_beside_the_program`]) gives no entry point, unless the repository has
+//! nothing else.
 
 mod detect;
 
@@ -38,7 +41,7 @@ use cairn_graph::load::Graph;
 
 use crate::generators::NodeLookup;
 
-pub use detect::{BinaryTargets, LibraryRoots, MainFunctions, Tests};
+pub use detect::{BinaryTargets, LibraryRoots, MainFunctions, Tests, is_beside_the_program};
 pub(crate) use detect::{bare_name, is_test_node};
 
 /// What kind of entry point a node is. Kinds are ordered from the one that
@@ -189,7 +192,8 @@ impl Detectors {
     /// Every entry point the detectors find, once each, strongest kind first
     /// and then by node id. A node found more than once keeps its strongest
     /// kind and that finding's reason; a node that is not in the graph is
-    /// dropped.
+    /// dropped, and so is one in a file [beside the program](is_beside_the_program)
+    /// when any entry point is not.
     pub fn detect(&self, cx: &Context<'_>) -> Vec<EntryPoint> {
         let mut best: BTreeMap<NodeId, EntryPoint> = BTreeMap::new();
         for found in self.list.iter().flat_map(|d| d.detect(cx)) {
@@ -203,7 +207,14 @@ impl Detectors {
                 }
             }
         }
-        let mut out: Vec<EntryPoint> = best.into_values().collect();
+        let (beside, program): (Vec<EntryPoint>, Vec<EntryPoint>) =
+            best.into_values().partition(|e| {
+                cx.graph
+                    .node(&e.node)
+                    .and_then(|n| n.file.as_deref())
+                    .is_some_and(is_beside_the_program)
+            });
+        let mut out = if program.is_empty() { beside } else { program };
         out.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.node.cmp(&b.node)));
         out
     }

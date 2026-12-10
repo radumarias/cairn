@@ -64,12 +64,33 @@ fn is_binary_root(file: &str) -> bool {
 
 /// Whether `file` holds code that runs at build time or apart from the
 /// program: a Cargo build script, an example or a benchmark. Its `main` is
-/// not where a request starts.
+/// not where a request starts. A build script sits beside `Cargo.toml`, so a
+/// `build.rs` under `src/` (a `build` module, or a `src/bin/build.rs`
+/// binary) is program code.
 fn is_tooling(file: &str) -> bool {
-    file_name(file) == "build.rs"
-        || file
-            .split('/')
-            .any(|s| matches!(s, "examples" | "benches" | "benchmarks"))
+    let segments: Vec<&str> = file.split('/').collect();
+    let build_script = segments
+        .split_last()
+        .is_some_and(|(last, dirs)| *last == "build.rs" && !dirs.contains(&"src"));
+    build_script
+        || segments
+            .iter()
+            .any(|s| matches!(*s, "examples" | "benches" | "benchmarks"))
+}
+
+/// Whether `file` stands beside the program rather than in it: a build
+/// script, an example or benchmark (see `is_tooling`), or fixtures and test
+/// data (a directory named `fixtures`, `testdata`, `test-data`, `test_data`
+/// or `__fixtures__`). Its `main` is another program, such as a sample
+/// repository a test reads, and not where this one starts.
+pub fn is_beside_the_program(file: &str) -> bool {
+    is_tooling(file)
+        || file.split('/').any(|s| {
+            matches!(
+                s,
+                "fixtures" | "testdata" | "test-data" | "test_data" | "__fixtures__"
+            )
+        })
 }
 
 /// Whether `file` is the root of a library: `lib.rs`, a Python package's
@@ -404,8 +425,41 @@ mod tests {
         ] {
             assert!(is_tooling(f), "{f}");
         }
-        for f in ["src/main.rs", "src/builder.rs", "src/example.rs"] {
+        for f in [
+            "src/main.rs",
+            "src/builder.rs",
+            "src/example.rs",
+            // A `build` module and a binary named `build` are program code.
+            "crates/cli/src/commands/build.rs",
+            "src/bin/build.rs",
+        ] {
             assert!(!is_tooling(f), "{f}");
+        }
+    }
+
+    #[test]
+    fn fixtures_examples_and_build_scripts_stand_beside_the_program() {
+        for f in [
+            "fixtures/repos/notes/src/main.rs",
+            "tests/fixtures/app.py",
+            "pkg/testdata/main.go",
+            "test-data/x.rs",
+            "test_data/x.py",
+            "src/__fixtures__/a.ts",
+            "crates/app/examples/demo/src/main.rs",
+            "benches/b.rs",
+            "crates/app/build.rs",
+        ] {
+            assert!(is_beside_the_program(f), "{f}");
+        }
+        for f in [
+            "src/main.rs",
+            "src/fixture.rs",
+            "src/bin/build.rs",
+            "crates/cli/src/commands/build.rs",
+            "crates/agent/src/bin/fake-agent.rs",
+        ] {
+            assert!(!is_beside_the_program(f), "{f}");
         }
     }
 

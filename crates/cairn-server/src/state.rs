@@ -146,6 +146,16 @@ fn summarise(
         .filter(|n| n.file.is_some() && label_name(&n.label) == "main")
         .filter(|n| !matches!(n.kind, NodeKind::File | NodeKind::Module | NodeKind::Test))
         .collect();
+    // A fixture's, example's or build script's `main` is another program
+    // (#114); keep them only when the repository has no other `main`.
+    let beside = |n: &&Node| {
+        n.file
+            .as_deref()
+            .is_some_and(cairn_paths::entry::is_beside_the_program)
+    };
+    if entry_points.iter().any(|n| !beside(n)) {
+        entry_points.retain(|n| !beside(n));
+    }
     entry_points.sort_by(|a, b| {
         (&a.file, a.span.map(|s| s.start), &a.id).cmp(&(&b.file, b.span.map(|s| s.start), &b.id))
     });
