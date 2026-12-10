@@ -232,7 +232,8 @@ impl<'a> Curriculum<'a> {
     }
 
     /// The Area deep dive path for one area: its files in the order of the
-    /// dependencies between them. `None` for an unknown area.
+    /// dependencies between them, at most [`MAX_DEEP_DIVE_STEPS`] (the most
+    /// connected ones) when the area is bigger. `None` for an unknown area.
     pub fn area_deep_dive(&self, area: &AreaId) -> Option<GeneratedPath> {
         deep_dive::generate(self, area)
     }

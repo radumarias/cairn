@@ -149,8 +149,10 @@ fn assert_ordered(f: &Fixture, c: &Curriculum<'_>, paths: &[GeneratedPath]) {
                 // areas too.
                 for (k, s) in ids.iter().enumerate() {
                     for d in o.depends_on(&s.as_str().into()) {
-                        // A file the capped tour leaves out has no place.
+                        // Only a capped tour leaves a file out, and that
+                        // file has no place.
                         let Some(at) = ids.iter().position(|x| x == d.as_str()) else {
+                            assert!(o.len() > MAX_DEEP_DIVE_STEPS, "{}: {s} without {d}", p.id);
                             continue;
                         };
                         assert!(
@@ -229,9 +231,11 @@ fn every_fixture_has_sound_paths() {
                 f.name
             );
 
-            // Deep dives: every file of the hierarchy in exactly one.
+            // Deep dives: every file of the hierarchy in at most one, and
+            // in exactly one when no area is past the cap.
             let mut seen = HashSet::new();
             for g in &paths[3..] {
+                assert!(g.path.steps.len() <= MAX_DEEP_DIVE_STEPS, "{}", g.path.id);
                 for s in &g.path.steps {
                     let file = s.source.as_ref().map(|x| x.file.clone()).unwrap();
                     assert!(seen.insert(file.clone()), "{}: {file} twice", f.name);
@@ -242,7 +246,16 @@ fn every_fixture_has_sound_paths() {
                 .items()
                 .filter(|i| i.level == cairn_core::HierarchyLevel::File)
                 .count();
-            assert_eq!(seen.len(), all_files, "{}", f.name);
+            let capped = f
+                .areas
+                .areas
+                .iter()
+                .any(|a| deep_dive::area_files_order(c, a).len() > MAX_DEEP_DIVE_STEPS);
+            if capped {
+                assert!(seen.len() < all_files, "{}", f.name);
+            } else {
+                assert_eq!(seen.len(), all_files, "{}", f.name);
+            }
         }
         // Test code is never a core abstraction, enriched or not.
         for paths in [f.plain(), f.enriched()] {
@@ -433,4 +446,56 @@ fn rust_notes_core_abstractions() {
     let error = &core.steps[at("src_error_noteserror")];
     assert_eq!(error.source.as_ref().unwrap().span.start, 4);
     assert!(error.source.as_ref().unwrap().span.end > 10);
+}
+
+/// A big area's deep dive stops at the cap, names as shown before a step
+/// or read with it only files the tour shows, and its last line counts the
+/// files left to the canvas so that they add up to the area (#114).
+#[test]
+fn a_capped_deep_dive_names_only_the_files_it_shows() {
+    use crate::hierarchy::testing::{synthetic_flat, synthetic_workspace};
+    let mut capped = 0;
+    for g in (1..=4).flat_map(|s| [synthetic_workspace(s).graph(), synthetic_flat(s).graph()]) {
+        let tree = Hierarchy::build(&g, None);
+        let areas = Areas::build(&g, &tree);
+        let c = Curriculum::new(&g, &tree, &areas);
+        for area in &areas.areas {
+            let o = deep_dive::area_files_order(&c, area);
+            let Some(dive) = c.area_deep_dive(&area.id) else {
+                continue;
+            };
+            let steps = &dive.path.steps;
+            assert!(steps.len() <= MAX_DEEP_DIVE_STEPS);
+            if o.len() <= MAX_DEEP_DIVE_STEPS {
+                assert!(
+                    dive.why.iter().all(|w| !w.contains("canvas")),
+                    "{:?}",
+                    dive.why
+                );
+                continue;
+            }
+            capped += 1;
+            let shown: HashSet<String> = steps
+                .iter()
+                .map(|s| s.source.as_ref().unwrap().file.clone())
+                .collect();
+            let all: Vec<String> = o
+                .entries()
+                .iter()
+                .map(|e| e.id.as_str().strip_prefix("file:").unwrap().to_owned())
+                .collect();
+            for why in &dive.why {
+                for f in all.iter().filter(|f| !shown.contains(*f)) {
+                    assert!(!why.contains(f.as_str()), "{f} is not shown: {why}");
+                }
+            }
+            let last = dive.why.last().unwrap();
+            let want = format!(
+                "the other {} files of this area are on the canvas.",
+                o.len() - steps.len()
+            );
+            assert!(last.ends_with(&want), "{last}");
+        }
+    }
+    assert!(capped > 0, "no synthetic area is past the cap");
 }

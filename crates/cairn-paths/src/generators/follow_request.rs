@@ -17,9 +17,9 @@
 //! **Entry.** The [entry points](crate::entry) are detected, and the path
 //! starts at the strongest one that calls anything: an entry with at least
 //! one hop comes first, then the stronger [kind](crate::entry::EntryKind),
-//! then a package's own `src/main.rs` before an extra binary in `src/bin/`,
 //! then the one whose chain leads furthest, then the node id. Fixtures,
-//! examples and build scripts give no entry point (see
+//! examples and build scripts give no entry point unless the repository has
+//! no other (see
 //! [`is_beside_the_program`](crate::entry::is_beside_the_program)).
 //!
 //! **Hops.** A hop is a `calls` edge. An [`Confidence::Ambiguous`] edge is
@@ -66,7 +66,7 @@ use cairn_core::{
 
 use super::step::{lines, minutes_for_lines, source_of, step_id};
 use super::{Curriculum, GeneratedPath};
-use crate::entry::{Context, Detectors, EntryPoint, bare_name, is_extra_binary_root, is_test_node};
+use crate::entry::{Context, Detectors, EntryPoint, bare_name, is_test_node};
 use crate::order::{MIN_INFERRED_SCORE, Order};
 
 /// The id of the Follow a request path.
@@ -236,15 +236,10 @@ impl<'a> Curriculum<'a> {
             .into_iter()
             .map(|e| {
                 let moves = calls.next(&e.node, &BTreeSet::new()).is_some();
-                let extra_bin = self
-                    .node(&e.node)
-                    .and_then(|n| n.file.as_deref())
-                    .is_some_and(is_extra_binary_root);
-                // Smallest first: moves, kind, own binary, furthest, id.
+                // Smallest first: moves, kind, furthest, id.
                 let key = (
                     !moves,
                     e.kind,
-                    extra_bin,
                     std::cmp::Reverse(calls.value(&e.node)),
                     e.node.clone(),
                 );
@@ -1354,9 +1349,9 @@ mod tests {
     }
 
     /// On a workspace that holds a sample program under `fixtures/` (and an
-    /// example, a build script and a helper in `src/bin/`), the request
-    /// starts at the package's own `main` even when another chain is longer,
-    /// and says where it stops (#114).
+    /// example and a build script), the request starts at the real binary's
+    /// `main` even when the sample's chain is longer, and says where it
+    /// stops (#114).
     #[test]
     fn a_fixture_main_is_never_where_the_request_starts() {
         let g = synthetic_named(
@@ -1372,9 +1367,6 @@ mod tests {
                 ("ex_b", "y", "crates/app/examples/demo/src/y.rs"),
                 ("build_main", "main", "crates/app/build.rs"),
                 ("build_a", "gen", "crates/app/build.rs"),
-                ("fake_main", "main", "crates/agent/src/bin/fake-agent.rs"),
-                ("fake_a", "call", "crates/agent/src/bin/fake-agent.rs"),
-                ("fake_b", "now_ms", "crates/agent/src/bin/fake-agent.rs"),
             ],
             &[
                 ("app_main", "app_run", "EXTRACTED", 1.0),
@@ -1384,8 +1376,6 @@ mod tests {
                 ("ex_main", "ex_a", "EXTRACTED", 1.0),
                 ("ex_a", "ex_b", "EXTRACTED", 1.0),
                 ("build_main", "build_a", "EXTRACTED", 1.0),
-                ("fake_main", "fake_a", "EXTRACTED", 1.0),
-                ("fake_a", "fake_b", "EXTRACTED", 1.0),
             ],
         );
         let f = follow(&g, None).unwrap();

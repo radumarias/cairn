@@ -42,7 +42,7 @@ use cairn_graph::load::Graph;
 use crate::generators::NodeLookup;
 
 pub use detect::{BinaryTargets, LibraryRoots, MainFunctions, Tests, is_beside_the_program};
-pub(crate) use detect::{bare_name, is_extra_binary_root, is_test_node};
+pub(crate) use detect::{bare_name, is_test_node};
 
 /// What kind of entry point a node is. Kinds are ordered from the one that
 /// most surely means "execution starts here" to the one that least does.

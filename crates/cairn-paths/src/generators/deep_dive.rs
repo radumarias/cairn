@@ -9,9 +9,11 @@
 //!
 //! A big area is not read whole in one sitting: the path holds at most
 //! [`MAX_DEEP_DIVE_STEPS`] files, the most connected ones within the area
-//! (most files of the area using or used by it, then the highest rank, then
-//! the id), still in dependency order. The last step's line says how many
-//! files are left to the canvas.
+//! (test files last; then most files of the area, tests left out, using or
+//! used by it; then the highest rank; then the id), still in dependency
+//! order. A step names only files the tour shows as read before it or with
+//! it, and counts the others; the last step's line says how many files are
+//! left to the canvas.
 //!
 //! A step's id names the file only, not the area, so progress on a file
 //! survives the file moving to another area when the areas are re-cut.
@@ -19,8 +21,8 @@
 use std::collections::HashSet;
 
 use cairn_core::{
-    Area, AreaId, HierarchyId, HierarchyLevel, NarrationSlot, NodeId, Path, PathId, PathKind,
-    SlotKind, SourceSpan, Span, Step, StepId,
+    Area, AreaId, HierarchyId, HierarchyLevel, NarrationSlot, NodeCategory, NodeId, Path, PathId,
+    PathKind, SlotKind, SourceSpan, Span, Step, StepId,
 };
 
 use super::step::{dedup, is_test, minutes_for_lines, placement, well_formed};
@@ -35,30 +37,41 @@ pub const MAX_DEEP_DIVE_STEPS: usize = 12;
 
 /// The files of `order` a deep dive walks through, in reading order: all of
 /// them when there are at most [`MAX_DEEP_DIVE_STEPS`], else the most
-/// connected ones.
-fn chosen(order: &Order<HierarchyId>) -> Vec<&Entry<HierarchyId>> {
+/// connected ones. A file's links are the distinct files of the area that
+/// use it or that it uses, test files left out: tests use much of the code
+/// they test, so counting them would make what they call most look like a
+/// hub. Test files come after every other file.
+fn chosen(
+    order: &Order<HierarchyId>,
+    is_test_file: impl Fn(&HierarchyId) -> bool,
+) -> Vec<&Entry<HierarchyId>> {
     let entries = order.entries();
     if entries.len() <= MAX_DEEP_DIVE_STEPS {
         return entries.iter().collect();
     }
-    let mut ranked: Vec<(usize, usize)> = entries
+    let test: Vec<bool> = entries.iter().map(|e| is_test_file(&e.id)).collect();
+    let mut ranked: Vec<(usize, bool, usize)> = entries
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            (
-                i,
-                order.depends_on(&e.id).len() + order.dependents(&e.id).len(),
-            )
+            let links: HashSet<&HierarchyId> = order
+                .depends_on(&e.id)
+                .into_iter()
+                .chain(order.dependents(&e.id))
+                .filter(|x| !order.position(x).is_some_and(|p| test[p]))
+                .collect();
+            (i, test[i], links.len())
         })
         .collect();
-    ranked.sort_by(|(a, la), (b, lb)| {
-        lb.cmp(la)
+    ranked.sort_by(|(a, ta, la), (b, tb, lb)| {
+        ta.cmp(tb)
+            .then_with(|| lb.cmp(la))
             .then_with(|| entries[*b].rank.total_cmp(&entries[*a].rank))
             .then_with(|| entries[*a].id.cmp(&entries[*b].id))
     });
     ranked.truncate(MAX_DEEP_DIVE_STEPS);
-    ranked.sort_unstable();
-    ranked.into_iter().map(|(i, _)| &entries[i]).collect()
+    ranked.sort_unstable_by_key(|&(i, ..)| i);
+    ranked.into_iter().map(|(i, ..)| &entries[i]).collect()
 }
 
 /// The order of an area's files. A file depends on another file of the area
@@ -113,7 +126,18 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
     let order = &order;
     let symbols = c.symbol_order().order();
 
-    let chosen = chosen(order);
+    let is_test_file = |id: &HierarchyId| {
+        c.tree
+            .get(id)
+            .and_then(|i| i.node.as_ref())
+            .and_then(|n| c.node(n))
+            .map_or_else(
+                || cairn_enrich::classify(file_path(id)) == NodeCategory::Test,
+                is_test,
+            )
+    };
+    let chosen = chosen(order, is_test_file);
+    let in_tour: HashSet<&HierarchyId> = chosen.iter().map(|e| &e.id).collect();
     let mut steps = Vec::with_capacity(chosen.len());
     let mut why = Vec::with_capacity(chosen.len());
     for &entry in &chosen {
@@ -207,26 +231,48 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
             minutes,
         });
 
+        // Only files the tour shows are named as shown before it or read
+        // together with it; the others are counted as left to the canvas.
         let label = |id: &HierarchyId| file_path(id).to_owned();
-        let uses: Vec<String> = order
+        let deps: Vec<&HierarchyId> = order
             .depends_on(&entry.id)
             .into_iter()
             .filter(|d| !order.same_component(d, &entry.id))
-            .map(label)
             .collect();
-        let cycle: Vec<String> = order
+        let tied: Vec<&HierarchyId> = order
             .entries()
             .iter()
             .filter(|e| e.id != entry.id && order.same_component(&e.id, &entry.id))
-            .map(|e| label(&e.id))
+            .map(|e| &e.id)
             .collect();
+        let uses: Vec<String> = deps
+            .iter()
+            .filter(|d| in_tour.contains(**d))
+            .map(|d| label(d))
+            .collect();
+        let cycle: Vec<String> = tied
+            .iter()
+            .filter(|d| in_tour.contains(**d))
+            .map(|d| label(d))
+            .collect();
+        let off_tour = deps.len() + tied.len() - uses.len() - cycle.len();
         let used_by = order.dependents(&entry.id).len();
-        let place = placement(
-            "Uses",
-            &uses,
-            &cycle,
-            "Uses no other file of this area, so it can come first",
-        );
+        let alone = if off_tour == 0 {
+            "Uses no other file of this area, so it can come first"
+        } else {
+            "Uses no other file of this tour"
+        };
+        let mut place = placement("Uses", &uses, &cycle, alone);
+        if off_tour > 0 {
+            let (files, are) = if off_tour == 1 {
+                ("file", "is")
+            } else {
+                ("files", "are")
+            };
+            place.push_str(&format!(
+                "; {off_tour} more {files} it uses or shares a cycle with {are} left to the canvas"
+            ));
+        }
         let line = match used_by {
             0 => format!("{place}; no other file here uses it."),
             1 => format!("{place}; used by 1 other file here."),
@@ -235,14 +281,21 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
         why.push(line);
     }
 
-    let left = order.len() - chosen.len();
-    if left > 0
+    // Counted from the steps made, so the two numbers add up to the area
+    // even when a chosen file had nothing to cite.
+    let left = order.len() - steps.len();
+    if chosen.len() < order.len()
         && let Some(last) = why.last_mut()
     {
-        let files = if left == 1 { "file" } else { "files" };
+        let shown = steps.len();
+        let shown_files = if shown == 1 { "file" } else { "files" };
+        let (files, are) = if left == 1 {
+            ("file", "is")
+        } else {
+            ("files", "are")
+        };
         last.push_str(&format!(
-            " The tour stops at the {} most connected files; the other {left} {files} of this area are on the canvas.",
-            steps.len()
+            " The tour stops at the {shown} most connected {shown_files}; the other {left} {files} of this area {are} on the canvas."
         ));
     }
 
@@ -278,7 +331,10 @@ mod tests {
             deps.push((id(i), id(i % 11 + 1)));
         }
         let order = Order::new((0..n).map(id), deps);
-        let got: Vec<&HierarchyId> = chosen(&order).into_iter().map(|e| &e.id).collect();
+        let got: Vec<&HierarchyId> = chosen(&order, |_| false)
+            .into_iter()
+            .map(|e| &e.id)
+            .collect();
         assert_eq!(got.len(), MAX_DEEP_DIVE_STEPS);
         for i in 0..12 {
             assert!(got.contains(&&id(i)), "f{i:02} missing from {got:?}");
@@ -288,6 +344,43 @@ mod tests {
         assert!(got.windows(2).all(|w| at(w[0]) < at(w[1])));
         // A small area is read whole.
         let small = Order::new((0..5).map(id), [(id(1), id(0))]);
-        assert_eq!(chosen(&small).len(), 5);
+        assert_eq!(chosen(&small, |_| false).len(), 5);
+    }
+
+    /// Test files neither fill the tour nor make what they use a hub: a
+    /// file every test uses loses to production files with fewer links.
+    #[test]
+    fn tests_do_not_crowd_the_tour() {
+        let n = 30;
+        // f00..f13 are production files in a chain; f14..f29 are tests, each
+        // using f13 and f00..f04.
+        let is_test = |x: &HierarchyId| (14..n).any(|i| *x == id(i));
+        let mut deps: Vec<(HierarchyId, HierarchyId)> =
+            (1..14).map(|i| (id(i), id(i - 1))).collect();
+        for t in 14..n {
+            deps.push((id(t), id(13)));
+            deps.extend((0..5).map(|j| (id(t), id(j))));
+        }
+        let order = Order::new((0..n).map(id), deps);
+        let got: Vec<&HierarchyId> = chosen(&order, is_test).into_iter().map(|e| &e.id).collect();
+        assert_eq!(got.len(), MAX_DEEP_DIVE_STEPS);
+        assert!(got.iter().all(|x| !is_test(x)), "{got:?}");
+    }
+
+    /// Two files that use each other are one link each, not two: the inner
+    /// files of a chain, with two neighbours each, fill the tour.
+    #[test]
+    fn a_link_counts_one_file_whichever_way_it_goes() {
+        // f00 and f01 use each other; f03 uses f02, f04 uses f03, ... f15
+        // uses f14, so f03..f14 have two neighbours each.
+        let mut deps = vec![(id(0), id(1)), (id(1), id(0))];
+        deps.extend((2..15).map(|i| (id(i + 1), id(i))));
+        let order = Order::new((0..16).map(id), deps);
+        let got: Vec<&HierarchyId> = chosen(&order, |_| false)
+            .into_iter()
+            .map(|e| &e.id)
+            .collect();
+        let inner: Vec<HierarchyId> = (3..15).map(id).collect();
+        assert_eq!(got, inner.iter().collect::<Vec<_>>());
     }
 }

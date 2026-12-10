@@ -481,3 +481,20 @@ async fn nodes_and_areas_carry_grades_and_summaries() {
     assert!(areas.areas.iter().all(|a| a.summary.is_some()));
     assert!(areas.areas.iter().any(|a| a.complexity.is_some()));
 }
+
+/// A fixture's `main` is another program, not an entry point of this one
+/// (#114), so Start here does not list it beside the real `main`.
+#[tokio::test]
+async fn a_fixture_main_is_not_an_entry_point() {
+    let f = fixture(vec![serde_json::json!({
+        "id": "fixtures_demo_main", "label": "main()", "file_type": "code",
+        "source_file": "fixtures/demo/src/main.rs", "source_location": "L1", "community": 0,
+    })]);
+    let repo = ok(&f.router, "/api/repo", "RepoSummary").await;
+    let entries = repo["entry_points"].as_array().unwrap();
+    assert!(entries.contains(&"main_main".into()), "{entries:?}");
+    assert!(
+        !entries.contains(&"fixtures_demo_main".into()),
+        "{entries:?}"
+    );
+}
