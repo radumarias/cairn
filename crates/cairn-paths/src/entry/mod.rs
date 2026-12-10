@@ -42,7 +42,7 @@ use cairn_graph::load::Graph;
 use crate::generators::NodeLookup;
 
 pub use detect::{BinaryTargets, LibraryRoots, MainFunctions, Tests, is_beside_the_program};
-pub(crate) use detect::{bare_name, is_test_node};
+pub(crate) use detect::{bare_name, is_extra_binary_root, is_test_node};
 
 /// What kind of entry point a node is. Kinds are ordered from the one that
 /// most surely means "execution starts here" to the one that least does.
@@ -207,16 +207,14 @@ impl Detectors {
                 }
             }
         }
-        let mut out: Vec<EntryPoint> = best.into_values().collect();
-        let beside = |e: &EntryPoint| {
-            cx.graph
-                .node(&e.node)
-                .and_then(|n| n.file.as_deref())
-                .is_some_and(is_beside_the_program)
-        };
-        if out.iter().any(|e| !beside(e)) {
-            out.retain(|e| !beside(e));
-        }
+        let (beside, program): (Vec<EntryPoint>, Vec<EntryPoint>) =
+            best.into_values().partition(|e| {
+                cx.graph
+                    .node(&e.node)
+                    .and_then(|n| n.file.as_deref())
+                    .is_some_and(is_beside_the_program)
+            });
+        let mut out = if program.is_empty() { beside } else { program };
         out.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.node.cmp(&b.node)));
         out
     }

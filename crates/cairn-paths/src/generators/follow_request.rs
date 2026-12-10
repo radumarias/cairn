@@ -66,7 +66,7 @@ use cairn_core::{
 
 use super::step::{lines, minutes_for_lines, source_of, step_id};
 use super::{Curriculum, GeneratedPath};
-use crate::entry::{Context, Detectors, EntryPoint, bare_name, is_test_node};
+use crate::entry::{Context, Detectors, EntryPoint, bare_name, is_extra_binary_root, is_test_node};
 use crate::order::{MIN_INFERRED_SCORE, Order};
 
 /// The id of the Follow a request path.
@@ -83,13 +83,6 @@ pub const HUB_MIN_CALLERS: usize = 5;
 
 /// ...in at least this many files is a utility hub, never a hop on the chain.
 pub const HUB_MIN_FILES: usize = 3;
-
-/// Whether `file` is in a Cargo package's `src/bin/`: an extra binary, such
-/// as a helper or a stand-in for tests, rather than the package's own
-/// `src/main.rs`.
-fn is_extra_binary(file: &str) -> bool {
-    file.starts_with("src/bin/") || file.contains("/src/bin/")
-}
 
 /// The step id of a node on the Follow a request path.
 pub fn follow_request_step_id(node: &NodeId) -> String {
@@ -242,23 +235,24 @@ impl<'a> Curriculum<'a> {
             .detect(&self.entry_context())
             .into_iter()
             .map(|e| {
-                let value = calls.value(&e.node);
                 let moves = calls.next(&e.node, &BTreeSet::new()).is_some();
                 let extra_bin = self
                     .node(&e.node)
                     .and_then(|n| n.file.as_deref())
-                    .is_some_and(is_extra_binary);
-                (e, moves, extra_bin, value)
+                    .is_some_and(is_extra_binary_root);
+                // Smallest first: moves, kind, own binary, furthest, id.
+                let key = (
+                    !moves,
+                    e.kind,
+                    extra_bin,
+                    std::cmp::Reverse(calls.value(&e.node)),
+                    e.node.clone(),
+                );
+                (key, e)
             })
-            .min_by(|(a, am, ax, av), (b, bm, bx, bv)| {
-                bm.cmp(am)
-                    .then(a.kind.cmp(&b.kind))
-                    .then(ax.cmp(bx))
-                    .then(bv.cmp(av))
-                    .then_with(|| a.node.cmp(&b.node))
-            })
-            .filter(|(_, moves, _, _)| *moves)?
-            .0;
+            .min_by(|(a, _), (b, _)| a.cmp(b))
+            .filter(|((stuck, ..), _)| !stuck)?
+            .1;
         Some(calls.follow(self, entry))
     }
 

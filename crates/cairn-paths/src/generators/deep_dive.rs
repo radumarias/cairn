@@ -25,7 +25,7 @@ use cairn_core::{
 
 use super::step::{dedup, is_test, minutes_for_lines, placement, well_formed};
 use super::{Curriculum, GeneratedPath, area_deep_dive_id, deep_dive_step_id};
-use crate::order::Order;
+use crate::order::{Entry, Order};
 
 /// How many symbols one step names after its file.
 const SYMBOLS_PER_FILE: usize = 3;
@@ -33,21 +33,32 @@ const SYMBOLS_PER_FILE: usize = 3;
 /// The most files one area deep dive walks through.
 pub const MAX_DEEP_DIVE_STEPS: usize = 12;
 
-/// The files of `order` a deep dive walks through: all of them when there
-/// are at most [`MAX_DEEP_DIVE_STEPS`], else the most connected ones.
-fn chosen(order: &Order<HierarchyId>) -> HashSet<&HierarchyId> {
-    let mut all: Vec<&crate::order::Entry<HierarchyId>> = order.entries().iter().collect();
-    if all.len() > MAX_DEEP_DIVE_STEPS {
-        let links = |id: &HierarchyId| order.depends_on(id).len() + order.dependents(id).len();
-        all.sort_by(|a, b| {
-            links(&b.id)
-                .cmp(&links(&a.id))
-                .then_with(|| b.rank.total_cmp(&a.rank))
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        all.truncate(MAX_DEEP_DIVE_STEPS);
+/// The files of `order` a deep dive walks through, in reading order: all of
+/// them when there are at most [`MAX_DEEP_DIVE_STEPS`], else the most
+/// connected ones.
+fn chosen(order: &Order<HierarchyId>) -> Vec<&Entry<HierarchyId>> {
+    let entries = order.entries();
+    if entries.len() <= MAX_DEEP_DIVE_STEPS {
+        return entries.iter().collect();
     }
-    all.into_iter().map(|e| &e.id).collect()
+    let mut ranked: Vec<(usize, usize)> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            (
+                i,
+                order.depends_on(&e.id).len() + order.dependents(&e.id).len(),
+            )
+        })
+        .collect();
+    ranked.sort_by(|(a, la), (b, lb)| {
+        lb.cmp(la)
+            .then_with(|| entries[*b].rank.total_cmp(&entries[*a].rank))
+            .then_with(|| entries[*a].id.cmp(&entries[*b].id))
+    });
+    ranked.truncate(MAX_DEEP_DIVE_STEPS);
+    ranked.sort_unstable();
+    ranked.into_iter().map(|(i, _)| &entries[i]).collect()
 }
 
 /// The order of an area's files. A file depends on another file of the area
@@ -104,11 +115,8 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
 
     let chosen = chosen(order);
     let mut steps = Vec::with_capacity(chosen.len());
-    let mut why: Vec<String> = Vec::with_capacity(chosen.len());
-    for entry in order.entries() {
-        if !chosen.contains(&entry.id) {
-            continue;
-        }
+    let mut why = Vec::with_capacity(chosen.len());
+    for &entry in &chosen {
         let Some(file) = c.tree.get(&entry.id) else {
             continue;
         };
@@ -270,11 +278,14 @@ mod tests {
             deps.push((id(i), id(i % 11 + 1)));
         }
         let order = Order::new((0..n).map(id), deps);
-        let got = chosen(&order);
+        let got: Vec<&HierarchyId> = chosen(&order).into_iter().map(|e| &e.id).collect();
         assert_eq!(got.len(), MAX_DEEP_DIVE_STEPS);
         for i in 0..12 {
-            assert!(got.contains(&id(i)), "f{i:02} missing from {got:?}");
+            assert!(got.contains(&&id(i)), "f{i:02} missing from {got:?}");
         }
+        // Still in reading order.
+        let at = |x: &HierarchyId| order.position(x).unwrap();
+        assert!(got.windows(2).all(|w| at(w[0]) < at(w[1])));
         // A small area is read whole.
         let small = Order::new((0..5).map(id), [(id(1), id(0))]);
         assert_eq!(chosen(&small).len(), 5);

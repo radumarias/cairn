@@ -62,6 +62,18 @@ fn is_binary_root(file: &str) -> bool {
     }
 }
 
+/// Whether `file` is the root of an extra binary of a Cargo package
+/// (`src/bin/<name>.rs` or `src/bin/<name>/main.rs`), such as a helper or a
+/// stand-in for tests, rather than the package's own `src/main.rs`.
+pub(crate) fn is_extra_binary_root(file: &str) -> bool {
+    let segments: Vec<&str> = file.split('/').collect();
+    match segments.as_slice() {
+        [.., "src", "bin", name] => name.ends_with(".rs"),
+        [.., "src", "bin", _, "main.rs"] => true,
+        _ => false,
+    }
+}
+
 /// Whether `file` holds code that runs at build time or apart from the
 /// program: a Cargo build script, an example or a benchmark. Its `main` is
 /// not where a request starts.
