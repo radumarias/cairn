@@ -343,7 +343,8 @@ function firstLine(text: string | null | undefined): string | null {
   return line || null;
 }
 
-function plural(n: number, one: string, many = `${one}s`): string {
+/** `1 step`, `2 steps`, `1,000 steps`. */
+export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 }
 

@@ -59,7 +59,10 @@
   <header class="bar">
     <div>
       <h2 id="domain-title">Domains</h2>
-      <p class="lead">What the product does, in its own words, as a local agent read the graph. Every domain and step cites the code it rests on.</p>
+      <p class="lead">
+        What the product does, in its own words,
+        {ready ? "as a local agent read the graph. Every domain and step cites the code it rests on." : "once a local agent has read the graph."}
+      </p>
     </div>
     {#if ready}
       <span class="status" data-status={ready.status}>

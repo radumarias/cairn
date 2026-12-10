@@ -35,4 +35,11 @@ export interface CanvasView {
   crumbHref?: (crumb: Crumb) => string | null;
   /** The fragment the toolbar tab links to, given the selection (the map opens at it). */
   href?: (selection: string | null) => string;
+  /**
+   * The view is about the whole repository (the Domain view): the canvas's
+   * trail, scope and selection do not apply to it, so the breadcrumb stops at
+   * the repository, Esc does not walk the hidden trail, and Info shows no
+   * scope and only a node opened while the view is open.
+   */
+  wholeRepo?: boolean;
 }

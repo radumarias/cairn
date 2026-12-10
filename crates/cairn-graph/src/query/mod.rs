@@ -19,7 +19,7 @@ mod search;
 mod trace;
 
 pub use neighbours::{Affected, affected, callees, callers, neighbours, outline, tests_for};
-pub use search::search;
+pub use search::{search, search_with};
 pub use trace::trace;
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { where } from "../trace/where";
   import { tick } from "svelte";
   import { get, type Schemas } from "../../api/client";
   import { openNode } from "./nav";
@@ -216,7 +217,8 @@
             <button type="button" class:active={i === active} onclick={() => choose(n)} onmousemove={() => (active = i)}>
               <span class="kind">{n.kind}</span>
               <span class="label">{n.label}</span>
-              <span class="path muted">{n.file}</span>
+              <!-- The line tells apart two symbols of one name in one file (a trait method and its impl). -->
+              <span class="path muted">{n.file ? where(n) : ""}</span>
             </button>
           </li>
         {/each}

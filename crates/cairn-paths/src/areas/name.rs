@@ -21,17 +21,50 @@ const BANNED: &str = "Community";
 
 /// One name per draft, in the same order, all different.
 pub(crate) fn names(tree: &Hierarchy, drafts: &[Draft]) -> Vec<String> {
-    let mut names: Vec<String> = drafts.iter().map(|d| name(tree, d, false)).collect();
+    let clean = |n: String| n.replace(BANNED, &BANNED.to_lowercase());
+    let mut names: Vec<String> = drafts.iter().map(|d| clean(name(tree, d, false))).collect();
+    // Equal names: members by their full paths.
+    rename_equal(&mut names, drafts, |d, _| clean(name(tree, d, true)));
+    // Areas still named after the same directory: it and their largest member.
+    rename_equal(&mut names, drafts, |d, n| {
+        dir_and_largest(tree, d).map_or_else(|| n.to_owned(), clean)
+    });
+    unique(names)
+}
+
+/// Gives every name that more than one area has the name `rename` makes
+/// from the area and its current name.
+fn rename_equal(
+    names: &mut [String],
+    drafts: &[Draft],
+    mut rename: impl FnMut(&Draft, &str) -> String,
+) {
     let mut seen: HashMap<String, usize> = HashMap::new();
-    for n in &names {
+    for n in names.iter() {
         *seen.entry(n.clone()).or_insert(0) += 1;
     }
     for (d, n) in drafts.iter().zip(names.iter_mut()) {
         if seen[n.as_str()] > 1 {
-            *n = name(tree, d, true);
+            *n = rename(d, n);
         }
     }
-    unique(names)
+}
+
+/// `dir: largest` for an area of several members named after the directory
+/// that holds them (`crates/x: router`); `None` for any other area.
+fn dir_and_largest(tree: &Hierarchy, draft: &Draft) -> Option<String> {
+    if draft.members.len() < 2 {
+        return None;
+    }
+    let dir = common_dir(tree, &draft.members)?;
+    // The largest member; the earliest wins a tie, as for the area's id.
+    let largest = draft
+        .members
+        .iter()
+        .filter_map(|m| tree.get(m))
+        .rev()
+        .max_by_key(|m| tree.size(&m.id))?;
+    Some(format!("{dir}: {}", piece(tree, largest)))
 }
 
 /// The names, the first of equal ones kept and the others numbered with the
@@ -53,9 +86,76 @@ pub(crate) fn unique(names: Vec<String>) -> Vec<String> {
     out
 }
 
-/// The largest one or two members, then how many more: `a`, `a and b`,
-/// `a, b and 3 more`. `qualified` names members by their full path.
+/// An area's name. An area of several members is named after the directory
+/// or package that holds them all (`crates/cairn-paths`, `ui/src/features`),
+/// going up past directories whose name says nothing (`src`); when only the
+/// repository holds them all, after its largest member (`service`). An area
+/// of one member is named after it. `qualified` names members by their full
+/// path, to tell equal names apart; a directory's name is already its full
+/// path, so [`names`] adds the largest member to it when that is not enough.
 fn name(tree: &Hierarchy, draft: &Draft, qualified: bool) -> String {
+    if draft.members.len() > 1
+        && let Some(dir) = common_dir(tree, &draft.members)
+    {
+        return dir;
+    }
+    member_name(tree, draft, qualified)
+}
+
+/// The path of the deepest directory or package that holds every member,
+/// above any directory whose last segment says nothing (`src`, `lib`); a
+/// package is named by its path whatever its last segment. `None` when that
+/// is the repository or its root package.
+fn common_dir(tree: &Hierarchy, members: &[HierarchyId]) -> Option<String> {
+    let chains: Vec<Vec<&HierarchyItem>> = members.iter().map(|m| tree.ancestors(m)).collect();
+    let first = chains.first()?;
+    // The deepest item every chain shares, members themselves excluded.
+    let mut at = None;
+    for (depth, item) in first.iter().enumerate() {
+        let shared = chains
+            .iter()
+            .all(|c| c.get(depth).is_some_and(|i| i.id == item.id) && c.len() > depth + 1);
+        if !shared {
+            break;
+        }
+        at = Some(depth);
+    }
+    let item = first[at?];
+    if is_top(item) {
+        return None;
+    }
+    let mut path = item
+        .id
+        .as_str()
+        .split_once(':')
+        .map_or(item.id.as_str(), |(_, p)| p);
+    if item.level == HierarchyLevel::Package {
+        return Some(path.to_owned());
+    }
+    // Up the path, not the items: a module shown as one item (`server/src`)
+    // still has a directory above its last segment (`server`).
+    loop {
+        let last = path.rsplit('/').next().unwrap_or(path);
+        if !GENERIC_DIRS.contains(&last) {
+            return Some(path.to_owned());
+        }
+        path = path.rsplit_once('/')?.0;
+        if tree.get(&HierarchyId::new(format!("pkg:{path}"))).is_some() {
+            return Some(path.to_owned());
+        }
+    }
+}
+
+/// Whether an item is the repository or its root package, which name nothing.
+fn is_top(item: &HierarchyItem) -> bool {
+    item.level == HierarchyLevel::Repo || item.id.as_str() == ROOT_PACKAGE_ID
+}
+
+/// The name of an area from its members: the largest one, inside its package
+/// when the area is part of one (`crates/x: router`, or `crates/x` for the
+/// package's root file). `qualified` names the largest one or two by their
+/// full path, then how many more (`a/f.rs, b/f.rs and 1 more`).
+fn member_name(tree: &Hierarchy, draft: &Draft, qualified: bool) -> String {
     let mut members: Vec<&HierarchyItem> =
         draft.members.iter().filter_map(|m| tree.get(m)).collect();
     // Stable: equal sizes keep pre-order.
@@ -69,17 +169,31 @@ fn name(tree: &Hierarchy, draft: &Draft, qualified: bool) -> String {
     if full {
         pieces = members.iter().map(|m| full_path(tree, m)).collect();
     }
-    let list = match pieces.as_slice() {
-        [] => String::from("code"),
-        [a] => a.clone(),
-        [a, b] => format!("{a} and {b}"),
-        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
+    let list = match (qualified, pieces.as_slice()) {
+        (_, []) => String::from("code"),
+        // Unqualified, the largest member names the area.
+        (false, [a, ..]) | (true, [a]) => a.clone(),
+        (true, [a, b]) => format!("{a} and {b}"),
+        (true, [a, b, rest @ ..]) => format!("{a}, {b} and {} more", rest.len()),
     };
-    let name = match shared_package(tree, draft) {
-        Some(package) if !full => format!("{package}: {list}"),
+    match shared_package(tree, draft) {
+        // `crates/x/src/lib.rs` in package `crates/x` is the package itself;
+        // another path inside it is named from the package down.
+        Some(package) if !full => match list.strip_prefix(&format!("{package}/")) {
+            Some(rest) if is_root_file(rest) => package,
+            Some(rest) => format!("{package}: {rest}"),
+            None => format!("{package}: {list}"),
+        },
         _ => list,
-    };
-    name.replace(BANNED, &BANNED.to_lowercase())
+    }
+}
+
+/// Whether a path inside a package is its root file: `src/lib.rs`,
+/// `lib.rs`, `src/index.ts`, `__init__.py` and the like (a file whose stem
+/// says nothing; `main.rs` names itself, so it is not one).
+fn is_root_file(path: &str) -> bool {
+    let path = path.strip_prefix("src/").unwrap_or(path);
+    !path.contains('/') && GENERIC_STEMS.contains(&stem(path))
 }
 
 /// The short name of one member.
@@ -92,6 +206,14 @@ fn piece(tree: &Hierarchy, item: &HierarchyItem) -> String {
                 return named_ancestor(tree, item);
             }
             stem.to_owned()
+        }
+        HierarchyLevel::Module => {
+            let last = item.label.rsplit('/').next().unwrap_or(&item.label);
+            if GENERIC_DIRS.contains(&last) {
+                // `src` says nothing; `ui/src` does.
+                return named_ancestor(tree, item);
+            }
+            item.label.clone()
         }
         _ => item.label.clone(),
     }
@@ -125,7 +247,7 @@ fn named_ancestor(tree: &Hierarchy, item: &HierarchyItem) -> String {
     let mut labels = vec![item.label.as_str()];
     let mut at = tree.parent(&item.id);
     while let Some(p) = at {
-        if p.level == HierarchyLevel::Repo || p.id.as_str() == ROOT_PACKAGE_ID {
+        if is_top(p) {
             break;
         }
         labels.push(&p.label);
@@ -153,7 +275,7 @@ fn full_path(tree: &Hierarchy, item: &HierarchyItem) -> String {
     let chain = tree.ancestors(&item.id);
     let labels: Vec<&str> = chain
         .iter()
-        .filter(|i| i.level != HierarchyLevel::Repo && i.id.as_str() != ROOT_PACKAGE_ID)
+        .filter(|i| !is_top(i))
         .map(|i| i.label.as_str())
         .collect();
     if labels.is_empty() {

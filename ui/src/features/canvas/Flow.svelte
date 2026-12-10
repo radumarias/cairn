@@ -237,13 +237,15 @@
     build();
   });
 
-  async function fit(instant: boolean) {
+  async function fit(instant: boolean, only?: readonly string[]) {
     await tick();
     await new Promise((r) => requestAnimationFrame(() => r(null)));
-    const focus = ui.focused.size ? [...ui.focused].map((id) => ({ id })) : undefined;
-    // Room for the level header above and the controls and minimap below.
+    const cards = only ?? [...ui.focused];
+    const focus = cards.length ? cards.map((id) => ({ id })) : undefined;
+    // Room for the level header above and the controls and minimap below,
+    // and for a floating panel (the Path tool) on the right.
     await flow.fitView({
-      padding: { top: "64px", bottom: "56px", left: "32px", right: "32px" },
+      padding: { top: "64px", bottom: "56px", left: "32px", right: `${32 + canvasHooks.inset}px` },
       maxZoom: 1,
       minZoom: 0.15,
       duration: instant ? 0 : 220,
@@ -258,16 +260,36 @@
     return lv.blocks.flatMap((b) => [b.card, ...b.inner]);
   }
 
+  /** The ids of the cards on screen that stand for `ids` (card ids or node ids). */
+  function cardsFor(lv: Level | null, ids: readonly string[]): string[] {
+    const want = new Set(ids);
+    return (lv ? cardsOf(lv) : []).filter((c) => want.has(c.id) || (c.node !== null && want.has(c.node))).map((c) => c.id);
+  }
+
   // A tour step asked to focus some cards: ring them and fit the view to them.
   $effect(() => {
     const f = canvasHooks.focus;
     const lv = level;
     untrack(() => {
-      const ids = new Set(f?.ids ?? []);
-      ui.focused = new Set(
-        (lv ? cardsOf(lv) : []).filter((c) => ids.has(c.id) || (c.node !== null && ids.has(c.node))).map((c) => c.id),
-      );
+      ui.focused = new Set(cardsFor(lv, f?.ids ?? []));
       if (f && ui.focused.size) void fit(false);
+    });
+  });
+
+  // A tool asked to show some cards (the Path tool's route): fit to them once,
+  // with no ring; a level that comes later fits as usual.
+  // A canvas drawn again (a live refresh) does not take up a route asked of the one before.
+  let fittedSeq = untrack(() => canvasHooks.fitTo?.seq ?? 0);
+  $effect(() => {
+    const f = canvasHooks.fitTo;
+    const lv = level;
+    untrack(() => {
+      // Asked once, on the level on screen: a level opened later fits as usual,
+      // even when the route has cards there.
+      if (!f || f.seq === fittedSeq || !lv) return;
+      fittedSeq = f.seq;
+      const cards = cardsFor(lv, f.ids);
+      if (cards.length) void fit(false, cards);
     });
   });
 

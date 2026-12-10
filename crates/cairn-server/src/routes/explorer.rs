@@ -137,10 +137,14 @@ async fn search_nodes(
     let snap = state.snapshot();
     let graph = snap.graph();
     // The graph's own nodes are not enriched, so the kind is filtered here.
-    let found = match q.kind {
-        None => query::search(graph, &q.q, None, limit),
-        Some(_) => query::search(graph, &q.q, None, graph.node_count().max(1)),
+    // Signatures come from enrichment, so `save note` finds `fn save(.., note: Note)`.
+    let signature = |n: &cairn_core::Node| snap.node(&n.id).and_then(|e| e.signature.as_deref());
+    let cap = if q.kind.is_some() {
+        graph.node_count().max(1)
+    } else {
+        limit
     };
+    let found = query::search_with(graph, &q.q, None, cap, &signature);
     let nodes = found
         .nodes
         .into_iter()

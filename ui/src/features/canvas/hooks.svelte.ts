@@ -44,6 +44,10 @@ class CanvasHooks {
    * Returns true when it used the click, so the canvas does not open the card.
    */
   picker = $state.raw<((card: Card) => boolean) | null>(null);
+  /** Cards to fit the view to without ringing them, as `focus`; the Path tool shows its route this way. */
+  fitTo = $state.raw<{ ids: string[]; seq: number } | null>(null);
+  /** Pixels a floating panel covers on the canvas's right edge: fitting leaves them clear. */
+  inset = $state(0);
   #seq = 0;
 
   add(o: CanvasOverlay): () => void {
@@ -55,6 +59,10 @@ class CanvasHooks {
 
   setFocus(ids: readonly string[] | null): void {
     this.focus = ids && ids.length ? { ids: [...ids], seq: ++this.#seq } : null;
+  }
+
+  setFitTo(ids: readonly string[] | null): void {
+    this.fitTo = ids && ids.length ? { ids: [...ids], seq: ++this.#seq } : null;
   }
 
   /** The marks of all overlays on a card, merged: the last overlay's tone and badge win. */
@@ -90,6 +98,19 @@ export function setCanvasPicker(pick: (card: Card) => boolean): () => void {
   canvasHooks.picker = pick;
   return () => {
     if (canvasHooks.picker === pick) canvasHooks.picker = null;
+  };
+}
+
+/** Fit the canvas to these cards (card ids or node ids) without ringing them; null clears it. */
+export function fitCanvas(ids: readonly string[] | null): void {
+  canvasHooks.setFitTo(ids);
+}
+
+/** Keep `px` on the canvas's right edge clear when fitting; call the returned function to give it back. */
+export function setCanvasInset(px: number): () => void {
+  canvasHooks.inset = px;
+  return () => {
+    if (canvasHooks.inset === px) canvasHooks.inset = 0;
   };
 }
 

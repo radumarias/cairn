@@ -46,6 +46,17 @@ describe("tour tab", () => {
     expect(follow).toHaveTextContent("1 changed since read");
   });
 
+  it("names an area tour's kind in words and counts one step in the singular", async () => {
+    const one = { id: "area-deep-dive/area:x", kind: "area_deep_dive", title: "Deep dive: x", steps: [{ ...path.path.steps[0]!, id: "area-deep-dive/x" }] };
+    mount(fakeApi({ paths: async () => ({ paths: [one] }) as never }));
+    const tours = screen.getByRole("region", { name: "Tours" });
+    const dive = await within(tours).findByRole("button", { name: /Deep dive: x/ });
+    expect(dive).toHaveTextContent("Deep dive");
+    expect(dive).not.toHaveTextContent(/area_deep_dive/i);
+    expect(dive).toHaveTextContent("1 step ·");
+    expect(dive).not.toHaveTextContent("1 steps");
+  });
+
   it("walks a path: graph-only text, focus on the canvas, first node in Info, progress saved", async () => {
     const api = fakeApi();
     mount(api);

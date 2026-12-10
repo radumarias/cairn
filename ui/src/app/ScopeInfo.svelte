@@ -1,9 +1,12 @@
 <script lang="ts">
   import type { Schemas } from "../api/client";
   import { nodeHash, useWorkspace, type WorkspaceData } from "../lib/workspace";
+  import { viewById } from "./views";
 
   let { data }: { data: WorkspaceData } = $props();
   const ws = useWorkspace();
+  const wholeRepo = $derived(viewById(ws.view)?.wholeRepo ?? false);
+  const scope = $derived(wholeRepo ? null : ws.scope);
 
   let repo = $state<Schemas["RepoSummary"] | null>(null);
   $effect(() => {
@@ -15,7 +18,7 @@
     return () => (live = false);
   });
 
-  const area = $derived(ws.scope?.level === "area" ? (repo?.areas.find((a) => a.id === ws.scope!.id) ?? null) : null);
+  const area = $derived(scope?.level === "area" ? (repo?.areas.find((a) => a.id === scope!.id) ?? null) : null);
   const label = (id: string) => repo?.nodes.find((n) => n.id === id)?.label ?? id;
 </script>
 
@@ -35,9 +38,9 @@
       </ul>
     {/if}
   {:else}
-    {#if ws.scope && ws.scope.level !== "repo"}
-      <p class="eyebrow">{ws.scope.level}</p>
-      <h2 class="mono">{ws.scope.label}</h2>
+    {#if scope && scope.level !== "repo"}
+      <p class="eyebrow">{scope.level}</p>
+      <h2 class="mono">{scope.label}</h2>
     {:else}
       <h2>Nothing selected</h2>
     {/if}
@@ -45,7 +48,9 @@
     <ul class="hints">
       <li><span class="dot" aria-hidden="true"></span><span>Click an item on the canvas, or browse the <button type="button" class="link" onclick={() => ws.setTab("files")}>file tree</button></span></li>
       <li><span class="dot" aria-hidden="true"></span><span>Press <kbd>/</kbd> to search any symbol by name or path</span></li>
-      <li><span class="dot" aria-hidden="true"></span><span>Press <kbd>Esc</kbd> to step back up the breadcrumb</span></li>
+      {#if !wholeRepo}
+        <li><span class="dot" aria-hidden="true"></span><span>Press <kbd>Esc</kbd> to step back up the breadcrumb</span></li>
+      {/if}
     </ul>
   {/if}
 </div>

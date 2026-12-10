@@ -125,6 +125,8 @@
   }
 
   function up() {
+    // A view about the whole repository shows no breadcrumb below it: there is no level to go up.
+    if (view.wholeRepo) return;
     if (ws.trail.length > 1) return jump(ws.trail.length - 2);
     if (ws.selection === null) return;
     ws.up();
@@ -218,7 +220,7 @@
       <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
     {/snippet}
   </FilterBar>
-  <Breadcrumb trail={ws.trail} onjump={jump} />
+  <Breadcrumb trail={view.wholeRepo ? ws.trail.slice(0, 1) : ws.trail} onjump={jump} />
   <div class="body">
     <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id} data-persona={ws.persona}>
       {#key live.version}

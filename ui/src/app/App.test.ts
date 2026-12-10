@@ -422,3 +422,22 @@ describe("mode help", () => {
     expect(crumbs()).toHaveLength(6);
   });
 });
+
+describe("domain view", () => {
+  it("hides the canvas's trail and node, Esc leaves the trail alone, and a node opened there shows in Info", async () => {
+    at("#/node?id=router_router_route");
+    render(App);
+    await waitFor(() => expect(crumbs()).toHaveLength(6));
+    expect(await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ })).toBeInTheDocument();
+    await go("#/domain");
+    await waitFor(() => expect(crumbs()).toEqual(["pebble"]));
+    expect(await screen.findByRole("heading", { level: 2, name: "Nothing selected" })).toBeInTheDocument();
+    // No breadcrumb is shown below the repository: Esc does not walk the hidden one.
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(location.hash).toBe("#/domain");
+    // A node opened from the view (a cited chip) shows in Info.
+    await go("#/node?id=router_rs");
+    expect(await screen.findByRole("heading", { level: 2, name: /router\.rs/ })).toBeInTheDocument();
+    expect(crumbs()).toEqual(["pebble"]);
+  });
+});

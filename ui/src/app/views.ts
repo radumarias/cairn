@@ -35,7 +35,7 @@ export const canvasViews: CanvasView[] = [
     primary: PRIMARY.has(r.id),
     ...extra[r.id],
   })),
-  { id: "domain", label: "Domains", component: DomainView, primary: false },
+  { id: "domain", label: "Domains", component: DomainView, primary: false, wholeRepo: true },
 ];
 
 export const DEFAULT_VIEW = canvasViews[0]!.id;
