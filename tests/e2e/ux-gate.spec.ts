@@ -282,7 +282,8 @@ for (const t of TARGETS) {
       await tour.getByRole("button", { name: "Next" }).click();
       await expect(tour.getByText(/^Step 2 of /)).toBeVisible();
       await expect(tour).toContainText(/calls/);
-      await expect(tour).toContainText(/(extracted|inferred) \d\.\d\d/);
+      // An extracted hop shows no score; an inferred one shows its score.
+      await expect(tour).toContainText(/\bextracted\b|inferred \d\.\d\d/);
       if (t.knownIssue?.tourRing) test.info().annotations.push({ type: "known issue", description: t.knownIssue.tourRing });
       else await expect(page.locator("[data-card]").getByText("step 2", { exact: true }).first()).toBeVisible();
 
