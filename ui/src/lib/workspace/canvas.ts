@@ -38,7 +38,8 @@ export interface CanvasView {
   /**
    * The view is about the whole repository (the Domain view): the canvas's
    * trail, scope and selection do not apply to it, so the breadcrumb stops at
-   * the repository and Info shows the repository.
+   * the repository, Esc does not walk the hidden trail, and Info shows no
+   * scope and only a node opened while the view is open.
    */
   wholeRepo?: boolean;
 }

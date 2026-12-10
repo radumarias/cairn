@@ -125,6 +125,8 @@
   }
 
   function up() {
+    // A view about the whole repository shows no breadcrumb below it: there is no level to go up.
+    if (view.wholeRepo) return;
     if (ws.trail.length > 1) return jump(ws.trail.length - 2);
     if (ws.selection === null) return;
     ws.up();

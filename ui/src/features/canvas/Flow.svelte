@@ -278,16 +278,18 @@
 
   // A tool asked to show some cards (the Path tool's route): fit to them once,
   // with no ring; a level that comes later fits as usual.
-  let fittedSeq = 0;
+  // A canvas drawn again (a live refresh) does not take up a route asked of the one before.
+  let fittedSeq = untrack(() => canvasHooks.fitTo?.seq ?? 0);
   $effect(() => {
     const f = canvasHooks.fitTo;
     const lv = level;
     untrack(() => {
-      if (!f || f.seq === fittedSeq) return;
-      const cards = cardsFor(lv, f.ids);
-      if (!cards.length) return;
+      // Asked once, on the level on screen: a level opened later fits as usual,
+      // even when the route has cards there.
+      if (!f || f.seq === fittedSeq || !lv) return;
       fittedSeq = f.seq;
-      void fit(false, cards);
+      const cards = cardsFor(lv, f.ids);
+      if (cards.length) void fit(false, cards);
     });
   });
 

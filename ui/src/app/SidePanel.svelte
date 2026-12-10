@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import DiffPanel from "../features/diff/DiffPanel.svelte";
   import NodeView from "../features/node/Route.svelte";
   import TourTab from "../features/tour/TourTab.svelte";
@@ -11,6 +12,24 @@
 
   let { data }: { data: WorkspaceData } = $props();
   const ws = useWorkspace();
+
+  // A view about the whole repository (the Domain view) hides the node the
+  // canvas had open when the view opened, but shows one opened from there
+  // (a cited chip, a tour step, the file tree).
+  const wholeRepo = $derived(viewById(ws.view)?.wholeRepo ?? false);
+  let carried = $state<string | null>(null);
+  $effect.pre(() => {
+    const whole = wholeRepo;
+    untrack(() => (carried = whole ? ws.selection : null));
+  });
+  // Once the reader opens something else there, any node shows, the carried one too.
+  $effect.pre(() => {
+    const selection = ws.selection;
+    untrack(() => {
+      if (carried !== null && selection !== carried) carried = null;
+    });
+  });
+  const shown = $derived(wholeRepo && ws.selection === carried ? null : ws.selection);
 
   const LABEL: Record<PanelTab, string> = { info: "Info", files: "Files", tour: "Tour" };
   const order = $derived(tabOrder(ws.persona));
@@ -49,9 +68,9 @@
 
   <div class="body" role="tabpanel" id="panel-{ws.tab}" aria-labelledby="tab-{ws.tab}" tabindex="-1">
     {#if ws.tab === "info"}
-      {#if ws.selection && !viewById(ws.view)?.wholeRepo}
+      {#if shown}
         {#key live.version}
-          <NodeView id={ws.selection} />
+          <NodeView id={shown} />
         {/key}
       {:else}
         <ScopeInfo {data} />

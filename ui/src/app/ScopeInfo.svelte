@@ -5,7 +5,8 @@
 
   let { data }: { data: WorkspaceData } = $props();
   const ws = useWorkspace();
-  const scope = $derived(viewById(ws.view)?.wholeRepo ? null : ws.scope);
+  const wholeRepo = $derived(viewById(ws.view)?.wholeRepo ?? false);
+  const scope = $derived(wholeRepo ? null : ws.scope);
 
   let repo = $state<Schemas["RepoSummary"] | null>(null);
   $effect(() => {
@@ -47,7 +48,9 @@
     <ul class="hints">
       <li><span class="dot" aria-hidden="true"></span><span>Click an item on the canvas, or browse the <button type="button" class="link" onclick={() => ws.setTab("files")}>file tree</button></span></li>
       <li><span class="dot" aria-hidden="true"></span><span>Press <kbd>/</kbd> to search any symbol by name or path</span></li>
-      <li><span class="dot" aria-hidden="true"></span><span>Press <kbd>Esc</kbd> to step back up the breadcrumb</span></li>
+      {#if !wholeRepo}
+        <li><span class="dot" aria-hidden="true"></span><span>Press <kbd>Esc</kbd> to step back up the breadcrumb</span></li>
+      {/if}
     </ul>
   {/if}
 </div>

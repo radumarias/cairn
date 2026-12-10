@@ -467,3 +467,63 @@ fn packages_and_directories_name_their_areas() {
         ]
     );
 }
+
+/// Names never say only `src`, stop at a package whatever its last segment,
+/// see past a module shown as one item, and tell apart areas named after the
+/// same directory by their largest member (#115).
+#[test]
+fn directory_names_say_something_and_stay_apart() {
+    let mut j = GraphJson::new();
+    for path in [
+        "ui/src/a.ts",
+        "ui/src/b.ts",
+        "ui/src/c.ts",
+        "tools/t.rs",
+        "crates/x/src/a.rs",
+        "crates/x/src/b.rs",
+        "crates/x/src/c.rs",
+        "crates/x/src/d.rs",
+        "server/src/s1.rs",
+        "server/src/s2.rs",
+        "server/src/s3/q.rs",
+        "packages/lib/one.ts",
+        "packages/lib/two.ts",
+        "packages/lib/src/p.ts",
+        "packages/lib/src/q.ts",
+    ] {
+        j.file(path, None);
+    }
+    j.sym("s", "S", "ui/src/a.ts", 3, None);
+    let g = j.graph();
+    let packages: BTreeSet<String> = ["ui", "crates/x", "packages/lib"].map(str::to_owned).into();
+    let tree = Hierarchy::build_with_packages(&g, "ws", &packages);
+    let draft = |members: &[&str]| {
+        Draft::new(
+            &tree,
+            members.iter().map(|m| HierarchyId::new(*m)).collect(),
+        )
+    };
+    let drafts = [
+        draft(&["mod:ui/src", "file:tools/t.rs"]),
+        draft(&["file:crates/x/src/a.rs", "file:crates/x/src/b.rs"]),
+        draft(&["file:crates/x/src/c.rs", "file:crates/x/src/d.rs"]),
+        draft(&["file:server/src/s1.rs", "file:server/src/s2.rs"]),
+        draft(&["file:packages/lib/one.ts", "file:packages/lib/two.ts"]),
+        draft(&["file:packages/lib/src/p.ts", "file:packages/lib/src/q.ts"]),
+    ];
+    assert_eq!(
+        name::names(&tree, &drafts),
+        [
+            // The largest member, a `src` module, with the directory that names it.
+            "ui/src",
+            // Two areas of one package: each with its largest member.
+            "crates/x: a",
+            "crates/x: c",
+            // `server` holds only `src`, shown as one item.
+            "server",
+            // A package is named by its path, `lib` or not.
+            "packages/lib: one",
+            "packages/lib: p",
+        ]
+    );
+}
