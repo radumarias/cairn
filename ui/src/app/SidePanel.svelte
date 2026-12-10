@@ -7,6 +7,7 @@
   import { useWorkspace, type PanelTab, type WorkspaceData } from "../lib/workspace";
   import FilesTab from "./FilesTab.svelte";
   import ScopeInfo from "./ScopeInfo.svelte";
+  import { viewById } from "./views";
 
   let { data }: { data: WorkspaceData } = $props();
   const ws = useWorkspace();
@@ -48,8 +49,7 @@
 
   <div class="body" role="tabpanel" id="panel-{ws.tab}" aria-labelledby="tab-{ws.tab}" tabindex="-1">
     {#if ws.tab === "info"}
-      <!-- The Domain view is about the whole product, not the card the canvas had open. -->
-      {#if ws.selection && ws.view !== "domain"}
+      {#if ws.selection && !viewById(ws.view)?.wholeRepo}
         {#key live.version}
           <NodeView id={ws.selection} />
         {/key}

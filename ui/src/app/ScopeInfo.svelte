@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { Schemas } from "../api/client";
   import { nodeHash, useWorkspace, type WorkspaceData } from "../lib/workspace";
+  import { viewById } from "./views";
 
   let { data }: { data: WorkspaceData } = $props();
   const ws = useWorkspace();
-  // The Domain view is about the whole product: the canvas's scope does not apply.
-  const scope = $derived(ws.view === "domain" ? null : ws.scope);
+  const scope = $derived(viewById(ws.view)?.wholeRepo ? null : ws.scope);
 
   let repo = $state<Schemas["RepoSummary"] | null>(null);
   $effect(() => {

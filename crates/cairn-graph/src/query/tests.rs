@@ -229,7 +229,7 @@ fn search_ranks_and_returns_all_ambiguous_candidates() {
     // A word may match the signature, read from enrichment (#115).
     assert!(search(&g, "save title", None, 5).nodes.is_empty());
     let sig = |n: &cairn_core::Node| {
-        (n.id.as_str() == "save").then(|| "fn save(&mut self, title: &str)".to_owned())
+        (n.id.as_str() == "save").then_some("fn save(&mut self, title: &str)")
     };
     assert_eq!(
         ids(&search_with(&g, "save title", None, 5, &sig).nodes),

@@ -16,18 +16,18 @@ use crate::load::Graph;
 /// could not resolve, named like the real symbol), then the shorter name, then
 /// label, then id.
 pub fn search(g: &Graph, q: &str, kind: Option<NodeKind>, limit: usize) -> SearchResults {
-    search_with(g, q, kind, limit, &|n| n.signature.clone())
+    search_with(g, q, kind, limit, &|n| n.signature.as_deref())
 }
 
 /// As [`search`], with each node's signature read by `signature`: the
 /// graph's own nodes carry none until enrichment, which a caller may hold
 /// apart from the graph.
-pub fn search_with(
-    g: &Graph,
+pub fn search_with<'g>(
+    g: &'g Graph,
     q: &str,
     kind: Option<NodeKind>,
     limit: usize,
-    signature: &dyn Fn(&cairn_core::Node) -> Option<String>,
+    signature: &dyn Fn(&'g cairn_core::Node) -> Option<&'g str>,
 ) -> SearchResults {
     let words: Vec<String> = q
         .split_whitespace()
@@ -44,10 +44,16 @@ pub fn search_with(
             let label = n.label.to_lowercase();
             let label = normalise(&label);
             let file = n.file.as_deref().map(str::to_lowercase);
-            let signature = signature(n).map(|s| s.to_lowercase());
+            // Lower-cased only when a word reaches the signature tier.
+            let lowered = std::cell::OnceCell::new();
+            let sig = || {
+                lowered
+                    .get_or_init(|| signature(n).map(str::to_lowercase))
+                    .as_deref()
+            };
             words
                 .iter()
-                .map(|w| word_score(w, label, file.as_deref(), signature.as_deref()))
+                .map(|w| word_score(w, label, file.as_deref(), &sig))
                 .min()
                 .filter(|&s| s > 0)
                 .map(|s| (s, n))
@@ -71,7 +77,12 @@ pub fn search_with(
     }
 }
 
-fn word_score(w: &str, label: &str, file: Option<&str>, signature: Option<&str>) -> u32 {
+fn word_score<'s>(
+    w: &str,
+    label: &str,
+    file: Option<&str>,
+    signature: &dyn Fn() -> Option<&'s str>,
+) -> u32 {
     if label == w {
         100
     } else if label.starts_with(w) {
@@ -84,7 +95,7 @@ fn word_score(w: &str, label: &str, file: Option<&str>, signature: Option<&str>)
         } else {
             40
         }
-    } else if signature.is_some_and(|s| s.contains(w)) {
+    } else if signature().is_some_and(|s| s.contains(w)) {
         30
     } else if is_subsequence(w, label) {
         20

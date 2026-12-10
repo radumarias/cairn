@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { plural } from "../canvas/model";
   import { onDestroy, untrack } from "svelte";
   import { live } from "../../lib/live";
   import { useWorkspace } from "../../lib/workspace";
@@ -30,7 +31,6 @@
   onDestroy(() => tour.suspend());
 
   const KIND: Record<string, string> = { orientation: "Orientation", follow_request: "Follow a request", core_abstractions: "Core ideas", area_deep_dive: "Deep dive" };
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const minutes = (steps: readonly { minutes: number }[]) => steps.reduce((n, s) => n + s.minutes, 0);
 
   /** The text of a step with no agent: what the graph knows about each node it is about. */
@@ -180,7 +180,7 @@
             <button type="button" class="path" onclick={() => tour.start(p.id)}>
               <span class="kind">{KIND[p.kind] ?? p.kind.replaceAll("_", " ")}</span>
               <span class="title">{p.title}</span>
-              <span class="muted small">{plural(p.steps.length, "step", "steps")} · {minutes(p.steps)} min · {read} read</span>
+              <span class="muted small">{plural(p.steps.length, "step")} · {minutes(p.steps)} min · {read} read</span>
               {#if stale}<span class="chip inferred">{stale} changed since read</span>{/if}
             </button>
           </li>

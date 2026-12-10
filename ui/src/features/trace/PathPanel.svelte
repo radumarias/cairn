@@ -36,7 +36,8 @@
   // A new route: fit the view to the cards on it that this level shows.
   $effect(() => {
     const r = path.route;
-    if (r) fitCanvas(r.places.flatMap((p) => [...p]));
+    fitCanvas(r ? r.places.flatMap((p) => [...p]) : null);
+    return () => fitCanvas(null);
   });
   const lines = $derived(path.trace ? hopLines(path.trace) : []);
   const word = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;

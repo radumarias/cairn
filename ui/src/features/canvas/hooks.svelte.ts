@@ -45,7 +45,7 @@ class CanvasHooks {
    */
   picker = $state.raw<((card: Card) => boolean) | null>(null);
   /** Cards to fit the view to without ringing them, as `focus`; the Path tool shows its route this way. */
-  fitTo = $state<{ ids: string[]; seq: number } | null>(null);
+  fitTo = $state.raw<{ ids: string[]; seq: number } | null>(null);
   /** Pixels a floating panel covers on the canvas's right edge: fitting leaves them clear. */
   inset = $state(0);
   #seq = 0;

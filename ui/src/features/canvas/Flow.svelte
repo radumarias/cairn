@@ -240,8 +240,8 @@
   async function fit(instant: boolean, only?: readonly string[]) {
     await tick();
     await new Promise((r) => requestAnimationFrame(() => r(null)));
-    const ids = only ?? [...ui.focused];
-    const focus = ids.length ? ids.map((id) => ({ id })) : undefined;
+    const cards = only ?? [...ui.focused];
+    const focus = cards.length ? cards.map((id) => ({ id })) : undefined;
     // Room for the level header above and the controls and minimap below,
     // and for a floating panel (the Path tool) on the right.
     await flow.fitView({
@@ -260,27 +260,34 @@
     return lv.blocks.flatMap((b) => [b.card, ...b.inner]);
   }
 
+  /** The ids of the cards on screen that stand for `ids` (card ids or node ids). */
+  function cardsFor(lv: Level | null, ids: readonly string[]): string[] {
+    const want = new Set(ids);
+    return (lv ? cardsOf(lv) : []).filter((c) => want.has(c.id) || (c.node !== null && want.has(c.node))).map((c) => c.id);
+  }
+
   // A tour step asked to focus some cards: ring them and fit the view to them.
   $effect(() => {
     const f = canvasHooks.focus;
     const lv = level;
     untrack(() => {
-      const ids = new Set(f?.ids ?? []);
-      ui.focused = new Set(
-        (lv ? cardsOf(lv) : []).filter((c) => ids.has(c.id) || (c.node !== null && ids.has(c.node))).map((c) => c.id),
-      );
+      ui.focused = new Set(cardsFor(lv, f?.ids ?? []));
       if (f && ui.focused.size) void fit(false);
     });
   });
 
-  // A tool asked to show some cards (the Path tool's route): fit to them, no ring.
+  // A tool asked to show some cards (the Path tool's route): fit to them once,
+  // with no ring; a level that comes later fits as usual.
+  let fittedSeq = 0;
   $effect(() => {
     const f = canvasHooks.fitTo;
     const lv = level;
     untrack(() => {
-      const ids = new Set(f?.ids ?? []);
-      const cards = (lv ? cardsOf(lv) : []).filter((c) => ids.has(c.id) || (c.node !== null && ids.has(c.node)));
-      if (f && cards.length) void fit(false, cards.map((c) => c.id));
+      if (!f || f.seq === fittedSeq) return;
+      const cards = cardsFor(lv, f.ids);
+      if (!cards.length) return;
+      fittedSeq = f.seq;
+      void fit(false, cards);
     });
   });
 

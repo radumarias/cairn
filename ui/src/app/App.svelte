@@ -218,8 +218,7 @@
       <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
     {/snippet}
   </FilterBar>
-  <!-- The Domain view is about the whole product: the breadcrumb stops at the repository. -->
-  <Breadcrumb trail={view.id === "domain" ? ws.trail.slice(0, 1) : ws.trail} onjump={jump} />
+  <Breadcrumb trail={view.wholeRepo ? ws.trail.slice(0, 1) : ws.trail} onjump={jump} />
   <div class="body">
     <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id} data-persona={ws.persona}>
       {#key live.version}
