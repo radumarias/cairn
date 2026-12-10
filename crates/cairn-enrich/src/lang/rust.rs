@@ -106,6 +106,12 @@ pub enum Receiver {
         /// The function.
         func: String,
     },
+    /// A module path to a free function, as the file names it: the segments
+    /// before the function, with a first segment that a `use` of the file
+    /// binds replaced by the path it binds (`[crate, commands, serve]` for
+    /// `serve::run()` after `use crate::commands::serve`). It may start with
+    /// `crate`, `self`, `super` or a crate's name.
+    Module(Vec<String>),
     /// A type named through a path into `std`, `core` or `alloc`.
     External,
     /// Not worked out from the file.
@@ -134,8 +140,9 @@ const EXTERNAL_ROOTS: &[&str] = &["std", "core", "alloc"];
 /// traits that bound it. A name bound twice with different types, or bound by
 /// a closure parameter, a `match` arm, a `for`, an `if let` or a destructuring
 /// `let`, is [`Receiver::Unknown`] in the whole function. A call through a
-/// lowercase path (`validate::check`) is a plain function call and is left
-/// out, as graphify records those. Calls inside the arguments of a macro call
+/// lowercase path (`commands::serve::run()`) is a [`Receiver::Module`], unless
+/// the path leads into `std`, `core` or `alloc`; graphify records a plain
+/// `f()` but not a call through a module path. Calls inside the arguments of a macro call
 /// (`assert_eq!(x.f(), 1)`) are read by parsing the arguments as an expression.
 ///
 /// Like [`Language::outline`], it never panics on broken input.
@@ -151,6 +158,7 @@ pub fn call_sites(source: &str) -> Result<Vec<CallSite>, OutlineError> {
     let src = source.as_bytes();
     let mut walker = Walker {
         structs: struct_fields(root, src),
+        uses: module_uses(root, src),
         file_src: src,
         scopes: vec![Scope {
             externals: Rc::new(std_imports(root, src)),
@@ -168,6 +176,8 @@ pub fn call_sites(source: &str) -> Result<Vec<CallSite>, OutlineError> {
 /// The state of one [`call_sites`] run.
 struct Walker<'t> {
     structs: HashMap<String, StructInfo<'t>>,
+    /// What the file's `use` items bind, from [`module_uses`].
+    uses: HashMap<String, Vec<String>>,
     /// The file's text, which the struct field types point into.
     file_src: &'t [u8],
     scopes: Vec<Scope>,
@@ -225,6 +235,7 @@ impl Walker<'_> {
                     let cx = Cx {
                         scope: &self.scopes[s],
                         structs: &self.structs,
+                        uses: &self.uses,
                         src,
                         file_src: self.file_src,
                         row_offset,
@@ -314,6 +325,7 @@ struct StructInfo<'t> {
 struct Cx<'a, 't> {
     scope: &'a Scope,
     structs: &'a HashMap<String, StructInfo<'t>>,
+    uses: &'a HashMap<String, Vec<String>>,
     /// The text of the tree being walked (a macro's arguments, or the file).
     src: &'a [u8],
     /// The file's text, for struct field types.
@@ -339,7 +351,9 @@ impl Cx<'_, '_> {
             "scoped_identifier" => {
                 let name = f.child_by_field_name("name")?;
                 let path = f.child_by_field_name("path")?;
-                (name, path_receiver(path, self.scope, self.src)?)
+                let receiver = path_receiver(path, self.scope, self.src)
+                    .or_else(|| module_receiver(path, self.scope, self.uses, self.src))?;
+                (name, receiver)
             }
             _ => return None,
         };
@@ -510,6 +524,146 @@ fn use_names(tree: SyntaxNode<'_>, root: Option<&str>, src: &[u8], out: &mut Has
             _ => {}
         }
     }
+}
+
+/// The module a lowercase path before `::` names, for a call such as
+/// `commands::serve::run()`: its segments, the first one expanded through the
+/// file's `use` items. `None` for a path into `std`, `core` or `alloc`, a path
+/// through a generic parameter, or one with a segment that is not a plain
+/// lowercase name.
+fn module_receiver(
+    path: SyntaxNode<'_>,
+    scope: &Scope,
+    uses: &HashMap<String, Vec<String>>,
+    src: &[u8],
+) -> Option<Receiver> {
+    let text = text(path, src);
+    if is_external_path(text, scope) || is_associated_path(text, scope) {
+        return None;
+    }
+    let segs = path_segments(text)?;
+    if !segs.iter().all(|s| is_module_name(s)) {
+        return None;
+    }
+    let first = segs[0].as_str();
+    let mut out = match uses.get(first) {
+        Some(bound) if !matches!(first, "crate" | "self" | "super") => bound.clone(),
+        _ => vec![segs[0].clone()],
+    };
+    if out
+        .first()
+        .is_some_and(|r| EXTERNAL_ROOTS.contains(&r.as_str()))
+    {
+        return None;
+    }
+    out.extend(segs.into_iter().skip(1));
+    Some(Receiver::Module(out))
+}
+
+/// The segments of a path such as `crate::a::b`, trimmed. `None` when it is
+/// empty, has an empty segment or holds generics.
+fn path_segments(path: &str) -> Option<Vec<String>> {
+    let path = path.trim().trim_start_matches("::");
+    let segs: Vec<String> = path.split("::").map(|s| s.trim().to_owned()).collect();
+    (!segs.iter().any(String::is_empty)).then_some(segs)
+}
+
+/// Whether a path segment can name a module: `crate`, `self`, `super`, or a
+/// lowercase identifier.
+fn is_module_name(seg: &str) -> bool {
+    let mut chars = seg.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// What the file's `use` items bind that is not from `std`, `core` or
+/// `alloc`: each bound lowercase name and the full path it stands for
+/// (`serve` to `[crate, commands, serve]` for `use crate::commands::serve`,
+/// `cmd` for `use crate::commands as cmd`). Glob imports bind nothing here.
+/// Lists are walked with a stack, so nesting cannot overflow.
+fn module_uses(root: SyntaxNode<'_>, src: &[u8]) -> HashMap<String, Vec<String>> {
+    let mut out = HashMap::new();
+    let mut bind = |segs: Vec<String>, name: Option<String>| {
+        let Some(name) = name.or_else(|| segs.last().cloned()) else {
+            return;
+        };
+        if is_module_name(&name)
+            && !matches!(name.as_str(), "crate" | "self" | "super")
+            && !segs
+                .first()
+                .is_some_and(|r| EXTERNAL_ROOTS.contains(&r.as_str()))
+        {
+            out.insert(name, segs);
+        }
+    };
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.kind() != "use_declaration" {
+            let mut cursor = node.walk();
+            stack.extend(node.named_children(&mut cursor));
+            continue;
+        }
+        let Some(arg) = node.child_by_field_name("argument") else {
+            continue;
+        };
+        let mut trees: Vec<(SyntaxNode<'_>, Vec<String>)> = vec![(arg, Vec::new())];
+        while let Some((tree, prefix)) = trees.pop() {
+            let join = |p: SyntaxNode<'_>| {
+                path_segments(text(p, src)).map(|tail| {
+                    let mut segs = prefix.clone();
+                    segs.extend(tail);
+                    segs
+                })
+            };
+            match tree.kind() {
+                "scoped_identifier" | "identifier" => {
+                    if let Some(segs) = join(tree)
+                        && segs.len() > 1
+                    {
+                        bind(segs, None);
+                    }
+                }
+                "use_as_clause" => {
+                    let (Some(path), Some(alias)) = (
+                        tree.child_by_field_name("path"),
+                        tree.child_by_field_name("alias"),
+                    ) else {
+                        continue;
+                    };
+                    if let Some(segs) = join(path) {
+                        bind(segs, Some(text(alias, src).to_owned()));
+                    }
+                }
+                "scoped_use_list" => {
+                    let segs = match tree.child_by_field_name("path") {
+                        Some(p) => join(p),
+                        None => Some(prefix.clone()),
+                    };
+                    let (Some(segs), Some(list)) = (segs, tree.child_by_field_name("list")) else {
+                        continue;
+                    };
+                    let mut cursor = list.walk();
+                    for item in list.named_children(&mut cursor) {
+                        if item.kind() == "self" {
+                            bind(segs.clone(), None);
+                        } else {
+                            trees.push((item, segs.clone()));
+                        }
+                    }
+                }
+                "use_list" => {
+                    let mut cursor = tree.walk();
+                    for item in tree.named_children(&mut cursor) {
+                        trees.push((item, prefix.clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 /// The type a path before `::` names, for a call such as `Bar::new()`.
@@ -1662,9 +1816,10 @@ impl Holder {
         assert_eq!(at(16, "bump"), ty("Counter"));
         assert_eq!(at(17, "helper"), ty("Holder"));
         assert_eq!(at(18, "new"), ty("Counter"));
-        assert!(
-            !got.iter().any(|(_, n, _)| n == "free"),
-            "a module path is a plain call"
+        // A module path names the module, for the resolver (#113).
+        assert_eq!(
+            at(19, "free"),
+            Receiver::Module(vec!["crate".into(), "util".into()])
         );
         assert_eq!(at(20, "go"), Receiver::Unknown);
     }
@@ -1793,6 +1948,52 @@ fn f(a: std::sync::Arc<Counter>, b: Box<dyn Shape + Send>, c: &(impl Shape + Syn
                 func: "new".into()
             }
         );
+    }
+
+    #[test]
+    fn module_paths_expand_through_use_items() {
+        let src = "\
+use crate::commands::{self, serve as srv};
+use super::util;
+use std::fs;
+use std::{env, io::{self}};
+fn f<T: Tr>() {
+    commands::serve::run();
+    srv::start();
+    util::helper();
+    self::local();
+    super::super::up();
+    other_crate::thing();
+    fs::read();
+    env::var();
+    io::stdin();
+    std::process::exit();
+    T::make();
+    plain();
+}
+";
+        let got = sites(src);
+        let at = |name: &str| {
+            got.iter()
+                .find(|(_, n, _)| n == name)
+                .map(|(_, _, r)| r.clone())
+                .unwrap_or_else(|| panic!("no {name} in {got:#?}"))
+        };
+        let m = |p: &[&str]| Receiver::Module(p.iter().map(|s| (*s).to_owned()).collect());
+        assert_eq!(at("run"), m(&["crate", "commands", "serve"]));
+        assert_eq!(at("start"), m(&["crate", "commands", "serve"]));
+        assert_eq!(at("helper"), m(&["super", "util"]));
+        assert_eq!(at("local"), m(&["self"]));
+        assert_eq!(at("up"), m(&["super", "super"]));
+        assert_eq!(at("thing"), m(&["other_crate"]));
+        // Into std, through a generic, or a plain call: never a module path.
+        for other in ["read", "var", "stdin", "exit", "make", "plain"] {
+            assert!(
+                got.iter()
+                    .all(|(_, n, r)| n != other || !matches!(r, Receiver::Module(_))),
+                "{other}: {got:#?}"
+            );
+        }
     }
 
     #[test]

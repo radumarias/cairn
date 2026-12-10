@@ -2,7 +2,8 @@
 //!
 //! graphify 0.9.128 writes a `calls` edge for a plain function call but none
 //! for a method called on a value (`svc.create(..)`, `self.store.save(..)`) or
-//! for a function called through a type (`MemoryStore::empty()`). [`infer`]
+//! for a function called through a type (`MemoryStore::empty()`) or through a
+//! module path (`commands::serve::run()`). [`infer`]
 //! reads each Rust file's [`call_sites`](crate::lang::rust::call_sites) and
 //! resolves them against the graph's `method` and `implements` edges.
 //!
@@ -15,6 +16,7 @@
 //! | a type in the repository | that type's method of the name, or else the method of a trait the type implements | [`SCORE_TYPED`] when one method fits, [`SCORE_BY_NAME`] each when several do |
 //! | a generic or `dyn` bounded by a trait | the method of each type that implements the trait, plus the trait's own method when some implementer has none of that name | as above |
 //! | `x` after `let x = T::f(..)` | as for type `T` when `T::f` returns `Self` or `T`; by name when it returns something else | as above |
+//! | a module path (`commands::serve::run()`), through the file's `use` items, from `crate`, `self`, `super`, a child module or a workspace crate | the free function of that name in the module's file (`serve.rs` or `serve/mod.rs`) | [`SCORE_TYPED`] when one fits, [`SCORE_BY_NAME`] each when several do |
 //! | a type outside the repository (`String`, `std::process::Command`) | none | |
 //! | unknown | every method of that name in the caller's own Cargo package, when there are one to [`MAX_BY_NAME`] and the name is not one std types commonly have ([`STD_METHOD_NAMES`]) | [`SCORE_BY_NAME`] |
 //!
@@ -38,6 +40,8 @@ use crate::{match_keys, read_inside};
 pub const CONTEXT_PREFIX: &str = "cairn:";
 /// The `context` of a call resolved through the receiver's type.
 pub const CONTEXT_TYPED: &str = "cairn: call inferred from the receiver's type";
+/// The `context` of a call to a free function through a module path.
+pub const CONTEXT_PATH: &str = "cairn: call inferred from the module path";
 /// The `context` of a call resolved by the method's name alone.
 pub const CONTEXT_BY_NAME: &str = "cairn: call inferred by name only";
 /// The score of a call resolved through the receiver's type to one method.
@@ -267,30 +271,99 @@ struct Index<'n> {
     /// The directories of the Cargo packages in the graph, each `""` or
     /// ending in `/`, longest first.
     packages: Vec<String>,
+    /// Each package's crate name, as code writes it, to its directory.
+    crates: HashMap<String, String>,
+    /// The Rust files in the graph.
+    rust_files: HashSet<&'n str>,
+    /// Free functions by file, for calls through a module path.
+    functions: HashMap<&'n str, Vec<&'n Node>>,
 }
 
-/// The directories of the Cargo packages among the files of `nodes`: each
-/// `Cargo.toml` with a `[package]` table, read under `root`. Each is `""` or
-/// ends in `/`, longest first.
-fn package_dirs(root: &io::Result<PathBuf>, nodes: &[Node]) -> Vec<String> {
+/// The Cargo packages among the files of `nodes`: each `Cargo.toml` with a
+/// `[package]` table, read under `root`. Returns their directories, each `""`
+/// or ending in `/`, longest first, and each package's crate name as code
+/// writes it (`cairn_graph` for `cairn-graph`) with its directory.
+fn packages(root: &io::Result<PathBuf>, nodes: &[Node]) -> (Vec<String>, HashMap<String, String>) {
     let manifests: BTreeSet<&str> = nodes
         .iter()
         .filter_map(|n| n.file.as_deref())
         .filter(|f| *f == "Cargo.toml" || f.ends_with("/Cargo.toml"))
         .collect();
-    let mut dirs: Vec<String> = manifests
-        .into_iter()
-        .filter(|f| {
-            read_inside(root, f).is_ok_and(|b| {
-                String::from_utf8_lossy(&b)
-                    .lines()
-                    .any(|l| l.trim() == "[package]")
-            })
-        })
-        .map(|f| f.strip_suffix("Cargo.toml").unwrap_or("").to_owned())
-        .collect();
+    let mut dirs = Vec::new();
+    let mut names = HashMap::new();
+    for f in manifests {
+        let Ok(bytes) = read_inside(root, f) else {
+            continue;
+        };
+        let Some(name) = package_name(&String::from_utf8_lossy(&bytes)) else {
+            continue;
+        };
+        let dir = f.strip_suffix("Cargo.toml").unwrap_or("").to_owned();
+        if let Some(name) = name {
+            names.insert(name.replace('-', "_"), dir.clone());
+        }
+        dirs.push(dir);
+    }
     dirs.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    dirs
+    (dirs, names)
+}
+
+/// For a manifest with a `[package]` table, `Some` of the package's `name`
+/// when it is written as a plain string; `None` without the table.
+fn package_name(manifest: &str) -> Option<Option<String>> {
+    let mut in_package = false;
+    let mut found = false;
+    let mut name = None;
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            found |= in_package;
+            continue;
+        }
+        if in_package
+            && name.is_none()
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == "name"
+        {
+            let v = v.trim();
+            name = v
+                .strip_prefix('"')
+                .and_then(|v| v.split_once('"'))
+                .map(|(n, _)| n.to_owned());
+        }
+    }
+    found.then_some(name)
+}
+
+/// The directory a Rust file's child modules live in: its own directory for
+/// `mod.rs`, a crate root (`lib.rs`, `main.rs`, `build.rs`, a file directly
+/// under `src/bin`, `tests`, `examples` or `benches`), else the file's path
+/// without `.rs` (`src/commands.rs` keeps `src/commands/serve.rs`).
+fn child_dir(file: &str) -> &str {
+    let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
+    if is_crate_root(file) || name == "mod.rs" {
+        dir
+    } else {
+        file.strip_suffix(".rs").unwrap_or(file)
+    }
+}
+
+/// Whether a Rust file is the root of a crate, by Cargo's layout.
+fn is_crate_root(file: &str) -> bool {
+    let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
+    let parent = dir.rsplit('/').next().unwrap_or(dir);
+    let in_src = dir == "src" || dir.starts_with("src/") || dir.contains("/src/");
+    matches!(name, "lib.rs" | "main.rs" | "build.rs")
+        || (dir == "src/bin" || dir.ends_with("/src/bin"))
+        || (!in_src && matches!(parent, "tests" | "examples" | "benches"))
+}
+
+fn join_path(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{dir}/{name}")
+    }
 }
 
 /// The last name [`match_keys`] gives: `MemoryStore` for
@@ -352,7 +425,15 @@ impl<'n> Index<'n> {
     ) -> Self {
         let by_id: HashMap<&NodeId, &Node> = nodes.iter().map(|n| (&n.id, n)).collect();
         let mut callers: HashMap<&str, Vec<&Node>> = HashMap::new();
+        let mut functions: HashMap<&str, Vec<&Node>> = HashMap::new();
+        let mut rust_files = HashSet::new();
         for n in nodes {
+            if let Some(f) = n.file.as_deref().filter(|f| f.ends_with(".rs")) {
+                rust_files.insert(f);
+                if n.kind == NodeKind::Function {
+                    functions.entry(f).or_default().push(n);
+                }
+            }
             if matches!(
                 n.kind,
                 NodeKind::Function | NodeKind::Method | NodeKind::Test
@@ -372,8 +453,12 @@ impl<'n> Index<'n> {
             implemented: HashMap::new(),
             imports: HashMap::new(),
             existing: HashSet::new(),
-            packages: package_dirs(root, nodes),
+            packages: Vec::new(),
+            crates: HashMap::new(),
+            rust_files,
+            functions,
         };
+        (index.packages, index.crates) = packages(root, nodes);
         let mut seen_methods: HashSet<&NodeId> = HashSet::new();
         for e in edges {
             let (Some(&src), Some(&tgt)) = (index.by_id.get(&e.source), index.by_id.get(&e.target))
@@ -567,6 +652,114 @@ impl<'n> Index<'n> {
         found
     }
 
+    /// The files that define the module a child of the module of `file`
+    /// named `name`: `<dir>/name.rs` or `<dir>/name/mod.rs`, where they exist.
+    fn child_module(&self, file: &str, name: &str) -> Vec<&'n str> {
+        let dir = child_dir(file);
+        [
+            join_path(dir, &format!("{name}.rs")),
+            join_path(dir, &format!("{name}/mod.rs")),
+        ]
+        .iter()
+        .filter_map(|f| self.rust_files.get(f.as_str()).copied())
+        .collect()
+    }
+
+    /// The files of the module that holds the module of `file` (`super`):
+    /// for `a/b.rs` or `a/b/mod.rs`, `a.rs`, `a/mod.rs`, or a crate root in
+    /// `a/`, where they exist. None for a crate root.
+    fn parent_module(&self, file: &str) -> Vec<&'n str> {
+        if is_crate_root(file) {
+            return Vec::new();
+        }
+        let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
+        let dir = if file.ends_with("/mod.rs") || file == "mod.rs" {
+            dir.rsplit_once('/').map_or("", |(d, _)| d)
+        } else {
+            dir
+        };
+        let mut out: Vec<String> = ["mod.rs", "lib.rs", "main.rs"]
+            .iter()
+            .map(|n| join_path(dir, n))
+            .collect();
+        if !dir.is_empty() {
+            out.push(format!("{dir}.rs"));
+        }
+        out.iter()
+            .filter_map(|f| self.rust_files.get(f.as_str()).copied())
+            .collect()
+    }
+
+    /// The crate roots `crate::` can mean in `file`: the roots reached by
+    /// going up through [`Self::parent_module`], or `file` itself when it is one.
+    fn crate_roots(&self, file: &'n str) -> Vec<&'n str> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut todo = vec![file];
+        while let Some(f) = todo.pop() {
+            if !seen.insert(f) {
+                continue;
+            }
+            let up = self.parent_module(f);
+            if up.is_empty() {
+                out.push(f);
+            }
+            todo.extend(up);
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// The free functions named `name` in the module that `path` names from
+    /// `file` (see [`Receiver::Module`]). The path starts at `crate`, `self`,
+    /// `super`, a child module of the file's module, or a crate of the
+    /// workspace (its `src/lib.rs`), and goes down through child modules.
+    /// Modules declared inline (`mod x { .. }`) and re-exports are not
+    /// followed.
+    fn through_module(&self, file: &str, path: &[String], name: &str) -> Vec<&'n NodeId> {
+        let Some(file) = self.rust_files.get(file).copied() else {
+            return Vec::new();
+        };
+        let Some((first, rest)) = path.split_first() else {
+            return Vec::new();
+        };
+        let mut at: Vec<&'n str> = match first.as_str() {
+            "crate" => self.crate_roots(file),
+            "self" => vec![file],
+            "super" => self.parent_module(file),
+            m => {
+                let child = self.child_module(file, m);
+                if child.is_empty() {
+                    self.crates
+                        .get(m)
+                        .map(|dir| format!("{dir}src/lib.rs"))
+                        .and_then(|f| self.rust_files.get(f.as_str()).copied())
+                        .into_iter()
+                        .collect()
+                } else {
+                    child
+                }
+            }
+        };
+        for seg in rest {
+            at = at
+                .iter()
+                .flat_map(|f| match seg.as_str() {
+                    "super" => self.parent_module(f),
+                    "self" => vec![*f],
+                    m => self.child_module(f, m),
+                })
+                .collect();
+            at.sort_unstable();
+            at.dedup();
+        }
+        at.iter()
+            .flat_map(|f| self.functions.get(f).into_iter().flatten())
+            .filter(|n| key(&n.label).as_deref() == Some(name))
+            .map(|n| &n.id)
+            .collect()
+    }
+
     /// The targets of a call on a value whose type is unknown: the methods of
     /// that name in the caller's package, when few enough and not a std name.
     fn by_name(&self, file: &str, name: &str) -> Vec<&'n NodeId> {
@@ -614,6 +807,7 @@ impl<'n> Index<'n> {
                     (self.by_name(file, name), false)
                 }
             }
+            Receiver::Module(path) => (self.through_module(file, path, name), true),
             Receiver::External => (Vec::new(), true),
             Receiver::Unknown => (self.by_name(file, name), false),
         };
@@ -627,10 +821,15 @@ impl<'n> Index<'n> {
             return Vec::new();
         };
         let (targets, typed) = self.targets(file, site);
+        let typed_context = if matches!(site.receiver, Receiver::Module(_)) {
+            CONTEXT_PATH
+        } else {
+            CONTEXT_TYPED
+        };
         let (score, context) = if typed && targets.len() == 1 {
-            (SCORE_TYPED, CONTEXT_TYPED)
+            (SCORE_TYPED, typed_context)
         } else if typed {
-            (SCORE_BY_NAME, CONTEXT_TYPED)
+            (SCORE_BY_NAME, typed_context)
         } else {
             (SCORE_BY_NAME, CONTEXT_BY_NAME)
         };
@@ -786,6 +985,106 @@ fn guess(x: Thing) -> u32 { x.len(); y().area() }
             .map(|e| e.source.as_str())
             .collect();
         assert_eq!(guesses, ["many", "many", "guess", "guess", "guess"]);
+    }
+
+    /// Calls through a module path (#113): from a child module, `use`
+    /// aliases, `super`, `self`, `crate` and another crate of the workspace;
+    /// never into `std` or a crate outside the workspace, and never into a
+    /// module of the same name elsewhere in the repository.
+    #[test]
+    fn calls_through_a_module_path_resolve_to_the_module_file() {
+        let main = "\
+mod commands;
+use crate::commands::serve as srv;
+use std::fs;
+fn run() {
+    commands::serve::run();
+    commands::require_engine();
+    srv::run();
+    my_util::helper();
+    fs::read(\"x\");
+    std::fs::write(\"x\", \"\");
+    serde_json::to_string(&1);
+}
+";
+        let serve = "\
+pub fn run() {
+    super::require_engine();
+    self::local();
+    crate::commands::require_engine();
+}
+fn local() {}
+";
+        let dir = repo(&[
+            ("app/Cargo.toml", "[package]\nname = \"my-app\"\n"),
+            ("util/Cargo.toml", "[package]\nname = \"my-util\"\n"),
+            ("app/src/main.rs", main),
+            (
+                "app/src/commands/mod.rs",
+                "pub mod serve;\npub fn require_engine() {}\n",
+            ),
+            ("app/src/commands/serve.rs", serve),
+            ("util/src/lib.rs", "pub fn helper() {}\n"),
+            ("fixtures/x/src/commands/serve.rs", "pub fn run() {}\n"),
+        ]);
+        let f = NodeKind::Function;
+        let nodes = vec![
+            node(
+                "app_toml",
+                "Cargo.toml",
+                NodeKind::Unknown,
+                "app/Cargo.toml",
+                (1, 1),
+            ),
+            node(
+                "util_toml",
+                "Cargo.toml",
+                NodeKind::Unknown,
+                "util/Cargo.toml",
+                (1, 1),
+            ),
+            node("main_run", "run()", f, "app/src/main.rs", (4, 12)),
+            node(
+                "require",
+                "require_engine()",
+                f,
+                "app/src/commands/mod.rs",
+                (2, 2),
+            ),
+            node("serve_run", "run()", f, "app/src/commands/serve.rs", (1, 5)),
+            node(
+                "serve_local",
+                "local()",
+                f,
+                "app/src/commands/serve.rs",
+                (6, 6),
+            ),
+            node("helper", "helper()", f, "util/src/lib.rs", (1, 1)),
+            node(
+                "decoy",
+                "run()",
+                f,
+                "fixtures/x/src/commands/serve.rs",
+                (1, 1),
+            ),
+        ];
+        let got = infer(dir.path(), &nodes, &[]);
+        let mut pairs: Vec<_> = found(&got);
+        pairs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        assert_eq!(
+            pairs,
+            [
+                ("main_run", "helper", SCORE_TYPED),
+                ("main_run", "require", SCORE_TYPED),
+                ("main_run", "serve_run", SCORE_TYPED),
+                ("serve_run", "require", SCORE_TYPED),
+                ("serve_run", "serve_local", SCORE_TYPED),
+            ]
+        );
+        assert!(
+            got.iter()
+                .all(|e| e.context.as_deref() == Some(CONTEXT_PATH))
+        );
     }
 
     #[test]
