@@ -530,7 +530,7 @@ fn use_names(tree: SyntaxNode<'_>, root: Option<&str>, src: &[u8], out: &mut Has
 /// `commands::serve::run()`: its segments, the first one expanded through the
 /// file's `use` items. `None` for a path into `std`, `core` or `alloc`, a path
 /// through a generic parameter, or one with a segment that is not a plain
-/// lowercase name.
+/// lowercase name (or `crate`, `self`, `super`).
 fn module_receiver(
     path: SyntaxNode<'_>,
     scope: &Scope,
@@ -538,24 +538,19 @@ fn module_receiver(
     src: &[u8],
 ) -> Option<Receiver> {
     let text = text(path, src);
-    if is_external_path(text, scope) || is_associated_path(text, scope) {
+    if is_external_path(text, scope) {
         return None;
     }
+    // All lowercase, so no generic parameter or `Self` either.
     let segs = path_segments(text)?;
     if !segs.iter().all(|s| is_module_name(s)) {
         return None;
     }
-    let first = segs[0].as_str();
-    let mut out = match uses.get(first) {
-        Some(bound) if !matches!(first, "crate" | "self" | "super") => bound.clone(),
-        _ => vec![segs[0].clone()],
-    };
-    if out
-        .first()
-        .is_some_and(|r| EXTERNAL_ROOTS.contains(&r.as_str()))
-    {
-        return None;
-    }
+    // `module_uses` binds no keyword and nothing from std.
+    let mut out = uses
+        .get(&segs[0])
+        .cloned()
+        .unwrap_or_else(|| vec![segs[0].clone()]);
     out.extend(segs.into_iter().skip(1));
     Some(Receiver::Module(out))
 }

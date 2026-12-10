@@ -271,12 +271,13 @@ struct Index<'n> {
     /// The directories of the Cargo packages in the graph, each `""` or
     /// ending in `/`, longest first.
     packages: Vec<String>,
-    /// Each package's crate name, as code writes it, to its directory.
-    crates: HashMap<String, String>,
+    /// Each package's crate name, as code writes it, to its `src/lib.rs`,
+    /// for the packages whose `src/lib.rs` is in the graph.
+    crates: HashMap<String, &'n str>,
     /// The Rust files in the graph.
     rust_files: HashSet<&'n str>,
-    /// Free functions by file, for calls through a module path.
-    functions: HashMap<&'n str, Vec<&'n Node>>,
+    /// Free functions by file and name, for calls through a module path.
+    functions: HashMap<(&'n str, String), Vec<&'n NodeId>>,
 }
 
 /// The Cargo packages among the files of `nodes`: each `Cargo.toml` with a
@@ -295,11 +296,12 @@ fn packages(root: &io::Result<PathBuf>, nodes: &[Node]) -> (Vec<String>, HashMap
         let Ok(bytes) = read_inside(root, f) else {
             continue;
         };
-        let Some(name) = package_name(&String::from_utf8_lossy(&bytes)) else {
+        let manifest = String::from_utf8_lossy(&bytes);
+        if !manifest.lines().any(|l| l.trim() == "[package]") {
             continue;
-        };
+        }
         let dir = f.strip_suffix("Cargo.toml").unwrap_or("").to_owned();
-        if let Some(name) = name {
+        if let Some(name) = package_name(&manifest) {
             names.insert(name.replace('-', "_"), dir.clone());
         }
         dirs.push(dir);
@@ -308,31 +310,23 @@ fn packages(root: &io::Result<PathBuf>, nodes: &[Node]) -> (Vec<String>, HashMap
     (dirs, names)
 }
 
-/// For a manifest with a `[package]` table, `Some` of the package's `name`
-/// when it is written as a plain string; `None` without the table.
-fn package_name(manifest: &str) -> Option<Option<String>> {
+/// The `name` of a manifest's `[package]` table, when it is written as a
+/// plain string (`"x"` or `'x'`).
+fn package_name(manifest: &str) -> Option<String> {
     let mut in_package = false;
-    let mut found = false;
-    let mut name = None;
     for line in manifest.lines().map(str::trim) {
         if line.starts_with('[') {
             in_package = line == "[package]";
-            found |= in_package;
-            continue;
-        }
-        if in_package
-            && name.is_none()
+        } else if in_package
             && let Some((k, v)) = line.split_once('=')
             && k.trim() == "name"
         {
             let v = v.trim();
-            name = v
-                .strip_prefix('"')
-                .and_then(|v| v.split_once('"'))
-                .map(|(n, _)| n.to_owned());
+            let q = v.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            return v[1..].split_once(q).map(|(n, _)| n.to_owned());
         }
     }
-    found.then_some(name)
+    None
 }
 
 /// The directory a Rust file's child modules live in: its own directory for
@@ -425,13 +419,15 @@ impl<'n> Index<'n> {
     ) -> Self {
         let by_id: HashMap<&NodeId, &Node> = nodes.iter().map(|n| (&n.id, n)).collect();
         let mut callers: HashMap<&str, Vec<&Node>> = HashMap::new();
-        let mut functions: HashMap<&str, Vec<&Node>> = HashMap::new();
+        let mut functions: HashMap<(&str, String), Vec<&NodeId>> = HashMap::new();
         let mut rust_files = HashSet::new();
         for n in nodes {
             if let Some(f) = n.file.as_deref().filter(|f| f.ends_with(".rs")) {
                 rust_files.insert(f);
-                if n.kind == NodeKind::Function {
-                    functions.entry(f).or_default().push(n);
+                if n.kind == NodeKind::Function
+                    && let Some(name) = key(&n.label)
+                {
+                    functions.entry((f, name)).or_default().push(&n.id);
                 }
             }
             if matches!(
@@ -442,6 +438,16 @@ impl<'n> Index<'n> {
                 callers.entry(f).or_default().push(n);
             }
         }
+        let (packages, crate_dirs) = packages(root, nodes);
+        let crates = crate_dirs
+            .into_iter()
+            .filter_map(|(name, dir)| {
+                let lib = rust_files
+                    .get(format!("{dir}src/lib.rs").as_str())
+                    .copied()?;
+                Some((name, lib))
+            })
+            .collect();
         let mut index = Index {
             by_id,
             callers,
@@ -453,12 +459,11 @@ impl<'n> Index<'n> {
             implemented: HashMap::new(),
             imports: HashMap::new(),
             existing: HashSet::new(),
-            packages: Vec::new(),
-            crates: HashMap::new(),
+            packages,
+            crates,
             rust_files,
             functions,
         };
-        (index.packages, index.crates) = packages(root, nodes);
         let mut seen_methods: HashSet<&NodeId> = HashSet::new();
         for e in edges {
             let (Some(&src), Some(&tgt)) = (index.by_id.get(&e.source), index.by_id.get(&e.target))
@@ -656,13 +661,18 @@ impl<'n> Index<'n> {
     /// named `name`: `<dir>/name.rs` or `<dir>/name/mod.rs`, where they exist.
     fn child_module(&self, file: &str, name: &str) -> Vec<&'n str> {
         let dir = child_dir(file);
-        [
+        self.existing([
             join_path(dir, &format!("{name}.rs")),
             join_path(dir, &format!("{name}/mod.rs")),
-        ]
-        .iter()
-        .filter_map(|f| self.rust_files.get(f.as_str()).copied())
-        .collect()
+        ])
+    }
+
+    /// The paths among `paths` that are Rust files of the graph.
+    fn existing(&self, paths: impl IntoIterator<Item = String>) -> Vec<&'n str> {
+        paths
+            .into_iter()
+            .filter_map(|f| self.rust_files.get(f.as_str()).copied())
+            .collect()
     }
 
     /// The files of the module that holds the module of `file` (`super`):
@@ -672,8 +682,8 @@ impl<'n> Index<'n> {
         if is_crate_root(file) {
             return Vec::new();
         }
-        let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
-        let dir = if file.ends_with("/mod.rs") || file == "mod.rs" {
+        let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
+        let dir = if name == "mod.rs" {
             dir.rsplit_once('/').map_or("", |(d, _)| d)
         } else {
             dir
@@ -685,9 +695,7 @@ impl<'n> Index<'n> {
         if !dir.is_empty() {
             out.push(format!("{dir}.rs"));
         }
-        out.iter()
-            .filter_map(|f| self.rust_files.get(f.as_str()).copied())
-            .collect()
+        self.existing(out)
     }
 
     /// The crate roots `crate::` can mean in `file`: the roots reached by
@@ -723,40 +731,35 @@ impl<'n> Index<'n> {
         let Some((first, rest)) = path.split_first() else {
             return Vec::new();
         };
+        let step = |f: &'n str, seg: &str| match seg {
+            "super" => self.parent_module(f),
+            "self" => vec![f],
+            m => self.child_module(f, m),
+        };
         let mut at: Vec<&'n str> = match first.as_str() {
             "crate" => self.crate_roots(file),
-            "self" => vec![file],
-            "super" => self.parent_module(file),
             m => {
-                let child = self.child_module(file, m);
-                if child.is_empty() {
-                    self.crates
-                        .get(m)
-                        .map(|dir| format!("{dir}src/lib.rs"))
-                        .and_then(|f| self.rust_files.get(f.as_str()).copied())
-                        .into_iter()
-                        .collect()
+                let at = step(file, m);
+                if at.is_empty() {
+                    self.crates.get(m).copied().into_iter().collect()
                 } else {
-                    child
+                    at
                 }
             }
         };
         for seg in rest {
-            at = at
-                .iter()
-                .flat_map(|f| match seg.as_str() {
-                    "super" => self.parent_module(f),
-                    "self" => vec![*f],
-                    m => self.child_module(f, m),
-                })
-                .collect();
+            at = at.iter().flat_map(|f| step(f, seg)).collect();
             at.sort_unstable();
             at.dedup();
         }
-        at.iter()
-            .flat_map(|f| self.functions.get(f).into_iter().flatten())
-            .filter(|n| key(&n.label).as_deref() == Some(name))
-            .map(|n| &n.id)
+        at.into_iter()
+            .flat_map(|f| {
+                self.functions
+                    .get(&(f, name.to_owned()))
+                    .into_iter()
+                    .flatten()
+                    .copied()
+            })
             .collect()
     }
 
@@ -782,13 +785,13 @@ impl<'n> Index<'n> {
         }
     }
 
-    /// The targets of one call and whether they were resolved through the
-    /// receiver's type.
-    fn targets(&self, file: &str, site: &CallSite) -> (Vec<&'n NodeId>, bool) {
+    /// The targets of one call and the `context` that says how they were
+    /// found: [`CONTEXT_TYPED`], [`CONTEXT_PATH`] or [`CONTEXT_BY_NAME`].
+    fn targets(&self, file: &str, site: &CallSite) -> (Vec<&'n NodeId>, &'static str) {
         let name = site.name.as_str();
         let mut out = match &site.receiver {
-            Receiver::Type(ty) => (self.on_type(file, ty, name), true),
-            Receiver::Bounds(traits) => (self.through_traits(file, traits, name), true),
+            Receiver::Type(ty) => (self.on_type(file, ty, name), CONTEXT_TYPED),
+            Receiver::Bounds(traits) => (self.through_traits(file, traits, name), CONTEXT_TYPED),
             Receiver::Returned { ty, func } => {
                 let makers = self.methods_of(file, ty, func);
                 let returns_ty = !makers.is_empty()
@@ -799,17 +802,17 @@ impl<'n> Index<'n> {
                             .is_some_and(|s| returns_type(s, ty))
                     });
                 if returns_ty {
-                    (self.on_type(file, ty, name), true)
+                    (self.on_type(file, ty, name), CONTEXT_TYPED)
                 } else if makers.is_empty() {
                     // Made by a type outside the repository.
-                    (Vec::new(), true)
+                    (Vec::new(), CONTEXT_TYPED)
                 } else {
-                    (self.by_name(file, name), false)
+                    (self.by_name(file, name), CONTEXT_BY_NAME)
                 }
             }
-            Receiver::Module(path) => (self.through_module(file, path, name), true),
-            Receiver::External => (Vec::new(), true),
-            Receiver::Unknown => (self.by_name(file, name), false),
+            Receiver::Module(path) => (self.through_module(file, path, name), CONTEXT_PATH),
+            Receiver::External => (Vec::new(), CONTEXT_TYPED),
+            Receiver::Unknown => (self.by_name(file, name), CONTEXT_BY_NAME),
         };
         out.0.sort();
         out.0.dedup();
@@ -820,18 +823,11 @@ impl<'n> Index<'n> {
         let Some(caller) = self.caller(file, site.line) else {
             return Vec::new();
         };
-        let (targets, typed) = self.targets(file, site);
-        let typed_context = if matches!(site.receiver, Receiver::Module(_)) {
-            CONTEXT_PATH
+        let (targets, context) = self.targets(file, site);
+        let score = if context != CONTEXT_BY_NAME && targets.len() == 1 {
+            SCORE_TYPED
         } else {
-            CONTEXT_TYPED
-        };
-        let (score, context) = if typed && targets.len() == 1 {
-            (SCORE_TYPED, typed_context)
-        } else if typed {
-            (SCORE_BY_NAME, typed_context)
-        } else {
-            (SCORE_BY_NAME, CONTEXT_BY_NAME)
+            SCORE_BY_NAME
         };
         targets
             .into_iter()
