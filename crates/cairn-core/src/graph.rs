@@ -168,8 +168,8 @@ pub struct Node {
 /// Whether `label` names the file at `path` as graphify labels file nodes:
 /// the file name at the top of a tree (`src/app.rs` is `app.rs`), and a path
 /// suffix that starts at a `/` deeper down or where names repeat
-/// (`crates/cairn-graph/src/load/mod.rs` is `load/mod.rs`). Surrounding
-/// spaces and a leading `./` on either side are ignored.
+/// (`crates/cairn-graph/src/load/mod.rs` is `load/mod.rs`). Spaces around
+/// the label, and a leading `./` on either side, are ignored.
 pub fn labels_file(label: &str, path: &str) -> bool {
     let label = label.trim();
     let label = label.strip_prefix("./").unwrap_or(label);

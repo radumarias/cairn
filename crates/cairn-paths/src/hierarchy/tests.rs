@@ -355,8 +355,10 @@ fn nested_files_labelled_with_a_path_suffix() {
         let sym = j.sym(&format!("{file}_f"), func, path, 5, None);
         j.edge(&file, &sym, "contains", "EXTRACTED");
     }
-    // A symbol whose label merely ends like the path is not the file.
-    j.sym("src_app_rs_x", "pp.rs", "src/app.rs", 1, None);
+    // A symbol whose label merely ends like the path is not the file. Its id
+    // sorts before the file node's and it sits on line 1 too, so it would be
+    // picked if its label were taken for the file's.
+    j.sym("src_app_pp_rs", "pp.rs", "src/app.rs", 1, None);
     let g = j.graph();
     let tree = tree_of(&g);
     assert_well_formed(&tree, &g);

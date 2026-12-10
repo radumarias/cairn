@@ -151,7 +151,8 @@ fn count(set: Option<&BTreeSet<NodeId>>) -> u32 {
 }
 
 /// Whether a node stands for a whole file: kind `file`, or, when enrichment
-/// could not match it, a label that is the file's name.
+/// could not match it, a label as graphify gives a file node: the file's name
+/// or a path suffix of it (see [`cairn_core::labels_file`]).
 pub fn is_file_node(node: &Node) -> bool {
     node.kind == NodeKind::File
         || (node.kind == NodeKind::Unknown
