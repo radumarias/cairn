@@ -287,11 +287,11 @@ impl Graph {
 }
 
 /// Whether the node stands for its file: graphify labels a file node with the
-/// file's name.
+/// file's path or a suffix of it (see [`cairn_core::labels_file`]).
 fn is_file_node(n: &Node) -> bool {
     n.file
         .as_deref()
-        .is_some_and(|f| f.rsplit('/').next() == Some(n.label.as_str()))
+        .is_some_and(|f| cairn_core::labels_file(&n.label, f))
 }
 
 /// A graphify label as a bare name: `.save()` and `save()` are `save`,

@@ -448,6 +448,36 @@ fn enum_variants_lose_ties_to_the_enum_and_to_types_of_the_same_name() {
     assert_eq!(nodes[0].signature.as_deref(), Some("pub enum Foo"));
 }
 
+/// graphify labels a nested file with a path suffix (`load/mod.rs`): that node
+/// is the file, in code and in other files alike; a label that only ends like
+/// the path is not.
+#[test]
+fn nested_files_labelled_with_a_path_suffix_are_files() {
+    let dir = repo(&[
+        ("g/src/load/mod.rs", "pub fn load_graph() {}\n\n\n"),
+        ("docs/plan/PLAN.md", "# Plan\n"),
+    ]);
+    let mut nodes = vec![
+        node("file", "load/mod.rs", Some("g/src/load/mod.rs"), Some(1)),
+        node("f", "load_graph()", Some("g/src/load/mod.rs"), Some(1)),
+        node("decoy", "ad/mod.rs", Some("g/src/load/mod.rs"), Some(3)),
+        node("doc", "plan/PLAN.md", Some("docs/plan/PLAN.md"), Some(1)),
+    ];
+    let report = enrich(dir.path(), &mut nodes);
+    let kinds: Vec<_> = nodes.iter().map(|n| n.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            NodeKind::File,
+            NodeKind::Function,
+            NodeKind::Unknown,
+            NodeKind::File
+        ]
+    );
+    assert_eq!(nodes[0].span.map(|s| (s.start, s.end)), Some((1, 3)));
+    assert_eq!(report.rules.get(&MatchRule::File), Some(&1));
+}
+
 #[test]
 fn line_only_fallback_prefers_the_enum_to_its_variants() {
     let dir = repo(&[("src/a.rs", "pub enum Foo { A, B }\n")]);

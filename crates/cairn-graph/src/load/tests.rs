@@ -674,7 +674,8 @@ fn crate_imports_resolve_to_mod_rs_modules_and_lib() {
         {"id": "pkg", "label": "my-crate", "source_file": "crates/my/Cargo.toml", "type": "package"},
         {"id": "dep", "label": "other_crate", "source_file": "crates/my/Cargo.toml"},
         {"id": "bin", "label": "main.rs", "source_file": "crates/my/src/main.rs"},
-        {"id": "net", "label": "mod.rs", "source_file": "crates/my/src/net/mod.rs"},
+        // graphify labels a nested file with a path suffix, not its bare name.
+        {"id": "net", "label": "net/mod.rs", "source_file": "crates/my/src/net/mod.rs"},
         {"id": "net_dial", "label": "dial()", "source_file": "crates/my/src/net/mod.rs"},
         {"id": "lib_run", "label": "run()", "source_file": "crates/my/src/lib.rs"},
         {"id": "dial", "label": "dial", "external": true},
