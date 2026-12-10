@@ -2,7 +2,7 @@
   // The Path tool on the card canvas: pick two things (click cards or search),
   // and the route between them is drawn on the canvas with its weakest hop marked.
   import { onMount } from "svelte";
-  import { addCanvasOverlay, setCanvasPicker } from "../canvas/hooks.svelte";
+  import { addCanvasOverlay, fitCanvas, setCanvasInset, setCanvasPicker } from "../canvas/hooks.svelte";
   import type { Workspace } from "../../lib/workspace";
   import EndPicker from "./EndPicker.svelte";
   import { pathTool as path } from "./path.svelte";
@@ -29,11 +29,20 @@
 
   // The route list can step aside to leave the canvas in view.
   let listed = $state(true);
+
+  // The panel floats over the canvas's right side: keep the route clear of it.
+  let width = $state(0);
+  $effect(() => setCanvasInset(width ? width + 16 : 0));
+  // A new route: fit the view to the cards on it that this level shows.
+  $effect(() => {
+    const r = path.route;
+    if (r) fitCanvas(r.places.flatMap((p) => [...p]));
+  });
   const lines = $derived(path.trace ? hopLines(path.trace) : []);
   const word = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 </script>
 
-<aside class="path" aria-label="Path tool" data-testid="path-panel">
+<aside class="path" aria-label="Path tool" data-testid="path-panel" bind:clientWidth={width}>
   <header>
     <h2>Path</h2>
     <div class="switch" role="group" aria-label="Direction">

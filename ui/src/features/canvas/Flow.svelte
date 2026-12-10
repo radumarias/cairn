@@ -237,13 +237,15 @@
     build();
   });
 
-  async function fit(instant: boolean) {
+  async function fit(instant: boolean, only?: readonly string[]) {
     await tick();
     await new Promise((r) => requestAnimationFrame(() => r(null)));
-    const focus = ui.focused.size ? [...ui.focused].map((id) => ({ id })) : undefined;
-    // Room for the level header above and the controls and minimap below.
+    const ids = only ?? [...ui.focused];
+    const focus = ids.length ? ids.map((id) => ({ id })) : undefined;
+    // Room for the level header above and the controls and minimap below,
+    // and for a floating panel (the Path tool) on the right.
     await flow.fitView({
-      padding: { top: "64px", bottom: "56px", left: "32px", right: "32px" },
+      padding: { top: "64px", bottom: "56px", left: "32px", right: `${32 + canvasHooks.inset}px` },
       maxZoom: 1,
       minZoom: 0.15,
       duration: instant ? 0 : 220,
@@ -268,6 +270,17 @@
         (lv ? cardsOf(lv) : []).filter((c) => ids.has(c.id) || (c.node !== null && ids.has(c.node))).map((c) => c.id),
       );
       if (f && ui.focused.size) void fit(false);
+    });
+  });
+
+  // A tool asked to show some cards (the Path tool's route): fit to them, no ring.
+  $effect(() => {
+    const f = canvasHooks.fitTo;
+    const lv = level;
+    untrack(() => {
+      const ids = new Set(f?.ids ?? []);
+      const cards = (lv ? cardsOf(lv) : []).filter((c) => ids.has(c.id) || (c.node !== null && ids.has(c.node)));
+      if (f && cards.length) void fit(false, cards.map((c) => c.id));
     });
   });
 

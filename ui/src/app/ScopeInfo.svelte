@@ -4,6 +4,8 @@
 
   let { data }: { data: WorkspaceData } = $props();
   const ws = useWorkspace();
+  // The Domain view is about the whole product: the canvas's scope does not apply.
+  const scope = $derived(ws.view === "domain" ? null : ws.scope);
 
   let repo = $state<Schemas["RepoSummary"] | null>(null);
   $effect(() => {
@@ -15,7 +17,7 @@
     return () => (live = false);
   });
 
-  const area = $derived(ws.scope?.level === "area" ? (repo?.areas.find((a) => a.id === ws.scope!.id) ?? null) : null);
+  const area = $derived(scope?.level === "area" ? (repo?.areas.find((a) => a.id === scope!.id) ?? null) : null);
   const label = (id: string) => repo?.nodes.find((n) => n.id === id)?.label ?? id;
 </script>
 
@@ -35,9 +37,9 @@
       </ul>
     {/if}
   {:else}
-    {#if ws.scope && ws.scope.level !== "repo"}
-      <p class="eyebrow">{ws.scope.level}</p>
-      <h2 class="mono">{ws.scope.label}</h2>
+    {#if scope && scope.level !== "repo"}
+      <p class="eyebrow">{scope.level}</p>
+      <h2 class="mono">{scope.label}</h2>
     {:else}
       <h2>Nothing selected</h2>
     {/if}

@@ -48,7 +48,8 @@
 
   <div class="body" role="tabpanel" id="panel-{ws.tab}" aria-labelledby="tab-{ws.tab}" tabindex="-1">
     {#if ws.tab === "info"}
-      {#if ws.selection}
+      <!-- The Domain view is about the whole product, not the card the canvas had open. -->
+      {#if ws.selection && ws.view !== "domain"}
         {#key live.version}
           <NodeView id={ws.selection} />
         {/key}

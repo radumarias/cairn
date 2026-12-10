@@ -216,7 +216,16 @@ for (const t of TARGETS) {
       await expect(hop).toContainText(t.route.weakestText);
       await expect(hop).toContainText("weakest hop");
       // The route is on the canvas: its cards stand out and the rest fades.
-      await expect(page.locator('[data-card][data-tone="accent"], [data-card][data-tone="warn"]').first()).toBeAttached();
+      const onRoute = page.locator('[data-card][data-tone="accent"], [data-card][data-tone="warn"]');
+      await expect(onRoute.first()).toBeAttached();
+      // The view fits the route to the space left of the panel (#115).
+      await expect(async () => {
+        const edge = (await panel.boundingBox())!.x;
+        for (const card of await onRoute.all()) {
+          const box = await card.boundingBox();
+          if (box) expect(box.x + box.width, "a route card under the path panel").toBeLessThanOrEqual(edge);
+        }
+      }).toPass({ timeout: 5000 });
     });
 
     test("export saves the filtered graph as JSON", async ({ page }) => {
@@ -302,6 +311,37 @@ for (const t of TARGETS) {
       const verdict = tour.getByTestId("verdict");
       await expect(verdict).toContainText(/Correct\.|Not quite\./);
       await expect(verdict).toContainText(/extracted|inferred/);
+    });
+
+    test("polish: canvas handles are hidden from assistive tech, search tells same-named symbols apart", async ({ page }) => {
+      await page.goto(base + "#/explore");
+      await expect(page.locator("[data-card]").first()).toBeVisible();
+      // svelte-flow's connection handles are not announced as buttons (#115).
+      await expect(page.getByRole("button", { name: "Handle", exact: true })).toHaveCount(0);
+      test.skip(t.name !== "rust-notes", "the search check uses rust-notes' Store::save and MemoryStore::save");
+      const results = page.locator("#palette-results");
+      await page.keyboard.press("Control+k");
+      const box = page.getByLabel("Search by name or path");
+      await expect(box).toBeFocused();
+      await box.fill("save");
+      const saves = results.getByRole("option").filter({ hasText: ".save()" });
+      await expect(saves).toHaveCount(2);
+      const paths = await saves.locator(".path").allTextContents();
+      expect(new Set(paths).size, `${paths}`).toBe(2);
+      // Every word must match: `note` matches the signature (`-> Result<Note, ..>`).
+      await box.fill("save note");
+      await expect(results.getByRole("option").filter({ hasText: ".save()" }).first()).toBeVisible();
+    });
+
+    test("the Domain view drops the canvas's breadcrumb and Info", async ({ page }) => {
+      await page.goto(base + "#/explore");
+      await expect(page.locator("[data-card]").first()).toBeVisible();
+      const crumbs = page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("listitem");
+      // Open something on the canvas first, so the trail is deeper than the repository.
+      await page.locator("[data-card]").first().dblclick();
+      await expect.poll(() => crumbs.count()).toBeGreaterThan(1);
+      await page.goto(base + "#/domain");
+      await expect(crumbs).toHaveCount(1);
     });
 
     test("with no agent the Domain side is disabled with one line, and the view says what the graph shows", async ({ page }) => {

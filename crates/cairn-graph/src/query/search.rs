@@ -8,13 +8,27 @@ use crate::load::Graph;
 /// Every whitespace-separated word of `q` must match; a node scores its
 /// weakest word. Per word, best first: the label equals it (ignoring case,
 /// `()` and a leading `.`), the label starts with it, the label contains it,
-/// the file name or path contains it, its letters appear in order in the
-/// label. An ambiguous name returns every candidate, up to `limit`; no match
+/// the file name or path contains it, the signature contains it (so
+/// `save note` finds `fn save(&mut self, note: Note)`), its letters appear in
+/// order in the label. An ambiguous name returns every candidate, up to `limit`; no match
 /// is empty. Ties go to a node with source in the repository over an
 /// external or file-less one (graphify adds a file-less stub for an import it
 /// could not resolve, named like the real symbol), then the shorter name, then
 /// label, then id.
 pub fn search(g: &Graph, q: &str, kind: Option<NodeKind>, limit: usize) -> SearchResults {
+    search_with(g, q, kind, limit, &|n| n.signature.clone())
+}
+
+/// As [`search`], with each node's signature read by `signature`: the
+/// graph's own nodes carry none until enrichment, which a caller may hold
+/// apart from the graph.
+pub fn search_with(
+    g: &Graph,
+    q: &str,
+    kind: Option<NodeKind>,
+    limit: usize,
+    signature: &dyn Fn(&cairn_core::Node) -> Option<String>,
+) -> SearchResults {
     let words: Vec<String> = q
         .split_whitespace()
         .map(|w| normalise(&w.to_lowercase()).to_owned())
@@ -30,9 +44,10 @@ pub fn search(g: &Graph, q: &str, kind: Option<NodeKind>, limit: usize) -> Searc
             let label = n.label.to_lowercase();
             let label = normalise(&label);
             let file = n.file.as_deref().map(str::to_lowercase);
+            let signature = signature(n).map(|s| s.to_lowercase());
             words
                 .iter()
-                .map(|w| word_score(w, label, file.as_deref()))
+                .map(|w| word_score(w, label, file.as_deref(), signature.as_deref()))
                 .min()
                 .filter(|&s| s > 0)
                 .map(|s| (s, n))
@@ -56,7 +71,7 @@ pub fn search(g: &Graph, q: &str, kind: Option<NodeKind>, limit: usize) -> Searc
     }
 }
 
-fn word_score(w: &str, label: &str, file: Option<&str>) -> u32 {
+fn word_score(w: &str, label: &str, file: Option<&str>, signature: Option<&str>) -> u32 {
     if label == w {
         100
     } else if label.starts_with(w) {
@@ -69,6 +84,8 @@ fn word_score(w: &str, label: &str, file: Option<&str>) -> u32 {
         } else {
             40
         }
+    } else if signature.is_some_and(|s| s.contains(w)) {
+        30
     } else if is_subsequence(w, label) {
         20
     } else {

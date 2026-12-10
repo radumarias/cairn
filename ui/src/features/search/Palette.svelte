@@ -216,7 +216,8 @@
             <button type="button" class:active={i === active} onclick={() => choose(n)} onmousemove={() => (active = i)}>
               <span class="kind">{n.kind}</span>
               <span class="label">{n.label}</span>
-              <span class="path muted">{n.file}</span>
+              <!-- The line tells apart two symbols of one name in one file (a trait method and its impl). -->
+              <span class="path muted">{n.file}{n.file && n.span ? `:${n.span.start}` : ""}</span>
             </button>
           </li>
         {/each}

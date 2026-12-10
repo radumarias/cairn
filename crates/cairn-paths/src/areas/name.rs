@@ -53,9 +53,60 @@ pub(crate) fn unique(names: Vec<String>) -> Vec<String> {
     out
 }
 
+/// An area's name. An area of several members is named after the directory
+/// or package that holds them all (`crates/cairn-paths`, `ui/src`), going up
+/// past directories whose name says nothing (`src`); when only the repository
+/// holds them all, after its largest member (`service`). An area of one
+/// member is named after it. `qualified` names members by their full path,
+/// to tell equal names apart; a directory's name is already its full path.
+fn name(tree: &Hierarchy, draft: &Draft, qualified: bool) -> String {
+    if draft.members.len() > 1
+        && let Some(dir) = common_dir(tree, &draft.members)
+    {
+        return dir.replace(BANNED, &BANNED.to_lowercase());
+    }
+    list_name(tree, draft, qualified)
+}
+
+/// The path of the deepest directory or package that holds every member,
+/// above any whose last segment says nothing (`src`, `lib`). `None` when
+/// that is the repository or its root package.
+fn common_dir(tree: &Hierarchy, members: &[HierarchyId]) -> Option<String> {
+    let chains: Vec<Vec<&HierarchyItem>> = members.iter().map(|m| tree.ancestors(m)).collect();
+    let first = chains.first()?;
+    // The deepest item every chain shares, members themselves excluded.
+    let mut at = None;
+    for (depth, item) in first.iter().enumerate() {
+        let shared = chains
+            .iter()
+            .all(|c| c.get(depth).is_some_and(|i| i.id == item.id) && c.len() > depth + 1);
+        if !shared {
+            break;
+        }
+        at = Some(depth);
+    }
+    let mut depth = at?;
+    loop {
+        let item = first[depth];
+        if item.level == HierarchyLevel::Repo || item.id.as_str() == ROOT_PACKAGE_ID {
+            return None;
+        }
+        let path = item
+            .id
+            .as_str()
+            .split_once(':')
+            .map_or(item.id.as_str(), |(_, p)| p);
+        let last = path.rsplit('/').next().unwrap_or(path);
+        if !GENERIC_DIRS.contains(&last) {
+            return Some(path.to_owned());
+        }
+        depth = depth.checked_sub(1)?;
+    }
+}
+
 /// The largest one or two members, then how many more: `a`, `a and b`,
 /// `a, b and 3 more`. `qualified` names members by their full path.
-fn name(tree: &Hierarchy, draft: &Draft, qualified: bool) -> String {
+fn list_name(tree: &Hierarchy, draft: &Draft, qualified: bool) -> String {
     let mut members: Vec<&HierarchyItem> =
         draft.members.iter().filter_map(|m| tree.get(m)).collect();
     // Stable: equal sizes keep pre-order.
@@ -72,14 +123,29 @@ fn name(tree: &Hierarchy, draft: &Draft, qualified: bool) -> String {
     let list = match pieces.as_slice() {
         [] => String::from("code"),
         [a] => a.clone(),
+        // Several members only the repository holds: the largest names it.
+        [a, ..] if !qualified => a.clone(),
         [a, b] => format!("{a} and {b}"),
         [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
     };
     let name = match shared_package(tree, draft) {
-        Some(package) if !full => format!("{package}: {list}"),
+        // `crates/x/src/lib.rs` in package `crates/x` is the package itself;
+        // another path inside it is named from the package down.
+        Some(package) if !full => match list.strip_prefix(&format!("{package}/")) {
+            Some(rest) if is_root_file(rest) => package,
+            Some(rest) => format!("{package}: {rest}"),
+            None => format!("{package}: {list}"),
+        },
         _ => list,
     };
     name.replace(BANNED, &BANNED.to_lowercase())
+}
+
+/// Whether a path inside a package is its root file: `src/lib.rs`,
+/// `src/main.rs`, `lib.rs`, `index.ts` and the like.
+fn is_root_file(path: &str) -> bool {
+    let path = path.strip_prefix("src/").unwrap_or(path);
+    !path.contains('/') && GENERIC_STEMS.contains(&stem(path))
 }
 
 /// The short name of one member.

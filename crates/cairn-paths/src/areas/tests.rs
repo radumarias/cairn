@@ -174,11 +174,8 @@ fn rust_notes_areas() {
     assert_eq!(
         names,
         [
-            "app, main and 2 more",
-            "service and handler",
-            "store",
-            "validate",
-            "tests"
+            // Only the repository holds them all: the largest names it.
+            "app", "service", "store", "validate", "tests"
         ]
     );
     // A root manifest adds the root package, which changes no name.
@@ -258,6 +255,7 @@ fn names_come_from_paths_never_say_community_and_stay_unique() {
             "file:big/z.rs",
         ]),
         draft(&["file:c/part0.rs", "file:d/part0.rs", "file:w/mod.rs"]),
+        draft(&["file:big/x.rs", "file:big/y.rs"]),
     ];
     let names = name::names(&tree, &drafts);
     assert_eq!(
@@ -269,11 +267,14 @@ fn names_come_from_paths_never_say_community_and_stay_unique() {
             "b/util",
             // `mod.rs` and `lib.rs` are named with their directories, up to
             // one whose name says something.
-            "w/mod.rs and src/lib.rs",
-            // Largest first, then in tree order.
-            "x, g and 2 more",
-            // Members with the same short name: every member by its path.
-            "c/part0.rs, d/part0.rs and 1 more",
+            // Several members only the repository holds: the largest
+            // names the area (#115: no generated lists).
+            "w/mod.rs",
+            "x",
+            // Members with the same short name: the largest by its path.
+            "c/part0.rs",
+            // Members one directory holds: named after it.
+            "big",
         ]
     );
     // Numbering never lands on a name another area already has.
@@ -418,5 +419,51 @@ fn describe_fills_summary_and_grade() {
             .areas
             .iter()
             .all(|a| a.summary.is_none() && a.complexity.is_none())
+    );
+}
+
+/// A package's root file is named after the package (unless another area
+/// is), and several files of a
+/// package after the deepest directory that holds them, past `src` (#115).
+#[test]
+fn packages_and_directories_name_their_areas() {
+    let mut j = GraphJson::new();
+    for path in [
+        "crates/paths/src/lib.rs",
+        "crates/paths/src/areas/mod.rs",
+        "crates/paths/src/areas/name.rs",
+        "crates/paths/src/order.rs",
+        "crates/paths/src/entry.rs",
+    ] {
+        j.file(path, None);
+    }
+    let g = j.graph();
+    let packages: BTreeSet<String> = [String::new(), "crates/paths".to_owned()].into();
+    let tree = Hierarchy::build_with_packages(&g, "ws", &packages);
+    let draft = |members: &[&str]| {
+        Draft::new(
+            &tree,
+            members.iter().map(|m| HierarchyId::new(*m)).collect(),
+        )
+    };
+    let drafts = [
+        draft(&["file:crates/paths/src/lib.rs"]),
+        draft(&[
+            "file:crates/paths/src/areas/mod.rs",
+            "file:crates/paths/src/areas/name.rs",
+        ]),
+        draft(&[
+            "file:crates/paths/src/order.rs",
+            "file:crates/paths/src/entry.rs",
+        ]),
+    ];
+    assert_eq!(
+        name::names(&tree, &drafts),
+        // Two areas would be `crates/paths`: the one-file area takes its path.
+        [
+            "crates/paths/src/lib.rs",
+            "crates/paths/src/areas",
+            "crates/paths"
+        ]
     );
 }
