@@ -38,7 +38,7 @@ pub use error::{
 };
 pub use graph::{
     Complexity, Confidence, Edge, Node, NodeCategory, NodeKind, Relation, Span, Summary,
-    SummarySource,
+    SummarySource, labels_file,
 };
 pub use hierarchy::{Area, CategoryCount, HierarchyItem, HierarchyLevel, Link};
 pub use id::{AreaId, DomainId, FlowId, HierarchyId, NodeId, PathId, StepId};

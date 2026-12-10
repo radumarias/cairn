@@ -155,10 +155,10 @@ fn count(set: Option<&BTreeSet<NodeId>>) -> u32 {
 pub fn is_file_node(node: &Node) -> bool {
     node.kind == NodeKind::File
         || (node.kind == NodeKind::Unknown
-            && node.file.as_deref().is_some_and(|f| {
-                let f = f.strip_prefix("./").unwrap_or(f);
-                node.label == f || Some(node.label.as_str()) == f.rsplit('/').next()
-            }))
+            && node
+                .file
+                .as_deref()
+                .is_some_and(|f| cairn_core::labels_file(&node.label, f)))
 }
 
 /// Whether a node's grade counts towards its file's and area's: not the file

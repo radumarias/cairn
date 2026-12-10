@@ -207,7 +207,7 @@ fn categorise(node: &mut Node) {
     node.category = category::classify(file);
     if node.kind == NodeKind::Unknown
         && lang::for_path(file).is_none()
-        && file.rsplit('/').next() == Some(node.label.as_str())
+        && cairn_core::labels_file(&node.label, file)
     {
         node.kind = NodeKind::File;
     }
@@ -525,9 +525,7 @@ fn match_node(
     lines: &LineIndex<'_>,
 ) -> Result<(Found, MatchRule), UnmatchedReason> {
     let label = node.label.trim();
-    let base = file.rsplit('/').next().unwrap_or(file);
-    let bare_file = file.strip_prefix("./").unwrap_or(file);
-    if label == base || label == file || label == bare_file {
+    if cairn_core::labels_file(label, file) {
         let span = Span {
             start: 1,
             end: lines.count(),

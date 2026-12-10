@@ -17,10 +17,21 @@ impl GraphJson {
 
     /// A file node as graphify writes one: labelled with the file name, line 1.
     pub(crate) fn file(&mut self, path: &str, community: Option<u32>) -> String {
-        let id = path.replace(['/', '.'], "_");
         let name = path.rsplit('/').next().unwrap_or(path);
+        self.file_labelled(path, name, community)
+    }
+
+    /// A file node with the label graphify gives a nested file: a path
+    /// suffix of it (`load/mod.rs` for `crates/cairn-graph/src/load/mod.rs`).
+    pub(crate) fn file_labelled(
+        &mut self,
+        path: &str,
+        label: &str,
+        community: Option<u32>,
+    ) -> String {
+        let id = path.replace(['/', '.'], "_");
         self.nodes.push(json!({
-            "id": id, "label": name, "file_type": "code",
+            "id": id, "label": label, "file_type": "code",
             "source_file": path, "source_location": "L1", "community": community,
         }));
         id

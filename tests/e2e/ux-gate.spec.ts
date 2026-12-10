@@ -59,7 +59,6 @@ const TARGETS: Target[] = [
     to: { q: "load_graph", pick: /^load_graph\(\).*load\/mod\.rs/ },
     // prepare -> load (extracted) -> load_graph (inferred by graphify, 0.85).
     route: { hops: 2, weakest: 2, weakestText: /inferred 0\.85/ },
-    knownIssue: { tourRing: "#112: the step sits under a path-labelled wrapper card, so the canvas shows no step badge" },
   },
 ];
 

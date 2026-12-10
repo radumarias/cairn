@@ -324,6 +324,63 @@ fn packages_and_collapsed_directories() {
     assert!(tree.get(&id("mod:crates/b/src/deep")).is_some());
 }
 
+/// graphify labels a nested file with a path suffix (`load/mod.rs`,
+/// `rust-notes/src/app.rs`); that node is the file item's node, and the
+/// file's functions are its children, with no wrapper level between (#112).
+#[test]
+fn nested_files_labelled_with_a_path_suffix() {
+    let mut j = GraphJson::new();
+    let cases = [
+        (
+            "crates/cairn-graph/src/load/mod.rs",
+            "load/mod.rs",
+            "load_graph()",
+        ),
+        (
+            "crates/cairn-cli/src/main.rs",
+            "cairn-cli/src/main.rs",
+            "main()",
+        ),
+        (
+            "fixtures/repos/rust-notes/src/app.rs",
+            "rust-notes/src/app.rs",
+            "run()",
+        ),
+        ("src/app.rs", "app.rs", "start()"),
+    ];
+    let mut files = Vec::new();
+    for (path, label, func) in cases {
+        let file = j.file_labelled(path, label, None);
+        files.push(file.clone());
+        let sym = j.sym(&format!("{file}_f"), func, path, 5, None);
+        j.edge(&file, &sym, "contains", "EXTRACTED");
+    }
+    // A symbol whose label merely ends like the path is not the file.
+    j.sym("src_app_rs_x", "pp.rs", "src/app.rs", 1, None);
+    let g = j.graph();
+    let tree = tree_of(&g);
+    assert_well_formed(&tree, &g);
+    for ((path, label, func), file) in cases.into_iter().zip(&files) {
+        let item = tree.get(&id(&format!("file:{path}"))).unwrap();
+        assert_eq!(
+            item.node.as_ref().map(NodeId::as_str),
+            Some(file.as_str()),
+            "{label}"
+        );
+        let kids: Vec<_> = item.children.iter().map(|c| tree.get(c).unwrap()).collect();
+        assert!(
+            kids.iter()
+                .any(|k| k.label == func && k.level == HierarchyLevel::Symbol),
+            "{path}: {:?}",
+            labels(&kids)
+        );
+        assert!(
+            kids.iter().all(|k| k.label != label),
+            "{path}: wrapper level"
+        );
+    }
+}
+
 #[test]
 fn a_lone_package_is_a_child_of_the_repo() {
     let mut j = GraphJson::new();

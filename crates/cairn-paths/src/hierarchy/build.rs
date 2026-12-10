@@ -276,7 +276,7 @@ impl<'g> Builder<'g> {
         let key = segs.join("/");
         let name = *segs.last().expect("at least one segment");
         let nodes = self.files[file].clone();
-        let file_node = pick_file_node(name, &nodes);
+        let file_node = pick_file_node(&key, &nodes);
         let fi = self.push(
             HierarchyId::new(format!("file:{key}")),
             HierarchyLevel::File,
@@ -419,14 +419,15 @@ impl<'g> Builder<'g> {
     }
 }
 
-/// The graph node that stands for a file: kind `File`, or labelled with the
-/// file name as graphify labels its file nodes; line 1 first, then the
+/// The graph node that stands for the file at `path`: kind `File`, or labelled
+/// as graphify labels its file nodes (the file name, or a path suffix of it
+/// when the file is nested or its name repeats); line 1 first, then the
 /// smallest id. `nodes` is sorted by id.
-fn pick_file_node<'g>(name: &str, nodes: &[&'g Node]) -> Option<&'g Node> {
+fn pick_file_node<'g>(path: &str, nodes: &[&'g Node]) -> Option<&'g Node> {
     nodes
         .iter()
         .copied()
-        .filter(|n| n.kind == NodeKind::File || n.label == name)
+        .filter(|n| n.kind == NodeKind::File || cairn_core::labels_file(&n.label, path))
         .min_by_key(|n| (n.kind != NodeKind::File, line(n) != 1))
 }
 

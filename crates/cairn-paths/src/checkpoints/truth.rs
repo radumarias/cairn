@@ -16,17 +16,7 @@ pub(super) struct Truth {
     pub excluded: HashSet<NodeId>,
 }
 
-/// graphify names a file node after the file; enrichment may mark it `File`.
-pub(super) fn is_file_node(n: &Node) -> bool {
-    use cairn_core::NodeKind;
-    if n.kind == NodeKind::File {
-        return true;
-    }
-    n.kind == NodeKind::Unknown
-        && n.file
-            .as_deref()
-            .is_some_and(|f| f.rsplit('/').next() == Some(n.label.as_str()))
-}
+pub(super) use cairn_enrich::complexity::is_file_node;
 
 impl Generator<'_> {
     /// Whether `e` may back a question of `template`.

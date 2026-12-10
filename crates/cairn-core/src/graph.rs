@@ -165,6 +165,21 @@ pub struct Node {
     pub summary: Option<Summary>,
 }
 
+/// Whether `label` names the file at `path` as graphify labels file nodes:
+/// the file name at the top of a tree (`src/app.rs` is `app.rs`), and a path
+/// suffix that starts at a `/` deeper down or where names repeat
+/// (`crates/cairn-graph/src/load/mod.rs` is `load/mod.rs`). Surrounding
+/// spaces and a leading `./` on either side are ignored.
+pub fn labels_file(label: &str, path: &str) -> bool {
+    let label = label.trim();
+    let label = label.strip_prefix("./").unwrap_or(label);
+    let path = path.strip_prefix("./").unwrap_or(path);
+    !label.is_empty()
+        && path
+            .strip_suffix(label)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+}
+
 string_newtype! {
     /// How an edge relates its source to its target, in graphify's own word.
     ///
@@ -232,4 +247,29 @@ pub struct Edge {
     pub line: Option<u32>,
     /// graphify's note on the edge, if it wrote one.
     pub context: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_labels_are_path_suffixes_at_a_slash() {
+        assert!(labels_file("app.rs", "src/app.rs"));
+        assert!(labels_file(
+            "load/mod.rs",
+            "crates/cairn-graph/src/load/mod.rs"
+        ));
+        assert!(labels_file(
+            "rust-notes/src/app.rs",
+            "fixtures/repos/rust-notes/src/app.rs"
+        ));
+        assert!(labels_file("src/app.rs", "./src/app.rs"));
+        assert!(labels_file("app.rs", "app.rs"));
+        assert!(labels_file(" load/mod.rs ", "src/load/mod.rs"));
+        assert!(!labels_file("pp.rs", "src/app.rs"));
+        assert!(!labels_file("", "src/app.rs"));
+        assert!(!labels_file("run()", "src/app.rs"));
+        assert!(!labels_file("other/app.rs", "src/app.rs"));
+    }
 }
