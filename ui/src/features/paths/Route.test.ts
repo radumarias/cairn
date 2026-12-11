@@ -245,7 +245,7 @@ describe("plans", () => {
     expect(link).toHaveTextContent("1 of 6 read");
     expect(link).toHaveTextContent("3 problems");
     // A problem about the plan as a whole shows on its row.
-    expect(link).toHaveTextContent("No area deep dive was found for src/cache.rs");
+    expect(screen.getByText(/No area deep dive was found for src\/cache.rs/).closest("li")).toBe(link.closest("li"));
     const heading = screen.getByRole("heading", { name: "From your team" });
     const generated = screen.getByRole("link", { name: /Orientation/ });
     expect(heading.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

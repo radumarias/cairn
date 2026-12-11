@@ -13,7 +13,8 @@
   const last = $derived(!!path && player.index === path.steps.length - 1);
   const wide = $derived(path ? planWide(path) : []);
   const notes = $derived(path && step ? stepProblems(path, step.id) : []);
-  const bare = $derived(!!step && noteOnly(step));
+  // A note-only step with no note (its targets all missing) keeps the lesson area and its fallback text.
+  const bare = $derived(!!step && noteOnly(step) && !!step.note);
   const finished = $derived(!!path && player.done === path.steps.length);
 
   /** Open the card canvas with this step's nodes in focus, as the side-panel Tour does. */

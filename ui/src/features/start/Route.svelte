@@ -37,18 +37,18 @@
       Press Ctrl+K (Cmd+K on Mac) to search any symbol.
     </p>
 
+    {#await plan then p}
+      {#if p}
+        <p class="plan">Your team has a plan for this repository: <a href={pathHref(p.id)}>{p.title}</a></p>
+      {/if}
+    {/await}
+
     {#await card then c}
       {#if c}
         <div class="go">
           <a class="primary" href={c.href}>{c.label}</a>
           <span class="muted">{c.note}</span>
         </div>
-      {/if}
-    {/await}
-
-    {#await plan then p}
-      {#if p}
-        <p class="plan">Your team has a plan for this repository: <a href={pathHref(p.id)}>{p.title}</a></p>
       {/if}
     {/await}
 
@@ -98,6 +98,7 @@
   .cards { display: flex; gap: 0.75rem; flex-wrap: wrap; }
   .card { border: 1px dashed var(--border); border-radius: 0.5rem; padding: 0.5rem 0.75rem; min-width: 12rem; }
   .readme { max-width: 70ch; }
+  .plan { margin: var(--space-3) 0; }
   .go { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--accent-line); background: var(--accent-soft); border-radius: var(--radius); }
   .primary { padding: var(--space-2) var(--space-4); border-radius: var(--radius); background: var(--accent); color: var(--accent-text); text-decoration: none; font-weight: 600; }
   .primary:focus-visible { outline: none; box-shadow: var(--focus-ring); }

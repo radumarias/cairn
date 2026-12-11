@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { PathList as Paths, PathsApi, ProgressState } from "./api";
-  import { message, minutesLabel, planWide, totalMinutes } from "./player.svelte";
+  import { message, minutesLabel, planWide, problemsOf, totalMinutes } from "./player.svelte";
   import { pathHref } from "./url";
 
   let { api }: { api: PathsApi } = $props();
@@ -50,22 +50,24 @@
       <ul>
         {#each plans as p (p.id)}
           {@const wide = planWide(p)}
+          {@const all = problemsOf(p)}
+          {@const read = readOf(p)}
           <li>
             {#if p.steps.length}
               <a href={pathHref(p.id)}>
                 <span class="t">{p.title}</span><span class="sr">. </span>
                 <span class="meta">
                   {KIND[p.kind]} · {p.steps.length} {p.steps.length === 1 ? "step" : "steps"} · {minutesLabel(totalMinutes(p))}
-                  {#if readOf(p)}· {readOf(p)} of {p.steps.length} read{/if}
-                  {#if p.problems.length}· {problemsLabel(p.problems.length)}{/if}
+                  {#if read}· {read} of {p.steps.length} read{/if}
+                  {#if all.length}· {problemsLabel(all.length)}{/if}
                 </span>
-                {#each wide as pr, i (i)}<span class="notice">{pr.message}</span>{/each}
               </a>
+              {#each wide as pr, i (i)}<p class="notice">{pr.message}</p>{/each}
             {:else}
               <div class="row">
                 <span class="t">{p.title}</span>
-                <span class="meta">{KIND[p.kind]} · no steps{#if p.problems.length} · {problemsLabel(p.problems.length)}{/if}</span>
-                {#each p.problems as pr, i (i)}<span class="notice">{pr.message}</span>{/each}
+                <span class="meta">{KIND[p.kind]} · no steps{#if all.length} · {problemsLabel(all.length)}{/if}</span>
+                {#each all as pr, i (i)}<span class="notice">{pr.message}</span>{/each}
               </div>
             {/if}
           </li>
@@ -98,7 +100,7 @@
   .group { font-size: var(--text-sm); margin: var(--space-4) 0 0; color: var(--muted); }
   .group + ul { margin-top: var(--space-2); }
   .row { display: grid; gap: 2px; padding: var(--space-3); border: 1px dashed var(--border); border-radius: var(--radius); }
-  .notice { font-size: var(--text-sm); color: var(--warn); overflow-wrap: anywhere; }
+  .notice { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--warn); overflow-wrap: anywhere; }
   a { position: relative; display: grid; gap: 2px; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: inherit; text-decoration: none; }
   a:hover { border-color: var(--border-strong); }
   a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
