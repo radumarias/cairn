@@ -128,14 +128,14 @@
 </section>
 
 <style>
-  .change { padding: 1rem; display: grid; gap: 0.5rem; align-content: start; }
+  .change { padding: var(--space-4); display: grid; gap: var(--space-2); align-content: start; }
   h2, h3 { margin: 0; }
-  h3 { font-size: 0.95rem; margin-top: 0.75rem; }
-  form { display: flex; gap: 0.5rem; }
+  h3 { font-size: var(--text-lg); margin-top: var(--space-3); }
+  form { display: flex; gap: var(--space-2); }
   input { flex: 1; }
-  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
-  .k { color: var(--muted); font-size: 0.8em; }
-  .f { color: var(--muted); font-size: 0.8em; margin-left: 0.5rem; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+  .k { color: var(--muted); font-size: var(--text-sm); }
+  .f { color: var(--muted); font-size: var(--text-sm); margin-left: var(--space-2); }
   .count { color: var(--muted); font-weight: normal; }
   .note, .muted { color: var(--muted); margin: 0; }
 </style>

@@ -87,12 +87,14 @@ describe("shell", () => {
   it("keeps the placeholder views under More", async () => {
     render(App);
     const nav = screen.getByRole("navigation", { name: "Views" });
-    for (const label of ["Paths", "Ask", "Change prep", "Progress"]) {
+    for (const label of ["Ask", "Change prep", "Progress"]) {
       expect(within(nav).getByRole("link", { name: label, hidden: true })).toHaveAttribute("href", expect.stringMatching(/^#\//));
     }
+    // Paths is a primary tab (#132), not under More.
+    expect(within(nav).getByRole("link", { name: "Paths" })).toBeInTheDocument();
     await go("#/paths");
     expect(await screen.findByRole("main", { name: "Paths canvas" })).toBeInTheDocument();
-    expect(within(nav).getByText("Paths", { selector: "summary" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Paths" })).toHaveAttribute("aria-current", "page");
   });
 
   it("falls back to the card canvas for an unknown view", async () => {

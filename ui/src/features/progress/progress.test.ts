@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/svelte";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import paths from "../../../../fixtures/api/listPaths.json";
 import report from "../../../../fixtures/api/getProgress.json";
 import { collectOverlays } from "../map/overlay-registry";
@@ -84,9 +84,38 @@ describe("progress page", () => {
       screen.getByRole("link", { name: /^Continue/ }).getAttribute("href"),
     ).toBe("#/paths?id=follow-request&step=1");
   });
+  it("shows area names from the repository summary, not ids (#133)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ areas: [{ id: "area:serving", name: "serving" }] }), { status: 200 })));
+    try {
+      render(Route, { load: async () => data });
+      await waitFor(() => screen.getByText("serving"));
+      expect(screen.queryByText("area:serving")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("shows an error", async () => {
     render(Route, { load: async () => Promise.reject(new Error("down")) });
     await waitFor(() => screen.getByRole("alert"));
+  });
+});
+
+describe("progress overlay colours", () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute("style");
+    document.documentElement.removeAttribute("data-theme");
+  });
+  it("follow the theme tokens, and the theme when it changes (#133)", () => {
+    const root = document.documentElement;
+    root.style.setProperty("--accent", "#111111");
+    root.style.setProperty("--warn", "#222222");
+    root.style.setProperty("--faint", "#333333");
+    expect(PROGRESS_COLORS.read).toBe("#111111");
+    expect(PROGRESS_COLORS.stale).toBe("#222222");
+    expect(PROGRESS_COLORS.unread).toBe("#333333");
+    root.dataset.theme = "light";
+    root.style.setProperty("--accent", "#444444");
+    expect(PROGRESS_COLORS.read).toBe("#444444");
   });
 });
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { get } from "../../api/client";
   import { areaState, continueStep, loadProgress, steps, staleSteps, type ProgressData } from "./model";
 
   interface Props {
@@ -9,8 +10,14 @@
 
   let data = $state<ProgressData | null>(null);
   let error = $state<string | null>(null);
+  // Area names, from the repository summary; an area keeps its id when the summary does not load.
+  let names = $state<Record<string, string>>({});
 
   onMount(async () => {
+    get("/api/repo").then(
+      (r) => (names = Object.fromEntries(r.areas.map((a) => [a.id, a.name]))),
+      () => {},
+    );
     try {
       data = await load();
     } catch (e) {
@@ -45,7 +52,7 @@
       <ul class="areas">
         {#each data.report.coverage as c (c.area)}
           <li data-state={areaState(data.report, c.area)}>
-            <span class="name">{c.area}</span>
+            <span class="name">{names[c.area] ?? c.area}</span>
             <span class="bar" aria-hidden="true">
               <span class="read" style:width="{pct(c.read, c.size)}%"></span><span class="stale" style:width="{pct(c.stale, c.size)}%"></span>
             </span>
@@ -69,12 +76,12 @@
 </section>
 
 <style>
-  .progress { padding: 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
-  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
-  .areas li { display: grid; grid-template-columns: 10rem 1fr auto; gap: 0.75rem; align-items: center; }
-  .bar { display: flex; height: 0.5rem; background: var(--surface-3); border-radius: 0.25rem; overflow: hidden; }
+  .progress { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
+  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  .areas li { display: grid; grid-template-columns: 10rem 1fr auto; gap: var(--space-3); align-items: center; }
+  .bar { display: flex; height: var(--space-2); background: var(--surface-3); border-radius: var(--space-1); overflow: hidden; }
   .read { background: var(--accent); }
   .stale { background: var(--warn); }
-  .continue { align-self: flex-start; padding: 0.4rem 0.9rem; border-radius: 0.4rem; background: var(--accent); color: var(--accent-text); text-decoration: none; }
-  .num { font-size: 0.85em; color: var(--muted); }
+  .continue { align-self: flex-start; padding: var(--space-2) var(--space-4); border-radius: var(--radius); background: var(--accent); color: var(--accent-text); text-decoration: none; }
+  .num { font-size: var(--text-sm); color: var(--muted); }
 </style>

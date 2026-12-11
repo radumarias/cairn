@@ -76,6 +76,14 @@ fn assert_cites(f: &Fixture, paths: &[GeneratedPath]) {
                 assert!(s.id.as_str().starts_with(&format!("{}/", p.id)));
             }
             assert!(!s.title.is_empty() && !why.is_empty() && !why.contains('\n'));
+            if p.kind == PathKind::Orientation {
+                assert!(
+                    s.title.starts_with("The ") && s.title.ends_with(" area"),
+                    "{}: orientation step title {:?}",
+                    f.name,
+                    s.title
+                );
+            }
             assert!(!s.focus.is_empty(), "{}: {} cites nothing", f.name, s.id);
             for n in &s.focus {
                 let node = f.graph.node(n).unwrap_or_else(|| panic!("{}: {n}", f.name));

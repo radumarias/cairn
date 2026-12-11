@@ -3,8 +3,17 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import repo from "../../../../fixtures/api/getRepo.json?raw";
 import Route from "./Route.svelte";
 
-function serve(body: string) {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status: 200 })));
+// The repo summary for /api/repo; /api/paths and /api/progress answer from `extra`, else 503 (the card is then left out).
+function serve(body: string, extra: Record<string, unknown> = {}) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      const path = new URL(String(url), "http://x").pathname;
+      if (path.endsWith("/api/repo")) return new Response(body, { status: 200 });
+      if (path in extra) return new Response(JSON.stringify(extra[path]), { status: 200 });
+      return new Response("{}", { status: 503 });
+    }),
+  );
 }
 
 beforeEach(() => serve(repo));
@@ -18,7 +27,29 @@ it("renders from one API call", async () => {
   expect(screen.getByRole("link", { name: "main()" })).toHaveAttribute("href", "#/node?id=main_main");
   expect(screen.getByRole("link", { name: ".route()" })).toBeInTheDocument();
   expect(screen.getByText("Follow a request")).toBeInTheDocument();
-  expect(fetch).toHaveBeenCalledOnce();
+  // No paths or progress to show: no card, and the page still renders.
+  expect(screen.queryByRole("link", { name: /Start the|Continue/ })).toBeNull();
+});
+
+const paths = {
+  paths: [
+    { id: "orientation", kind: "orientation", title: "Orientation", steps: [{ id: "orientation/a", title: "The api area", focus: [], minutes: 2 }, { id: "orientation/b", title: "The store area", focus: [], minutes: 2 }] },
+  ],
+};
+const progress = (rows: { step: string; state: string }[]) => ({ progress: rows.map((r) => ({ learner: "local", content_hash: null, ...r })), coverage: [] });
+
+it("leads into the Orientation path before anything is read", async () => {
+  serve(repo, { "/api/paths": paths, "/api/progress": progress([]) });
+  render(Route);
+  const link = await screen.findByRole("link", { name: "Start the Orientation path" });
+  expect(link).toHaveAttribute("href", "#/paths?id=orientation&step=0");
+});
+
+it("continues at the next unread step once some are read", async () => {
+  serve(repo, { "/api/paths": paths, "/api/progress": progress([{ step: "orientation/a", state: "read" }]) });
+  render(Route);
+  const link = await screen.findByRole("link", { name: "Continue: The store area" });
+  expect(link).toHaveAttribute("href", "#/paths?id=orientation&step=1");
 });
 
 it("shows only the README's first paragraph, as text, before the areas (#73)", async () => {

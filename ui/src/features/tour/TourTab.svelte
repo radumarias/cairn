@@ -6,6 +6,7 @@
   import type { TourApi } from "./api";
   import { confidenceLabel } from "./tour.svelte";
   import Checkpoint from "./Checkpoint.svelte";
+  import { pathHref } from "../paths/url";
 
   let { api, tour: given }: { api?: TourApi; tour?: TourClass } = $props();
   const ws = useWorkspace();
@@ -60,6 +61,7 @@
     <header>
       <button type="button" class="ghost back" onclick={() => tour.close()}>All tours</button>
       <h2>{path.title}</h2>
+      <p class="full"><a href={pathHref(path.id, tour.index)}>Open full screen</a></p>
       <p class="muted meta">{tour.done} of {path.steps.length} read · about {minutes(path.steps)} min</p>
       <div class="bar" role="group" aria-label="Steps">
         {#each path.steps as s, i (s.id)}
@@ -191,6 +193,7 @@
 {/if}
 
 <style>
+  .full { margin: 0; font-size: var(--text-sm); }
   h2 { font-size: var(--text-lg); margin: 0 0 var(--space-1); }
   h3 { font-size: var(--text-md); margin: 0 0 var(--space-2); }
   h4 { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin: var(--space-4) 0 var(--space-1); }
