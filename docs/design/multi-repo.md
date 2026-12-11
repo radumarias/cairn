@@ -175,11 +175,12 @@ path = "../elsewhere/notes-cli"
 | `cairn serve`, `build`, `doctor` and `bake` take the directory as they take a repository today. With no `[system]` table the directory is one repository, as today. | One way in. The directory that holds `.cairn/` is where the system's database, bundle and derived files live. |
 | `path` is relative to the system directory, or absolute. | A folder of checkouts with one config names them by their folder names. |
 | The system directory is not a member and does not lie inside one. Members may lie inside it. | The system's `.cairn/` holds the system's database and bundle, keyed by system ids. A member's own `.cairn/` holds its own, keyed by its own ids. Kept apart, a member is still served alone from its own directory exactly as today, and nothing it stored or committed is orphaned or overwritten. |
-| `name` is required and unique: 1 to 64 characters of `a-z`, `0-9`, `-`, `_`, `.`, starting with a letter or a digit. | The name is part of every id and the first segment of every file path, and it is a directory name on disk. Lower case only, so two names never differ by case alone on a file system that ignores case. Required, so that renaming a directory never changes an id. |
+| `name` is required and unique: 1 to 64 characters of `a-z`, `0-9`, `-`, `_`, `.`, starting with a letter or a digit, not ending with `.`, and not a device name Windows reserves (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`). | The name is part of every id and the first segment of every file path, and it is a directory name on disk. Lower case only, so two names never differ by case alone on a file system that ignores case. Required, so that renaming a directory never changes an id. |
 | At least two repositories. Each `path` is an existing directory; no two resolve to the same directory, and none lies inside another. | `merge-graphs` needs two inputs. A file must belong to one repository. |
 | `[system] name` is a label only. It is in no id. | Renaming the system loses nothing. |
 | A member's own `.cairn/config.toml` is not read. `[graph]` and `[serve]` of the system directory apply. A `[system]` table inside a member is ignored. | One place for settings; no nesting. |
 | Unknown fields are refused, as in the rest of the file. | The existing rule against a pasted key. |
+| `build` and `serve` print each member's name and resolved directory before graphify runs. | The config is trusted like a path typed on the command line: it decides where graphify runs and writes `graphify-out/`, and a `path` may be absolute or lead out of the system directory. A developer who serves a folder someone else prepared sees where it reaches before anything is written. |
 | A member's directory path never leaves the server: no response carries it. | Nothing machine-specific reaches the browser, a bundle or a prompt. |
 
 A config error names the field and the line, and never echoes the file's text (the
@@ -206,9 +207,10 @@ Steps, at start and again after a change:
    developer's coding agent and Cairn keep sharing one graph per repository, and
    a graph that is already there is reused. Members run in parallel, a few at a
    time; `[graph] timeout_secs` applies to each run. `GRAPHIFY_OUT` is passed
-   through as today and is taken inside each member; an absolute value would
-   make every member write the same graph, so in a system it is refused before
-   anything runs. Staging, the manifests and the watcher find a member's output
+   through as today and is taken inside each member. A value that is absolute
+   or climbs out with `..` would make members write the same graph, so in a
+   system it is refused before anything runs, and the resolved output
+   directories are checked to be distinct and inside their members. Staging, the manifests and the watcher find a member's output
    through the engine's one `out_dir` rule.
 3. **Check** each member's `graph.schema_version` before merging, so the error
    names the repository.
@@ -261,10 +263,15 @@ runner's guard that its scratch directory is not inside the analysed repository
 (`cairn-agent`, `runner.rs`) checks every member's root and the system directory.
 
 Rules that read a path as a path in a repository are given the path inside the
-repository, not the prefixed one: the category of a file (`cairn_enrich::classify`),
-what stands beside the program (`entry::is_beside_the_program`), where a package
-manifest is. Otherwise a member named `tests`, `docs` or `fixtures` would turn
-every file in it into a test, a document or a fixture.
+repository, not the prefixed one. `Graph` answers it for a node, beside the
+node's repository. The rules found on `main`: the category of a file
+(`cairn_enrich::classify`), what stands beside the program
+(`entry::is_beside_the_program`, also used by the entry-point filter in the
+server's `summarise`), what is a test (`is_test` behind `query::tests_for`, and
+the check in `generators/step.rs`), and where a package manifest is. Otherwise a
+member named `tests`, `docs` or `fixtures` would turn every file in it into a
+test, a document or a fixture. `Generators::with_repo` and `count_lines` in
+`cairn-paths` open files under one root and move to `SourceRoots` too.
 
 Rejected: a directory of symbolic links (`system/root/<name>` pointing at each
 member) passed as the one root. It needs no signature change, but both
@@ -296,7 +303,7 @@ canonical-path checks refuse it by design, and links need privileges on Windows.
   is `core::src_lib` in a system. Progress, notes and cached narrations made while
   serving `notes-core` alone live in that repository's `.cairn/` and are not
   carried into the system's. graphify keeps `local_id` on every node, so a later
-  task can map them (MR13 tries it for bundled lessons); this design does not.
+  task can map them (MR14 tries it for bundled lessons); this design does not.
 - **Renaming a member** changes its ids, so what was stored under the old name
   is no longer found. The config's documentation says so; nothing detects it,
   because that would mean reading a name out of an id.
@@ -373,6 +380,13 @@ Rules:
 - **Marked as Cairn's.** `context` starts with `cairn:` and says which repository
   the edge was resolved in; the extras carry `_origin: "cairn"`. graphify's edges
   are recognised by `context: "cross_repo"`.
+- **A shared external name is not a link between repositories.** graphify
+  keeps one node for `fmt` or `serde` and every member's `EXTRACTED` import
+  points at it. That answers "which repositories use this", and
+  `getNeighbours` of the stub shows it. But in a system no walk passes through
+  a node that belongs to no repository: not an undirected trace, not Ask's
+  retrieval. Otherwise two unrelated repositories would be two `EXTRACTED` hops
+  apart. With one repository the walks stay as they are today.
 - **`same_type_as` is not a dependency.** It has no direction. Learning order,
   the blast radius (`getDiff`, change prep) and checkpoints skip it. The map and
   the trace show it.
@@ -382,7 +396,7 @@ Rules:
   extends across repositories is the owner's to decide
   ([question 3](#open-questions-for-the-owner)).
 - **Languages.** Rust first, because `resolve_crate_imports` and
-  `calls::infer` exist for Rust. Python and TypeScript imports follow in MR12.
+  `calls::infer` exist for Rust. Python and TypeScript imports follow in MR13.
   For the nine language families whose member calls graphify links itself,
   Cairn adds nothing.
 
@@ -396,7 +410,7 @@ database. See [question 1](#open-questions-for-the-owner).
 | A member's graph | `graphify update <path>` for that member only. Its `manifest.json` says which files changed. |
 | The merged graph | Current when `inputs.json` matches. One member's change restages one file and merges again (under a second for 10,000 nodes). |
 | Live refresh | One watcher per member root, one debounce for the system. A change in `cli` runs `graphify update` in `cli` only, then stage, merge, load, snapshot. `UpdateStarted.files` are named `<name>/<path>`. If any step fails the previous snapshot stays and `UpdateFailed` names the repository. |
-| Snapshot | Rebuilt whole after each update, as today (the M1 note in `watch/mod.rs`). In a system this costs the size of the whole system on every save. Rebuilding only the changed repository's part is a later optimisation; MR11 measures whether it is needed. |
+| Snapshot | Rebuilt whole after each update, as today (the M1 note in `watch/mod.rs`). In a system this costs the size of the whole system on every save. Rebuilding only the changed repository's part is a later optimisation; MR12 measures whether it is needed. |
 | Enrichment | Keyed by file content hash, as today. An unchanged member's files hash the same. |
 | Narration cache | Keyed by slot id and content hash, as today. The hash covers each cited slice's file path as well as its text. A change in one repository leaves the lessons of the others valid. A lesson is stale when its own source changed, not when a caller in another repository did; the same rule as inside one repository. |
 | Progress | `content_hash` per step, as today. |
@@ -421,13 +435,15 @@ With one repository the UI is unchanged. In a system:
 | Files tab | The repositories as the top folders. This follows from the hierarchy. |
 | Search, code view, citations | A file is shown as `<name>/<path>`, so the repository is always visible. |
 | Edges | A link or a hop whose two ends are in different repositories is marked as crossing, next to the confidence style the map already has. `same_type_as` is drawn as a plain association, without an arrow. |
-| Map (Sigma) | An overlay that colours nodes by repository, through the existing overlay registry. |
+| Overview graph (Sigma) | Repositories at the top level, a repository's areas (at most nine, as today) when it is opened, and an overlay that colours nodes by repository, through the existing overlay registry. |
 | Diff | A repository picker before the comparison. |
 | Paths | The system's orientation path first, then each repository's paths under its name (MR9). |
 
 The contract is shaped so that the existing UI keeps working on a system before
 MR10 lands, showing every repository's areas together at the top and files with
 their prefixed paths. That is the intent and has not been tried; MR7 tries it.
+The Overview graph is the exception: it folds the top level to nine areas, so
+until MR11 it mixes the areas of different repositories.
 
 ## Contract changes
 
@@ -443,7 +459,7 @@ order of need; MR0 settles the field-by-field shape.
 | The wording of every field that names a file (`Node.file`, `Edge.file`, `SourceSlice.file`, a citation's `file`, a step's source, `UpdateStarted.files`, the `file` parameter of `getSource`): "in a system, the repository's name, `/`, then the path in that repository" | Wording | One string still names a file. |
 | `Relation::SAME_TYPE_AS` and `Relation::CRATE_DEPENDS_ON` constants, and one predicate that learning order, the blast radius and checkpoints use to skip `same_type_as` | New constants | graphify's words, named once. |
 | `getDiff`: an optional `repo` parameter (a member's name). In a system it is required and its absence is `400`; with one repository it is not sent | New optional parameter | One git history per repository. |
-| Mocks: `getRepo.system.json`, `getHierarchy.system.json` | Fixtures | MR10 builds against them. |
+| Mocks: `getRepo.system.json`, `getHierarchy.system.json` | Fixtures | MR10 and MR11 build against them. |
 | ARCHITECTURE.md: the decisions below, the module tree (`cairn-graph engine::merge`, `load::system`), a "Several repositories" section that points here | Docs | Where later tasks look. |
 
 Not changed: `Node`, `Edge`, `Area`, `Link`, `NodeDetail`, `HierarchyItem`, paths,
@@ -471,6 +487,7 @@ the owner's answer.
 | Functions that open source files take `SourceRoots`, and check the canonical path against the root of that file's repository. | One rule for one repository and for several; no path can leave its repository. |
 | Areas are computed for each repository. An area never spans repositories. | The repository boundary is the first thing to learn. |
 | No edge between repositories is `EXTRACTED`. Cairn's own carry 0.8 with a declared dependency and a unique path match, 0.5 without the declaration. | The checkout on disk may not be the version the code is built against. |
+| In a system no walk passes through an external node. | graphify shares one stub among all members, so it would join unrelated repositories with `EXTRACTED` hops. |
 | An import is resolved across repositories per edge, on the path recorded on that edge. | graphify shares one external stub among all repositories that use the same last name. |
 | `same_type_as` is shown and is never followed as a dependency. | It has no direction. |
 | A member's directory path is never in a response, a bundle or a prompt. | Nothing machine-specific leaves the server. |
@@ -533,7 +550,7 @@ decided here.
    in all, on a developer laptop. Only extraction and merge were measured here;
    Cairn's own snapshot at that size was not.
 6. **Should work done in one repository follow it into a system?** Default: no;
-   only bundled lessons are reused (MR13). Progress and notes start fresh.
+   only bundled lessons are reused (MR14). Progress and notes start fresh.
 
 ## Facts checked
 
@@ -561,7 +578,7 @@ this note), any graphify version other than 0.9.128, and Windows.
 ## Tasks
 
 Proposed issues, in the format of `.github/ISSUE_TEMPLATE/task.md`. They are not
-created yet; MR0 to MR13 are placeholders until the lead creates them. Waves
+created yet; MR0 to MR14 are placeholders until the lead creates them. Waves
 continue from T43 (wave 8): a task is in the wave after its latest blocker. The
 labels `wave:11` to `wave:16` do not exist yet. Each task also gets a row in
 PLAN.md's task table when it is created.
@@ -569,7 +586,8 @@ PLAN.md's task table when it is created.
 ```mermaid
 flowchart LR
   MR0[MR0 contract] --> MR3[MR3 loader]
-  MR0 --> MR10[MR10 UI]
+  MR0 --> MR10[MR10 UI: canvas]
+  MR10 --> MR11[MR11 UI: map, filters, diff, trace]
   MR1[MR1 fixtures] --> MR2[MR2 declare and merge]
   MR1 --> MR3
   MR3 --> MR4[MR4 source roots]
@@ -581,23 +599,23 @@ flowchart LR
   MR7 --> MR8[MR8 live refresh and diff]
   MR5 --> MR9[MR9 paths]
   MR6 --> MR9
-  MR8 --> MR11[MR11 gate]
-  MR9 --> MR11
-  MR10 --> MR11
-  MR11 --> MR12[MR12 Python and TypeScript imports]
-  MR11 --> MR13[MR13 lessons from member bundles]
+  MR8 --> MR12[MR12 gate]
+  MR9 --> MR12
+  MR11 --> MR12
+  MR12 --> MR13[MR13 Python and TypeScript imports]
+  MR12 --> MR14[MR14 lessons from member bundles]
 ```
 
 | Wave | Tasks |
 | --- | --- |
 | 9 | MR0, MR1 |
 | 10 | MR2, MR3, MR10 |
-| 11 | MR4, MR5 |
+| 11 | MR4, MR5, MR11 |
 | 12 | MR6 |
 | 13 | MR7, MR9 |
 | 14 | MR8 |
-| 15 | MR11 |
-| 16 | MR12, MR13 |
+| 15 | MR12 |
+| 16 | MR13, MR14 |
 
 ### MR0: Contract: the system level and the repositories of a system
 
@@ -698,8 +716,9 @@ changed.
 - [ ] `engine::merge` (new module) runs `ensure_graph` for each member, stages copies under `.cairn/system/graphs/<name>/graphify-out/`, runs `graphify merge-graphs` with the inputs sorted by name in the scrubbed environment, and writes `inputs.json` after success.
 - [ ] A second call with nothing changed runs `graphify update` for each member and does not run `merge-graphs` (asserted with a fake graphify that logs its arguments).
 - [ ] Changing one member's graph restages that one and merges again; removing a member from the config merges again.
+- [ ] A second entry point refreshes one named member: it runs `graphify update` for that member only, restages it and merges. The watcher of MR8 calls it.
 - [ ] A member whose `graph.schema_version` is not 1 fails before the merge with an error that names the member.
-- [ ] With an absolute `GRAPHIFY_OUT` the call fails before graphify runs; with a relative one each member's graph is read from that directory inside the member.
+- [ ] With a `GRAPHIFY_OUT` that is absolute or has a `..` segment the call fails before graphify runs; with a plain relative one each member's graph is read from that directory inside the member.
 - [ ] A failed merge leaves the previous `merged-graph.json` and `inputs.json` as they were.
 - [ ] `.cairn/system/.gitignore` holds `*`.
 - [ ] With real graphify (`#[ignore = "needs graphify"]`): the merged graph of `fixtures/repos/system-notes` has ids that start with `core::` and `cli::` whatever the directories are called.
@@ -717,7 +736,7 @@ changed.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 10 · **Parallel with:** MR3, MR10
 - **Blocked by:** MR1
-- **Owns:** `crates/cairn-cli/src/config.rs`, `crates/cairn-graph/src/engine/merge.rs`, `crates/cairn-graph/src/engine/mod.rs` (the module line and re-exports only)
+- **Owns:** `crates/cairn-cli/src/config.rs`, `crates/cairn-graph/src/engine/merge.rs`, `crates/cairn-graph/src/engine/mod.rs` (the module line and re-exports only), `crates/cairn-graph/src/engine/run.rs` (making `out_dir` usable from `merge.rs`, nothing else)
 
 #### Context
 
@@ -740,6 +759,7 @@ type that maps such a file to its place on disk.
 
 - [ ] `load::load_system_graph` reads a merged graph and each member's `manifest.json`; on `fixtures/graphs/system-notes` both `core/src/validate.rs` and `cli/src/validate.rs` exist as different files and no node is dropped as a duplicate.
 - [ ] `Graph::repo_of(&NodeId)` answers from the `repo` extra and is `None` for an external node; no code parses an id (a test loads a graph whose ids do not contain `::`).
+- [ ] `Graph::file_in_repo(&NodeId)` gives the node's path inside its repository (`src/validate.rs` for `core/src/validate.rs`); for one repository it equals `Node.file`.
 - [ ] An edge's file carries the name of its source node's repository; the cross-repository `calls` edge of `fixtures/graphs/system-shapes` has a file under `app/`.
 - [ ] Manifest keys are prefixed; `Manifest::hash("core/src/lib.rs")` answers.
 - [ ] `SourceRoots::single(root)` and `SourceRoots::system(..)` exist; `locate` returns the root and the path inside it, and `None` for a name that is not a member, an absolute path and a path with `..`.
@@ -784,6 +804,7 @@ one repository is unchanged.
 - [ ] `read_inside` checks the canonical path against the root of the file's own repository; a test with two roots shows that `core/../cli/src/main.rs` and a link from one member into the other are refused.
 - [ ] Enriching the nodes of `fixtures/graphs/system-notes` (loaded by MR3) with two roots matches both `validate.rs` files to their own text.
 - [ ] `classify` and every other rule in `cairn-enrich` that reads a path sees the path inside the repository: with a member staged as `tests`, its source files are still `code`.
+- [ ] `query::tests_for` in `cairn-graph` decides what is a test from the path inside the repository: with a member staged as `tests`, its functions are not listed as tests covering what they call.
 - [ ] No test of single-repository behaviour changes its expected output.
 - [ ] The checks in AGENTS.md pass.
 
@@ -797,9 +818,9 @@ one repository is unchanged.
 
 - **Model:** claude-sonnet-5-5 · **Effort:** medium — a refactor against a written rule, with a path check that must not weaken.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 11 · **Parallel with:** MR5 (it owns `cairn-paths/src/hierarchy/` and changes `detect_packages` itself)
+- **Wave:** 11 · **Parallel with:** MR5 (it owns `cairn-paths/src/hierarchy/` and changes `detect_packages` itself), MR11
 - **Blocked by:** MR3
-- **Owns:** `crates/cairn-enrich/src/` (signatures and `read_inside`), `crates/cairn-enrich/tests/`, `crates/cairn-narrate/src/narration/input.rs` (`RepoFiles`), `crates/cairn-narrate/tests/`, `crates/cairn-agent/src/runner.rs` (the scratch guard only), and the call sites in `crates/cairn-server/src/state.rs`, `crates/cairn-server/src/routes/` (where `RepoFiles` and the agent request are built), `crates/cairn-cli/src/commands/build.rs`, `crates/cairn-narrate/src/` and `crates/cairn-paths/src/{change,entry,generators,progress}/`
+- **Owns:** `crates/cairn-enrich/src/` (signatures and `read_inside`), `crates/cairn-enrich/tests/`, `crates/cairn-enrich/examples/`, `crates/cairn-graph/src/query/neighbours.rs` (the `is_test` rule only), `crates/cairn-narrate/src/narration/input.rs` (`RepoFiles`), `crates/cairn-narrate/tests/`, `crates/cairn-agent/src/runner.rs` (the scratch guard only) with its callers in `crates/cairn-agent/src/provider.rs` and `providers/`, and the call sites in `crates/cairn-server/src/state.rs`, `crates/cairn-server/src/routes/` (where `RepoFiles` and the agent request are built), `crates/cairn-cli/src/commands/build.rs`, `crates/cairn-narrate/src/` and `crates/cairn-paths/src/{change,entry,generators,progress}/`
 
 #### Context
 
@@ -837,7 +858,7 @@ and each repository has its own five to nine areas.
 
 - **Model:** claude-opus-5-5 · **Effort:** high — changes the tree and the areas every view is built on.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 11 · **Parallel with:** MR4
+- **Wave:** 11 · **Parallel with:** MR4, MR11
 - **Blocked by:** MR0, MR3
 - **Owns:** `crates/cairn-paths/src/hierarchy/`, `crates/cairn-paths/src/areas/`
 
@@ -868,6 +889,7 @@ design note gives.
 - [ ] With two members that declare the same package name, nothing is resolved.
 - [ ] A stub that another repository also uses for a different path keeps that other edge.
 - [ ] No edge between repositories is `EXTRACTED`; no name-only match crosses a repository.
+- [ ] In a system an undirected `getTrace` between a node of `cli` and a node of `core` never passes through an external node, and neither does Ask's retrieval; a test uses a stub both members import. With one repository both behave as today.
 - [ ] Single-repository output is unchanged (existing tests pass unchanged).
 - [ ] The checks in AGENTS.md pass.
 
@@ -883,7 +905,7 @@ design note gives.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 12 · **Parallel with:** none in this epic
 - **Blocked by:** MR3, MR4
-- **Owns:** `crates/cairn-graph/src/load/augment.rs`, `crates/cairn-enrich/src/calls.rs`, `crates/cairn-enrich/src/lang/rust.rs`, and the lines that call `resolve_crate_imports` and `calls::infer` in `crates/cairn-server/src/state.rs`, `crates/cairn-cli/src/commands/build.rs` and `crates/cairn-paths/src/generators/follow_request.rs`
+- **Owns:** `crates/cairn-graph/src/load/augment.rs`, `crates/cairn-enrich/src/calls.rs`, `crates/cairn-enrich/src/lang/rust.rs`, `crates/cairn-graph/src/query/trace.rs` and `crates/cairn-narrate/src/ask/` (the walk through external nodes only), and the lines that call `resolve_crate_imports` and `calls::infer` anywhere in the workspace, tests included (`crates/cairn-server/src/state.rs`, `crates/cairn-cli/src/commands/build.rs`, `crates/cairn-paths/src/generators/follow_request.rs`, the test files of `cairn-graph`, `cairn-enrich` and `cairn-server`)
 
 #### Context
 
@@ -905,11 +927,12 @@ reads source from the right repository.
 
 #### Acceptance criteria
 
-- [ ] `cairn build fixtures/repos/system-notes` (with a `[system]` config written by the test) prints one line per repository and the totals; `cairn serve` on it answers `getRepo` with two `repos`, each with its areas, entry points and README opening.
+- [ ] `cairn build fixtures/repos/system-notes` (with a `[system]` config written by the test) prints each member's name and resolved directory before graphify runs, then one line per repository and the totals; `cairn serve` on it answers `getRepo` with two `repos`, each with its areas, entry points and README opening.
 - [ ] `getSource?file=core/src/validate.rs` and `getSource?file=cli/src/validate.rs` return different text. A file of one member reached through another member's name, a name that is not a member, and a link that leaves its repository are all `404`.
 - [ ] `getHierarchy` with no id returns the system item and the repository items.
 - [ ] `getNode`, `searchNodes`, `getNeighbours` and `getTrace` answer over the merged graph; a trace from `cli`'s `main` to `core`'s `check_title` exists, and no edge between the two repositories is `EXTRACTED`.
-- [ ] No response, log line at default level, or error body holds a member's directory path.
+- [ ] Entry points are chosen for each repository with `is_beside_the_program` on the path inside the repository: with a member staged as `fixtures`, its `main` is still an entry point.
+- [ ] No response or error body holds a member's directory path.
 - [ ] `cairn doctor <system dir>` prints one line per member and whether the merged graph is current, and exits 3 only when graphify is missing or unsupported.
 - [ ] `cairn bake <system dir>` writes `<system dir>/.cairn/bundle/`.
 - [ ] The UI as it is on `main` opens on the fixture system without an error: areas of both repositories at the top, a file of each in the code view (checked by hand and noted in the pull request if MR10 is not merged yet).
@@ -929,7 +952,7 @@ reads source from the right repository.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 13 · **Parallel with:** MR9
 - **Blocked by:** MR2, MR5, MR6
-- **Owns:** `crates/cairn-server/src/state.rs`, `crates/cairn-server/src/source.rs`, `crates/cairn-server/src/routes/` except `diff.rs`, `crates/cairn-cli/src/commands/`, `crates/cairn-cli/src/main.rs` (help text only), `crates/cairn-cli/tests/`
+- **Owns:** `crates/cairn-server/src/state.rs`, `crates/cairn-server/src/source.rs`, `crates/cairn-server/src/routes/` except `diff.rs`, `crates/cairn-server/src/watch/mod.rs` (the lines that build a snapshot, so it compiles; nothing else), `crates/cairn-server/tests/`, `crates/cairn-cli/src/commands/`, `crates/cairn-cli/src/main.rs` (help text only), `crates/cairn-cli/tests/`
 
 #### Context
 
@@ -957,6 +980,7 @@ of its own history.
 - [ ] `.cairn/system/` and each member's `graphify-out/` never trigger an update.
 - [ ] `getDiff?repo=cli` compares `cli` with its `HEAD`; `changed_items` include `repo:cli` and the system item; without `repo` in a system the answer is `400`; with one repository `getDiff` behaves as today.
 - [ ] A `repo` that is not a member is `400`; a `base` that starts with `-` is still `400`.
+- [ ] `affected` never follows a `same_type_as` edge, in either direction, through the predicate of MR0; a test has two repositories that share a type and nothing else.
 - [ ] The checks in AGENTS.md pass.
 
 #### Subtasks
@@ -971,12 +995,13 @@ of its own history.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 14 · **Parallel with:** none in this epic
 - **Blocked by:** MR7
-- **Owns:** `crates/cairn-server/src/watch/`, `crates/cairn-server/src/routes/diff.rs`
+- **Owns:** `crates/cairn-server/src/watch/`, `crates/cairn-server/src/routes/diff.rs`, `crates/cairn-cli/src/commands/serve.rs` (where the watcher is started), `crates/cairn-server/tests/` (watch and diff tests)
 
 #### Context
 
 - `docs/design/multi-repo.md`, "Caching and staleness, per repository".
-- The whole snapshot is still rebuilt after each update. Do not optimise that here; MR11 measures it.
+- MR7 starts a system without the watcher; this task turns it on in `serve.rs`. The refresh of one member is the entry point MR2 provides; do not call the function that updates every member.
+- The whole snapshot is still rebuilt after each update. Do not optimise that here; MR12 measures it.
 - ARCHITECTURE.md, "Decisions for the workspace": `base` goes to git as a revision, never as an option.
 
 ### MR9: Paths across repositories
@@ -997,6 +1022,7 @@ checkpoints can cross into another repository over edges that are sure enough.
 - [ ] "Follow a request" from `cli`'s `main` continues into `core` over a `calls` edge of score 0.8 or more and stops at one below it.
 - [ ] A checkpoint whose justifying edge joins two repositories shows the edge's confidence; whether such a checkpoint is generated at all follows the owner's answer to question 3 of the design note, as one setting.
 - [ ] Every step cites existing nodes and every checkpoint has exactly one graph-true answer set (the existing property tests, run on the fixture system).
+- [ ] `Generators::with_repo` and `count_lines` read through `SourceRoots`: a whole-file step of `core/src/lib.rs` covers the whole file when the member's directory is not called `core`.
 - [ ] Paths of a single repository are unchanged.
 - [ ] The checks in AGENTS.md pass.
 
@@ -1021,35 +1047,32 @@ checkpoints can cross into another repository over edges that are sure enough.
 - No contract change is expected: a path has no field for a repository; its title and id carry the name. If one turns out to be needed, stop and open a `contract` pull request.
 - Path rules (`entry::is_beside_the_program`, the test check in `generators/step.rs`) must see the path inside the repository, through `SourceRoots::locate`. `generators/deep_dive.rs` reads a file path out of a hierarchy id (`file_path`); take it from the item's node instead, since nothing may parse an id.
 
-### MR10: UI: the system level
+### MR10: UI: the system level on the breadcrumb, the canvas and Start here
 
 Labels: `area:ui`, `wave:10`, `model:sonnet`, `effort:medium`, `parallel-ok`
 
 #### Outcome
 
 In a system the UI shows the repositories first: on the breadcrumb, at the top of
-the Explore canvas, on Start here and in the Info panel, with the links between
-repositories. With one repository it looks exactly as today.
+the Explore canvas, on Start here, in the Info panel and in the Files tab, with
+the links between repositories. With one repository it looks exactly as today.
 
 #### Acceptance criteria
 
 - [ ] Against `getRepo.system.json` and `getHierarchy.system.json`: the breadcrumb starts with the system and a node's breadcrumb reads system, repository, area, and on down.
 - [ ] The top of the Explore canvas has one container per repository holding its areas, and an edge between the two repositories with its relation count and confidence; clicking a repository drills into it and shows its areas.
+- [ ] A link whose ends are in different repositories is marked as crossing; `same_type_as` has no arrow.
 - [ ] The Info panel for a repository shows its README opening, entry points and "depends on" and "used by" with counts; a `same_type_as` link is in neither and appears under "shares types with".
-- [ ] With a repository as the scope the category chips show that repository's counts, and its crumb on the Overview graph frames that repository; with the system item they show everything.
 - [ ] Start here lists each repository with its README opening and entry points.
-- [ ] A link or a trace hop whose ends are in different repositories is marked as crossing; `same_type_as` has no arrow.
-- [ ] The map has a "repository" overlay registered through `overlay-registry.ts`.
-- [ ] The diff view asks for a repository before comparing.
+- [ ] `lib/workspace` exports a helper that says which repository an item, an area or a file is in, from `RepoSummary.repos`.
 - [ ] Against the single-repository mocks every existing unit test passes unchanged, and no hard-coded colour is added (tokens only).
 - [ ] `npm run check && npm run lint && npm test` pass.
 
 #### Subtasks
 
-- [ ] `lib/workspace`: `CrumbLevel` `system`, `buildTrail` and `rootTrail` for a system, a helper that says which repository an item or an area is in (from `RepoSummary.repos`). — model: claude-sonnet-5-5, effort: medium (pure functions with tests)
+- [ ] `lib/workspace`: `CrumbLevel` `system`, `buildTrail` and `rootTrail` for a system, the repository helper. — model: claude-sonnet-5-5, effort: medium (pure functions with tests)
 - [ ] Canvas: the system level in `data.ts` and `model.ts`, repositories as containers of their areas, the crossing mark on edges. — model: claude-sonnet-5-5, effort: high (the level model and folding interact)
 - [ ] Start here, Info panel and Files tab sections for repositories. — model: claude-sonnet-5-5, effort: medium (components against mocks)
-- [ ] Map overlay by repository, the diff picker, the trace hop mark. — model: claude-sonnet-5-5, effort: medium (small additions to three features)
 
 #### Execution
 
@@ -1057,17 +1080,57 @@ repositories. With one repository it looks exactly as today.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 10 · **Parallel with:** MR2, MR3
 - **Blocked by:** MR0
-- **Owns:** `ui/src/lib/workspace/`, `ui/src/features/canvas/`, `ui/src/features/start/`, `ui/src/features/map/overlays/`, `ui/src/features/diff/`, `ui/src/features/trace/`, `ui/src/features/filters/categories/`, `ui/src/app/Breadcrumb.svelte`, `ui/src/app/ScopeInfo.svelte`, `ui/src/app/FilesTab.svelte`, `ui/src/app/views.ts`
+- **Owns:** `ui/src/lib/workspace/`, `ui/src/features/canvas/`, `ui/src/features/start/`, `ui/src/app/Breadcrumb.svelte`, `ui/src/app/ScopeInfo.svelte`, `ui/src/app/FilesTab.svelte`
 
 #### Context
 
 - `docs/design/multi-repo.md`, "What the UI shows".
 - `ui/src/features/canvas/README.md` describes levels, folding and the overlay hooks.
-- `FilterBar.svelte` and the map's `crumbHref` in `views.ts` treat level `repo` as "the whole graph" today. In a system that is the `system` level.
 - A system is recognised by `RepoSummary.repos` being non-empty. A file's repository is the first segment of its path; nothing parses a node id.
-- If MR10 is too large for one pull request, split off the last subtask; it touches three features and nothing depends on it.
+- The Overview graph, the filters, the diff and the trace are MR11.
 
-### MR11: Gate: a system end to end
+### MR11: UI: the system level on the Overview graph, the filters, the diff and the trace
+
+Labels: `area:ui`, `wave:11`, `model:sonnet`, `effort:high`, `parallel-ok`
+
+#### Outcome
+
+In a system the Overview graph shows repositories at its top level, the category
+chips and the map breadcrumb treat a repository as a scope, the diff asks which
+repository to compare, and a trace marks the hop that crosses repositories.
+
+#### Acceptance criteria
+
+- [ ] Against the system mocks the top of the Overview graph is one node per repository with the links between them; opening a repository shows its areas, at most nine, folded as today. Areas of different repositories are never folded together.
+- [ ] The map has a "repository" overlay registered through `overlay-registry.ts` that colours nodes by repository, with tokens only.
+- [ ] With a repository as the scope the category chips show that repository's counts, and its crumb on the Overview graph frames that repository; with the system item they show everything.
+- [ ] The diff view asks for a repository before comparing and sends it as `repo`.
+- [ ] A trace hop whose ends are in different repositories is marked as crossing.
+- [ ] Against the single-repository mocks every existing unit test passes unchanged.
+- [ ] `npm run check && npm run lint && npm test` pass.
+
+#### Subtasks
+
+- [ ] The repository level of the Overview graph in `map/model.ts` and `data.ts`, and the overlay. — model: claude-opus-5-5, effort: high (map rendering and folding)
+- [ ] `FilterBar.svelte` and the map's `crumbHref` in `views.ts`: level `repo` is a scope, level `system` is everything. — model: claude-sonnet-5-5, effort: medium (two small changes with tests)
+- [ ] The diff picker and the trace hop mark. — model: claude-sonnet-5-5, effort: medium (small additions to two features)
+
+#### Execution
+
+- **Model:** claude-sonnet-5-5 · **Effort:** high — UI work against mocks, with one map subtask a tier up.
+- **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
+- **Wave:** 11 · **Parallel with:** MR4, MR5
+- **Blocked by:** MR10
+- **Owns:** `ui/src/features/map/`, `ui/src/features/filters/categories/`, `ui/src/features/diff/`, `ui/src/features/trace/`, `ui/src/app/views.ts`
+
+#### Context
+
+- `docs/design/multi-repo.md`, "What the UI shows".
+- `foldAreas` in `ui/src/features/map/model.ts` caps the top level at nine areas. In a system `RepoSummary.areas` holds five to nine for each repository, so without a repository level the areas of different repositories would be folded into one "more areas" node.
+- `FilterBar.svelte` and `crumbHref` in `views.ts` treat level `repo` as "the whole graph" today. In a system that is the `system` level.
+- Use the repository helper of MR10; do not read a repository out of an id.
+
+### MR12: Gate: a system end to end
 
 Labels: `gate`, `area:e2e`, `wave:15`, `model:opus`, `effort:high`, `serial`
 
@@ -1097,16 +1160,16 @@ the hard requirements hold, and the cost at the agreed size is measured.
 - **Model:** claude-opus-5-5 · **Effort:** high — a gate review across every crate the epic touched.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 15 · **Parallel with:** none
-- **Blocked by:** MR8, MR9, MR10
+- **Blocked by:** MR8, MR9, MR10, MR11
 - **Owns:** `tests/e2e/` (system specs), `.github/workflows/ci.yml` (the e2e job only), `docs/plan/PLAN.md` (status and gate results only)
 
 #### Context
 
 - `docs/design/multi-repo.md`, "The hard requirements" and question 5.
-- Serial: it fixes integration gaps across the paths of MR2 to MR10, so none of them should be in flight.
+- Serial: it fixes integration gaps across the paths of MR2 to MR11, so none of them should be in flight.
 - New e2e specs need `page.addInitScript(() => localStorage.setItem("cairn.welcome","seen"))`.
 
-### MR12: Python and TypeScript imports across repositories
+### MR13: Python and TypeScript imports across repositories
 
 Labels: `area:graph`, `wave:16`, `model:sonnet`, `effort:medium`, `parallel-ok`
 
@@ -1134,8 +1197,8 @@ that module, with the confidence the design note gives.
 
 - **Model:** claude-sonnet-5-5 · **Effort:** medium — two rules against a written table, after the Rust one showed the pattern.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 16 · **Parallel with:** MR13
-- **Blocked by:** MR11
+- **Wave:** 16 · **Parallel with:** MR14
+- **Blocked by:** MR12
 - **Owns:** `crates/cairn-graph/src/load/augment.rs`, `fixtures/repos/system-inventory/`, `fixtures/graphs/system-inventory/`, `scripts/make-fixtures.sh`
 
 #### Context
@@ -1144,7 +1207,7 @@ that module, with the confidence the design note gives.
 - graphify links TypeScript member calls itself; this task adds only the import.
 - Read graphify's current output first: a later version may link these itself, and then Cairn adds nothing.
 
-### MR13: Lessons from member bundles
+### MR14: Lessons from member bundles
 
 Labels: `area:store`, `wave:16`, `model:opus`, `effort:high`, `parallel-ok`
 
@@ -1175,8 +1238,8 @@ rests on that repository's code alone.
 
 - **Model:** claude-opus-5-5 · **Effort:** high — a cached lesson shown for the wrong code is worse than none.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 16 · **Parallel with:** MR12
-- **Blocked by:** MR11
+- **Wave:** 16 · **Parallel with:** MR13
+- **Blocked by:** MR12
 - **Owns:** `crates/cairn-store/src/bundle/`, `crates/cairn-narrate/src/narration/input.rs` (the hash only), `crates/cairn-cli/src/commands/serve.rs` (the import call only)
 
 #### Context
