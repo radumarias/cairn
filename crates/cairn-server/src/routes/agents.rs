@@ -217,9 +217,21 @@ pub(crate) fn agent_ready_cached(root: &Path) -> bool {
     }
 }
 
+/// One check at a time: a burst of reads that found no result waits here and
+/// then reads the result of the check that ran, instead of detecting again.
+static CHECKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn check_ready(root: &Path) -> bool {
+    let _one = CHECKING.lock().await;
+    match last_ready(root) {
+        Some((at, ready)) if at.elapsed() < NO_AGENT_TTL => ready,
+        _ => detect(root, false).await.provider.is_some(),
+    }
+}
+
 /// Whether an agent is ready, for a read of the narration slot. It answers from
-/// the last detection. Only when none was made yet does it detect (once, as the
-/// result is kept whatever it found); when the last one is older than the
+/// the last detection. Only when none was made yet does it wait for a detection
+/// (once, as the result is kept whatever it found); when the last one is older than the
 /// detection TTL it detects again in the background, so that an agent that was
 /// installed or signed in to since is found by a later read without this one
 /// waiting on an agent CLI. A "no agent" result is believed for a shorter time
@@ -230,10 +242,8 @@ pub(crate) async fn agent_ready(root: &Path) -> bool {
         return set.is_some();
     }
     match last_ready(root) {
-        None => detect(root, false).await.provider.is_some(),
-        Some((at, false)) if at.elapsed() >= NO_AGENT_TTL => {
-            detect(root, false).await.provider.is_some()
-        }
+        None => check_ready(root).await,
+        Some((at, false)) if at.elapsed() >= NO_AGENT_TTL => check_ready(root).await,
         Some((at, ready)) => {
             if at.elapsed() >= DETECTION_TTL {
                 // Claim the refresh so a burst of reads starts one detection.
