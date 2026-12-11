@@ -13,30 +13,33 @@
   }
   let { load = loadProgress, loadTeamData = loadTeam }: Props = $props();
 
+  let refreshFailed = $state(false);
   let dialog = $state<"export" | "import" | null>(null);
   // The team view is chosen by the fragment, so it survives a reload and adds no route.
   let loc = $state(teamLocation(location.hash));
   let team = $state<TeamData | null>(null);
   let teamError = $state<string | null>(null);
-  let teamAsked = false;
 
-  function loadTeamOnce() {
-    if (teamAsked) return;
-    teamAsked = true;
+  // Each entry to the team view asks again: files saved since, and a failed first try, show up.
+  function loadTeamNow() {
+    teamError = null;
     loadTeamData().then(
       (t) => (team = t),
       (e) => (teamError = e instanceof Error ? e.message : String(e)),
     );
   }
+  let wasTeam = false;
   $effect(() => {
-    if (loc.team) loadTeamOnce();
+    if (loc.team && !wasTeam) loadTeamNow();
+    wasTeam = loc.team;
   });
 
   async function reload() {
     try {
       data = await load();
+      refreshFailed = false;
     } catch {
-      /* the page keeps what it had */
+      refreshFailed = true;
     }
   }
 
@@ -70,6 +73,7 @@
     <a class="back" href="#/progress">Back to your progress</a>
     {#if teamError}
       <p class="muted" role="alert">The team view could not be loaded: {teamError}</p>
+      <button type="button" class="retry" onclick={loadTeamNow}>Try again</button>
     {:else if !team}
       <p class="muted">Loading...</p>
     {:else}
@@ -85,6 +89,9 @@
       <button type="button" onclick={() => (dialog = "import")}>Import</button>
       <a href={teamHref()}>Team view</a>
     </div>
+    {#if refreshFailed}
+      <p class="muted" role="alert">The progress was imported, but the page could not be refreshed. Reload it to see the change.</p>
+    {/if}
     {#if next}
       <a class="continue" href={next.href}>Continue: {next.title}</a>
     {:else if steps(data).length === 0}

@@ -60,6 +60,18 @@ describe("export", () => {
     vi.unstubAllGlobals();
   });
 
+  it("closes on Escape from anywhere and not on a drag that ends on the backdrop", async () => {
+    const onclose = vi.fn();
+    render(ExportDialog, { onclose, build, save: vi.fn() });
+    const sheet = await screen.findByRole("dialog");
+    const backdrop = sheet.parentElement!;
+    await fireEvent.mouseDown(sheet);
+    await fireEvent.click(backdrop);
+    expect(onclose).not.toHaveBeenCalled();
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
   it("makes safe file names", () => {
     expect(exportFileName("Ana")).toBe("cairn-progress-ana.json");
     expect(exportFileName("../a/b")).toBe("cairn-progress-a-b.json");

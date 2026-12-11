@@ -27,19 +27,26 @@
   let file = $state<ProgressExport | null>(null);
   let error = $state<string | null>(null);
   let asked = 0;
+  let pending = $state(true);
 
   // The JSON shown is what the server wrote for exactly these two inputs; Save waits for it.
   $effect(() => {
     const options = { learner: name.trim(), wrong_answers: wrong };
     const mine = ++asked;
-    file = null;
+    // The old file stays on screen while the new one is made; Save waits.
+    pending = true;
     error = null;
     build(options).then(
       (f) => {
-        if (mine === asked) file = f;
+        if (mine !== asked) return;
+        file = f;
+        pending = false;
       },
       (e) => {
-        if (mine === asked) error = e instanceof Error ? e.message : String(e);
+        if (mine !== asked) return;
+        file = null;
+        error = e instanceof Error ? e.message : String(e);
+        pending = false;
       },
     );
   });
@@ -47,8 +54,8 @@
   const json = $derived(file ? JSON.stringify(file, null, 2) : "");
 
   function doSave() {
-    if (!file) return;
-    rememberName(name);
+    if (!file || pending) return;
+    rememberName(file.learner);
     save(exportFileName(file.learner), json);
     onclose();
   }
@@ -81,7 +88,7 @@
 
   <div class="actions">
     <button type="button" onclick={onclose}>Cancel</button>
-    <button type="button" class="primary" disabled={!file} onclick={doSave}>Save</button>
+    <button type="button" class="primary" disabled={!file || pending} onclick={doSave}>Save</button>
   </div>
 </Dialog>
 

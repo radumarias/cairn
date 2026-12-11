@@ -8,18 +8,32 @@
     children: Snippet;
   }
   let { title, onclose, children }: Props = $props();
+  let sheet = $state<HTMLElement>();
+  let downOnBackdrop = false;
+  // Focus moves into the sheet and goes back to what opened it.
+  $effect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    sheet?.focus();
+    return () => opener?.focus?.();
+  });
   const titleId = `dialog-${Math.random().toString(36).slice(2)}`;
 </script>
 
-<div class="backdrop" role="presentation" onclick={onclose}>
+<svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
+
+<div
+  class="backdrop"
+  role="presentation"
+  onmousedown={(e) => (downOnBackdrop = e.target === e.currentTarget)}
+  onclick={(e) => e.target === e.currentTarget && downOnBackdrop && onclose()}
+>
   <div
     class="sheet"
     role="dialog"
     aria-modal="true"
     aria-labelledby={titleId}
     tabindex="-1"
-    onclick={(e) => e.stopPropagation()}
-    onkeydown={(e) => e.key === "Escape" && onclose()}
+    bind:this={sheet}
   >
     <h3 id={titleId}>{title}</h3>
     {@render children()}

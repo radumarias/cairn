@@ -16,15 +16,19 @@
   let result = $state<Schemas["ProgressImportResult"] | null>(null);
   let busy = $state(false);
 
+  let chosen = 0;
+
   async function choose(e: Event) {
+    const mine = ++chosen;
     preview = null;
     problem = null;
     const f = (e.currentTarget as HTMLInputElement).files?.[0];
     if (!f) return;
     try {
-      preview = previewImport(await f.text(), f.size);
+      const p = previewImport(await f.text(), f.size);
+      if (mine === chosen) preview = p;
     } catch (err) {
-      problem = err instanceof Error ? err.message : String(err);
+      if (mine === chosen) problem = err instanceof Error ? err.message : String(err);
     }
   }
 

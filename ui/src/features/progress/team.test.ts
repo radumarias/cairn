@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import empty from "../../../../fixtures/api/getTeam.empty.json";
 import team from "../../../../fixtures/api/getTeam.json";
@@ -98,6 +98,21 @@ describe("team view", () => {
     location.hash = "#/progress?view=team";
     await waitFor(() => screen.getByText("<img src=x onerror=alert(1)>"));
     expect(container.querySelector("img, b, i, u")).toBeNull();
+  });
+
+  it("offers to try again when the team view fails to load", async () => {
+    let n = 0;
+    location.hash = "#/progress?view=team";
+    render(Route, {
+      load: async () => progress,
+      loadTeamData: async () => {
+        if (n++ === 0) throw new Error("restarting");
+        return dataOf(team);
+      },
+    });
+    await screen.findByText(/restarting/);
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Ana");
   });
 
   it("is reached by a link on the page, and the plain page stays as it was", async () => {
