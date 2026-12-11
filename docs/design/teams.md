@@ -288,16 +288,19 @@ not be resolved becomes a `PlanProblem` on the path:
 | `format` is newer than this build reads | `unreadable` | The same, saying a newer Cairn is needed. |
 | The file's name breaks the rule for a plan's name | `unreadable` | A plan with no steps under a placeholder id, with a message that states the rule and does not repeat the name. |
 | There are more than 64 plan files | `unreadable` | The first 64 by name are read. One more plan with no steps, under a placeholder id, says how many files were not read. |
-
-A placeholder id is `plan:_<n>`, with `n` counting such plans from 1 in the order
-of the file names. `_` cannot be in a plan's name, so a placeholder never
-collides with a plan and two of them never share an id.
+| The plan directory holds more than 1,000 entries, or is a link | `unreadable` | Nothing in it is read. One plan with no steps, under a placeholder id, says why. |
 | `include` names no path Cairn generated (no entry point, so no Follow a request; the file of a deep dive is not in the graph, has no node, or lies in an area with no deep dive) | `target_missing` | Nothing is included for that entry; the message says which. |
 | `file` is named by no node of the graph | `target_missing` | The step is kept with its title and note and no code. |
 | `symbol` is not in the file, or is ambiguous | `target_missing` | The step is kept and shows the whole file. An ambiguous name lists the candidates with their lines. |
 
 The rule behind the table: the lead's words always reach the reader; only the code
 beside them degrades.
+
+A placeholder id is `plan:_<n>`, with `n` counting such plans from 1 in the order
+of the file names. `_` cannot be in a plan's name, so a placeholder never
+collides with a plan and two of them never share an id. A file name that breaks
+the rule is never printed as it is: `cairn plan check`, `serve` and `bake` print
+it with every character outside printable ASCII escaped.
 
 **2. A learner read a step and its code changed.** Nothing new. A plan step is a
 `Step` with `focus` nodes, the plan is among the paths `mark_stale` and `coverage`
@@ -318,13 +321,25 @@ unknown, which is part of the change listed under "Not proposed".
 **3. A note was written for code that has since changed.** <a id="notes-that-outlive-their-code"></a>
 The same idea as progress, applied to the lead: `content_hash` in the plan file is
 the `step_hash` of the step when the lead last confirmed the note, exactly the
-value `Progress.content_hash` holds for a learner. `cairn plan pin` writes it for
-every own step that has a note and a hash and whose target resolved. A step with
-a `target_missing` problem is skipped and named: its hash is the hash of what it
-fell back to, not of what the note is about. When the step has a hash now and it
-differs, the path carries a `note_outdated` problem for the step and the reader
-sees "this note was written for an earlier version of this code". A step with no
-`content_hash` is never reported; pinning is optional.
+value `Progress.content_hash` holds for a learner. When the step has a hash now
+and it differs, the path carries a `note_outdated` problem for the step and the
+reader sees "this note was written for an earlier version of this code". A step
+with no `content_hash` is never reported; pinning is optional. A step with a
+`target_missing` problem is not reported as outdated as well: its hash is the
+hash of what it fell back to, and one notice says enough.
+
+`cairn plan pin` is how a lead says "I have read this note against the code as
+it is now", so it must not say that for notes the lead did not read:
+
+- `cairn plan pin <plan>` pins the steps that have a note and no `content_hash`
+  yet. It leaves a pinned step alone, an outdated one included, and lists the
+  outdated ones.
+- `cairn plan pin <plan> <step id>...` pins those steps, outdated or not. This
+  is how one note is confirmed after it was read again.
+- `cairn plan pin <plan> --all` pins every step with a note.
+
+In each form a step is pinned only if it has a hash and its target resolved; a
+step with a `target_missing` problem is skipped and named.
 
 `cairn plan check` prints every problem as `<file>:<line>: <message>`. It exits 1
 when a plan is unreadable or a target is missing, so a team can run it in CI and
@@ -346,6 +361,12 @@ Limits worth knowing:
   the lines it shows is a change to `cairn_paths::progress` for every path,
   Core abstractions included, and would turn every stored record stale once; it
   is put to the owner under "Not proposed", not designed here.
+- **An included deep-dive step can go stale without its file changing.** Its
+  focus is the file node and up to three symbols picked by rank, `step_hash`
+  digests the ids in focus, and a change elsewhere can change the pick. That is
+  today's behaviour of Area deep dive; a plan that includes one inherits it,
+  and the team view counts it as "changed since". It belongs to the same change
+  as the limit above.
 - Staleness needs `content_hash`, which only enrichment fills. In a language Cairn
   does not enrich, a plan resolves and plays, but nothing goes stale and nothing
   can be pinned; `cairn plan pin` says so.
@@ -376,7 +397,11 @@ A plan arrives with a cloned repository, which may be a stranger's. So:
   counted by `Curriculum::with_repo`.
 - `title` and `note` are plain text. The UI renders them as text with line breaks:
   no HTML, no Markdown, no active links.
-- The plan directory is listed without following a link out of the repository.
+- `.cairn/plans` and each plan file must be a real directory and real files
+  inside the repository. A symbolic link, at either level, is not followed: the
+  directory then gives one `unreadable` placeholder plan and the file is an
+  `unreadable` plan. The same holds for `.cairn/team` (section 4), where it
+  matters more because Cairn writes there.
 - `cairn plan check` warns when a note holds an absolute path or an email address
   (`bundle::looks_private`), since the file is about to be committed.
 
@@ -391,11 +416,14 @@ A plan arrives with a cloned repository, which may be a stranger's. So:
   no change, because they look a step up across everything kept.
 - Paths are cached per snapshot today. The watcher ignores `.cairn/`, so an edit
   to a plan file makes no new snapshot. The cache therefore also keys on a
-  fingerprint of the plan directory: the names of the plan files and a hash of
-  their bytes. Sizes and modification times are not enough, since an edit can
-  keep the size and land in the same tick of the clock. The files are few and
-  small (the limits above), so reading them on a request costs little, and
-  composing, the expensive part, runs only when the fingerprint changed. A lead who
+  fingerprint of the plan directory. Sizes and modification times are not
+  enough, since an edit can keep the size and land in the same tick of the
+  clock, so it hashes bytes; and since it runs on every request that needs the
+  paths, it is bounded by the same limits as composing: the first 64 plan files
+  by name and the count of the rest; for each, its name and a hash of its bytes
+  when it is a regular file of at most 256 KiB, else its name and size only. A
+  directory with more than 1,000 entries is not listed further. Composing, the
+  expensive part, runs only when the fingerprint changed. A lead who
   edits a plan sees it on the next page load; no event is pushed in this version.
 - A step with no `source` and empty `focus` is never sent to an agent:
   `generateNarration` for its slot answers `narration: null` without a call.
@@ -439,12 +467,14 @@ A plan arrives with a cloned repository, which may be a stranger's. So:
 
 `cairn plan` is a new command with three subcommands. Like every command but
 `doctor`, it needs graphify (R1): a plan can only be checked against a graph.
+The repository is given with `--repo <path>` (default `.`), not as a last
+argument as in `serve`, because `pin` ends in a list of step ids.
 
 | Command | Does |
 | --- | --- |
-| `cairn plan new <name> [path]` | Refuses a name that breaks the rule for a plan's name, before it builds any path from it. Writes `.cairn/plans/<name>.toml` with an `include` for each of Orientation, Core abstractions and Follow a request that this repository's graph generates (a library with no entry point has no Follow a request), and a commented example of every other kind of entry. Refuses to overwrite. |
-| `cairn plan check [path]` | Loads the graph, composes every plan and prints the problems. Exit 0 when none, 1 when a plan is unreadable or a target is missing; `--strict` also fails on an outdated note. |
-| `cairn plan pin [path] [--plan <name>]` | Writes the current hash into `content_hash` of every own step that has a note and a hash and no `target_missing` problem, keeping comments and layout (`toml_edit`, MIT or Apache-2.0). It names the steps it skipped. |
+| `cairn plan new <name> [--repo <path>]` | Refuses a name that breaks the rule for a plan's name, before it builds any path from it. Writes `.cairn/plans/<name>.toml` with an `include` for each of Orientation, Core abstractions and Follow a request that this repository's graph generates (a library with no entry point has no Follow a request), and a commented example of every other kind of entry. Refuses to overwrite. |
+| `cairn plan check [--repo <path>]` | Loads the graph, composes every plan and prints the problems. Exit 0 when none, 1 when a plan is unreadable or a target is missing; `--strict` also fails on an outdated note. |
+| `cairn plan pin <plan> [<step id>...] [--all] [--repo <path>]` | Writes the current hash into `content_hash`: of the steps named; with none named, of the steps that have a note and no pin yet; with `--all`, of every step with a note. Only a step with a hash and a resolved target is pinned, and the steps skipped are named. Comments and layout are kept (`toml_edit`, MIT or Apache-2.0). |
 
 ## 3. Progress export and import
 
@@ -563,6 +593,12 @@ Properties:
   overwrites a `.gitignore` that exists. A lead who makes the directory by hand
   in a checkout where `cairn serve` never ran is told by the README to start
   Cairn before committing.
+- **Never through a link.** A cloned repository could carry `.cairn/team` as a
+  symbolic link to somewhere else. Cairn neither writes the `.gitignore` nor
+  reads a file when `.cairn` or `.cairn/team` is a link or resolves outside the
+  repository root; the team view then says the directory is not usable.
+  (`Store::open` creates `.cairn/` without that check today; that is noted for
+  the owner, not changed here.)
 - **"Changed since" means against this checkout.** A newcomer on another branch
   or an older commit shows more steps as changed. The page says what it compared
   with.
@@ -621,8 +657,11 @@ Notes for the pull request:
   show, a step shown without its code, a note to read with care. The finer
   reasons live in `cairn-paths` and reach the reader through `message`, so a new
   reason needs no contract change.
-- `Step.id` is documented as "unique across all paths"; it becomes "names one
-  step; the same step can stand in a generated path and in a plan".
+- "Unique across all paths" is said of a step id in three places: on `Step.id`
+  in `learning.rs`, on `StepId` in `id.rs`, and in the `StepId` schema of the
+  spec. All three become "names one step; the same step can stand in a
+  generated path and in a plan", so nobody keys every step of every path by id
+  and expects no repeat.
 - `Progress.learner` stays. In the store and in an export's records it is
   `local`; in a team view's reports it is the name typed into that file.
 - `ProgressExport` goes in `cairn-core`, because the server writes it and reads
@@ -709,7 +748,7 @@ later changes one task, named beside it.
 3. **Notes as plain text.** Default: plain text with line breaks; no Markdown and
    no active links, because a plan file comes with a cloned repository. A lead
    will want to link the team's wiki; allowing `https` links that open in a new
-   tab would be a small, separate change once the owner wants it. (TM5)
+   tab would be a small, separate change once the owner wants it. (TM5, TM9)
 4. **Plans are written by hand.** Default: yes for this round, with `plan new`
    and `plan check` as the tooling. A "copy as plan step" button on a node's page
    would be the first step towards authoring in the UI and is not proposed yet.
@@ -783,7 +822,7 @@ three new operations take and answer. Nothing serves them yet.
 
 #### Subtasks
 
-- [ ] Add the types and fields to `cairn-core` with their documentation, and the `Step.id` wording. — model: claude-fable-5-2, effort: high (contract every later task compiles against)
+- [ ] Add the types and fields to `cairn-core` with their documentation, and the new wording about step ids on `Step.id`, on `StepId` and in the `StepId` schema. — model: claude-fable-5-2, effort: high (contract every later task compiles against)
 - [ ] Add the schemas, the three operations and the `team` tag to `api/openapi.yaml`; write the fixtures. — model: claude-fable-5-2, effort: high (the spec is the contract)
 - [ ] Set the empty values wherever `Path` and `Step` are written in full, regenerate golden files and `schema.d.ts`. — model: claude-sonnet-5-5, effort: low (mechanical, compiler-led)
 - [ ] Record the decisions, the module tree and the storage text in ARCHITECTURE.md. — model: claude-haiku-5-5, effort: low (text from the design note)
@@ -827,7 +866,7 @@ hash to pin for each step.
 - [ ] A file named `Onboarding.toml`, one with a space and one with a control character in its name each give an `unreadable` plan whose id and message do not contain the name; the three ids differ.
 - [ ] The limits of the note hold: a file over 256 KiB, a 201st entry and an over-long note each give an `unreadable` plan, the first without reading the file; with 70 plan files the first 64 by name are composed and one `unreadable` placeholder plan says that 6 were not read.
 - [ ] A property test: for any plan composed over the Rust fixture, every step id is unique within the path, every focus node exists, and composing twice gives equal paths.
-- [ ] `pin` returns, for each own step with a note, a hash and a resolved target, the value `cairn_paths::progress::step_hash` gives, and nothing for a step with a `target_missing` problem; a plan whose `content_hash` differs gets `note_outdated` for that step, and one with no `content_hash` gets none.
+- [ ] `pin` returns, for each own step with a note, a hash and a resolved target, the value `cairn_paths::progress::step_hash` gives, and nothing for a step with a `target_missing` problem; a plan whose `content_hash` differs gets `note_outdated` for that step, one with no `content_hash` gets none, and a step with a `target_missing` problem never gets `note_outdated` too.
 - [ ] `cargo test -p cairn-paths` passes with no network and no agent.
 
 #### Subtasks
@@ -872,12 +911,13 @@ and `getProgress`, and picks up an edited plan file without a restart.
 - [ ] After a source change that alters a plan step's node, `GET /api/progress` reports the step `stale`.
 - [ ] Editing the plan file while the server runs changes the next `GET /api/paths` with no restart and no graph update, also when the edit keeps the file's size and modification time (the test sets them back); an unchanged directory does not recompose (a counter in a test).
 - [ ] A plan file that cannot be read is in `listPaths` with no steps and an `unreadable` problem; the other plans and the generated paths are still served.
+- [ ] The fingerprint never reads more than the limits allow: with a plan file of 300 KiB and with 2,000 files in the directory, a request reads no file over 256 KiB and at most 64 files (a test counts the bytes read).
 - [ ] `POST /api/narration` for the slot of a note-only step answers `narration: null` and the fake agent records no call.
 - [ ] With no `.cairn/plans/`, `listPaths` answers exactly what it answers today.
 
 #### Subtasks
 
-- [ ] Compose the plans in `build` and keep them first; key the cache on the snapshot and on the names and a hash of the bytes of the plan files. — model: claude-sonnet-5-5, effort: medium (endpoint work over a finished module)
+- [ ] Compose the plans in `build` and keep them first; key the cache on the snapshot and on the bounded fingerprint of the plan directory. — model: claude-sonnet-5-5, effort: medium (endpoint work over a finished module)
 - [ ] The guard in `generateNarration` for a step with no source and empty focus. — model: claude-sonnet-5-5, effort: low (one early return and a test)
 - [ ] Route tests against a temporary copy of the Rust fixture. — model: claude-sonnet-5-5, effort: medium (tests with the fake agent)
 
@@ -907,10 +947,11 @@ command line, and `cairn bake` says whether the plans are sound.
 #### Acceptance criteria
 
 - [ ] `cairn plan new onboarding` writes `.cairn/plans/onboarding.toml`, which `cairn plan check` then accepts, both in a repository with an entry point and in one with none (where the file has no `include = "follow-request"`); a second run refuses to overwrite and exits 1. `cairn plan new ../x` and `cairn plan new Onboarding` exit 1 and write nothing.
+- [ ] A plan file whose name holds an escape character is printed by `check`, `serve` and `bake` with that character escaped (a test asserts the raw byte is absent from the output).
 - [ ] `cairn plan check` prints `<file>:<line>: <message>` for each problem and exits 0 with none, 1 with an unreadable plan or a missing target; an outdated note is a warning and exits 1 only with `--strict`.
 - [ ] For a missing symbol that exists under the same name in another file, `check` prints that file as a suggestion.
 - [ ] For `include = "area-deep-dive"` whose `file` is not among the included steps, `check` prints a remark and still exits 0.
-- [ ] `cairn plan pin` writes `content_hash` for every own step with a note, a hash and a resolved target, names each step it skipped because its target is missing, and changes nothing else in the file: comments, key order and blank lines are byte-for-byte the same (a test compares). In a fixture with no enrichment it says nothing can be pinned and exits 0.
+- [ ] `cairn plan pin <plan>` writes `content_hash` only for steps with a note and no pin, and lists the outdated ones without changing them; `cairn plan pin <plan> <step id>` re-pins that step and no other; `--all` pins every step with a note. Each form skips and names a step with no hash or a missing target, and changes nothing else in the file: comments, key order and blank lines are byte-for-byte the same (a test compares). In a fixture with no enrichment it says nothing can be pinned and exits 0.
 - [ ] `check` warns about a note that holds an absolute path or an email address.
 - [ ] `cairn bake` prints one line about the plans and still exits 0 when a plan has a problem; `cairn serve` prints one line per plan with a problem when it starts and serves all the same.
 - [ ] Every subcommand exits 3 with the install hint when graphify is missing.
@@ -960,7 +1001,8 @@ their own progress by the merge rule, and reports on the exports saved under
 - [ ] `GET /api/team` with two exports in `.cairn/team/` answers one member per file with a `ProgressReport` whose states are judged by hash against the code being served; a file that is not an export is under `unreadable`; no directory gives two empty lists.
 - [ ] `getTeam` changes neither the store nor the exported files.
 - [ ] Starting the server makes `.cairn/team/` with a `.gitignore` that ignores everything, when there is none; an existing `.gitignore` there is untouched, byte for byte; `getTeam` writes the file again when the directory was replaced while the server ran. In a git repository, a file saved under `.cairn/team/` after the server started and before `getTeam` was ever called is not listed by `git status`.
-- [ ] `getTeam` reads at most 200 files of at most 4 MiB each, lists a larger file as unreadable without reading it, and follows no link out of the directory.
+- [ ] `getTeam` reads at most 200 files of at most 4 MiB each, lists a larger file as unreadable without reading it, and reads no file that is a link.
+- [ ] With `.cairn/team` a symbolic link to a directory outside the repository, starting the server and calling `getTeam` write nothing and read nothing there (the target has no `.gitignore` afterwards), and `getTeam` says the directory is not usable.
 - [ ] `cargo test --workspace` passes with no network and no agent.
 
 #### Subtasks
@@ -1189,6 +1231,7 @@ team's plans first and plays them with the lead's notes and the problem notices.
 - docs/design/teams.md, section 2 "UI".
 - `Tour.start` goes to step `min(at, steps.length - 1)`, which is -1 for a path with no steps; `#loadHops` returns early unless the path's kind is `follow_request`, which is what keeps a plan from asking for hops. Leave that as it is.
 - Text from a plan is rendered as text only; use theme tokens.
+- Open question 3 of the design note: build plain text.
 - TM5 does the same for the full-screen player in `ui/src/features/paths/`. The two tasks share no file; agree the wording of the "From your team" block through the design note, not through each other's code.
 
 ### Not proposed
@@ -1196,7 +1239,8 @@ team's plans first and plays them with the lead's notes and the problem notices.
 - **A step's hash that covers every line the step shows.** Today `step_hash`
   digests the focus nodes, so a symbol step, in a plan or in Core abstractions,
   does not notice an edit to a method that lies outside the symbol's own lines
-  (see "Limits worth knowing"). Fixing it changes `cairn_paths::progress` for
+  (see "Limits worth knowing"), and a deep-dive step can go stale when only the
+  ranking of its file's symbols changed. Fixing it changes `cairn_paths::progress` for
   every path and turns every stored record stale once. It deserves an issue of
   its own, decided by the owner, outside this epic.
 - **A command-line export, import or team table.** The UI covers the people who
