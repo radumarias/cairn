@@ -26,7 +26,7 @@ use cairn_store::Store;
 use cairn_store::bundle::{FORMAT, NARRATIONS_FILE, Narrations};
 use serde::{Deserialize, Serialize};
 
-use super::agents::{agent_ready, chosen, provider};
+use super::agents::{agent_ready, agent_ready_cached, chosen, provider};
 use super::paths::{Body, Q, built};
 use super::progress::store;
 use crate::error::ApiResult;
@@ -275,7 +275,7 @@ async fn generate_narration(
                 slot,
                 narration: None,
                 stale: false,
-                agent_ready: agent_ready(state.repo_root()).await,
+                agent_ready: agent_ready_cached(state.repo_root()),
             }));
         }
     }
@@ -297,7 +297,7 @@ async fn generate_narration(
     };
     // A narration of the code as it is needs no agent, not even to find one.
     if matches!(cached, Lookup::Fresh(_)) {
-        return Ok(Json(view(&cached, agent_ready(&root).await)));
+        return Ok(Json(view(&cached, agent_ready_cached(&root))));
     }
     let Some(agent) = provider(&root).await else {
         return Ok(Json(view(&cached, false)));

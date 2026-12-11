@@ -103,13 +103,21 @@ static DETECTED: Mutex<Option<Seen>> = Mutex::new(None);
 /// One detection at a time: the requests that wait read the one that ran.
 static DETECTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Whether the last detection of each repository found a ready agent, kept
-/// whatever the outcome, so a read of it never starts an agent CLI.
-static LAST_READY: Mutex<Option<HashMap<PathBuf, bool>>> = Mutex::new(None);
+/// Whether the last detection of each repository found a ready agent, and
+/// when, kept whatever the outcome so that a read of it is cheap.
+static LAST_READY: Mutex<Option<HashMap<PathBuf, (Instant, bool)>>> = Mutex::new(None);
 
-fn last_ready(root: &Path) -> Option<bool> {
+fn last_ready(root: &Path) -> Option<(Instant, bool)> {
     let seen = LAST_READY.lock().unwrap_or_else(PoisonError::into_inner);
     seen.as_ref()?.get(root).copied()
+}
+
+fn record_ready(root: &Path, ready: bool) {
+    LAST_READY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .insert(root.to_owned(), (Instant::now(), ready));
 }
 
 fn recent(root: &Path) -> Option<Detected> {
@@ -149,11 +157,7 @@ pub(crate) async fn detect(root: &Path, fresh: bool) -> Detected {
         detections,
         provider,
     };
-    LAST_READY
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(HashMap::new)
-        .insert(root.to_owned(), found.provider.is_some());
+    record_ready(root, found.provider.is_some());
     // Only a ready agent is remembered: a developer who signs in or installs
     // one must not wait out the TTL to be believed.
     if found.provider.is_some() {
@@ -193,21 +197,46 @@ pub(crate) async fn provider(root: &Path) -> Option<Arc<dyn Provider>> {
     }
 }
 
-/// Whether an agent was ready at the last detection. Cheap: it reads that
-/// result and detects only if none was made yet (once, since a result is kept
-/// whatever it found), so the narration slot can ask on every read.
-pub(crate) async fn agent_ready(root: &Path) -> bool {
-    let set = OVERRIDES
+fn override_for(root: &Path) -> Option<Option<Arc<dyn Provider>>> {
+    OVERRIDES
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
-        .and_then(|m| m.get(root).cloned());
-    if let Some(set) = set {
+        .and_then(|m| m.get(root).cloned())
+}
+
+/// Whether an agent was ready at the last detection, without detecting. `false`
+/// when none was made yet.
+pub(crate) fn agent_ready_cached(root: &Path) -> bool {
+    match override_for(root) {
+        Some(set) => set.is_some(),
+        None => last_ready(root).is_some_and(|(_, ready)| ready),
+    }
+}
+
+/// Whether an agent is ready, for a read of the narration slot. It answers from
+/// the last detection. Only when none was made yet does it detect (once, as the
+/// result is kept whatever it found); when the last one is older than the
+/// detection TTL it detects again in the background, so that an agent that was
+/// installed or signed in to since is found by a later read without this one
+/// waiting on an agent CLI.
+pub(crate) async fn agent_ready(root: &Path) -> bool {
+    if let Some(set) = override_for(root) {
         return set.is_some();
     }
     match last_ready(root) {
-        Some(ready) => ready,
         None => detect(root, false).await.provider.is_some(),
+        Some((at, ready)) => {
+            if at.elapsed() >= DETECTION_TTL {
+                // Claim the refresh so a burst of reads starts one detection.
+                record_ready(root, ready);
+                let root = root.to_owned();
+                tokio::spawn(async move {
+                    detect(&root, false).await;
+                });
+            }
+            ready
+        }
     }
 }
 
@@ -262,4 +291,20 @@ async fn select_agent(
     .map_err(|e| Error::Internal(e.to_string()))??;
     forget(state.repo_root());
     Ok(Json(listing(&detect(state.repo_root(), true).await)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_detection_is_read_without_detecting() {
+        let root = Path::new("/agent-ready-test/never-detected");
+        assert!(!agent_ready_cached(root));
+        record_ready(root, true);
+        assert!(agent_ready_cached(root));
+        record_ready(root, false);
+        assert!(!agent_ready_cached(root));
+        assert!(last_ready(root).is_some_and(|(at, _)| at.elapsed() < DETECTION_TTL));
+    }
 }

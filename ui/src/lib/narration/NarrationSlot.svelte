@@ -101,7 +101,7 @@
       const view = await post("/api/narration", { kind, id, level: lvl }, { signal: ctl.signal });
       if (ctl.signal.aborted) return;
       vs = { status: "ready", view };
-      if (!view.narration) note = "Nothing was written: the agent's answer cited no code.";
+      if (!view.narration) note = view.agent_ready ? "Nothing was written: the agent's answer cited no code." : "No agent is ready. Settings lists the agents.";
       else if (view.stale) note = "The agent could not write it again, so the old explanation stays.";
     } catch (e) {
       if (ctl.signal.aborted) return;

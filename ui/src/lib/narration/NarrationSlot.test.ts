@@ -150,3 +150,10 @@ it("does not offer to write a stale narration again when no agent is ready", asy
   expect(await screen.findByText("stale")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Write it again" })).toBeNull();
 });
+
+it("says no agent is ready when Explain finds the agent gone", async () => {
+  serve(emptyReady, empty);
+  render(NarrationSlot, { kind: "node", id: "x", generate: false });
+  await fireEvent.click(await screen.findByRole("button", { name: "Explain with the agent" }));
+  expect(await screen.findByText(/No agent is ready/)).toBeInTheDocument();
+});
