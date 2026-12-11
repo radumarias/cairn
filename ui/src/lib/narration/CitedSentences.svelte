@@ -1,0 +1,80 @@
+<script lang="ts">
+  import { get, type Schemas } from "../../api/client";
+  import { CodeView } from "../code-view";
+  import { PEEK_CONTEXT } from "./citations";
+
+  let {
+    narration,
+    oncite,
+  }: {
+    narration: Schemas["Narration"];
+    /** Called when the reader opens a citation, after the code is shown. */
+    oncite?: (c: Schemas["Citation"]) => void;
+  } = $props();
+
+  let open = $state<Schemas["Citation"] | null>(null);
+  let peek = $state<{ text: string; first: number } | { error: string } | null>(null);
+  let seq = 0;
+
+  async function show(c: Schemas["Citation"]) {
+    if (open && open.file === c.file && open.line === c.line) {
+      open = null;
+      peek = null;
+      return;
+    }
+    open = c;
+    peek = null;
+    oncite?.(c);
+    const mine = ++seq;
+    try {
+      const start = Math.max(1, c.line - PEEK_CONTEXT);
+      const s = await get("/api/source", { file: c.file, start, end: c.line + PEEK_CONTEXT });
+      if (mine === seq) peek = { text: s.text, first: s.span.start };
+    } catch (e) {
+      if (mine === seq) peek = { error: e instanceof Error ? e.message : "could not load the code" };
+    }
+  }
+</script>
+
+<p class="sentences">
+  {#each narration.sentences as s, i (i)}
+    <span class="sentence">{s.text}
+      {#each s.citations as c, j (j)}
+        <button
+          type="button"
+          class="cite"
+          class:active={open?.file === c.file && open?.line === c.line}
+          aria-expanded={open?.file === c.file && open?.line === c.line}
+          title="Open {c.file} at line {c.line}"
+          onclick={() => show(c)}>{c.file}:{c.line}</button>
+      {/each}
+    </span>
+  {/each}
+</p>
+{#if open}
+  <div class="peek" role="region" aria-label="Code at {open.file}:{open.line}">
+    <p class="where"><code>{open.file}</code>, line {open.line}</p>
+    {#if peek === null}
+      <p class="muted" role="status">Loading the code...</p>
+    {:else if "error" in peek}
+      <p class="error" role="alert">Could not load the code: {peek.error}</p>
+    {:else}
+      <CodeView text={peek.text} file={open.file} firstLine={peek.first} highlight={{ start: open.line, end: open.line }} />
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .sentences { margin: 0 0 var(--space-2, 8px); line-height: 1.5; }
+  .cite {
+    font: inherit; font-size: 0.8em; font-family: var(--mono, monospace);
+    padding: 0 0.35em; margin-left: 0.15em; cursor: pointer;
+    color: var(--accent, inherit); background: transparent;
+    border: 1px solid var(--border, currentColor); border-radius: 4px;
+  }
+  .cite.active { background: var(--surface-2, transparent); }
+  .peek { margin: var(--space-2, 8px) 0; }
+  .where { margin: 0 0 4px; font-size: 0.85em; }
+  .muted { color: var(--muted, inherit); }
+  .error { color: var(--danger, inherit); }
+</style>
