@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { get, type Schemas } from "../../api/client";
   import { CodeView } from "../code-view";
   import { PEEK_CONTEXT } from "./citations";
@@ -26,11 +26,17 @@
   let seq = 0;
 
   function close() {
+    seq++;
     if (hosted) onclose?.();
     open = null;
     peek = null;
     hosted = false;
   }
+
+  // The host's mark goes with the sentences, as when they are written again.
+  onDestroy(() => {
+    if (hosted) onclose?.();
+  });
 
   // A new narration starts with no citation open.
   $effect(() => {
@@ -43,6 +49,8 @@
       close();
       return;
     }
+    // Another citation replaces the one the host showed.
+    if (hosted) onclose?.();
     open = c;
     peek = null;
     const mine = ++seq;

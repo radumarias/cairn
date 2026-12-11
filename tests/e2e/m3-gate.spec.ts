@@ -320,6 +320,7 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
     await cite.click();
     const peek = page.getByRole("region", { name: `Code at ${at}` });
     const own = page.locator(".lesson .code .cm-hl-line");
+    await expect(cite).toHaveAttribute("aria-expanded", "true");
     await expect(peek.or(own.first())).toBeVisible();
     if (await peek.count()) await expect(peek.locator(".cm-hl-line")).toHaveCount(1);
     else await expect(page.getByRole("region", { name: /^Code at / })).toHaveCount(0);

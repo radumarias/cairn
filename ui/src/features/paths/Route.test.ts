@@ -109,9 +109,11 @@ describe("player", () => {
     await fireEvent.click(cite);
     await waitFor(() => expect(document.querySelectorAll(".code .cm-hl-line").length).toBeGreaterThan(own));
     await fireEvent.click(cite);
-    // A line the code view does not hold still opens the citation's own peek.
     await fireEvent.click(screen.getByRole("button", { name: "src/router.rs:18" }));
     expect(screen.getByRole("button", { name: "src/router.rs:18" })).toHaveAttribute("aria-expanded", "true");
+    // Another line the code view holds moves its mark; no peek opens.
+    expect(screen.queryByRole("region", { name: /^Code at / })).toBeNull();
+    await waitFor(() => expect(document.querySelectorAll(".code .cm-hl-line")).toHaveLength(1));
   });
 
   it("keeps a heading with the focus labels above the agent's sentences", async () => {
