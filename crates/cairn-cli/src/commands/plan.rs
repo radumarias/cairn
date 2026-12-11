@@ -406,20 +406,158 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
     }
     // A link may have appeared while the graph was loading.
     check_writable_dirs(&prepared.repo)?;
-    match fs::symlink_metadata(&path) {
-        Ok(m) if m.file_type().is_file() => {}
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_file() => m,
         _ => bail!("{rel} is not a regular file"),
+    };
+    // The file is replaced, which needs the directory's permission, not the
+    // file's: refuse a plan its user could not have written, as `fs::write`
+    // did, and one marked read-only.
+    let denied = match fs::OpenOptions::new().write(true).open(&path) {
+        Ok(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => true,
+        Err(e) => return Err(e).with_context(|| format!("cannot open {rel} for writing")),
+    };
+    if meta.permissions().readonly() || denied {
+        bail!("{rel} is read-only; not pinning");
     }
-    fs::write(&path, updated).with_context(|| format!("cannot write {rel}"))?;
+    replace_file(&path, updated.as_bytes(), &meta).with_context(|| {
+        format!(
+            "cannot write {rel} (pin writes a new file in {PLANS_DIR} and renames it over the plan)"
+        )
+    })?;
     for (id, hash) in &writes {
         println!("pinned: step `{}` to {}", escape(id), escape(hash));
     }
     Ok(())
 }
 
+/// Replaces `path` with `bytes` so that a crash or a full disk never leaves a
+/// half-written plan: the bytes go to a new file in the same directory, are
+/// flushed, and that file is renamed over `path`. The rename replaces a link
+/// at `path` rather than writing through it. `old` is the metadata of the
+/// file it replaces: the new file gets its mode and, on Unix, its owner where
+/// the user may set it. Access lists and extended attributes of the old file
+/// are not carried over. It needs write access to the directory: a plan its
+/// user may write in a directory they may not is refused, and a plan pinned
+/// by someone other than its owner becomes theirs unless they are root.
+fn replace_file(path: &Path, bytes: &[u8], old: &fs::Metadata) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    remove_leftovers(dir, &name);
+    let (tmp, mut f) = new_beside(dir, &name)?;
+    let written = (|| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, fchown};
+            // Best effort: only root may give a file away, but a member of
+            // the plan's group may still give it that group.
+            if fchown(&f, Some(old.uid()), Some(old.gid())).is_err() {
+                let _ = fchown(&f, None, Some(old.gid()));
+            }
+        }
+        f.write_all(bytes)?;
+        f.set_permissions(old.permissions())?;
+        f.sync_all()?;
+        fs::rename(&tmp, path)?;
+        // The rename itself is durable once the directory is flushed. Best
+        // effort: not every platform opens a directory.
+        if let Ok(d) = fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+        Ok(())
+    })();
+    drop(f);
+    if written.is_err() {
+        // Only the file made above; the plan itself is untouched.
+        let _ = fs::remove_file(&tmp);
+    }
+    written
+}
+
+/// The prefix of the temporary files `pin` makes for the plan file `name`.
+fn tmp_prefix(name: &str) -> String {
+    format!(".{name}.pin-")
+}
+
+/// How old a temporary file must be before it counts as left behind, so a pin
+/// running at the same time keeps its own.
+const LEFTOVER_AGE: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Removes the temporary files an interrupted pin of `name` left in `dir`:
+/// regular files only, never a link, only names `new_beside` makes, and only
+/// those older than [`LEFTOVER_AGE`].
+fn remove_leftovers(dir: &Path, name: &str) {
+    let prefix = tmp_prefix(name);
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let file = e.file_name();
+        let file = file.to_string_lossy();
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= LEFTOVER_AGE);
+        if file.starts_with(&prefix)
+            && file.ends_with(".tmp")
+            && e.file_type().is_ok_and(|t| t.is_file())
+            && old
+        {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// A new, empty file in `dir` named after `name`, and its path. The name is
+/// hidden, ends in `.tmp` (never `*.toml`, so a file a crash leaves behind is
+/// never read as a plan) and differs from run to run, so such a leftover never
+/// blocks a later pin. `create_new` never opens a file or a link that is
+/// already there.
+fn new_beside(dir: &Path, name: &str) -> std::io::Result<(std::path::PathBuf, fs::File)> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let mut last = None;
+    for attempt in 0u32..16 {
+        let tmp = dir.join(format!(
+            "{}{}-{nanos:08x}-{attempt}.tmp",
+            tmp_prefix(name),
+            std::process::id()
+        ));
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // Readable by its owner only until it gets the plan's own mode.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&tmp) {
+            Ok(f) => return Ok((tmp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no free temporary name")))
+}
+
 /// Sets `content_hash` on the `[[step]]` entries with these ids, changing
-/// nothing else in the text.
+/// nothing else in the text. A file written with CRLF line endings keeps them.
 fn write_hashes(text: &str, writes: &[(&str, &str)]) -> Result<String> {
+    let out = set_hashes(text, writes)?;
+    // `toml_edit` writes the lines it formats itself with `\n` and keeps the
+    // rest as they were, so a CRLF file would come back with mixed endings.
+    // Only a file whose every line ends in CRLF is written back so; a file
+    // with mixed endings is left as `toml_edit` writes it.
+    let crlf = text.contains('\n') && text.matches('\n').count() == text.matches("\r\n").count();
+    if crlf {
+        Ok(out.replace("\r\n", "\n").replace('\n', "\r\n"))
+    } else {
+        Ok(out)
+    }
+}
+
+fn set_hashes(text: &str, writes: &[(&str, &str)]) -> Result<String> {
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|_| anyhow::anyhow!("the plan file cannot be edited"))?;
@@ -472,6 +610,123 @@ mod tests {
         assert_eq!(
             out,
             "title = \"t\"\n\n# c\n[[step]]\nid = \"a\" # x\nnote = \"n\"\ncontent_hash = \"h1\"\n\n[[step]]\nid = \"b\"\nnote = \"n\"\ncontent_hash = \"h2\" # keep\n"
+        );
+    }
+
+    #[test]
+    fn write_hashes_keeps_crlf_line_endings() {
+        let lf = "format = 1\ntitle = \"t\"\n\n# c\n[[step]]\nid = \"a\" # x\ntitle = \"A\"\nnote = \"\"\"\none\ntwo\n\"\"\"\n";
+        let crlf = lf.replace('\n', "\r\n");
+        let out = write_hashes(&crlf, &[("a", "h1")]).unwrap();
+        assert_eq!(
+            out,
+            write_hashes(lf, &[("a", "h1")])
+                .unwrap()
+                .replace('\n', "\r\n")
+        );
+        assert!(!out.replace("\r\n", "").contains('\n'), "{out:?}");
+        assert!(out.contains("content_hash = \"h1\"\r\n"), "{out:?}");
+        // The note reads as it did before the pin.
+        let note = |t: &str| match &plans::parse(t).unwrap().entries[0] {
+            Entry::Own(o) => o.note.clone(),
+            Entry::Include(_) => None,
+        };
+        assert_eq!(note(&out), note(&crlf));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_renames_a_new_file_into_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.toml");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        // A hard link to the old file still sees the old bytes: the file was
+        // replaced, not written over in place.
+        let other = dir.path().join("hard");
+        fs::hard_link(&path, &other).unwrap();
+        // Leftovers of an interrupted pin of this plan go; a link with such a
+        // name, another plan's leftover and other files stay.
+        let leftover = dir.path().join(".a.toml.pin-1-0000beef-0.tmp");
+        fs::write(&leftover, "half").unwrap();
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(&leftover)
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
+        // A pin running now keeps its file.
+        let running = dir.path().join(".a.toml.pin-3-0000beef-0.tmp");
+        fs::write(&running, "busy").unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = elsewhere.path().join("t");
+        fs::write(&target, "keep").unwrap();
+        let link = dir.path().join(".a.toml.pin-2-0000beef-0.tmp");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let other_plan = dir.path().join(".b.toml.pin-1-0000beef-0.tmp");
+        fs::write(&other_plan, "b").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&other_plan)
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
+        let meta = fs::metadata(&path).unwrap();
+        replace_file(&path, b"new", &meta).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "old");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        // Nothing new is left beside it.
+        let mut names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert!(!leftover.exists());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+        let mut want = vec![
+            "a.toml".to_owned(),
+            "hard".to_owned(),
+            ".a.toml.pin-2-0000beef-0.tmp".to_owned(),
+            ".a.toml.pin-3-0000beef-0.tmp".to_owned(),
+            ".b.toml.pin-1-0000beef-0.tmp".to_owned(),
+        ];
+        want.sort();
+        assert_eq!(names, want);
+    }
+
+    #[test]
+    fn replace_file_leaves_the_target_alone_and_cleans_up_when_it_cannot() {
+        let dir = tempfile::tempdir().unwrap();
+        // A non-empty directory where the file should go: the rename fails.
+        let path = dir.path().join("a.toml");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("inside"), "kept").unwrap();
+        let meta = fs::metadata(dir.path()).unwrap();
+        assert!(replace_file(&path, b"new", &meta).is_err());
+        assert_eq!(fs::read_to_string(path.join("inside")).unwrap(), "kept");
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["a.toml"]);
+    }
+
+    #[test]
+    fn write_hashes_does_not_turn_mixed_endings_into_crlf() {
+        let text =
+            "format = 1\r\ntitle = \"t\"\n\n[[step]]\nid = \"a\"\ntitle = \"A\"\nnote = \"n\"\n";
+        let out = write_hashes(text, &[("a", "h1")]).unwrap();
+        // Not turned into CRLF throughout: what `toml_edit` gives, as before.
+        assert_eq!(out, set_hashes(text, &[("a", "h1")]).unwrap());
+        assert!(
+            out.contains("title = \"A\"\nnote = \"n\"\ncontent_hash = \"h1\"\n"),
+            "{out:?}"
         );
     }
 }

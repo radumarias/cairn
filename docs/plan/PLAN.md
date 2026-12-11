@@ -1,6 +1,6 @@
 # Cairn implementation plan
 
-Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). [#71](https://github.com/radumarias/cairn/issues/71) is decided: checkpoints may use `INFERRED` calls above a score threshold, and [#69](https://github.com/radumarias/cairn/issues/69) (Cairn's own call resolution) now blocks T21. The UX explorer workspace (UX0 to UX11, [milestone 5](https://github.com/radumarias/cairn/milestone/5)) is built and passed its gate on 2026-12-09, with notes: see [UX gate review](#ux-gate-review). M2 (paths and progress) passed its gate on 2026-12-11, with notes: see [M2 gate review](#m2-gate-review). M3 (narration and Ask via local agents) passed its gate on 2026-12-11, with notes; the manual run with a real Claude Code login is pending ([#137](https://github.com/radumarias/cairn/issues/137)): see [M3 gate review](#m3-gate-review). Written on 2026-12-09, M2 and M3 status on 2026-12-11.
+Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). [#71](https://github.com/radumarias/cairn/issues/71) is decided: checkpoints may use `INFERRED` calls above a score threshold, and [#69](https://github.com/radumarias/cairn/issues/69) (Cairn's own call resolution) now blocks T21. The UX explorer workspace (UX0 to UX11, [milestone 5](https://github.com/radumarias/cairn/milestone/5)) is built and passed its gate on 2026-12-09, with notes: see [UX gate review](#ux-gate-review). M2 (paths and progress) passed its gate on 2026-12-11, with notes: see [M2 gate review](#m2-gate-review). M3 (narration and Ask via local agents) passed its gate on 2026-12-11, with notes; the manual run with a real Claude Code login is pending ([#137](https://github.com/radumarias/cairn/issues/137)): see [M3 gate review](#m3-gate-review). The team features of M4 (TM0 to TM7 and TM9, epic [#45](https://github.com/radumarias/cairn/issues/45)) passed their gate on 2026-12-11, with notes: see [Teams gate review](#teams-gate-review). Written on 2026-12-09, M2, M3 and teams status on 2026-12-11.
 Tasks live as GitHub issues; this file is the map of how they fit together.
 
 Companion files: [ARCHITECTURE.md](ARCHITECTURE.md) (design and hard requirements),
@@ -450,6 +450,7 @@ Gate tasks record their outcome here.
 | M1 Read-only explorer | T19 | pass with notes ([#68](https://github.com/radumarias/cairn/pull/68), [review](#m1-gate-review)) | 2026-12-09 |
 | M2 Paths and progress | T27 | pass with notes ([#130](https://github.com/radumarias/cairn/pull/130), [review](#m2-gate-review)) | 2026-12-11 |
 | M3 Narration and Ask via local agents | T40 | pass with notes; manual run with Claude Code pending ([#136](https://github.com/radumarias/cairn/pull/136), [review](#m3-gate-review)) | 2026-12-11 |
+| M4 Reach: team features ([#45](https://github.com/radumarias/cairn/issues/45)) | [TM7](https://github.com/radumarias/cairn/issues/170) | pass with notes ([#186](https://github.com/radumarias/cairn/pull/186), [review](#teams-gate-review)) | 2026-12-11 |
 | UX explorer workspace | [#86](https://github.com/radumarias/cairn/issues/86) (UX11) | pass with notes ([#111](https://github.com/radumarias/cairn/pull/111), [review](#ux-gate-review)) | 2026-12-09 |
 
 ### M1 gate review
@@ -688,6 +689,78 @@ The spec passes with the real graphify 0.9.128 and with the stand-in
   citation opens a second code view, lesson headings with a narration.
 - T29 to T31 (Codex, Gemini, Ollama adapters) are open; R3 is checked for them
   when they land.
+
+### Teams gate review
+
+Reviewed on 2026-12-11 at `claude-opus-5-5`, effort high, on
+[#186](https://github.com/radumarias/cairn/pull/186), against R1 to R5 and the
+outcome of [TM7](https://github.com/radumarias/cairn/issues/170). Result: **pass
+with notes**. No hard requirement is violated. Three integration gaps were closed
+in the gate; one limit the design note foresaw holds and has an issue
+([#187](https://github.com/radumarias/cairn/issues/187)), and one polish
+follow-up is open.
+
+**Gate statement.** "One end-to-end run proves the whole of
+[the design note](../design/teams.md) with no agent installed."
+
+| Part | Holds | Evidence |
+| --- | --- | --- |
+| A plan from commit | yes | `tests/e2e/team-gate.spec.ts`, before any server starts: the design note's example plan (`fixtures/plans/onboarding.toml`: a note alone, Orientation and Follow a request included, three steps of the lead's own, a deep dive) is saved as `.cairn/plans/onboarding.toml` in a scratch git copy of rust-notes; `cairn plan check` exits 0 ("plans: 1, 0 problems, 0 warnings"), `cairn plan pin onboarding` pins `store-trait` and `errors`, `cairn plan check --strict` exits 0, and the commit holds the plan file and nothing else. A second checkout is a `git clone` of that commit. |
+| First in the Tour tab and on `#/paths` | yes | `listPaths` returns the plan first, with no problem. The Tour tab lists it first, labelled Plan, and opens on its note; `#/paths` lists it first under "From your team", with "Plan · 22 steps"; Start here links it. |
+| Walking it shows the notes and a checkpoint | yes | The player walks all 22 steps with keys: the note-only step is drawn without a number and shows its note with no code and no lesson; each of the three notes shows in its "From your team" block; every checkpoint (19, on included steps and on the lead's own) is answered right and its verdict cites the graph. The server records every step `passed` or `read`; the list reads "22 of 22 read". |
+| A source edit makes a read step stale | yes | One line inside the `Store` trait is changed in place. After the live refresh `getProgress` marks exactly the steps whose focus holds the trait or the file node `stale` (the plan's `store-trait` and Orientation's store area; `save`, in the same file, stays read); the plan gains exactly one `note_outdated` problem, on that step; the Progress page lists it, linked to the player at that step, where the notice shows above the lead's note; reading it again clears the mark. |
+| Export downloads a file | yes | The Progress page's Export, with a name typed, shows the JSON and "This is everything in the file."; Save gives the download `cairn-progress-ana.json`, nothing is written into the repository, and the file holds `schema_version`, `learner`, `exported_on` (a date, no time) and one record per step walked, each with `learner` `local`, and no absolute path. |
+| A second checkout imports it | yes | A second `cairn serve` on the clone: the dialog shows the name, the date and "cannot be undone" before anything is merged; the answer is "Added 22, updated 0, kept 0, unknown 0". The records that arrived `stale` match the unedited code there and are stored `read`, the rest as they came, hashes kept; a second import adds nothing and keeps 22. |
+| The team view shows the member | yes | With the file copied to `.cairn/team/` of the first checkout, the Progress page's "Team view" link opens `#/progress?view=team`: one row, "Ana", with the file name and date; the plan is the first column, with "1 problem", and reads "20 of 22, 2 changed since" (judged against the edited code); choosing it shows its steps against the member, the edited step "changed since" and none unread, and the problem listed. The lead's own progress is unchanged. |
+| Nothing under `.cairn/team/` in `git status` | yes | `git status --porcelain --untracked-files=all` lists nothing there, and `git check-ignore -v` names `.cairn/team/.gitignore` (written by `cairn serve` at start, `*`) as the reason. |
+| No agent and no network | yes | Both servers run with every agent binary variable pointing at nothing (`serve.ts`); `GET /api/agents` lists none installed and none selected; every request off `127.0.0.1` is aborted and must stay unlisted; no generated sentence shows on any screen. CI also fails if an agent CLI is on `PATH`. |
+| LF pins read in a CRLF checkout | no: holds as the design note feared | A plan pinned and committed in an LF checkout passes `plan check --strict`; in a `git clone -c core.autocrlf=true` of that commit both pins read as outdated and `--strict` exits 1, because `cairn-enrich` hashes the bytes of a span's lines. Written into "Limits worth knowing"; [#187](https://github.com/radumarias/cairn/issues/187) is open against enrichment. Not a hard requirement, and a team can avoid it with `.gitattributes`. |
+
+The spec passes with the real graphify 0.9.128 and with the stand-in
+(`fake-graphify`); the M1, UX, M2 and M3 gates and the tour spec still pass.
+
+**Hard requirements.**
+
+| Id | Result | Evidence |
+| --- | --- | --- |
+| R1 | pass | `cairn plan new`, `check` and `pin` call `require_engine` like every command but `doctor` (`every_plan_subcommand_needs_graphify`), and a plan is only ever resolved against the graph the local graphify wrote: names in the file are matched against that graph's nodes, never read from a file a teammate sent. The team view and Import judge records against the served snapshot only. |
+| R2 | pass | Nothing new opens a connection: plans, exports and team files are files on disk, moved by people. The export is made by the server and handed to the browser as a download; Import posts to the local server. `no_hosted_graphify_url_in_sources` still passes; the gate aborts every request off `127.0.0.1` and none was made. |
+| R3 | pass | The new code (`cairn_paths::plans`, `progress/team.rs`, `routes/team.rs`, `commands/plan.rs`) reads no environment variable. The export's fields are the step, the state, the hash and a name typed by the person; `no_secrets` checks every schema field, the new ones included. No key is asked for anywhere on the new screens. |
+| R4 | pass | The whole flow above ran with no agent: plans, notes, checkpoints on plan steps, staleness, pins, export, import and the team view. A note-only step is never sent to an agent (`a_note_only_step_is_narrated_with_no_agent_call`). |
+| R5 | pass | The plan format, the export file and the team view were designed in `docs/design/teams.md` from the issue and this repository. The name still appears only in `AGENTS.md`, `README.md`, `ARCHITECTURE.md`, `PLAN.md` and the two design notes that state it is not used. A search of the repository, not a comparison against that project's code. |
+
+**Closed in the gate** (small edits in the paths of TM3 and TM9, allowed to this serial task):
+
+- `cairn plan pin` wrote the hand-written plan file with a plain `fs::write`, so a
+  crash or a full disk could leave it truncated. It now writes a new file beside
+  it (`create_new` under a hidden name that changes from run to run and is not
+  `*.toml`, so it never writes through an existing file or link, and a leftover
+  is neither read as a plan nor blocks a later pin), flushes it, gives it the old
+  file's mode (and owner, where allowed), renames it over the plan and flushes the
+  directory; a link at the plan's path is replaced, not written through, and
+  leftovers of an interrupted pin (older than ten minutes) are removed first. A plan its user cannot
+  write, or marked read-only, is refused, as `fs::write` refused it before. Tests: `replace_file_renames_a_new_file_into_place`,
+  `replace_file_leaves_the_target_alone_and_cleans_up_when_it_cannot`,
+  `pin_refuses_a_read_only_plan`.
+- Found by the line-ending experiment: pinning a plan with CRLF endings gave it
+  mixed endings (`toml_edit` writes the lines it formats with `\n`). A file whose
+  every line ends in CRLF keeps CRLF now (`write_hashes_keeps_crlf_line_endings`).
+- The Tour tab's plan row read "20 read· 1 problem": Svelte dropped the space at
+  the start of the `{#if}` block. Fixed, and the component test checks the text.
+
+**Follow-ups.** None blocks the gate.
+
+- [#187](https://github.com/radumarias/cairn/issues/187): `content_hash` differs
+  between LF and CRLF checkouts, so pins, imported progress, the team view and
+  baked lessons do not travel between them. Normalising changes every stored
+  hash once, so the owner decides.
+- [#188](https://github.com/radumarias/cairn/issues/188): a stale step looks
+  unread in the full-screen player, which has no "changed since" notice; Start
+  here links the plan's title rather than a Start or Continue link; the team view
+  numbers a note-only step.
+- [TM8](https://github.com/radumarias/cairn/issues/171) (`cairn bake
+  --narrate-plans`) is open; the gate does not depend on it, since R4 holds
+  without lessons.
 
 ## Keeping this plan current
 

@@ -1,6 +1,6 @@
 # End-to-end tests
 
-The milestone 1, UX, milestone 2 and milestone 3 gates: the real `cairn` binary with the embedded UI, graphify, a
+The milestone 1, UX, milestone 2, milestone 3 and teams gates: the real `cairn` binary with the embedded UI, graphify, a
 browser and no agent (the M3 gate adds `fake-agent` in place of Claude Code). `global-setup.ts` copies `fixtures/repos/rust-notes` to a
 temporary directory, starts `cairn serve <copy> --no-open --port 0`, and passes
 the printed URL to the tests. `m1.spec.ts` walks Start here, search, the node
@@ -76,6 +76,26 @@ and the canary values.
 With no agent: every screen (Explore, Start here, Overview graph, Trace,
 Progress, the path player, the node panel, Ask, Change prep, Settings, Domains)
 opens with no error and shows its fallback, and no generated sentence appears.
+
+## Teams gate
+
+`team-gate.spec.ts` proves "a plan from commit to team view, end to end with no
+agent" (#170, `docs/design/teams.md`). On a scratch git copy of rust-notes, the
+lead's checkout, the example plan `fixtures/plans/onboarding.toml` is saved as
+`.cairn/plans/onboarding.toml`; `cairn plan check` must exit 0, `cairn plan pin`
+pins its notes, `cairn plan check --strict` must exit 0, and the plan is
+committed. A second checkout is a `git clone` of that commit. Then, with no
+agent and no request leaving `127.0.0.1`, in order: the plan is first in the
+Tour tab and on `#/paths` ("From your team"); the player walks it with keys,
+showing each lead's note and answering each checkpoint; an edit inside the
+`Store` trait turns the read steps stale and the pinned note outdated; Export
+downloads `cairn-progress-ana.json`; the second checkout, under a second
+`cairn serve`, imports it (the stale records match the unedited code there, so
+they are stored as read, and a second import changes nothing); with the file
+under `.cairn/team/` of the first checkout, `#/progress?view=team` shows the
+member, "changed since" for the edited steps, and the plan's steps against the
+member; reading the stale step again shows the outdated note's notice; and
+`git status` lists nothing under `.cairn/team/`.
 
 ## Demo video
 

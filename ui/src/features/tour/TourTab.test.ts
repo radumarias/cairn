@@ -184,7 +184,7 @@ describe("plans in the tour", () => {
     const first = (await within(tours).findAllByRole("listitem"))[0]!;
     expect(first).toHaveTextContent("Plan");
     expect(first).toHaveTextContent("Backend onboarding");
-    expect(first).toHaveTextContent("3 problems");
+    expect(first).toHaveTextContent(/\d+ read · 3 problems/);
     const broken = screen.getByText("Line 7: unknown key.").closest("li")!;
     expect(broken).toHaveTextContent("No steps");
     expect(within(broken).queryByRole("button")).toBeNull();

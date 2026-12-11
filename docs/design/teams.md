@@ -388,11 +388,20 @@ Limits worth knowing:
   can be pinned; `cairn plan pin` says so.
 - A hash is compared across machines here (a lead's pin against a newcomer's
   checkout; an exported record against a lead's checkout), as the bundle already
-  does for narrations. As far as this note could tell, `cairn-enrich` hashes the
-  bytes of a span's lines without normalising line endings, so a checkout with
-  CRLF endings would see every pin as outdated and every imported record as
-  stale. The gate task checks this and, if it holds, opens an issue against
-  enrichment; it is not solved here.
+  does for narrations. `cairn-enrich` hashes the bytes of a span's lines without
+  normalising line endings, so **a checkout with CRLF endings sees every pin as
+  outdated**. Checked by the gate on 2026-12-11 (graphify 0.9.128): the example
+  plan pinned and committed in an LF checkout of rust-notes passes
+  `cairn plan check --strict`; a `git clone -c core.autocrlf=true` of that
+  commit reports both pinned notes as written for an earlier version, and
+  `--strict` exits 1. Progress compares the same hash, so an imported record
+  and the team view count every step with code as changed between the two
+  kinds of checkout, and a baked lesson reads as stale. A team that mixes them
+  should set `* text=auto eol=lf` in `.gitattributes` until
+  [#187](https://github.com/radumarias/cairn/issues/187) (normalise the line
+  endings before hashing) is decided. The plan file itself reads the same with
+  either ending, and `cairn plan pin` keeps CRLF in a file whose every line ends
+  in CRLF.
 - Generated paths, and so included steps, are the same on two machines only for
   the same commit and a graphify version that writes the same ids. A team should
   stay inside one supported graphify range, which R1 already asks.
