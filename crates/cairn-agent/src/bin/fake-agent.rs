@@ -14,7 +14,9 @@
 //! - `auth`: `signed-in` (default) or `signed-out`, for `claude auth status`.
 //! - `call`: `success` (default), `not-signed-in`, `schema-failure`, `limit`,
 //!   `malformed`, `hang` (starts a grandchild, then sleeps) or
-//!   `leave-behind` (answers, leaving a grandchild that holds stdout open).
+//!   `leave-behind` (answers, leaving a grandchild that holds stdout open),
+//!   or `cite` (answers a narration or Ask prompt from the source it shows:
+//!   see [`cite`]).
 //! - `record`: a file to which each `-p` call appends one JSON line with its
 //!   arguments, working directory, number of entries in it, environment
 //!   variable names, stdin, system prompt, start and end times, and the
@@ -123,6 +125,7 @@ fn call(args: &[String], scenario: &str, config: &Value) {
     if let Some(ms) = config.get("delay_ms").and_then(Value::as_u64) {
         std::thread::sleep(Duration::from_millis(ms));
     }
+    let cited;
     let (out, code) = match scenario {
         "hang" => {
             let grandchild = std::env::current_exe()
@@ -145,6 +148,10 @@ fn call(args: &[String], scenario: &str, config: &Value) {
         "schema-failure" => (SCHEMA_FAILURE, 1),
         "limit" => (LIMIT, 1),
         "malformed" => (MALFORMED, 0),
+        "cite" => {
+            cited = cite(args, &stdin);
+            (cited.as_str(), 0)
+        }
         _ => (SUCCESS, 0),
     };
     line["end_ms"] = json!(now_ms());
@@ -152,6 +159,75 @@ fn call(args: &[String], scenario: &str, config: &Value) {
     print!("{out}");
     let _ = std::io::stdout().flush();
     std::process::exit(code);
+}
+
+/// The sentence the `cite` scenario adds with a citation outside the source it
+/// was shown. Cairn's citation validator must drop it; the end-to-end gate
+/// checks that it never reaches the screen.
+const UNSHOWN: &str = "fake-agent: this sentence cites a line it was never shown.";
+
+/// The `cite` scenario: an answer to a narration or Ask prompt (a schema with
+/// `sentences`) made from the `BEGIN SOURCE <file> lines <a>-<b>` blocks of the
+/// prompt, as a model that follows the rules would write it: one sentence for
+/// each of the first three blocks, citing its first line, then [`UNSHOWN`],
+/// citing a line of the first block's file past every block of that file. An Ask prompt (a schema with `verdict`)
+/// with no source gets `cannot_tell`. Any other schema gets the plain success
+/// envelope.
+fn cite(args: &[String], prompt: &str) -> String {
+    let schema: Value = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--json-schema="))
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
+    let props = &schema["properties"];
+    if props.get("sentences").is_none() {
+        return SUCCESS.to_owned();
+    }
+    let blocks = shown(prompt);
+    let mut sentences: Vec<Value> = blocks
+        .iter()
+        .take(3)
+        .map(|(file, start, end)| {
+            json!({
+                "text": format!("fake-agent: lines {start} to {end} of {file} hold the code this is about."),
+                "citations": [{"file": file, "line": start}],
+            })
+        })
+        .collect();
+    if let Some((file, _, _)) = blocks.first() {
+        // Past every block of that file, so the line was surely not shown.
+        let last = blocks
+            .iter()
+            .filter(|b| &b.0 == file)
+            .map(|b| b.2)
+            .max()
+            .unwrap_or(0);
+        sentences
+            .push(json!({"text": UNSHOWN, "citations": [{"file": file, "line": last + 1000}]}));
+    }
+    let mut output = json!({ "sentences": sentences });
+    if props.get("verdict").is_some() {
+        output["verdict"] = json!(if blocks.is_empty() {
+            "cannot_tell"
+        } else {
+            "answered"
+        });
+    }
+    let mut envelope: Value = serde_json::from_str(SUCCESS).unwrap_or_else(|_| json!({}));
+    envelope["structured_output"] = output;
+    envelope.to_string()
+}
+
+/// `(file, first line, last line)` of each source block of a prompt.
+fn shown(prompt: &str) -> Vec<(String, u64, u64)> {
+    prompt
+        .lines()
+        .filter_map(|l| {
+            let (file, span) = l.strip_prefix("BEGIN SOURCE ")?.rsplit_once(" lines ")?;
+            let (a, b) = span.split_once('-')?;
+            Some((file.to_owned(), a.parse().ok()?, b.parse().ok()?))
+        })
+        .collect()
 }
 
 fn now_ms() -> u128 {

@@ -5,6 +5,8 @@ import node from "../../../../fixtures/api/getNode.json?raw";
 import neighbours from "../../../../fixtures/api/getNeighbours.json?raw";
 import source from "../../../../fixtures/api/getSource.json?raw";
 import notFound from "../../../../fixtures/api/error.not_found.json?raw";
+import narrated from "../../../../fixtures/api/getNarration.json?raw";
+import notNarrated from "../../../../fixtures/api/getNarration.empty.json?raw";
 import Route from "./Route.svelte";
 
 function serve(table: Record<string, [number, string]>) {
@@ -53,4 +55,21 @@ it("shows an empty state without an id", () => {
   serve({});
   render(Route);
   expect(screen.getByText(/No node selected/)).toBeInTheDocument();
+});
+
+it("shows a cached explanation with its citations, and never asks the agent by itself", async () => {
+  serve({ node: [200, node], neighbours: [200, neighbours], source: [200, source], narration: [200, narrated] });
+  render(Route);
+  expect(await screen.findByText(/answers a read by asking the store/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "src/router.rs:15" })).toBeInTheDocument();
+  // The doc comment stays beside it.
+  expect(screen.getByText("Picks the store call that answers a request.")).toBeInTheDocument();
+  expect(vi.mocked(fetch).mock.calls.some(([, i]) => (i as RequestInit | undefined)?.method === "POST")).toBe(false);
+});
+
+it("offers Explain when nothing is cached", async () => {
+  serve({ node: [200, node], neighbours: [200, neighbours], source: [200, source], narration: [200, notNarrated] });
+  render(Route);
+  expect(await screen.findByRole("button", { name: "Explain with the agent" })).toBeInTheDocument();
+  expect(screen.queryByText(/No agent explanation yet/)).toBeNull();
 });

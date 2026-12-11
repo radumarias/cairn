@@ -1,6 +1,7 @@
 <script lang="ts">
   import { get, ApiError, type Schemas } from "../../api/client";
   import { CodeView } from "../../lib/code-view";
+  import { NarrationSlot } from "../../lib/narration";
   import { groupByRelation } from "./group";
 
   // The workspace passes the selected node; on its own the view reads `#/node?id=`.
@@ -88,6 +89,10 @@
     <h2>{node.label} <span class="kind">{node.kind}</span></h2>
     {#if node.signature}<pre class="signature">{node.signature}</pre>{/if}
     {#if node.doc}<p class="doc">{node.doc}</p>{/if}
+    <!-- A cached explanation shows here. Selecting a node never starts the agent: the reader asks with Explain. -->
+    <NarrationSlot kind="node" id={node.id} generate={false} oncite={(c) => (cited = `${c.file}:${c.line}`)}>
+      {#snippet fallbackView()}{/snippet}
+    </NarrationSlot>
     {#if node.file && node.span}
       <p class="where"><code>{node.file}</code>, lines {node.span.start} to {node.span.end}</p>
       {#if vs.source}

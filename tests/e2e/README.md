@@ -1,7 +1,7 @@
 # End-to-end tests
 
-The milestone 1, UX and milestone 2 gates: the real `cairn` binary with the embedded UI, graphify, a
-browser and no agent. `global-setup.ts` copies `fixtures/repos/rust-notes` to a
+The milestone 1, UX, milestone 2 and milestone 3 gates: the real `cairn` binary with the embedded UI, graphify, a
+browser and no agent (the M3 gate adds `fake-agent` in place of Claude Code). `global-setup.ts` copies `fixtures/repos/rust-notes` to a
 temporary directory, starts `cairn serve <copy> --no-open --port 0`, and passes
 the printed URL to the tests. `m1.spec.ts` walks Start here, search, the node
 panel, the map and trace.
@@ -9,7 +9,7 @@ panel, the map and trace.
 ```bash
 (cd ui && npm ci && npm run build)
 touch crates/cairn-server/build.rs   # only if the binary was built before the UI
-cargo build -p cairn-cli --bin cairn
+cargo build -p cairn-cli --bin cairn -p cairn-agent --bin fake-agent
 cd tests/e2e && npm ci
 npx playwright install chromium      # or set CAIRN_CHROMIUM to a Chromium binary
 npx playwright test
@@ -50,6 +50,33 @@ opens the player at that step; (c) change prep's reading list opened in the
 player. Paths, Progress and Change prep are opened from the toolbar's More menu.
 It runs with the real graphify and with the stand-in.
 
+## M3 gate
+
+`m3-gate.spec.ts` proves "every generated sentence cites a file and line, through
+a local agent CLI and with no API key" in two runs on scratch git copies of
+rust-notes.
+
+With an agent: `target/debug/fake-agent` (or `CAIRN_FAKE_AGENT`) is copied to a
+scratch directory as `claude`, with `fake-agent.json` beside it selecting the
+`cite` scenario, and the server gets `CAIRN_CLAUDE_BIN` pointing at it (never
+`PATH`) plus canary values in key-like variables (`ANTHROPIC_API_KEY` and the
+like). `cite` answers each narration and Ask prompt from the source blocks the
+prompt shows, plus one sentence citing a line it was never shown. The spec walks
+Settings (from the More menu), the first path's lessons in the player, the node
+panel's Explain, Ask, change prep's reading list, and a stale lesson after an
+edit on disk, written again. After each, `expectCited` checks every sentence on
+screen: at least one `file:line` citation, the file in the repository, the line
+inside it and inside a source block the agent was shown (read from fake-agent's
+call record); the planted sentence never shows, and no generated text shows
+outside a cited sentence. Every request is checked for key-like headers,
+parameters and bodies, the served HTML, JS and CSS for API-key wording or a
+password field, and each recorded agent call for `--bare`, key-like variables
+and the canary values.
+
+With no agent: every screen (Explore, Start here, Overview graph, Trace,
+Progress, the path player, the node panel, Ask, Change prep, Settings, Domains)
+opens with no error and shows its fallback, and no generated sentence appears.
+
 ## Demo video
 
 `demo/record.ts` records the captioned walkthrough (1440x900, dark) from the same
@@ -74,6 +101,7 @@ a folder whose `ffmpeg-<revision>/ffmpeg-linux` links to a system ffmpeg.
 | Variable | Meaning |
 | --- | --- |
 | `CAIRN_BIN` | the binary to run (default `target/debug/cairn`) |
+| `CAIRN_FAKE_AGENT` | the `fake-agent` the M3 gate copies as `claude` (default: `fake-agent` beside `CAIRN_BIN`) |
 | `CAIRN_E2E_REPO` | serve this directory instead of a temporary copy (CI uses it to keep `graphify-out/`) |
 | `CAIRN_GRAPHIFY_BIN` | the graphify to use (default: `graphify` on `PATH`) |
 | `CAIRN_CHROMIUM` | a Chromium executable, instead of Playwright's download |

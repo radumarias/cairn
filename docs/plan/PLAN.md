@@ -1,6 +1,6 @@
 # Cairn implementation plan
 
-Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). [#71](https://github.com/radumarias/cairn/issues/71) is decided: checkpoints may use `INFERRED` calls above a score threshold, and [#69](https://github.com/radumarias/cairn/issues/69) (Cairn's own call resolution) now blocks T21. The UX explorer workspace (UX0 to UX11, [milestone 5](https://github.com/radumarias/cairn/milestone/5)) is built and passed its gate on 2026-12-09, with notes: see [UX gate review](#ux-gate-review). M2 (paths and progress) passed its gate on 2026-12-11, with notes: see [M2 gate review](#m2-gate-review). Written on 2026-12-09, M2 status on 2026-12-11.
+Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). [#71](https://github.com/radumarias/cairn/issues/71) is decided: checkpoints may use `INFERRED` calls above a score threshold, and [#69](https://github.com/radumarias/cairn/issues/69) (Cairn's own call resolution) now blocks T21. The UX explorer workspace (UX0 to UX11, [milestone 5](https://github.com/radumarias/cairn/milestone/5)) is built and passed its gate on 2026-12-09, with notes: see [UX gate review](#ux-gate-review). M2 (paths and progress) passed its gate on 2026-12-11, with notes: see [M2 gate review](#m2-gate-review). M3 (narration and Ask via local agents) passed its gate on 2026-12-11, with notes; the manual run with a real Claude Code login is pending ([#137](https://github.com/radumarias/cairn/issues/137)): see [M3 gate review](#m3-gate-review). Written on 2026-12-09, M2 and M3 status on 2026-12-11.
 Tasks live as GitHub issues; this file is the map of how they fit together.
 
 Companion files: [ARCHITECTURE.md](ARCHITECTURE.md) (design and hard requirements),
@@ -408,7 +408,7 @@ Gate tasks record their outcome here.
 | --- | --- | --- | --- |
 | M1 Read-only explorer | T19 | pass with notes ([#68](https://github.com/radumarias/cairn/pull/68), [review](#m1-gate-review)) | 2026-12-09 |
 | M2 Paths and progress | T27 | pass with notes ([#130](https://github.com/radumarias/cairn/pull/130), [review](#m2-gate-review)) | 2026-12-11 |
-| M3 Narration and Ask via local agents | T40 | not started | |
+| M3 Narration and Ask via local agents | T40 | pass with notes; manual run with Claude Code pending ([#136](https://github.com/radumarias/cairn/pull/136), [review](#m3-gate-review)) | 2026-12-11 |
 | UX explorer workspace | [#86](https://github.com/radumarias/cairn/issues/86) (UX11) | pass with notes ([#111](https://github.com/radumarias/cairn/pull/111), [review](#ux-gate-review)) | 2026-12-09 |
 
 ### M1 gate review
@@ -577,6 +577,76 @@ The spec passes with the real graphify 0.9.128 and with the stand-in
 - The follow-ups of the earlier gates ([#73](https://github.com/radumarias/cairn/issues/73),
   [#112](https://github.com/radumarias/cairn/issues/112) to
   [#115](https://github.com/radumarias/cairn/issues/115)) are closed.
+
+### M3 gate review
+
+Reviewed on 2026-12-11 at `claude-opus-5-5`, effort high, on
+[#136](https://github.com/radumarias/cairn/pull/136), against R1 to R5 and the gate
+statement. Result: **pass with notes**. No hard requirement is violated. Four
+integration gaps between the M3 tasks were closed in the gate. The manual run with
+a real Claude Code subscription login could not be done where the gate ran
+(`claude` is not signed in there) and is pending:
+[#137](https://github.com/radumarias/cairn/issues/137).
+
+**Gate statement.** "Every generated sentence cites a file and line, through a
+local agent CLI and with no API key."
+
+| Part | Holds | Evidence |
+| --- | --- | --- |
+| Every generated sentence cites a file and line | yes | `tests/e2e/m3-gate.spec.ts` on a scratch git copy of rust-notes, with `fake-agent` as Claude Code in its `cite` scenario: it answers each narration and Ask prompt from the prompt's own source blocks and adds one sentence citing a line of that file it was never shown. After each screen, `expectCited` checks every sentence on the page: at least one `file:line` button, the file in the repository, the line inside it and inside source shown to the agent; the planted sentence never shows, and no generated text shows outside a cited sentence. Screens: every lesson of the first path in the player (5 steps, each also cached under the step's slot), the node panel's Explain, Ask (a citation opens the code at that line), change prep's reading list in the player, and a lesson gone stale after an edit on disk, written again. |
+| Through a local agent CLI | yes | The server finds the agent through `CAIRN_CLAUDE_BIN` (`GET /api/agents`: `claude-code` installed, signed in, selected; the others not installed) and calls it as a child process; fake-agent records each call (`-p`, the JSON schema, the prompt on stdin). CI still fails if any agent CLI is on `PATH`. |
+| With no API key | yes | See R3. |
+| Manual run with Claude Code | pending | [#137](https://github.com/radumarias/cairn/issues/137): `scripts/try-claude-code.sh` and the same walk with a subscription login, by the owner. The Claude Code envelopes `fake-agent` replays are still partly written from the documentation (`crates/cairn-agent/fixtures/claude-code/README.md`). |
+| Usable with no agent (R4) | yes | A second server with every agent binary variable pointing at nothing: Explore, Start here, the Overview graph, Trace, Progress, every lesson of the first path (the graph's own words, a note that no agent wrote it, and the code), the node panel (code and relationships; Explain says no agent is ready), Ask (the matching part of the graph), change prep and its reading list, Settings ("No agent is ready. Everything else works") and Domains (needs an agent) open with no error, and no generated sentence appears. The M1, UX and M2 gates still pass. |
+
+The spec passes with the real graphify 0.9.128 and with the stand-in
+(`fake-graphify`); three repeated runs gave the same result.
+
+**Hard requirements.**
+
+| Id | Result | Evidence |
+| --- | --- | --- |
+| R1 | pass | Unchanged: `main.rs` calls `require_engine` before every command but `doctor`, and the CI step for R1 still runs. Narration and Ask read the snapshot the local graphify produced and the repository's own files. |
+| R2 | pass | No new address: the agent is a local child process, and the e2e spec routes every request off `127.0.0.1` to a failure list that must stay empty. `no_hosted_graphify_url_in_sources` still passes. The binary still links no TLS stack (`ureq` is a dev-dependency of `cairn-cli`'s tests only). |
+| R3 | pass, checked again now that `cairn-agent` and `cairn-narrate` are linked | The Claude Code adapter runs `claude -p --output-format=json --json-schema=...` with tools, MCP and slash commands off, and never `--bare` (which would ignore the subscription login): unit test `args_are_the_documented_call_and_never_bare`, `fake-agent` exits 2 on `--bare`, and the gate checks every recorded call. The child's environment is cleared and refilled from `runner::ENV_ALLOWLIST` (home, config and temp directories, `PATH`, locale, proxies and CA files) plus two `CLAUDE_CODE_DISABLE_*` flags; the gate sets `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `GEMINI_API_KEY` and `GOOGLE_API_KEY` to a canary in the server's environment, and none of them, nor the canary value, reached the agent. No code reads a key: `crates/cairn-agent/tests/no_api_key.rs` scans every Rust, TypeScript, Svelte and shell source; Cairn's own variable reads are the `CAIRN_*_BIN` overrides, `PATH`, `PATHEXT`, `GRAPHIFY_OUT` and `XDG_RUNTIME_DIR`. Nothing stores a key: the only agent setting is `agent.provider`, a provider id checked against the known ones; the store refuses setting names and values that look like credentials, and `.cairn/config.toml` refuses unknown fields. Nothing asks for one: the gate searches the served HTML, JS and CSS for API-key wording and password fields, the text of every screen in both runs, and every request's headers, URL and body (no `Authorization` header, no key-like field, no canary). Settings and `cairn doctor` point to the agent's own sign-in (`claude auth login`). Only the Claude Code adapter exists; Codex, Gemini and Ollama (T29 to T31) are placeholders reported as not implemented, and each must meet the same checks when it lands. |
+| R4 | pass | Above. A lesson, a node and an area are complete with no agent; the slot shows the code's own words at once, also while an agent writes. |
+| R5 | pass | The name still appears only in `AGENTS.md`, `README.md` and the two plan files. Narration, citations, prompts and the slot are Cairn's own contract and code. A search of the repository, not a comparison against that project's code. |
+
+**Closed in the gate** (small edits outside `tests/e2e/`, allowed to this serial task):
+
+- Narration was shown nowhere: `NarrationSlot` (T37) had no host. The path
+  player's `LessonSlot.svelte` now shows the narration of the step's own slot
+  (`step.slot`, so two steps about one node share it, and change prep's reading
+  steps, which name node slots, get one too), generated on open, with the old
+  per-node signature and doc comment as its fallback (a new `fallbackView`
+  snippet). The node panel shows a cached explanation and an "Explain with the
+  agent" button: it never starts the agent by itself, since every click on the
+  canvas selects a node.
+- Settings was reachable only from Ask's gear. It is a route now (`#/settings`),
+  in the toolbar's More menu.
+- A stale narration showed a badge but could not be written again. The contract
+  already allowed it (`POST /api/narration` calls the agent unless the cached
+  narration is fresh), so the badge now has "Write it again"; with no agent the
+  old narration stays and the slot says so. No contract change.
+- `fake-agent` could not stand in for narration or Ask: it always answered
+  `{"answer": "hi"}`, which every narration drops. Its new `cite` scenario
+  answers from the prompt's source blocks (other schemas get the old answer).
+  CI builds it beside `cairn` for the e2e job.
+- Also: a race in the UX gate's no-agent Domain check (a `count()` that did not
+  wait for the list) that failed now and then.
+
+**Follow-ups.** None blocks M3.
+
+- [#137](https://github.com/radumarias/cairn/issues/137): the manual run with a
+  real Claude Code subscription login (pending sub-item of the gate).
+- [#138](https://github.com/radumarias/cairn/issues/138): the domain view's
+  generated steps cite node ids (each in a file) shown as chips without their
+  `file:line`, and the gate does not cover the domain view with an agent.
+- [#139](https://github.com/radumarias/cairn/issues/139): slot polish: Explain
+  shows with no agent (the UI has no cheap "is an agent ready"), a lesson
+  citation opens a second code view, lesson headings with a narration.
+- T29 to T31 (Codex, Gemini, Ollama adapters) are open; R3 is checked for them
+  when they land.
 
 ## Keeping this plan current
 

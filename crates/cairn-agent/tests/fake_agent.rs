@@ -343,3 +343,73 @@ async fn an_oversized_prompt_is_refused_before_spawning() {
     ));
     assert!(fake.calls().is_empty());
 }
+
+/// The schema of a narration answer, as far as `cite` reads it.
+fn sentence_schema(with_verdict: bool) -> Value {
+    let mut s = json!({"type": "object", "properties": {"sentences": {"type": "array"}}, "required": ["sentences"]});
+    if with_verdict {
+        s["properties"]["verdict"] = json!({"type": "string"});
+    }
+    s
+}
+
+#[tokio::test]
+async fn cite_answers_from_the_source_it_was_shown() {
+    let fake = Fake::new(json!({"call": "cite"}));
+    let prompt = "BEGIN FACTS\n- name: a\nEND FACTS\n\nBEGIN SOURCE src/a b.rs lines 3-5\n    3 | fn a() {\n    4 | }\n    5 | \nEND SOURCE\n\nBEGIN SOURCE src/c.rs lines 10-12\n   10 | fn c() {}\nEND SOURCE\n\nBEGIN SOURCE src/a b.rs lines 1000-1010\n 1000 | fn z() {}\nEND SOURCE\n";
+    let r = fake
+        .provider()
+        .complete(Request::new(prompt, sentence_schema(false)).timeout(Duration::from_secs(30)))
+        .await
+        .unwrap();
+    let sentences = r.output["sentences"].as_array().unwrap();
+    let cites: Vec<(&str, u64)> = sentences
+        .iter()
+        .map(|s| {
+            let c = &s["citations"][0];
+            (c["file"].as_str().unwrap(), c["line"].as_u64().unwrap())
+        })
+        .collect();
+    // One sentence per block at its first line, then one past every block
+    // of the first file, so not inside its second block (1000-1010).
+    assert_eq!(
+        cites,
+        [
+            ("src/a b.rs", 3),
+            ("src/c.rs", 10),
+            ("src/a b.rs", 1000),
+            ("src/a b.rs", 2010)
+        ]
+    );
+    assert!(
+        sentences[3]["text"]
+            .as_str()
+            .unwrap()
+            .contains("never shown")
+    );
+    assert!(r.output.get("verdict").is_none());
+}
+
+#[tokio::test]
+async fn cite_gives_ask_a_verdict_and_other_schemas_the_plain_answer() {
+    let fake = Fake::new(json!({"call": "cite"}));
+    let ask =
+        |prompt: &str| Request::new(prompt, sentence_schema(true)).timeout(Duration::from_secs(30));
+    let p = fake.provider();
+    let answered = p
+        .complete(ask("BEGIN QUESTION\n> q\nEND QUESTION\n\nBEGIN SOURCE src/a.rs lines 1-2\n    1 | x\nEND SOURCE\n"))
+        .await
+        .unwrap();
+    assert_eq!(answered.output["verdict"], "answered");
+    assert_eq!(answered.output["sentences"].as_array().unwrap().len(), 2);
+    let none = p
+        .complete(ask("BEGIN QUESTION\n> q\nEND QUESTION\n"))
+        .await
+        .unwrap();
+    assert_eq!(
+        none.output,
+        json!({"verdict": "cannot_tell", "sentences": []})
+    );
+    let plain = p.complete(request()).await.unwrap();
+    assert_eq!(plain.output, json!({"answer": "hi"}));
+}
