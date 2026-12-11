@@ -438,7 +438,9 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
 /// at `path` rather than writing through it. `old` is the metadata of the
 /// file it replaces: the new file gets its mode and, on Unix, its owner where
 /// the user may set it. Access lists and extended attributes of the old file
-/// are not carried over.
+/// are not carried over. It needs write access to the directory: a plan its
+/// user may write in a directory they may not is refused, and a plan pinned
+/// by someone other than its owner becomes theirs unless they are root.
 fn replace_file(path: &Path, bytes: &[u8], old: &fs::Metadata) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -665,6 +667,12 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         let other_plan = dir.path().join(".b.toml.pin-1-0000beef-0.tmp");
         fs::write(&other_plan, "b").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&other_plan)
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
         let meta = fs::metadata(&path).unwrap();
         replace_file(&path, b"new", &meta).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
