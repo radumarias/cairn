@@ -33,13 +33,13 @@ it("renders the repository summary", async () => {
 
 const paths = {
   paths: [
-    { id: "orientation", kind: "orientation", title: "Orientation", steps: [{ id: "orientation/a", title: "The api area", focus: [], minutes: 2 }, { id: "orientation/b", title: "The store area", focus: [], minutes: 2 }] },
+    { id: "orientation", kind: "orientation", title: "Orientation", steps: [{ id: "orientation/a", title: "The api area", focus: [], minutes: 2 }, { id: "orientation/b", title: "The store area", focus: [], minutes: 2 }], problems: [] },
   ],
 };
 const progress = (rows: { step: string; state: string }[]) => ({ progress: rows.map((r) => ({ learner: "local", content_hash: null, ...r })), coverage: [] });
 
 it("leads into the Orientation path before anything is read, even when it is not listed first", async () => {
-  const other = { id: "follow-request", kind: "follow_request", title: "Follow a request", steps: [{ id: "follow-request/1", title: "x", focus: [], minutes: 1 }] };
+  const other = { id: "follow-request", kind: "follow_request", title: "Follow a request", steps: [{ id: "follow-request/1", title: "x", focus: [], minutes: 1 }], problems: [] };
   serve(repo, { "/api/paths": { paths: [other, ...paths.paths] }, "/api/progress": progress([]) });
   render(Route);
   const link = await screen.findByRole("link", { name: "Start the Orientation path" });

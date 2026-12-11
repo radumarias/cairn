@@ -47,7 +47,7 @@ describe("tour tab", () => {
   });
 
   it("names an area tour's kind in words and counts one step in the singular", async () => {
-    const one = { id: "area-deep-dive/area:x", kind: "area_deep_dive", title: "Deep dive: x", steps: [{ ...path.path.steps[0]!, id: "area-deep-dive/x" }] };
+    const one = { id: "area-deep-dive/area:x", kind: "area_deep_dive", title: "Deep dive: x", steps: [{ ...path.path.steps[0]!, id: "area-deep-dive/x" }], problems: [] };
     mount(fakeApi({ paths: async () => ({ paths: [one] }) as never }));
     const tours = screen.getByRole("region", { name: "Tours" });
     const dive = await within(tours).findByRole("button", { name: /Deep dive: x/ });

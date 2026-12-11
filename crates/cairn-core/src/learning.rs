@@ -5,6 +5,7 @@
 //! build on. Their HTTP operations are still marked `x-unstable` in
 //! `api/openapi.yaml`.
 
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::graph::{Edge, Span};
@@ -254,21 +255,38 @@ pub const PROGRESS_EXPORT_SCHEMA_VERSION: u32 = 1;
 /// a date. It holds no source, no lesson, no note, no time of day and nothing
 /// about the machine it was written on.
 ///
-/// Reading refuses a document that lacks a property, of the export or of a
-/// record, and passes over a property it does not know, so a field a later
-/// build adds does not lock this one out.
+/// Reading refuses a document whose `schema_version` is not
+/// [`PROGRESS_EXPORT_SCHEMA_VERSION`], and one that lacks a property, of the
+/// export or of a record. It passes over a property it does not know, so a
+/// field a later build adds does not lock this one out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgressExport {
     /// The version of this format, [`PROGRESS_EXPORT_SCHEMA_VERSION`]. It
     /// goes up when a reader of the previous version would misread the file.
-    /// A reader refuses a version it does not know.
+    /// Reading refuses any other version, so no reader can forget to.
+    #[serde(deserialize_with = "known_version")]
     pub schema_version: u32,
     /// The name the person typed when exporting, as plain text. It can be
     /// empty. Cairn never fills it in from the machine.
     pub learner: String,
     /// The day the file was written, in UTC, as `YYYY-MM-DD`.
     pub exported_on: String,
-    /// One record for each step the person has opened, sorted by step. Each
-    /// has [`LOCAL_LEARNER`] as its learner.
+    /// One record for each step the person has opened, sorted by step. A
+    /// step whose id holds an absolute path is left out. Each record has
+    /// [`LOCAL_LEARNER`] as its learner.
     pub progress: Vec<Progress>,
+}
+
+/// Reads the version of a [`ProgressExport`] and refuses one this build does
+/// not know, with an error that says which it reads.
+fn known_version<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let version = u32::deserialize(deserializer)?;
+    if version == PROGRESS_EXPORT_SCHEMA_VERSION {
+        Ok(version)
+    } else {
+        Err(D::Error::custom(format_args!(
+            "progress export of version {version}; this build reads version \
+             {PROGRESS_EXPORT_SCHEMA_VERSION}"
+        )))
+    }
 }

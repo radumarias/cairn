@@ -1893,10 +1893,11 @@ export interface components {
          *     and nothing about the machine it was written on. A step id is built
          *     from names of the repository, such as a file path or a symbol.
          *
-         *     This schema is what a build writes. A reader refuses a document that
-         *     lacks a property, of the export or of a record, and passes over a
-         *     property it does not know, so that a property a later build adds
-         *     does not lock an earlier one out.
+         *     This schema is what a build writes. A reader refuses a document of
+         *     a `schema_version` it does not know, and one that lacks a property,
+         *     of the export or of a record. It passes over a property it does not
+         *     know, so that a property a later build adds does not lock an earlier
+         *     one out.
          * @example {
          *       "schema_version": 1,
          *       "learner": "Ana",
@@ -1935,8 +1936,9 @@ export interface components {
              */
             exported_on: string;
             /**
-             * @description One record for each step the person has opened, sorted by step.
-             *     Each has the learner `local`.
+             * @description One record for each step the person has opened, sorted by step. A
+             *     step whose id holds an absolute path is left out. Each record has
+             *     the learner `local`.
              */
             progress: components["schemas"]["Progress"][];
         };

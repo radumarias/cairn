@@ -510,6 +510,24 @@ fn a_progress_export_needs_every_property_and_tolerates_a_new_one() {
         );
     }
 
+    // A version this build does not know is refused, and the version is
+    // what the error is about, also when the file is cut short as well.
+    let mut newer = whole.clone();
+    newer["schema_version"] = json!(PROGRESS_EXPORT_SCHEMA_VERSION + 1);
+    let mut newer_and_short = newer.clone();
+    newer_and_short
+        .as_object_mut()
+        .expect("an object")
+        .remove("progress");
+    for file in [newer, newer_and_short] {
+        let refused = serde_json::from_value::<ProgressExport>(file)
+            .expect_err("a version this build does not know is refused");
+        assert!(
+            refused.to_string().contains("version"),
+            "the error names the version: {refused}"
+        );
+    }
+
     // The schema describes what a build writes, so it has no place for a
     // property it does not know. A reader passes one over.
     let mut later = whole.clone();

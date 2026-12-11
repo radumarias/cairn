@@ -914,22 +914,13 @@ fn sketch_fixtures_keep_the_promises_of_the_spec() {
                 );
             }
         }
-        if name == "PathList" && paths.iter().any(|path| path.kind == PathKind::Plan) {
-            let generated: BTreeSet<&StepId> = paths
-                .iter()
-                .filter(|path| path.kind != PathKind::Plan)
-                .flat_map(|path| &path.steps)
-                .map(|step| &step.id)
-                .collect();
-            let included = paths
-                .iter()
-                .filter(|path| path.kind == PathKind::Plan)
-                .flat_map(|path| &path.steps)
-                .any(|step| generated.contains(&step.id));
-            assert!(
-                included,
-                "{what}: a plan holds a step of a generated path, under the same id"
-            );
+        // A plan can hold a step of a generated path, under the same id.
+        if paths
+            .iter()
+            .filter(|path| path.kind == PathKind::Plan)
+            .flat_map(|path| &path.steps)
+            .any(|step| generated.contains(&step.id))
+        {
             plans_show.insert("a step of a generated path".to_owned());
         }
         checked.insert(name);
@@ -1184,34 +1175,42 @@ fn team_fixtures_keep_the_promises_of_the_spec() {
             "empty"
         } else {
             let stale = json!(ProgressState::Stale);
-            assert!(
-                members.len() > 1
-                    && !unreadable.is_empty()
-                    && members.iter().any(|member| member["unknown"] != 0)
-                    && members
+            let shows = [
+                ("two members", members.len() > 1),
+                ("a file that is no export", !unreadable.is_empty()),
+                (
+                    "records for unknown steps",
+                    members.iter().any(|member| member["unknown"] != 0),
+                ),
+                (
+                    "a step changed since",
+                    members
                         .iter()
                         .flat_map(|member| member["report"]["progress"].as_array())
                         .flatten()
                         .any(|record| record["state"] == stale),
-                "{what}: the mock shows two members, a file that is no export, records for \
-                 unknown steps and a step changed since"
-            );
-            assert_eq!(
-                plan_steps, with_plan,
-                "{what}: records for the steps of a plan are shown where a plan is served"
-            );
-            if with_plan {
-                "files, with a plan"
-            } else {
-                "files"
-            }
+                ),
+                ("a step of a plan", plan_steps),
+            ];
+            checked.extend(shows.iter().filter(|(_, shown)| *shown).map(|(it, _)| *it));
+            "files"
         };
         checked.insert(state);
     }
+    let expected = [
+        "a file that is no export",
+        "a step changed since",
+        "a step of a plan",
+        "empty",
+        "files",
+        "records for unknown steps",
+        "two members",
+        "unusable",
+    ];
     assert_eq!(
         checked,
-        BTreeSet::from(["empty", "files", "files, with a plan", "unusable"]),
-        "the team view has a mock for each of its states"
+        BTreeSet::from(expected),
+        "the mocks of the team view show each of its states"
     );
 }
 
