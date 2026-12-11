@@ -7,6 +7,7 @@ pub mod entry;
 pub mod generators;
 pub mod hierarchy;
 pub mod order;
+pub mod plans;
 pub mod progress;
 
 #[cfg(test)]
