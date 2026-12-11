@@ -16,7 +16,7 @@ end. A task that relies on one checks it again, because release tooling moves fa
 | `cargo install` | Not from crates.io for now. The names `cairn`, `cairn-cli` and `cairn-core` belong to other projects there, and the embedded UI cannot be published as the crates stand. Building from source stays as the README says. |
 | Installers | The `dist` shell installer and a Homebrew tap. The PowerShell installer when Windows ships. Nothing else yet. |
 | Desktop wrapper | Not now. `cairn serve` opening the browser stays the way to run Cairn. Conditions for revisiting are below. |
-| graphify (R1) | Explained by every installer's closing message, the README, every command's error and `cairn doctor`. The install hint carries the supported range. Cairn never installs graphify itself. |
+| graphify (R1) | Explained by every installer's closing message, the README, every command's error and `cairn doctor`. The install and upgrade hints carry the supported range. Cairn never installs graphify itself. |
 
 ## What exists today
 
@@ -118,8 +118,10 @@ more than 20% slower, it sets `mimalloc` (MIT) as the global allocator in
 `rust-embed` with `allow_missing = true` compiles even when `ui/dist` is empty, so a
 release build that skipped the UI step would ship a binary that only says "the UI
 is not built". `crates/cairn-server/build.rs` gets one rule: when `CAIRN_REQUIRE_UI`
-is set, a missing `ui/dist/index.html` is a build error. Development builds are
-unchanged. The e2e job in `ci.yml` sets it too, since it always builds the UI
+is set, a missing `ui/dist/index.html` is a build error. The script also prints
+`cargo:rerun-if-env-changed=CAIRN_REQUIRE_UI`; it already prints
+`rerun-if-changed` lines, and with those cargo would otherwise reuse a cached run
+that passed without the variable. Development builds are unchanged. The e2e job in `ci.yml` sets it too, since it always builds the UI
 first.
 
 ### Smoke test
@@ -131,13 +133,18 @@ own kind and checked:
 2. With no graphify on `PATH`: `cairn serve <fixture> --no-open --port 0` exits 3
    and prints the install command (the same check `ci.yml` runs from source).
 3. With graphify installed (`uv tool install graphifyy==<the version CI pins>`):
-   `cairn build fixtures/repos/rust-notes` exits 0, and `cairn serve` answers
-   `GET /` with the real UI, not the placeholder.
+   `cairn build fixtures/repos/rust-notes` exits 0. `cairn serve --no-open
+   --port 0` prints its address, `http://127.0.0.1:<port>/<token>/`; every route
+   needs the token as the first path segment, so the job reads that line and
+   fetches it, and the page must be the real UI, not the placeholder.
 
 `dist` offers custom jobs at several points; `host-jobs` runs before publishing.
 The release task confirms that a `host-jobs` job can download the built archives.
-If it cannot, the fallback is `pr-run-mode = "upload"`, which builds every archive
-on pull requests that touch the release config, plus a smoke job in that run.
+If it cannot, the fallback is `pr-run-mode = "upload"`, which builds and uploads
+every archive on pull requests, plus a smoke job in that run. The generated
+workflow has no path filter, so that would build all targets on every pull
+request; use it only on a release-preparation pull request (set before the tag,
+set back to `"plan"` after) and say so in `RELEASING.md`.
 
 ### Supply chain
 
@@ -210,7 +217,7 @@ Each one has to earn its place: real users on that platform, and little upkeep.
 | Installer | Decision | Why |
 | --- | --- | --- |
 | `dist` shell installer (`curl -LsSf .../cairn-installer.sh \| sh`) | Yes | One line for Linux and macOS, no package manager needed. It prints a closing message we choose (`install-success-msg`, checked), which carries the graphify step. |
-| Homebrew tap (`brew install radumarias/tap/cairn`) | Yes | Most macOS developers, and Linuxbrew. `dist` writes and publishes the formula. The formula declares `uv` as a run dependency (`[dist.dependencies.homebrew]`, checked; `uv` is in homebrew-core), so `uv tool install` works right after. Needs a `radumarias/homebrew-tap` repository and a `HOMEBREW_TAP_TOKEN` secret, which the owner creates. |
+| Homebrew tap (`brew install radumarias/tap/cairn`) | Yes | Most macOS developers, and Linuxbrew. `dist` writes and publishes the formula. The formula declares `uv` as a run dependency (`[dist.dependencies.homebrew]` with `stage = ["run"]`; the docs say the Homebrew installer then lists it as a dependency, checked; `uv` is in homebrew-core), so `uv tool install` works right after. Needs a `radumarias/homebrew-tap` repository and a `HOMEBREW_TAP_TOKEN` secret, which the owner creates. |
 | `dist` PowerShell installer | With Windows | The Windows equivalent of the shell installer, same closing message. |
 | homebrew-core | No, for now | Needs a stable name and a notable project. The tap gives the same experience. |
 | Scoop bucket, winget | Not yet | A bucket is one more repository and a manifest per release; winget needs a pull request per release to `microsoft/winget-pkgs`. Add one if Windows users ask; the PowerShell installer covers them until then. |
@@ -308,9 +315,23 @@ test, so a test result always says which graphify it ran against. A user-facing
 exact pin was considered and rejected: every graphify patch would need a Cairn
 release before users could take it.
 
-This changes `GRAPHIFY_INSTALL_COMMAND` in `cairn-core`, so it is a `contract`
-task (P1). The `ci.yml` step that greps for `uv tool install graphifyy` changes
-with it.
+The upgrade hint has to follow. `uv tool upgrade graphifyy` keeps the constraint
+given at install, so once Cairn's minimum moves past the old upper bound (say to
+0.10.0), it can never reach the new minimum and the developer is stuck. The
+too-old hint therefore becomes a re-install with the current range, which replaces
+the old constraint:
+
+```text
+uv tool install --force "graphifyy>=0.9.128,<0.10"
+```
+
+P1 confirms with a real uv that this command moves an install made with an older
+range into the new one, and falls back to `uv tool uninstall graphifyy` followed by
+the install line if it does not.
+
+Both commands live in `cairn-core` (`GRAPHIFY_INSTALL_COMMAND`,
+`GRAPHIFY_UPGRADE_COMMAND`), so this is a `contract` task (P1). The `ci.yml` step
+that greps for `uv tool install graphifyy` changes with it.
 
 ### Where it is explained
 
@@ -340,16 +361,23 @@ Today `doctor` needs a repository and defaults to `.`; run from the home directo
 right after installing, it warns about a missing graph. Changes (task P2, all in
 `crates/cairn-cli`):
 
-- `cairn doctor` with no path checks the machine only: graphify, uv and the
-  agents. `cairn doctor <path>` adds the repository checks as today. This is the
-  command the installer message names.
+- `cairn doctor` with no path checks the machine: graphify, uv and the agents.
+  It adds the repository checks for `.` only when `.` looks like a repository Cairn
+  has seen (it holds `graphify-out/` or `.cairn/`), so running it inside a
+  repository still reports a stale graph or a broken config, as today, and running
+  it from the home directory right after installing does not warn about a missing
+  graph. `cairn doctor <path>` always checks that repository. This is the command
+  the installer message names.
 - When graphify is not found, doctor looks one step further and says which case it
   is:
   - uv is missing: print the uv install link and the graphify line.
   - uv is present and graphify is installed in uv's tool directory
     (`uv tool dir --bin`) but that directory is not on `PATH`: say so, and suggest
     `uv tool update-shell` or `CAIRN_GRAPHIFY_BIN=<that path>`. This is the most
-    likely failure right after a first install.
+    likely failure right after a first install. The uv probe runs with the user's
+    own environment, not the scrubbed one Cairn gives graphify: uv's answer
+    depends on `UV_TOOL_BIN_DIR`, `UV_TOOL_DIR`, `XDG_BIN_HOME` and
+    `XDG_DATA_HOME`, and it is a read-only query to a tool the user installed.
   - otherwise: the install line.
 - These are diagnoses only. Cairn still locates graphify the way ARCHITECTURE.md
   says (`CAIRN_GRAPHIFY_BIN`, then `PATH`), and never runs `uv tool install`.
@@ -401,27 +429,30 @@ created yet; numbers P1 to P7 are placeholders until the owner creates them. Wav
 continue from T44 (wave 8): a task is in the wave after its latest blocker. Each
 also gets a row in PLAN.md's task table when it is created.
 
-### P1: Contract: the graphify install hint names the supported range
+### P1: Contract: the graphify install and upgrade hints name the supported range
 
 Labels: `contract`, `area:core`, `wave:9`, `model:sonnet`, `effort:medium`, `parallel-ok`
 
 #### Outcome
 
 Every place that tells a developer how to install graphify gives the same ranged
-command, `uv tool install "graphifyy>=0.9.128,<0.10"`, and a test keeps it equal to
-the range Cairn checks.
+command, `uv tool install "graphifyy>=0.9.128,<0.10"`; the too-old hint re-installs
+with the current range so it can never get stuck below a new minimum; and a test
+keeps both equal to the range Cairn checks.
 
 #### Acceptance criteria
 
 - [ ] `GRAPHIFY_INSTALL_COMMAND` is `uv tool install "graphifyy>=0.9.128,<0.10"`.
-- [ ] A test in `cairn-graph` fails if the bounds in `GRAPHIFY_INSTALL_COMMAND` and `engine::SUPPORTED_RANGE` / `MIN_VERSION` / `NEXT_UNSUPPORTED_MINOR` differ.
+- [ ] `GRAPHIFY_UPGRADE_COMMAND` is `uv tool install --force "graphifyy>=0.9.128,<0.10"`, or the uninstall-then-install fallback from the design note; the pull request shows a real uv run (a log is enough) where it moves a tool installed with `"graphifyy>=0.9.100,<0.9.128"` to 0.9.128 or later.
+- [ ] A test in `cairn-graph` fails if the bounds in either command and `engine::SUPPORTED_RANGE` / `MIN_VERSION` / `NEXT_UNSUPPORTED_MINOR` differ.
 - [ ] The `ci.yml` R1 step greps for the new command and passes.
-- [ ] ARCHITECTURE.md's "Missing or too old" row and the README show the same command.
+- [ ] ARCHITECTURE.md's "Missing or too old" row and the decision row about the too-old error, and the README, show the same commands.
 - [ ] `cargo test --workspace` passes.
 
 #### Subtasks
 
-- [ ] Change the constant and its doc comment; update the error text test if any. — model: claude-sonnet-5-5, effort: low (one string)
+- [ ] Change both constants and their doc comments; update the assertions in `crates/cairn-core/tests/contract/types.rs` that pin the exact strings. — model: claude-sonnet-5-5, effort: low (two strings)
+- [ ] Check the upgrade command against a real uv and record the run. — model: claude-sonnet-5-5, effort: medium (uv behaviour, needs network once)
 - [ ] Add the consistency test in `crates/cairn-graph/src/engine/`. — model: claude-sonnet-5-5, effort: medium (parse the bounds, not compare strings)
 - [ ] Update the `ci.yml` grep, the ARCHITECTURE.md row and the README prerequisite. — model: claude-haiku-5-5, effort: low (text)
 
@@ -431,12 +462,12 @@ the range Cairn checks.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 9 · **Parallel with:** P2, P4
 - **Blocked by:** #44
-- **Owns:** `crates/cairn-core/src/error.rs`, `crates/cairn-graph/src/engine/mod.rs` (test only), `.github/workflows/ci.yml` (the R1 step only), `docs/plan/ARCHITECTURE.md` (the graphify table row), `README.md` (the graphify prerequisite only)
+- **Owns:** `crates/cairn-core/src/error.rs`, `crates/cairn-core/tests/contract/types.rs` (the graphify command assertions only), `crates/cairn-graph/src/engine/mod.rs` (test only), `.github/workflows/ci.yml` (the R1 step only), `docs/plan/ARCHITECTURE.md` (the two graphify rows), `README.md` (the graphify prerequisite only)
 
 #### Context
 
 - docs/design/packaging.md, section 5 "The install line". Double quotes, not single: the line must paste into PowerShell and cmd.
-- `GRAPHIFY_UPGRADE_COMMAND` stays as it is: `uv tool upgrade` respects the constraint given at install.
+- `uv tool upgrade` respects the constraint given at install, which is why the too-old hint cannot stay `uv tool upgrade graphifyy` once the install line carries an upper bound.
 
 ### P2: `cairn doctor` checks the machine right after install
 
@@ -445,14 +476,17 @@ Labels: `area:cli`, `wave:9`, `model:sonnet`, `effort:medium`, `parallel-ok`
 #### Outcome
 
 `cairn doctor` with no path checks graphify, uv and the agents without needing a
-repository, and tells apart "uv missing", "graphify installed but not on PATH" and
-"graphify not installed".
+repository (and still checks `.` when it is a repository Cairn has seen), and
+tells apart "uv missing", "graphify installed but not on PATH" and "graphify not
+installed".
 
 #### Acceptance criteria
 
 - [ ] `cairn doctor` run in an empty temporary directory prints the graphify and agents sections and no repository section, and exits 0 with a fake graphify on `PATH`.
+- [ ] `cairn doctor` run in a directory holding `graphify-out/` or `.cairn/` still prints the repository section, stale-graph warning included.
 - [ ] `cairn doctor <path>` prints what it prints today (existing tests unchanged or updated only for the new section order).
 - [ ] With no graphify on `PATH` and a fake `uv` whose `uv tool dir --bin` names a directory holding a fake `graphify`, doctor exits 3 and suggests `uv tool update-shell` and `CAIRN_GRAPHIFY_BIN`.
+- [ ] The uv probe sees the user's `UV_TOOL_BIN_DIR` (a test sets it and the fake `uv` echoes it back).
 - [ ] With neither graphify nor uv, doctor exits 3 and prints the uv install link and `GRAPHIFY_INSTALL_COMMAND`.
 - [ ] No code path uses the graphify found in uv's directory for anything but the message (a test runs `cairn build` in the same setup and gets exit 3).
 - [ ] Tests run with no network and no real uv, graphify or agent.
@@ -460,7 +494,7 @@ repository, and tells apart "uv missing", "graphify installed but not on PATH" a
 #### Subtasks
 
 - [ ] Make the path optional in `main.rs` and split `diagnose` into machine and repository parts. — model: claude-sonnet-5-5, effort: medium (CLI plumbing with tests)
-- [ ] Add the uv probe (`uv tool dir --bin`, with a timeout and a scrubbed environment like the graphify probe) and the three messages. — model: claude-sonnet-5-5, effort: medium (process call with fakes)
+- [ ] Add the uv probe (`uv tool dir --bin`, with a timeout and the user's own environment, since uv's answer depends on its location variables) and the three messages. — model: claude-sonnet-5-5, effort: medium (process call with fakes)
 - [ ] Update the `cairn doctor` lines in the README. — model: claude-haiku-5-5, effort: low (text)
 
 #### Execution
@@ -526,8 +560,8 @@ GitHub Release with checksums, attestations and a shell installer.
 #### Acceptance criteria
 
 - [ ] `dist plan` lists the four targets and the shell installer; `dist-workspace.toml` and `.github/workflows/release.yml` are committed and `dist` reports the workflow up to date.
-- [ ] With `CAIRN_REQUIRE_UI=1` and no `ui/dist`, `cargo build -p cairn-server` fails with a message naming `npm run build`; without the variable it builds as today. A build-script test or a CI step shows both.
-- [ ] A dry run (a pre-release tag such as `v0.1.0-rc.1` on a fork or this repository, or `pr-run-mode = "upload"`) produces the four archives; the smoke job passes on each: `--version`, exit 3 without graphify, `cairn build` on `fixtures/repos/rust-notes` with graphify, and `GET /` returns the real UI.
+- [ ] With `CAIRN_REQUIRE_UI=1` and no `ui/dist`, `cargo build -p cairn-server` fails with a message naming `npm run build`, also right after a cached build without the variable (`rerun-if-env-changed`); without the variable it builds as today. A CI step shows both.
+- [ ] A dry run on this task's own pull request (`pr-run-mode = "upload"` while it is open, back to `"plan"` before merging; no tag is pushed) produces the four archives, and the smoke job passes on each: `--version` prints the workspace version, exit 3 without graphify, `cairn build` on `fixtures/repos/rust-notes` with graphify, and the tokened URL that `cairn serve` prints returns the real UI.
 - [ ] `gh attestation verify <archive> --repo radumarias/cairn` succeeds for one archive.
 - [ ] The installer's closing message is the one in the design note and names `cairn doctor`.
 - [ ] musl and a glibc build are timed on `cairn build` of a large repository; the numbers and the allocator decision are in the pull request.
