@@ -133,10 +133,12 @@ own kind and checked:
 2. With no graphify on `PATH`: `cairn serve <fixture> --no-open --port 0` exits 3
    and prints the install command (the same check `ci.yml` runs from source).
 3. With graphify installed (`uv tool install graphifyy==<the version CI pins>`):
-   `cairn build fixtures/repos/rust-notes` exits 0. `cairn serve --no-open
-   --port 0` prints its address, `http://127.0.0.1:<port>/<token>/`; every route
-   needs the token as the first path segment, so the job reads that line and
-   fetches it, and the page must be the real UI, not the placeholder.
+   `cairn build fixtures/repos/rust-notes` exits 0. Then
+   `cairn serve fixtures/repos/rust-notes --no-open --port 0` runs in the
+   background; it prints its address, `http://127.0.0.1:<port>/<token>/`, and
+   every route needs the token as the first path segment, so the job reads that
+   line, fetches it, checks that the page is the real UI and not the placeholder,
+   and stops the server.
 
 `dist` offers custom jobs at several points; `host-jobs` runs before publishing.
 The release task confirms that a `host-jobs` job can download the built archives.
@@ -188,8 +190,9 @@ What `cargo install cairn` would need, and why it waits:
    UI, and because of `allow_missing` its verify build would pass and every
    `cargo install` would serve the placeholder. Publishing needs a release step
    that copies the built UI into `crates/cairn-server/ui-dist/` (git-ignored,
-   listed in `include`), an embed path relative to `CARGO_MANIFEST_DIR`, and the
-   `CAIRN_REQUIRE_UI` guard during `cargo publish`. The built UI must fit, with the
+   listed in `include`), the `#[folder]` and the build script pointed at that
+   folder inside the crate (both already resolve paths from the crate directory),
+   and the `CAIRN_REQUIRE_UI` guard during `cargo publish`. The built UI must fit, with the
    rest of the crate, in crates.io's 10 MB limit.
 
 Decision: no crates.io in the first release. The README's build-from-source route
@@ -296,8 +299,9 @@ place that can check, checks.
 
 Today the error says `uv tool install graphifyy` and the README says
 `uv tool install 'graphifyy>=0.9.128,<0.10'`. The bare form installs the newest
-graphify, which will one day be 0.10 or later, outside the supported range, and
-`uv tool upgrade` follows it there. The ranged form keeps the developer inside the
+graphify, which will one day be 0.10 or later: past the range Cairn was checked
+against, where Cairn runs with a warning and a schema check (and at 1.0 refuses),
+and `uv tool upgrade` follows it there. The ranged form keeps the developer inside the
 range: `uv tool upgrade graphifyy` respects the constraint given at install
 (checked), so it picks up patch releases and stops below 0.10. graphify publishes
 patches often: 0.9.122 to 0.9.129 came out within 11 days (checked).
@@ -363,7 +367,8 @@ right after installing, it warns about a missing graph. Changes (task P2, all in
 
 - `cairn doctor` with no path checks the machine: graphify, uv and the agents.
   It adds the repository checks for `.` only when `.` looks like a repository Cairn
-  has seen (it holds `graphify-out/` or `.cairn/`), so running it inside a
+  has seen (it holds graphify's output directory, which follows `GRAPHIFY_OUT`
+  through the existing `out_dir`, or `.cairn/`), so running it inside a
   repository still reports a stale graph or a broken config, as today, and running
   it from the home directory right after installing does not warn about a missing
   graph. `cairn doctor <path>` always checks that repository. This is the command
@@ -381,7 +386,10 @@ right after installing, it warns about a missing graph. Changes (task P2, all in
   - otherwise: the install line.
 - These are diagnoses only. Cairn still locates graphify the way ARCHITECTURE.md
   says (`CAIRN_GRAPHIFY_BIN`, then `PATH`), and never runs `uv tool install`.
-- Exit codes stay: 3 when graphify is missing or unsupported, 0 otherwise.
+- Exit codes stay as today: 3 when graphify is missing or unsupported, and also
+  when a repository that is checked is not a directory or its
+  `.cairn/config.toml` does not load; 0 otherwise. A missing or stale graph stays
+  a warning.
 
 Rejected: **an installer, or a `cairn setup` command, that runs `uv tool install`
 for the developer.** It would make Cairn something that installs Python packages,
@@ -417,8 +425,8 @@ The e2e browser gate stays Linux-only. Windows arm64 waits for demand.
    release? This also decides whether crates.io publishing gets a task.
 4. **Homebrew tap.** Create `radumarias/homebrew-tap` and a fine-grained token with
    write access to it, stored as the `HOMEBREW_TAP_TOKEN` secret here.
-5. **First release.** Tag v0.1.0 as soon as the release workflow works, or after
-   the M3 gate (T40)?
+5. **First release.** Tag v0.1.0 as soon as the release workflow, P1 and P2 are
+   merged, or after the M3 gate (T40)?
 6. **graphify range.** Agree that users get the ranged install line and only CI
    pins an exact version (section 5).
 
@@ -458,7 +466,7 @@ keeps both equal to the range Cairn checks.
 
 #### Execution
 
-- **Model:** claude-sonnet-5-5 · **Effort:** medium — small change to the shared contract; reviewed at tier T4 like every `contract` pull request.
+- **Model:** claude-sonnet-5-5 · **Effort:** medium — a deliberate step down from T4, which AGENT_WORKFLOW.md gives contract work: two strings and a test, no new type or field. The pull request is still reviewed at tier T4 like every `contract` pull request.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 9 · **Parallel with:** P2, P4
 - **Blocked by:** #44
@@ -483,11 +491,12 @@ installed".
 #### Acceptance criteria
 
 - [ ] `cairn doctor` run in an empty temporary directory prints the graphify and agents sections and no repository section, and exits 0 with a fake graphify on `PATH`.
-- [ ] `cairn doctor` run in a directory holding `graphify-out/` or `.cairn/` still prints the repository section, stale-graph warning included.
+- [ ] `cairn doctor` run in a directory holding graphify's output directory (also when renamed through `GRAPHIFY_OUT`) or `.cairn/` still prints the repository section, stale-graph warning included.
 - [ ] `cairn doctor <path>` prints what it prints today (existing tests unchanged or updated only for the new section order).
 - [ ] With no graphify on `PATH` and a fake `uv` whose `uv tool dir --bin` names a directory holding a fake `graphify`, doctor exits 3 and suggests `uv tool update-shell` and `CAIRN_GRAPHIFY_BIN`.
 - [ ] The uv probe sees the user's `UV_TOOL_BIN_DIR` (a test sets it and the fake `uv` echoes it back).
 - [ ] With neither graphify nor uv, doctor exits 3 and prints the uv install link and `GRAPHIFY_INSTALL_COMMAND`.
+- [ ] Exit code 3 for a path that is not a directory and for a broken `.cairn/config.toml` is kept, with and without an explicit path.
 - [ ] No code path uses the graphify found in uv's directory for anything but the message (a test runs `cairn build` in the same setup and gets exit 3).
 - [ ] Tests run with no network and no real uv, graphify or agent.
 
@@ -539,7 +548,7 @@ be released.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 10 · **Parallel with:** P5, P6
 - **Blocked by:** P1 (both edit `ci.yml`); the owner's decision on Windows (open question 2)
-- **Owns:** `.github/workflows/ci.yml`; `cfg(windows)` code and Windows-specific tests in `crates/cairn-graph/src/engine/`, `crates/cairn-agent/src/runner.rs`, `crates/cairn-cli/`, `crates/cairn-server/tests/`; `.gitattributes`
+- **Owns:** `.github/workflows/ci.yml`; `.gitattributes`; `cfg(windows)` code in `crates/cairn-graph/src/engine/` and `crates/cairn-agent/src/runner.rs`; the `cfg(unix)` gates and their Windows counterparts in tests in any crate (today: `cairn-agent`, `cairn-cli`, `cairn-enrich`, `cairn-graph`, `cairn-narrate`, `cairn-paths`, `cairn-server`). Behaviour on Linux and macOS does not change; a fix that would change it is a separate issue.
 
 #### Context
 
@@ -565,7 +574,7 @@ GitHub Release with checksums, attestations and a shell installer.
 - [ ] `gh attestation verify <archive> --repo radumarias/cairn` succeeds for one archive.
 - [ ] The installer's closing message is the one in the design note and names `cairn doctor`.
 - [ ] musl and a glibc build are timed on `cairn build` of a large repository; the numbers and the allocator decision are in the pull request.
-- [ ] `RELEASING.md` says how to cut a release.
+- [ ] `RELEASING.md` says how to cut a release, and that the first tag waits for P1 and P2: the installer message names `cairn doctor` and the install line, and both are only right once those are merged.
 
 #### Subtasks
 
