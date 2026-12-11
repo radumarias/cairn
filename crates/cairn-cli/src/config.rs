@@ -288,8 +288,12 @@ impl Config {
                 )));
             }
             let cairn = home.join(".cairn");
-            if root.starts_with(cairn.canonicalize().unwrap_or(cairn)) {
+            let cairn = cairn.canonicalize().unwrap_or(cairn);
+            if root.starts_with(&cairn) {
                 return Err(fail(at(line, field(), "lies inside .cairn/")));
+            }
+            if cairn.starts_with(&root) {
+                return Err(fail(at(line, field(), "contains .cairn/ through a link")));
             }
             for (j, other) in roots.iter().enumerate() {
                 let relation = if *other == root {
@@ -627,18 +631,25 @@ mod tests {
     #[test]
     fn a_path_inside_a_linked_dot_cairn_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("real");
+        let real = dir.path().join("outer/real");
         std::fs::create_dir_all(real.join("system/graphs/old")).unwrap();
         std::fs::create_dir(dir.path().join("a")).unwrap();
         std::os::unix::fs::symlink(&real, dir.path().join(".cairn")).unwrap();
         let text = format!(
             "[system]\n{}",
-            repos(&[("a", "a"), ("b", "real/system/graphs/old")])
+            repos(&[("a", "a"), ("b", "outer/real/system/graphs/old")])
         );
         std::fs::write(real.join("config.toml"), text).unwrap();
         let err = Config::load(dir.path()).unwrap_err().to_string();
         assert!(
             err.contains("system.repos[1].path lies inside .cairn/"),
+            "{err}"
+        );
+        let text = format!("[system]\n{}", repos(&[("a", "a"), ("b", "outer")]));
+        std::fs::write(real.join("config.toml"), text).unwrap();
+        let err = Config::load(dir.path()).unwrap_err().to_string();
+        assert!(
+            err.contains("system.repos[1].path contains .cairn/ through a link"),
             "{err}"
         );
     }

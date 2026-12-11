@@ -198,9 +198,10 @@ fn build(
     if let Some(name) = only
         && !members.iter().any(|m| m.name == name)
     {
-        return Err(Error::NotFound(format!(
-            "repository `{name}` is not declared"
-        )));
+        // Not shown: the caller's text may be anything.
+        return Err(Error::NotFound(
+            "the repository to refresh is not declared".into(),
+        ));
     }
     check_out_env(out_env)?;
     let home = system.home.canonicalize().map_err(|e| {
@@ -223,6 +224,18 @@ fn build(
     check_roots(&members, &roots, &home)?;
     // Before graphify writes through a link, and again for what it created.
     checked_out_dirs(&members, &roots, out_env, false)?;
+    // A refresh reads the others' graphs as they are: they must exist
+    // before graphify runs for the one.
+    if let Some(name) = only {
+        for (m, root) in members.iter().zip(&roots) {
+            if m.name != name && !out_dir(root, out_env).join(GRAPH_FILE).is_file() {
+                return Err(Error::Internal(format!(
+                    "repository `{}`: it has no graph yet; build every repository first",
+                    m.name
+                )));
+            }
+        }
+    }
     let ran = run_graphify(engine, &members, &roots, only, out_env, timeout)?;
     let out_dirs: Vec<PathBuf> = checked_out_dirs(&members, &roots, out_env, true)?
         .into_iter()
@@ -424,7 +437,7 @@ fn check_roots(members: &[Member], roots: &[PathBuf], home: &Path) -> Result<()>
     let cairn = cairn.canonicalize().unwrap_or(cairn);
     for (i, root) in roots.iter().enumerate() {
         // `.cairn/` is Cairn's: stale copies are deleted there.
-        if home.starts_with(root) || root.starts_with(&cairn) {
+        if home.starts_with(root) || root.starts_with(&cairn) || cairn.starts_with(root) {
             return Err(Error::Internal(format!(
                 "repository `{}`: its directory holds the .cairn/ that declares it, \
                  or lies inside that .cairn/",
@@ -554,17 +567,21 @@ fn run_merge(engine: &Engine, derived: &Path, members: &[Member], timeout: Durat
         .arg(NEXT_MERGED)
         .current_dir(derived)
         .env_remove(OUT_ENV);
-    let out = run_capture(cmd, timeout).map_err(|e| match e {
-        RunError::NotFound => Error::EngineMissing,
-        RunError::PermissionDenied => Error::Internal(format!(
-            "permission denied running {}",
-            engine.bin.display()
-        )),
-        RunError::TimedOut => Error::Internal(format!(
-            "graphify merge-graphs timed out after {}s",
-            timeout.as_secs()
-        )),
-        RunError::Io(e) => Error::Internal(format!("could not run graphify merge-graphs: {e}")),
+    let out = run_capture(cmd, timeout).map_err(|e| {
+        // A killed run may have left half a file.
+        let _ = std::fs::remove_file(&next);
+        match e {
+            RunError::NotFound => Error::EngineMissing,
+            RunError::PermissionDenied => Error::Internal(format!(
+                "permission denied running {}",
+                engine.bin.display()
+            )),
+            RunError::TimedOut => Error::Internal(format!(
+                "graphify merge-graphs timed out after {}s",
+                timeout.as_secs()
+            )),
+            RunError::Io(e) => Error::Internal(format!("could not run graphify merge-graphs: {e}")),
+        }
     })?;
     if !out.status.success() {
         let _ = std::fs::remove_file(&next);
@@ -914,8 +931,9 @@ esac"#,
     #[test]
     fn refresh_of_an_undeclared_name_runs_nothing() {
         let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
-        let err = fx.refresh("other").unwrap_err();
+        let err = fx.refresh("SECRET").unwrap_err();
         assert!(matches!(err, Error::NotFound(_)), "{err}");
+        assert!(!err.to_string().contains("SECRET"), "{err}");
         assert!(fx.take_log().is_empty());
     }
 
@@ -924,7 +942,7 @@ esac"#,
         let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
         let err = fx.refresh("zeta").unwrap_err();
         assert!(err.to_string().contains("repository `alpha`"), "{err}");
-        assert!(!fx.take_log().iter().any(|l| l.starts_with("merge-graphs")));
+        assert!(fx.take_log().is_empty(), "graphify did not run for zeta");
     }
 
     #[test]
