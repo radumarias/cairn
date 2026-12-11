@@ -1,4 +1,4 @@
 {
   "code": "engine_too_old",
-  "message": "graphify 0.9.100 is too old, Cairn needs >=0.9.128, <0.10; upgrade it with `uv tool upgrade graphifyy`"
+  "message": "graphify 0.9.100 is too old, Cairn needs >=0.9.128, <0.10; upgrade it with `uv tool install --force \"graphifyy>=0.9.128,<0.10\"`"
 }

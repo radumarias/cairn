@@ -290,6 +290,40 @@ pub(crate) mod testutil {
 mod tests {
     use super::testutil::fake_graphify;
     use super::*;
+    use cairn_core::{GRAPHIFY_INSTALL_COMMAND, GRAPHIFY_UPGRADE_COMMAND};
+
+    /// The `>=a.b.c, <x.y` bounds of a range or of a command's quoted spec,
+    /// as numbers, with spaces ignored.
+    fn bounds(spec: &str) -> (Vec<u64>, Vec<u64>) {
+        let spec: String = spec.chars().filter(|c| !c.is_whitespace()).collect();
+        let (lo, hi) = spec.split_once(',').expect("two bounds");
+        let nums = |s: &str| s.split('.').map(|n| n.parse().expect("number")).collect();
+        (
+            nums(lo.strip_prefix(">=").expect(">= lower bound")),
+            nums(hi.strip_prefix('<').expect("< upper bound")),
+        )
+    }
+
+    #[test]
+    fn install_and_upgrade_commands_carry_the_supported_range() {
+        let Version(a, b, c) = MIN_VERSION;
+        let want = (
+            vec![a, b, c],
+            vec![NEXT_UNSUPPORTED_MINOR.0, NEXT_UNSUPPORTED_MINOR.1],
+        );
+        assert_eq!(bounds(SUPPORTED_RANGE), want);
+        for (command, prefix) in [
+            (GRAPHIFY_INSTALL_COMMAND, "uv tool install "),
+            (GRAPHIFY_UPGRADE_COMMAND, "uv tool install --force "),
+        ] {
+            let spec = command.strip_prefix(prefix).expect("command prefix");
+            let spec = spec
+                .strip_prefix("\"graphifyy")
+                .and_then(|s| s.strip_suffix('"'))
+                .expect("double-quoted graphifyy spec");
+            assert_eq!(bounds(spec), want, "{command}");
+        }
+    }
 
     #[test]
     fn parses_versions() {
@@ -315,7 +349,7 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         let err = locate_in(None, Some(empty.path().as_os_str())).unwrap_err();
         assert_eq!(err, Error::EngineMissing);
-        assert!(err.to_string().contains("uv tool install graphifyy"));
+        assert!(err.to_string().contains(GRAPHIFY_INSTALL_COMMAND));
         assert_eq!(locate_in(None, None).unwrap_err(), Error::EngineMissing);
     }
 
@@ -373,7 +407,7 @@ mod tests {
         let bin = fake_graphify(dir.path(), "echo graphify 0.9.100");
         let err = detect_at(&bin).unwrap_err();
         assert!(matches!(err, Error::EngineTooOld { ref found, .. } if found == "0.9.100"));
-        assert!(err.to_string().contains("uv tool upgrade graphifyy"));
+        assert!(err.to_string().contains(GRAPHIFY_UPGRADE_COMMAND));
     }
 
     #[test]

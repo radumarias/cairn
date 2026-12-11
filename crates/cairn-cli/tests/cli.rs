@@ -5,6 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
+use cairn_core::{GRAPHIFY_INSTALL_COMMAND, GRAPHIFY_UPGRADE_COMMAND};
 use tempfile::TempDir;
 
 const GRAPH: &str = r#"{
@@ -91,7 +92,7 @@ fn commands_fail_with_install_hint_without_graphify() {
         let out = cairn(None).args(&args).arg(repo.path()).output().unwrap();
         assert_eq!(out.status.code(), Some(3), "{args:?}");
         assert!(
-            stderr(&out).contains("uv tool install graphifyy"),
+            stderr(&out).contains(GRAPHIFY_INSTALL_COMMAND),
             "{}",
             stderr(&out)
         );
@@ -112,7 +113,7 @@ fn too_old_graphify_is_refused() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(3));
-    assert!(stderr(&out).contains("uv tool upgrade graphifyy"));
+    assert!(stderr(&out).contains(GRAPHIFY_UPGRADE_COMMAND));
 }
 
 #[test]
@@ -122,7 +123,7 @@ fn doctor_reports_missing_graphify() {
     assert_eq!(out.status.code(), Some(3));
     let text = stdout(&out);
     assert!(
-        text.contains("[fail]") && text.contains("uv tool install graphifyy"),
+        text.contains("[fail]") && text.contains(GRAPHIFY_INSTALL_COMMAND),
         "{text}"
     );
     assert!(text.contains("agents"), "{text}");

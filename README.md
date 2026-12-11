@@ -21,7 +21,7 @@ Milestone 1, the read-only explorer, and the explorer workspace are built: open 
 - The local graphify CLI, version 0.9.128 or newer in the 0.9 line. It is required: Cairn refuses to start without it and never uses hosted Graphify.
 
   ```bash
-  uv tool install 'graphifyy>=0.9.128,<0.10'
+  uv tool install "graphifyy>=0.9.128,<0.10"
   ```
 
   (The package is `graphifyy`, the command is `graphify`. To use a graphify that is not on `PATH`, set `CAIRN_GRAPHIFY_BIN` to its path.)
