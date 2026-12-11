@@ -66,7 +66,7 @@ export function continueStep(d: ProgressData): StepRef | null {
   );
 }
 
-/** Stale wins over read when steps disagree about a node. */
+/** Stale wins over read; a node focused by a read step counts as read even if another step on it is unread. */
 export function nodeStates(d: ProgressData): Map<string, NodeState> {
   const out = new Map<string, NodeState>();
   for (const s of steps(d)) {

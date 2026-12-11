@@ -1,6 +1,8 @@
 // Learning progress: colour what the learner has read, not yet read, or read
 // before its code changed. Areas follow their coverage; items that stand for a
-// graph node follow the path steps that focus it. Same layout, only colours.
+// graph node follow the path steps that focus it. A failed load clears the
+// data and rejects, so the map turns the overlay off instead of showing old colours.
+// An area counts as read once any of its nodes is read (the page shows the exact share). Same layout, only colours.
 import {
   areaState,
   loadProgress,
@@ -43,6 +45,7 @@ export default defineOverlay({
     { label: "Stale", color: PROGRESS_COLORS.stale },
   ],
   async prepare() {
+    setProgressData(null);
     setProgressData(await loadProgress());
   },
   node: (item, base): Partial<NodeStyle> | void => {

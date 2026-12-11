@@ -20,7 +20,7 @@
 
   const next = $derived(data ? continueStep(data) : null);
   const stale = $derived(data ? staleSteps(data) : []);
-  const pct = (n: number, size: number) => (size > 0 ? Math.round((n / size) * 100) : 0);
+  const pct = (n: number, size: number) => (size > 0 && n > 0 ? Math.max(1, Math.round((n / size) * 100)) : 0);
 </script>
 
 <section class="progress">
