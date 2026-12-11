@@ -26,7 +26,15 @@ export function firstParagraph(markdown: string): string {
     const raw = lines[i]!;
     const line = raw.trim();
     if (comment) {
-      if (line.includes("-->")) comment = false;
+      const end = line.indexOf("-->");
+      if (end < 0) continue;
+      comment = false;
+      // What follows the comment on its closing line is read as the line.
+      const rest = line.slice(end + 3).trim();
+      if (rest) {
+        lines[i] = rest;
+        i--;
+      }
       continue;
     }
     if (fence !== null) {
@@ -97,7 +105,7 @@ export function firstParagraph(markdown: string): string {
 /** A line that starts an HTML block: a block-level tag, or tags alone on the line. */
 function htmlBlock(line: string): boolean {
   return (
-    /^<\/?(address|article|aside|blockquote|center|details|div|dl|figure|footer|h[1-6]|header|hr|img|nav|ol|p|picture|pre|script|section|source|style|summary|table|textarea|ul)(\s|\/?>|$)/i.test(line) ||
+    /^<\/?(address|article|aside|blockquote|center|details|div|dl|figure|footer|h[1-6]|header|hr|nav|ol|p|pre|script|section|style|summary|table|textarea|ul)(\s|\/?>|$)/i.test(line) ||
     /^(<\/?[a-z][a-z0-9-]*(\s[^<>]*)?\/?>\s*)+$/i.test(line)
   );
 }
@@ -146,17 +154,20 @@ function plain(text: string): string {
   const kept: string[] = [];
   const own = /[\ue000-\uf8ff]/.test(text);
   const keep = (_: string, c: string) => (own ? c : String.fromCharCode(0xe000 + kept.push(c) - 1));
-  return text
+  // Code spans are kept aside the same way, so a link or emphasis around one
+  // is still read as markup while their own text stays as written.
+  const marked = text
     .replace(/\\`/g, (m) => keep(m, "`"))
     .split(/(`[^`]+`)/)
-    .map((part, i) => (i % 2 ? part.slice(1, -1) : prose(part.replace(ESCAPED, keep))))
-    .join("")
+    .map((part, i) => (i % 2 ? keep(part, part.slice(1, -1)) : part.replace(ESCAPED, keep)))
+    .join("");
+  return prose(marked)
     .replace(/[\ue000-\uf8ff]/g, (c) => (own ? c : (kept[c.charCodeAt(0) - 0xe000] ?? c)))
     .replace(/\s+/g, " ")
     .trim();
 }
 
-/** Inline Markdown outside code spans to plain text. */
+/** Inline Markdown, code spans set aside, to plain text. */
 function prose(text: string): string {
   return text
     .replace(/<!--[\s\S]*?-->/g, "")

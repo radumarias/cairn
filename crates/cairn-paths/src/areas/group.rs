@@ -193,7 +193,8 @@ struct Group {
 ///    least half of its smaller group.
 ///
 /// No merge makes a group of more than half the nodes while another pair
-/// could merge instead. Crates of a workspace call each other everywhere and
+/// could merge instead, except step 1: a manifest is tiny and stays with its
+/// own crate even when that crate is near half. Crates of a workspace call each other everywhere and
 /// would otherwise fold into one area, while small files tied to nothing
 /// (a `tsconfig.json`) would keep areas of their own (#73).
 pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<usize>> {
@@ -393,8 +394,8 @@ fn anchor<'a>(chains: &'a [Vec<usize>], group: &Group) -> &'a [usize] {
 /// common ancestor of any two of their units, and a group that sits inside it
 /// before one spread above it, the nearest first. Among the rest, the largest
 /// when that ancestor is a directory or package, so that the strays of one
-/// directory do not gather into an area of their own, and the smallest when
-/// it is only the repository or its root package; then the earliest.
+/// directory do not gather into an area of their own; the smallest when the
+/// two share only the repository or its root package; then the earliest.
 fn nearest_to(
     tree: &Hierarchy,
     chains: &[Vec<usize>],

@@ -82,3 +82,10 @@ it("keeps a leading link's text, prose after a comment and parentheses in links"
   expect(firstParagraph("<!-- badges -->Cairn teaches a codebase.\n\nMore.")).toBe("Cairn teaches a codebase.");
   expect(firstParagraph("Uses [Leiden](https://en.wikipedia.org/wiki/Leiden_(algorithm)) clustering.")).toBe("Uses Leiden clustering.");
 });
+
+it("reads links around code, prose after a long comment and an intro that opens with an icon", () => {
+  expect(firstParagraph("Install with [`cargo install cairn`](https://x) today.")).toBe("Install with cargo install cairn today.");
+  expect(firstParagraph("A **`foo`** call.")).toBe("A foo call.");
+  expect(firstParagraph("<!--\nTODO\n-->Intro here.\n\nMore.")).toBe("Intro here.");
+  expect(firstParagraph('<img src="i.svg" height="20"> Cairn teaches a codebase.\n\nMore.')).toBe("Cairn teaches a codebase.");
+});
