@@ -26,14 +26,14 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    /// Check graphify, the graph's freshness and the agents.
+    /// Check graphify, uv and the agents, and the graph's freshness for a repository.
     ///
     /// Prints what is found and exits non-zero (3) when something required,
     /// graphify, is missing or unsupported. A missing or stale graph is only a warning.
     Doctor {
-        /// Repository to check.
-        #[arg(default_value = ".")]
-        path: PathBuf,
+        /// Repository to check. Without it, only the machine is checked, plus `.`
+        /// when it holds graphify's output or `.cairn/`.
+        path: Option<PathBuf>,
     },
     /// Build the graph, enrich it and print counts.
     ///
@@ -98,7 +98,7 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<()> {
     // R1: nothing but doctor runs without a compatible graphify, checked first.
     if let Command::Doctor { path } = &cli.command {
-        let report = commands::doctor::diagnose(path);
+        let report = commands::doctor::diagnose(path.as_deref());
         print!("{}", report.text);
         if !report.ok {
             return Err(DoctorFailed.into());

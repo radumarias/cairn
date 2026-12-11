@@ -42,7 +42,8 @@ Build the UI before the binary. If you build it later, run `touch crates/cairn-s
 ### Run
 
 ```bash
-cairn doctor path/to/repo   # checks graphify, the graph's freshness and the agents
+cairn doctor                # checks graphify, uv and the agents (and `.` when it is a repository Cairn has seen)
+cairn doctor path/to/repo   # also checks that repository's config and the graph's freshness
 cairn serve path/to/repo    # builds the graph if needed and opens the browser
 ```
 
