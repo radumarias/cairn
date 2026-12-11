@@ -186,7 +186,7 @@ describe("player", () => {
   });
 
   it("opens a change-prep reading list the server cannot build, from sessionStorage", async () => {
-    const reading = { id: "task:store_memorystore_get", kind: "task", title: "Before changing .get()", steps: [{ ...view.path.steps[0]!, id: "task:x/1", title: "The contract" }] };
+    const reading = { id: "task:store_memorystore_get", kind: "task", title: "Before changing .get()", steps: [{ ...view.path.steps[0]!, id: "task:x/1", title: "The contract" }], problems: [] };
     sessionStorage.setItem(`cairn.path.${reading.id}`, JSON.stringify(reading));
     const api = fakeApi({ path: vi.fn(async () => { throw new Error("not found"); }), node: vi.fn(async () => view.nodes[0] as never) });
     location.hash = pathHref(reading.id);
@@ -197,7 +197,7 @@ describe("player", () => {
   });
 
   it("opens a change/ reading list without asking the server, and records no progress for it (#131)", async () => {
-    const reading = { id: "change/store_memorystore_get", kind: "task", title: "Before changing .get()", steps: [{ ...view.path.steps[0]!, id: "change/store_memorystore_get/0", title: "The contract" }, { ...view.path.steps[0]!, id: "change/store_memorystore_get/1", title: "Callers" }] };
+    const reading = { id: "change/store_memorystore_get", kind: "task", title: "Before changing .get()", steps: [{ ...view.path.steps[0]!, id: "change/store_memorystore_get/0", title: "The contract" }, { ...view.path.steps[0]!, id: "change/store_memorystore_get/1", title: "Callers" }], problems: [] };
     sessionStorage.setItem(`cairn.path.${reading.id}`, JSON.stringify(reading));
     const api = fakeApi({ path: vi.fn(async () => { throw new Error("not found"); }), node: vi.fn(async () => view.nodes[0] as never) });
     location.hash = pathHref(reading.id);
@@ -218,7 +218,7 @@ describe("player", () => {
   });
 
   it("opens a handed path from history.state", async () => {
-    const reading = { path: { id: "task:y", kind: "task", title: "Reading", steps: [view.path.steps[0]!] }, nodes: view.nodes };
+    const reading = { path: { id: "task:y", kind: "task", title: "Reading", steps: [view.path.steps[0]!], problems: [] }, nodes: view.nodes };
     history.replaceState({ cairnPath: reading }, "", pathHref("task:y"));
     render(Route, { api: fakeApi({ path: vi.fn(async () => { throw new Error("not found"); }) }) });
     await screen.findByText("Step 1 of 1");

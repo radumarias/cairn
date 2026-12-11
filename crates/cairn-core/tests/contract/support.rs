@@ -14,8 +14,9 @@ use cairn_core::{
     Area, AreaId, CategoryCount, Checkpoint, Citation, Complexity, Confidence, Domain, DomainFlow,
     DomainId, Edge, Error, ErrorBody, ErrorCode, FlowId, FlowStep, HierarchyId, HierarchyItem,
     HierarchyLevel, Link, Narration, NarrationSlot, Node, NodeCategory, NodeId, NodeKind, Path,
-    PathId, PathKind, Progress, ProgressState, QuestionTemplate, Relation, Sentence, SlotKind,
-    SourceSpan, Span, Step, StepId, Summary, SummarySource,
+    PathId, PathKind, PlanProblem, PlanProblemKind, Progress, ProgressExport, ProgressState,
+    QuestionTemplate, Relation, Sentence, SlotKind, SourceSpan, Span, Step, StepId, Summary,
+    SummarySource,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -410,12 +411,15 @@ pub(crate) const RUST_TYPES: &[(&str, RoundTrip)] = &[
     ("QuestionTemplate", through::<QuestionTemplate>),
     ("Checkpoint", through::<Checkpoint>),
     ("Step", through::<Step>),
+    ("PlanProblemKind", through::<PlanProblemKind>),
+    ("PlanProblem", through::<PlanProblem>),
     ("Path", through::<Path>),
     ("Citation", through::<Citation>),
     ("Sentence", through::<Sentence>),
     ("Narration", through::<Narration>),
     ("ProgressState", through::<ProgressState>),
     ("Progress", through::<Progress>),
+    ("ProgressExport", through::<ProgressExport>),
 ];
 
 pub(crate) fn rust_type(schema: &str) -> Option<RoundTrip> {

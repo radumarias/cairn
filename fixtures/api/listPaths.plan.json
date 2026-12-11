@@ -1,0 +1,318 @@
+{
+  "paths": [
+    {
+      "id": "plan:onboarding",
+      "kind": "plan",
+      "title": "Backend onboarding",
+      "steps": [
+        {
+          "id": "plan:onboarding/welcome",
+          "title": "Welcome",
+          "focus": [],
+          "source": null,
+          "slot": {
+            "kind": "step",
+            "id": "plan:onboarding/welcome"
+          },
+          "checkpoint": null,
+          "minutes": 1,
+          "note": "This plan takes about half an hour.\nFollow one request from main to the router, then read how a value is stored."
+        },
+        {
+          "id": "follow-request/1",
+          "title": "Execution starts in main",
+          "focus": [
+            "main_main"
+          ],
+          "source": {
+            "file": "src/main.rs",
+            "span": {
+              "start": 3,
+              "end": 5
+            }
+          },
+          "slot": {
+            "kind": "node",
+            "id": "main_main"
+          },
+          "checkpoint": null,
+          "minutes": 1,
+          "note": null
+        },
+        {
+          "id": "follow-request/2",
+          "title": "The server reads a request",
+          "focus": [
+            "server_run",
+            "server_handle"
+          ],
+          "source": {
+            "file": "src/server.rs",
+            "span": {
+              "start": 8,
+              "end": 23
+            }
+          },
+          "slot": {
+            "kind": "step",
+            "id": "follow-request/2"
+          },
+          "checkpoint": null,
+          "minutes": 2,
+          "note": null
+        },
+        {
+          "id": "follow-request/3",
+          "title": "The router picks a store call",
+          "focus": [
+            "router_router_route"
+          ],
+          "source": {
+            "file": "src/router.rs",
+            "span": {
+              "start": 13,
+              "end": 21
+            }
+          },
+          "slot": {
+            "kind": "node",
+            "id": "router_router_route"
+          },
+          "checkpoint": {
+            "template": "who_calls",
+            "subject": "router_router_route",
+            "choices": [
+              "main_main",
+              "server_handle",
+              "store_memorystore_get"
+            ],
+            "expected": [
+              "server_handle"
+            ],
+            "edges": [
+              {
+                "source": "server_handle",
+                "target": "router_router_route",
+                "relation": "calls",
+                "confidence": "EXTRACTED",
+                "score": 1.0,
+                "file": "src/server.rs",
+                "line": 21,
+                "context": null
+              }
+            ]
+          },
+          "minutes": 2,
+          "note": null
+        },
+        {
+          "id": "plan:onboarding/store-trait",
+          "title": "Store",
+          "focus": [
+            "store_store"
+          ],
+          "source": {
+            "file": "src/store.rs",
+            "span": {
+              "start": 4,
+              "end": 9
+            }
+          },
+          "slot": {
+            "kind": "node",
+            "id": "store_store"
+          },
+          "checkpoint": null,
+          "minutes": 1,
+          "note": "Everything that persists goes through this trait. MemoryStore is the only implementation today."
+        },
+        {
+          "id": "plan:onboarding/dispatch",
+          "title": "Where a request is dispatched",
+          "focus": [
+            "router_rs"
+          ],
+          "source": {
+            "file": "src/router.rs",
+            "span": {
+              "start": 1,
+              "end": 23
+            }
+          },
+          "slot": {
+            "kind": "node",
+            "id": "router_rs"
+          },
+          "checkpoint": null,
+          "minutes": 2,
+          "note": "Read this before you add a command: every new one needs an arm here."
+        }
+      ],
+      "problems": [
+        {
+          "kind": "note_outdated",
+          "step": "plan:onboarding/store-trait",
+          "message": "This note was written for an earlier version of this code."
+        },
+        {
+          "kind": "target_missing",
+          "step": "plan:onboarding/dispatch",
+          "message": "`Router.dispatch` was not found in src/router.rs, so the whole file is shown."
+        },
+        {
+          "kind": "target_missing",
+          "step": null,
+          "message": "No area deep dive was found for src/cache.rs, so nothing is included for it."
+        }
+      ]
+    },
+    {
+      "id": "plan:release",
+      "kind": "plan",
+      "title": "release",
+      "steps": [],
+      "problems": [
+        {
+          "kind": "unreadable",
+          "step": null,
+          "message": "Line 7: unknown key."
+        }
+      ]
+    },
+    {
+      "id": "orientation",
+      "kind": "orientation",
+      "title": "Orientation",
+      "steps": [
+        {
+          "id": "orientation/1",
+          "title": "server and router",
+          "focus": [
+            "router_router_route",
+            "server_handle"
+          ],
+          "source": null,
+          "slot": {
+            "kind": "area",
+            "id": "area:serving"
+          },
+          "checkpoint": null,
+          "minutes": 3,
+          "note": null
+        },
+        {
+          "id": "orientation/2",
+          "title": "store and tests",
+          "focus": [
+            "store_memorystore_get",
+            "store_memorystore_put"
+          ],
+          "source": null,
+          "slot": {
+            "kind": "area",
+            "id": "area:storage"
+          },
+          "checkpoint": null,
+          "minutes": 2,
+          "note": null
+        }
+      ],
+      "problems": []
+    },
+    {
+      "id": "follow-request",
+      "kind": "follow_request",
+      "title": "Follow a request",
+      "steps": [
+        {
+          "id": "follow-request/1",
+          "title": "Execution starts in main",
+          "focus": [
+            "main_main"
+          ],
+          "source": {
+            "file": "src/main.rs",
+            "span": {
+              "start": 3,
+              "end": 5
+            }
+          },
+          "slot": {
+            "kind": "node",
+            "id": "main_main"
+          },
+          "checkpoint": null,
+          "minutes": 1,
+          "note": null
+        },
+        {
+          "id": "follow-request/2",
+          "title": "The server reads a request",
+          "focus": [
+            "server_run",
+            "server_handle"
+          ],
+          "source": {
+            "file": "src/server.rs",
+            "span": {
+              "start": 8,
+              "end": 23
+            }
+          },
+          "slot": {
+            "kind": "step",
+            "id": "follow-request/2"
+          },
+          "checkpoint": null,
+          "minutes": 2,
+          "note": null
+        },
+        {
+          "id": "follow-request/3",
+          "title": "The router picks a store call",
+          "focus": [
+            "router_router_route"
+          ],
+          "source": {
+            "file": "src/router.rs",
+            "span": {
+              "start": 13,
+              "end": 21
+            }
+          },
+          "slot": {
+            "kind": "node",
+            "id": "router_router_route"
+          },
+          "checkpoint": {
+            "template": "who_calls",
+            "subject": "router_router_route",
+            "choices": [
+              "main_main",
+              "server_handle",
+              "store_memorystore_get"
+            ],
+            "expected": [
+              "server_handle"
+            ],
+            "edges": [
+              {
+                "source": "server_handle",
+                "target": "router_router_route",
+                "relation": "calls",
+                "confidence": "EXTRACTED",
+                "score": 1.0,
+                "file": "src/server.rs",
+                "line": 21,
+                "context": null
+              }
+            ]
+          },
+          "minutes": 2,
+          "note": null
+        }
+      ],
+      "problems": []
+    }
+  ]
+}

@@ -49,6 +49,7 @@ fn step(id: &str, focus: &[&str]) -> Step {
         },
         checkpoint: None,
         minutes: 1,
+        note: None,
     }
 }
 
@@ -58,6 +59,7 @@ fn path(steps: Vec<Step>) -> Path {
         kind: PathKind::Task,
         title: "p".into(),
         steps,
+        problems: Vec::new(),
     }
 }
 

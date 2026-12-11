@@ -61,15 +61,30 @@ info:
     - Text taken from the repository or from an agent (labels, signatures, doc
       comments, source, narration, summaries, and the names and sentences of
       the domain view) is plain text. A client must never render it as HTML.
+      The same holds for what a plan file says (titles, notes and the messages
+      about its problems) and for what an exported progress file says (the
+      name typed into it, its date and its file name): a plan arrives with a
+      cloned repository and an export from another person.
     - An error is an `ErrorBody` with a stable `code`; the HTTP status follows
       from the code.
 
     ## Unstable operations
 
-    An operation or schema marked `x-unstable: true` is a sketch for milestone M2
-    or M3. Its shape can change in the contract pull request that promotes it
-    (T24 for M2, T36 for M3). The server may already serve it. Everything
-    without the marker is settled: the M1 contract and the workspace contract.
+    An operation or schema marked `x-unstable: true` is a sketch for milestone
+    M2, M3 or M4. Its shape can change in the contract pull request that
+    promotes it (T24 for M2, T36 for M3). The server may already serve it.
+    Everything without the marker is settled: the M1 contract and the
+    workspace contract.
+
+    The operations tagged `team` (`exportProgress`, `importProgress`,
+    `getTeam`), the path kind `plan` and the properties `Step.note` and
+    `Path.problems` are the sketch for the team features of M4. They extend
+    the M2 path and progress operations, which still carry the marker, so they
+    carry it too and are promoted in the same step as those. Until the task
+    that serves a team operation has merged, the server answers it with `404`
+    and the code `not_found`, as it does any path it does not know. Until
+    plans are served, no path has the kind `plan`, every `note` is `null` and
+    every `problems` is `[]`.
 
     ## Workspace operations
 
@@ -116,6 +131,8 @@ tags:
     description: M2 sketch. Learning paths, checkpoints and progress.
   - name: prose
     description: M3 sketch. Narration, Ask, change prep and local agents.
+  - name: team
+    description: M4 sketch. Team features with no server and no account. One person's progress as a file, written on request and read back, and the files a lead was handed, side by side.
 security: []
 paths:
   /api/repo:
@@ -501,7 +518,9 @@ paths:
       x-unstable: true
       tags: [paths]
       summary: Learning paths
-      description: Every learning path generated for the repository.
+      description: |
+        Every learning path on offer: the plans committed to the repository
+        under `.cairn/plans/`, then the paths generated for it.
       responses:
         "200":
           description: The paths, in the order they are suggested.
@@ -615,6 +634,127 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/progress/export:
+    post:
+      operationId: exportProgress
+      x-unstable: true
+      tags: [team]
+      summary: Export progress
+      description: |
+        The learner's own progress as one document, which the browser saves as
+        a file for the person to hand over themselves. It changes nothing and
+        writes no file; it is a `POST` so that the name typed in travels in a
+        body. The document holds one record for each step the learner has
+        opened, as `getProgress` reports it, with two exceptions: a `failed`
+        record is written as `read` unless `wrong_answers` is `true`, and a
+        record whose step id holds an absolute path is left out. No agent is
+        involved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProgressExportOptions"
+      responses:
+        "200":
+          description: The export. With nothing opened yet, `progress` is empty.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProgressExport"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/progress/import:
+    post:
+      operationId: importProgress
+      x-unstable: true
+      tags: [team]
+      summary: Import progress
+      description: |
+        Merges an exported file into the learner's own progress, for a new
+        clone or a new machine. It cannot be undone, so a client asks before
+        it sends. Reading someone else's file without merging it is `getTeam`.
+
+        A record is judged against the code being served, by its content hash
+        and not by the state it arrived with: it is current when its hash is
+        the step's hash now, and a current record that arrived `stale` is
+        taken as `read`. Where there is nothing to compare, because the
+        record or the step has no hash, it is current unless it arrived
+        `stale`. The learner's own record is current when it is not `stale`
+        after the check for changed code that `getProgress` makes, which
+        runs first.
+
+        Between a record of the file and the learner's own record for the
+        same step, a current one wins over one that is not; of two current
+        ones, the one with a hash wins, then `passed` over `failed` over
+        `read`; otherwise the learner's own stays. A record with no
+        counterpart is stored, as `stale` when it is not current. A record
+        for a step that no path has now is not stored. Every stored record
+        has the learner `local`, and importing the same file a second time
+        changes nothing.
+
+        A body that lacks a property of an export or of a record, or whose
+        `schema_version` the server does not know, gets `400`, and so does a
+        body over 4 MiB. A property the server does not know is passed over.
+        No agent is involved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProgressExport"
+      responses:
+        "200":
+          description: What became of the records of the file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProgressImportResult"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        default:
+          $ref: "#/components/responses/Failure"
+  /api/team:
+    get:
+      operationId: getTeam
+      x-unstable: true
+      tags: [team]
+      summary: Team view
+      description: |
+        The exported progress files that were saved under `.cairn/team/` of
+        the repository, each reported on against the code being served. The
+        files are read on each request. Nothing is merged, stored or sent,
+        and the learner's own progress is untouched; removing a person is
+        deleting a file. Only the `*.json` files directly in that directory
+        are read: the first 200 by name, and nothing through a symbolic link.
+        A file over 4 MiB is not read and is listed as unreadable. No agent
+        is involved.
+
+        The one thing this operation writes keeps those files out of git:
+        before it reads, it makes `.cairn/team/` when it is missing and
+        writes a `.gitignore` into it that ignores everything there, unless
+        one exists. `cairn serve` does the same when it starts. Neither
+        happens when `.cairn` or `.cairn/team` is a symbolic link.
+      responses:
+        "200":
+          description: |
+            The view. With no file in the directory, both lists are empty,
+            `not_read` is `0` and `message` is `null`; that is an answer, not
+            an error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamView"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         default:
           $ref: "#/components/responses/Failure"
   /api/narration:
@@ -900,7 +1040,11 @@ components:
         - follow-request
     StepId:
       x-unstable: true
-      description: The id of a step, minted by Cairn. Opaque, and unique across all paths.
+      description: |
+        The id of a step, minted by Cairn. Opaque. It names one step, so
+        progress is kept by step alone. The same step can stand in a generated
+        path and in a plan, so the steps of two paths can share an id; within
+        one path an id appears once.
       type: string
       minLength: 1
       examples:
@@ -2012,11 +2156,15 @@ components:
     PathKind:
       x-unstable: true
       description: |
-        Which generator made a path: a tour of the areas, the hubs in dependency
-        order, one call chain from an entry point, the files of one area, or
-        the reading list for a planned change.
+        Where a path comes from. Five kinds are generated: a tour of the
+        areas, the hubs in dependency order, one call chain from an entry
+        point, the files of one area, and the reading list for a planned
+        change. `plan` is an onboarding plan, composed from a plan file a lead
+        committed to the repository (`.cairn/plans/<name>.toml`); it can
+        hold steps of generated paths, under their own ids, and steps of the
+        lead's own.
       type: string
-      enum: [orientation, core_abstractions, follow_request, area_deep_dive, task]
+      enum: [orientation, core_abstractions, follow_request, area_deep_dive, task, plan]
       examples:
         - follow_request
     SourceSpan:
@@ -2123,10 +2271,10 @@ components:
       description: One stop on a learning path.
       type: object
       additionalProperties: false
-      required: [id, title, focus, source, slot, checkpoint, minutes]
+      required: [id, title, focus, source, slot, checkpoint, minutes, note]
       properties:
         id:
-          description: The step's id.
+          description: The step's id. The same step can stand in a generated path and in a plan.
           $ref: "#/components/schemas/StepId"
         title:
           description: A short heading for the step.
@@ -2137,7 +2285,11 @@ components:
           items:
             $ref: "#/components/schemas/NodeId"
         source:
-          description: The code to show beside the lesson. `null` for a step with no code.
+          description: |
+            The code to show beside the lesson. `null` for a step with no
+            span of its own. A step has no code at all only when `source` is
+            `null` and `focus` is empty; a step with focus nodes and no
+            `source` still has the code of those nodes.
           oneOf:
             - $ref: "#/components/schemas/SourceSpan"
             - type: "null"
@@ -2153,6 +2305,13 @@ components:
           description: An estimate of the reading time, in minutes.
           type: integer
           minimum: 0
+        note:
+          description: |
+            What the lead who wrote the plan says about this step, as plain
+            text with line breaks; never HTML and never Markdown. `null` for
+            a generated step, in a plan too, and for a plan step written
+            without a note.
+          type: [string, "null"]
       examples:
         - id: follow-request/1
           title: Execution starts in main
@@ -2167,32 +2326,109 @@ components:
             id: main_main
           checkpoint: null
           minutes: 1
+          note: null
+        - id: plan:onboarding/store-trait
+          title: Store
+          focus: [store_store]
+          source:
+            file: src/store.rs
+            span:
+              start: 4
+              end: 9
+          slot:
+            kind: node
+            id: store_store
+          checkpoint: null
+          minutes: 1
+          note: Everything that persists goes through this trait.
     Path:
       x-unstable: true
       description: "A learning path: steps in the order they should be read."
       type: object
       additionalProperties: false
-      required: [id, kind, title, steps]
+      required: [id, kind, title, steps, problems]
       properties:
         id:
           description: The path's id.
           $ref: "#/components/schemas/PathId"
         kind:
-          description: Which generator made the path.
+          description: Where the path comes from.
           $ref: "#/components/schemas/PathKind"
         title:
           description: The path's name.
           type: string
         steps:
-          description: The steps, in reading order.
+          description: The steps, in reading order. A step id appears once in them.
           type: array
           items:
             $ref: "#/components/schemas/Step"
+        problems:
+          description: |
+            What is wrong with a plan against the code being served, in the
+            order of the plan file. `[]` for a plan with nothing wrong and
+            for every path whose kind is not `plan`. A plan with problems is
+            still a path to show: the lead's words always reach the reader,
+            and only the code beside them is missing.
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanProblem"
       examples:
         - id: follow-request
           kind: follow_request
           title: Follow a request
           steps: []
+          problems: []
+        - id: plan:onboarding
+          kind: plan
+          title: Backend onboarding
+          steps: []
+          problems:
+            - kind: target_missing
+              step: null
+              message: No area deep dive was found for src/cache.rs, so nothing is included for it.
+    PlanProblemKind:
+      x-unstable: true
+      description: |
+        What kind of thing is wrong with a plan. It is what a client acts on;
+        the reason in detail is the problem's `message`. `unreadable`: the
+        plan file could not be read as a plan, so the path has no steps.
+        `target_missing`: a file, a symbol or a generated path the plan names
+        was not found; a step it belongs to is kept, with its note and with
+        less code or none. `note_outdated`: the code of a step changed after
+        the lead last confirmed the step's note against it.
+      type: string
+      enum: [unreadable, target_missing, note_outdated]
+      examples:
+        - target_missing
+    PlanProblem:
+      x-unstable: true
+      description: One thing that is wrong with a plan against the code being served.
+      type: object
+      additionalProperties: false
+      required: [kind, step, message]
+      properties:
+        kind:
+          description: What kind of problem it is.
+          $ref: "#/components/schemas/PlanProblemKind"
+        step:
+          description: |
+            The step of this path the problem is about. `null` when it is
+            about the plan as a whole, as every `unreadable` problem is, or
+            about an entry of the plan that gave no step. A `note_outdated`
+            problem always names a step.
+          oneOf:
+            - $ref: "#/components/schemas/StepId"
+            - type: "null"
+        message:
+          description: What is wrong, for the reader, as plain text.
+          type: string
+      examples:
+        - kind: note_outdated
+          step: plan:onboarding/store-trait
+          message: This note was written for an earlier version of this code.
+        - kind: unreadable
+          step: null
+          message: "Line 7: unknown key."
     Citation:
       x-unstable: true
       description: A pointer from a sentence to the code that supports it.
@@ -2271,7 +2507,10 @@ components:
       required: [learner, step, state, content_hash]
       properties:
         learner:
-          description: Who the record belongs to. A single-user build always writes `local`.
+          description: |
+            Who the record belongs to. The store and the records of a
+            `ProgressExport` always hold `local`. In a `TeamMember`'s report
+            it is the name typed into that member's file.
           type: string
         step:
           description: The step.
@@ -2282,13 +2521,71 @@ components:
         content_hash:
           description: |
             The hash of the step's source when the learner last saw it. `null`
-            for a step with no source.
+            for a step with no source. It is always written: a record without
+            it is refused, not read as a record with no hash.
           type: [string, "null"]
       examples:
         - learner: local
           step: follow-request/1
           state: read
           content_hash: "f910ce1acb41936c"
+    ProgressExport:
+      x-unstable: true
+      description: |
+        One person's progress as a file: what `exportProgress` answers, what
+        `importProgress` takes, and what `getTeam` reads from `.cairn/team/`.
+        It holds step ids, states and content hashes, a name the person typed
+        and a date. It holds no source, no lesson, no note, no time of day
+        and nothing about the machine it was written on. A step id is built
+        from names of the repository, such as a file path or a symbol.
+
+        This schema is what a build writes. A reader refuses a document of
+        a `schema_version` it does not know, and one that lacks a property,
+        of the export or of a record. It passes over a property it does not
+        know, so that a property a later build adds does not lock an earlier
+        one out.
+      type: object
+      additionalProperties: false
+      required: [schema_version, learner, exported_on, progress]
+      properties:
+        schema_version:
+          description: |
+            The version of this format, `1` today. It goes up when a reader of
+            the previous version would misread the file. A reader refuses a
+            version it does not know.
+          type: integer
+          minimum: 1
+        learner:
+          description: |
+            The name the person typed when exporting, as plain text. It can
+            be empty. Cairn never fills it in from the machine.
+          type: string
+        exported_on:
+          description: |
+            The day the file was written, in UTC, as `YYYY-MM-DD`. A file from
+            someone else can hold any text here; a reader shows it as text.
+          type: string
+        progress:
+          description: |
+            One record for each step the person has opened, sorted by step. A
+            step whose id holds an absolute path is left out. Each record has
+            the learner `local`.
+          type: array
+          items:
+            $ref: "#/components/schemas/Progress"
+      examples:
+        - schema_version: 1
+          learner: Ana
+          exported_on: "2026-12-11"
+          progress:
+            - learner: local
+              step: follow-request/1
+              state: read
+              content_hash: "f910ce1acb41936c"
+            - learner: local
+              step: plan:onboarding/welcome
+              state: read
+              content_hash: null
     PathList:
       x-unstable: true
       description: The learning paths on offer.
@@ -2297,7 +2594,9 @@ components:
       required: [paths]
       properties:
         paths:
-          description: The paths, in the order they are suggested.
+          description: |
+            The paths, in the order they are suggested: the plans first, in
+            the order of their file names, then the generated paths.
           type: array
           items:
             $ref: "#/components/schemas/Path"
@@ -2375,7 +2674,10 @@ components:
           minimum: 0
     ProgressReport:
       x-unstable: true
-      description: Everything the progress page shows.
+      description: |
+        Everything the progress page shows about one learner: the reader's
+        own progress in `getProgress`, and in `getTeam` that of the person
+        whose file a `TeamMember` stands for.
       type: object
       additionalProperties: false
       required: [progress, coverage]
@@ -2400,6 +2702,123 @@ components:
         step:
           description: The step that was read.
           $ref: "#/components/schemas/StepId"
+    ProgressExportOptions:
+      x-unstable: true
+      description: A request to write the learner's progress as a `ProgressExport`.
+      type: object
+      additionalProperties: false
+      required: [learner, wrong_answers]
+      properties:
+        learner:
+          description: |
+            The name to write into the export, as the person typed it. It can
+            be empty.
+          type: string
+        wrong_answers:
+          description: |
+            Whether a `failed` record keeps its state. With `false` it is
+            written as `read`, so the file does not say which checkpoints
+            were answered wrongly.
+          type: boolean
+    ProgressImportResult:
+      x-unstable: true
+      description: |
+        What `importProgress` did with the records of the file. Each record
+        is counted once, so the four numbers add up to the number of records
+        in the file.
+      type: object
+      additionalProperties: false
+      required: [added, updated, kept, unknown]
+      properties:
+        added:
+          description: Records stored for a step the learner had no record for.
+          type: integer
+          minimum: 0
+        updated:
+          description: Records that replaced the learner's own record for the step.
+          type: integer
+          minimum: 0
+        kept:
+          description: Records left out because the learner's own record for the step stays.
+          type: integer
+          minimum: 0
+        unknown:
+          description: Records for a step that no path has now. They are not stored.
+          type: integer
+          minimum: 0
+    UnreadableFile:
+      x-unstable: true
+      description: A file under `.cairn/team/` that was not read as a progress export.
+      type: object
+      additionalProperties: false
+      required: [file, message]
+      properties:
+        file:
+          description: The file's name inside `.cairn/team/`, as plain text.
+          type: string
+        message:
+          description: Why it was not read, for the reader, as plain text.
+          type: string
+    TeamMember:
+      x-unstable: true
+      description: |
+        One exported progress file under `.cairn/team/`, reported on against
+        the code being served. Two files with the same name typed in are two
+        members; nothing is guessed about who is who.
+      type: object
+      additionalProperties: false
+      required: [file, learner, exported_on, report, unknown]
+      properties:
+        file:
+          description: The file's name inside `.cairn/team/`, as plain text.
+          type: string
+        learner:
+          description: The name typed into the file, as plain text. It can be empty.
+          type: string
+        exported_on:
+          description: The day the file says it was written, as plain text.
+          type: string
+        report:
+          description: |
+            The file's records for steps this checkout has, with coverage for
+            each area. A record is judged against the code being served by
+            its content hash alone, as `importProgress` judges one: `stale`
+            when the hash differs from the step's hash now, and `read` when a
+            record that arrived `stale` matches it. So `stale` means changed
+            against this checkout, whatever the person's own checkout was.
+            Each record has the member's `learner` as its learner.
+          $ref: "#/components/schemas/ProgressReport"
+        unknown:
+          description: How many records of the file are for a step that no path has now. They are not in `report`.
+          type: integer
+          minimum: 0
+    TeamView:
+      x-unstable: true
+      description: The exported progress files under `.cairn/team/`, side by side.
+      type: object
+      additionalProperties: false
+      required: [members, unreadable, not_read, message]
+      properties:
+        members:
+          description: One entry for each file that is a progress export, in the order of the file names.
+          type: array
+          items:
+            $ref: "#/components/schemas/TeamMember"
+        unreadable:
+          description: The files that were not read as a progress export, in the order of the file names.
+          type: array
+          items:
+            $ref: "#/components/schemas/UnreadableFile"
+        not_read:
+          description: How many files past the 200th were left out. They are in neither list.
+          type: integer
+          minimum: 0
+        message:
+          description: |
+            Why the directory as a whole cannot be used, for the reader, as
+            plain text; both lists are then empty. `null` when it can be
+            used, also when it holds no file.
+          type: [string, "null"]
     NarrationView:
       x-unstable: true
       description: A narration slot and what fills it.

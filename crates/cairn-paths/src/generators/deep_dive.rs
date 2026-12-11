@@ -229,6 +229,7 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
             slot,
             checkpoint: None,
             minutes,
+            note: None,
         });
 
         // Only files the tour shows are named as shown before it or read
@@ -305,6 +306,7 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
             kind: PathKind::AreaDeepDive,
             title: format!("Deep dive: {}", area.name),
             steps,
+            problems: Vec::new(),
         },
         why,
     })

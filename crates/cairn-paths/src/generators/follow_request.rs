@@ -583,6 +583,7 @@ impl<'g> Calls<'g> {
                 },
                 checkpoint: None,
                 minutes,
+                note: None,
             });
 
             let mut line = match via {
@@ -630,6 +631,7 @@ impl<'g> Calls<'g> {
                     kind: PathKind::FollowRequest,
                     title: "Follow a request".to_owned(),
                     steps,
+                    problems: Vec::new(),
                 },
                 why,
             },

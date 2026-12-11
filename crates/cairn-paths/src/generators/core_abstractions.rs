@@ -123,6 +123,7 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
             },
             checkpoint: None,
             minutes,
+            note: None,
         });
 
         // Every earlier pick this one reaches through any chain of
@@ -159,6 +160,7 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
             kind: PathKind::CoreAbstractions,
             title: "Core abstractions".to_owned(),
             steps,
+            problems: Vec::new(),
         },
         why,
     }

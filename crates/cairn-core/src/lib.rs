@@ -10,6 +10,8 @@
 //! - [`Node`] and [`Edge`], as graphify extracts and Cairn enriches them;
 //! - [`HierarchyItem`], [`Area`] and [`Link`], the readable tree and the map;
 //! - [`Path`], [`Step`], [`Checkpoint`], [`Narration`] and [`Progress`];
+//! - [`PlanProblem`], what a path that is a plan could not resolve, and
+//!   [`ProgressExport`], one person's progress as a file;
 //! - [`Domain`], [`DomainFlow`] and [`FlowStep`], the domain view;
 //! - the one [`Error`] enum and [`ErrorBody`], its form on the wire.
 //!
@@ -43,6 +45,7 @@ pub use graph::{
 pub use hierarchy::{Area, CategoryCount, HierarchyItem, HierarchyLevel, Link};
 pub use id::{AreaId, DomainId, FlowId, HierarchyId, NodeId, PathId, StepId};
 pub use learning::{
-    Checkpoint, Citation, LOCAL_LEARNER, Narration, NarrationSlot, Path, PathKind, Progress,
-    ProgressState, QuestionTemplate, Sentence, SlotKind, SourceSpan, Step,
+    Checkpoint, Citation, LOCAL_LEARNER, Narration, NarrationSlot, PROGRESS_EXPORT_SCHEMA_VERSION,
+    Path, PathKind, PlanProblem, PlanProblemKind, Progress, ProgressExport, ProgressState,
+    QuestionTemplate, Sentence, SlotKind, SourceSpan, Step,
 };
