@@ -57,6 +57,8 @@ pub fn run(engine: &Engine, path: &Path) -> Result<()> {
         (None, false) => {}
     }
     println!("bundle: {}", baked.dir.display());
+    let (_, plans) = super::plan::compose(&prepared.repo, &snapshot);
+    println!("{}", super::plan::bake_line(&plans));
     Ok(())
 }
 
