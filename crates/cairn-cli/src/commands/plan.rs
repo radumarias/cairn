@@ -410,11 +410,18 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
         Ok(m) if m.file_type().is_file() => m,
         _ => bail!("{rel} is not a regular file"),
     };
-    if meta.permissions().readonly() {
+    // The file is replaced, which needs the directory's permission, not the
+    // file's: refuse a plan its user could not have written, as `fs::write`
+    // did, and one marked read-only.
+    let writable = fs::OpenOptions::new().write(true).open(&path).is_ok();
+    if meta.permissions().readonly() || !writable {
         bail!("{rel} is read-only; not pinning");
     }
-    replace_file(&path, updated.as_bytes(), &meta)
-        .with_context(|| format!("cannot write {rel}"))?;
+    replace_file(&path, updated.as_bytes(), &meta).with_context(|| {
+        format!(
+            "cannot write {rel} (pin writes a new file in {PLANS_DIR} and renames it over the plan)"
+        )
+    })?;
     for (id, hash) in &writes {
         println!("pinned: step `{}` to {}", escape(id), escape(hash));
     }
@@ -426,10 +433,12 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
 /// flushed, and that file is renamed over `path`. The rename replaces a link
 /// at `path` rather than writing through it. `old` is the metadata of the
 /// file it replaces: the new file gets its mode and, on Unix, its owner where
-/// the user may set it.
+/// the user may set it. Access lists and extended attributes of the old file
+/// are not carried over.
 fn replace_file(path: &Path, bytes: &[u8], old: &fs::Metadata) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
+    remove_leftovers(dir, &name);
     let (tmp, mut f) = new_beside(dir, &name)?;
     let written = (|| {
         f.write_all(bytes)?;
@@ -441,7 +450,13 @@ fn replace_file(path: &Path, bytes: &[u8], old: &fs::Metadata) -> std::io::Resul
         }
         f.set_permissions(old.permissions())?;
         f.sync_all()?;
-        fs::rename(&tmp, path)
+        fs::rename(&tmp, path)?;
+        // The rename itself is durable once the directory is flushed. Best
+        // effort: not every platform opens a directory.
+        if let Ok(d) = fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+        Ok(())
     })();
     drop(f);
     if written.is_err() {
@@ -449,6 +464,30 @@ fn replace_file(path: &Path, bytes: &[u8], old: &fs::Metadata) -> std::io::Resul
         let _ = fs::remove_file(&tmp);
     }
     written
+}
+
+/// The prefix of the temporary files `pin` makes for the plan file `name`.
+fn tmp_prefix(name: &str) -> String {
+    format!(".{name}.pin-")
+}
+
+/// Removes the temporary files an interrupted pin of `name` left in `dir`:
+/// regular files only, never a link, and only names `new_beside` makes.
+fn remove_leftovers(dir: &Path, name: &str) {
+    let prefix = tmp_prefix(name);
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let file = e.file_name();
+        let file = file.to_string_lossy();
+        if file.starts_with(&prefix)
+            && file.ends_with(".tmp")
+            && e.file_type().is_ok_and(|t| t.is_file())
+        {
+            let _ = fs::remove_file(e.path());
+        }
+    }
 }
 
 /// A new, empty file in `dir` named after `name`, and its path. The name is
@@ -463,7 +502,8 @@ fn new_beside(dir: &Path, name: &str) -> std::io::Result<(std::path::PathBuf, fs
     let mut last = None;
     for attempt in 0u32..16 {
         let tmp = dir.join(format!(
-            ".{name}.pin-{}-{nanos:08x}-{attempt}.tmp",
+            "{}{}-{nanos:08x}-{attempt}.tmp",
+            tmp_prefix(name),
             std::process::id()
         ));
         match fs::OpenOptions::new()
@@ -584,11 +624,17 @@ mod tests {
         // replaced, not written over in place.
         let other = dir.path().join("hard");
         fs::hard_link(&path, &other).unwrap();
-        // A leftover of an earlier, interrupted pin does not block this one.
-        let leftover = dir
-            .path()
-            .join(format!(".a.toml.pin-{}.tmp", std::process::id()));
+        // Leftovers of an interrupted pin of this plan go; a link with such a
+        // name, another plan's leftover and other files stay.
+        let leftover = dir.path().join(".a.toml.pin-1-0000beef-0.tmp");
         fs::write(&leftover, "half").unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = elsewhere.path().join("t");
+        fs::write(&target, "keep").unwrap();
+        let link = dir.path().join(".a.toml.pin-2-0000beef-0.tmp");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let other_plan = dir.path().join(".b.toml.pin-1-0000beef-0.tmp");
+        fs::write(&other_plan, "b").unwrap();
         let meta = fs::metadata(&path).unwrap();
         replace_file(&path, b"new", &meta).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
@@ -603,10 +649,13 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
+        assert!(!leftover.exists());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
         let mut want = vec![
             "a.toml".to_owned(),
             "hard".to_owned(),
-            leftover.file_name().unwrap().to_string_lossy().into_owned(),
+            ".a.toml.pin-2-0000beef-0.tmp".to_owned(),
+            ".b.toml.pin-1-0000beef-0.tmp".to_owned(),
         ];
         want.sort();
         assert_eq!(names, want);

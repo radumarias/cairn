@@ -400,7 +400,8 @@ Limits worth knowing:
   should set `* text=auto eol=lf` in `.gitattributes` until
   [#187](https://github.com/radumarias/cairn/issues/187) (normalise the line
   endings before hashing) is decided. The plan file itself reads the same with
-  either ending, and `cairn plan pin` keeps the ending the file has.
+  either ending, and `cairn plan pin` keeps CRLF in a file whose every line ends
+  in CRLF.
 - Generated paths, and so included steps, are the same on two machines only for
   the same commit and a graphify version that writes the same ids. A team should
   stay inside one supported graphify range, which R1 already asks.
