@@ -188,6 +188,16 @@ describe("player", () => {
     expect(link.querySelector(".mark")!.textContent).toBe("!");
   });
 
+  it("drops the changed notice once the stale step's checkpoint is answered", async () => {
+    location.hash = pathHref("follow-request", 2);
+    render(Route, { api: fakeApi({}, [row("follow-request/3", "stale")]) });
+    await screen.findByText("Step 3 of 3");
+    expect(screen.getByTestId("stale-note")).toBeInTheDocument();
+    await key("1");
+    await key("Enter");
+    await waitFor(() => expect(screen.queryByTestId("stale-note")).toBeNull());
+  });
+
   it("shows no changed notice on a step that is not stale", async () => {
     location.hash = pathHref("follow-request", 0);
     render(Route, { api: fakeApi({}, [row("follow-request/2", "stale")]) });

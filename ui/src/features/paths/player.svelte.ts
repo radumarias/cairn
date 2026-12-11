@@ -239,6 +239,7 @@ export class Player {
       const r = await this.#api.answer(step.id, chosen);
       this.results = { ...this.results, [step.id]: r };
       this.progress = { ...this.progress, [step.id]: r.correct ? "passed" : "failed" };
+      this.stale = { ...this.stale, [step.id]: false };
     } catch (e) {
       this.error = message(e);
     } finally {

@@ -444,7 +444,7 @@ test.describe("Teams gate on rust-notes: a plan from commit to team view, with n
     await expect(page.getByTestId("step-problem")).toHaveText(/earlier version of this code/);
     // The player also says the step changed since it was read, and marks it in the list.
     await expect(page.getByTestId("stale-note")).toContainText("Changed since you last read this.");
-    await expect(page.getByRole("navigation", { name: `Steps of ${PLAN.title}` }).getByRole("listitem").nth(index)).toContainText("!");
+    await expect(page.getByRole("navigation", { name: `Steps of ${PLAN.title}` }).getByRole("listitem").nth(index).locator(".mark")).toHaveText("!");
     await expect(page.getByRole("region", { name: "From your team" })).toContainText(served.steps[index]!.note!);
     await expect.poll(async () => (await progress(page)).find((p) => p.step === EDITED_STEP)?.state).toBe("read");
   });
