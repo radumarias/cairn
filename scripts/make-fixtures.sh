@@ -143,6 +143,7 @@ run() {
 record_queries() {
   local out="$1" q qn kind a b cmd g
   : > "$out/queries.txt"
+  grep -q "^$name|" <<<"$(printf '%s\n' "${QUERIES[@]}")" || { echo "no QUERIES entry for $name" >&2; exit 1; }
   for q in "${QUERIES[@]}"; do
     IFS='|' read -r qn kind a b <<<"$q"
     [ "$qn" = "$name" ] || continue

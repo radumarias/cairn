@@ -92,7 +92,7 @@ Each Rust crate has its own `[workspace]` table and builds on its own
 (`cargo test` in `notes-core` and in `notes-cli`).
 
 `graphs/<system>/0.9.128/` holds `<short>/graph.json`, `<short>/manifest.json` and
-`<short>/queries.txt` for each member, and `merged-graph.json`. Members are
+`<short>/queries.txt` for each member (the load and query tests find these nested graphs too, so each member keeps one recorded query), and `merged-graph.json`. Members are
 staged from their normalised graphs, in declared order (`core`, `cli`; `lib`,
 `app`), so the merge is reproducible. `crates/cairn-graph/tests/systems.rs`
 asserts the cross-repository facts above.
