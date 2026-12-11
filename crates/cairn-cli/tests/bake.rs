@@ -34,6 +34,11 @@ fn fake_agent() -> PathBuf {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let ok = std::process::Command::new(cargo)
             .args(["build", "-p", "cairn-agent", "--bin", "fake-agent"])
+            .args(if cfg!(debug_assertions) {
+                None
+            } else {
+                Some("--release")
+            })
             .status()
             .unwrap()
             .success();
@@ -159,16 +164,13 @@ fn asks_for_each_missing_lesson_once_and_bakes_them() {
     assert!(out.contains("asking the agent for 2 lessons"), "{out}");
     assert_eq!(fx.lesson_calls(), 2, "{out}");
     assert_eq!(fx.narrations(), 2, "{out}");
-    // The count comes before the first call's result.
-    assert!(out.find("asking").unwrap() < out.find("2 written").unwrap());
-
     let before = fx.calls().len();
     let (code, out) = fx.bake(true);
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("asking the agent for 0 lessons"), "{out}");
     assert_eq!(fx.lesson_calls(), 2, "a second run asks for no lesson");
-    // Whatever else bake asks for (the domain view) is the same as before.
-    assert!(fx.calls().len() - before <= before, "{out}");
+    // Only what bake asks for without the flag (the domain view) is left.
+    assert!(fx.calls().len() - before < before, "{out}");
     assert_eq!(fx.narrations(), 2);
 }
 

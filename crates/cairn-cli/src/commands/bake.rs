@@ -55,8 +55,9 @@ pub struct Narrated {
 }
 
 /// Whether the agent said it hit a usage or rate limit. `narrate` keeps only
-/// the provider's words, which for `AgentError::LimitReached` contain this
-/// phrase (a unit test keeps the two in step).
+/// the `Display` text of the provider's error, which for
+/// `AgentError::LimitReached` contains this phrase (a unit test keeps the two
+/// in step).
 fn is_limit(message: &str) -> bool {
     message.contains("reached a usage limit")
 }
@@ -163,15 +164,21 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
             cairn_agent::first_ready(cairn_agent::providers::all())
                 .await
                 .map(Arc::from);
+        let mut agent = provider.as_deref();
         if narrate {
             match &provider {
-                Some(p) => {
-                    narrate_plans(&prepared.repo, &snapshot, Arc::clone(p)).await?;
-                }
+                Some(p) => match narrate_plans(&prepared.repo, &snapshot, Arc::clone(p)).await {
+                    // At its limit the agent is not asked for a domain view either.
+                    Ok(n) if n.limit => agent = None,
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("warning: narrate plans: {e:#}; baking what the cache holds")
+                    }
+                },
                 None => println!("narrate plans: no agent is ready; baking what the cache holds"),
             }
         }
-        bake(&prepared.repo, &snapshot, provider.as_deref()).await
+        bake(&prepared.repo, &snapshot, agent).await
     })?;
     println!(
         "baked {} narrations ({} left out: absolute path or email), {} areas",
