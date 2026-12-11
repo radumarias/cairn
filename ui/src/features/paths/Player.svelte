@@ -27,7 +27,7 @@
     if (/^[1-9]$/.test(e.key) && player.checkpoint) player.choose(Number(e.key) - 1);
     else if ((e.key === "ArrowRight" && !inCode) || e.key === "n" || e.key === "j") void player.next();
     else if ((e.key === "ArrowLeft" && !inCode) || e.key === "p" || e.key === "k") void player.prev();
-    else if (e.key === "Enter" && player.checkpoint && !player.result && player.chosen.length && !(e.target instanceof HTMLAnchorElement)) void player.submit();
+    else if (e.key === "Enter" && player.checkpoint && !player.result && player.chosen.length && !(e.target instanceof HTMLAnchorElement) && !(e.target instanceof HTMLButtonElement && !e.target.closest(".check"))) void player.submit();
     else if (e.key === "r" && player.result && !player.result.correct) player.retry();
     else handled = false;
     if (handled) e.preventDefault();
@@ -58,7 +58,7 @@
       </ol>
     </nav>
 
-    <main class="lesson" aria-labelledby="step-h">
+    <section class="lesson" aria-labelledby="step-h">
       <h3 id="step-h">{step.title}</h3>
       {#if player.error}<p class="error" role="alert">{player.error}</p>{/if}
       <LessonSlot pathId={path.id} {step} nodes={player.nodes} />
@@ -83,7 +83,7 @@
       {#if last && finished}
         <p class="done" role="status">You reached the end of this path. <a href="#/paths">Pick another path</a></p>
       {/if}
-    </main>
+    </section>
 
     <aside class="facts" aria-label="Position and facts">
       <h3>Position</h3>

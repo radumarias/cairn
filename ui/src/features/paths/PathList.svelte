@@ -45,7 +45,7 @@
           <a href={pathHref(p.id)}>
             <span class="t">{p.title}</span>
             <span class="meta">
-              {KIND[p.kind] ?? p.kind} · {p.steps.length} {p.steps.length === 1 ? "step" : "steps"} · about {minutesLabel(totalMinutes(p))}
+              {KIND[p.kind] ?? p.kind} · {p.steps.length} {p.steps.length === 1 ? "step" : "steps"} · {minutesLabel(totalMinutes(p))}
               {#if read}· {read} of {p.steps.length} read{/if}
             </span>
           </a>

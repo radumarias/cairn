@@ -6,7 +6,7 @@ const DONE: ProgressState[] = ["read", "passed", "failed"];
 
 /** The minutes a path takes, in words. */
 export function minutesLabel(minutes: number): string {
-  return minutes < 1 ? "under a minute" : `${minutes} min`;
+  return minutes < 1 ? "under a minute" : `about ${minutes} min`;
 }
 
 export function totalMinutes(path: Pick<Path, "steps">): number {
@@ -89,12 +89,12 @@ export class Player {
     const token = ++this.#token;
     this.loading = true;
     this.error = null;
-    this.answers = {};
-    this.results = {};
     try {
       const [view, rows] = await Promise.all([this.#load(id), this.#api.progress().catch(() => [])]);
       if (token !== this.#token) return;
       this.progress = Object.fromEntries(rows.map((r) => [r.step, r.state]));
+      this.answers = {};
+      this.results = {};
       this.view = view;
       const last = view.path.steps.length - 1;
       await this.goto(Math.max(0, Math.min(at ?? resumeIndex(view.path, this.progress), last)));
@@ -121,7 +121,9 @@ export class Player {
     }
     if (isPathView(found)) return found;
     // A bare path: the nodes its steps name are read one by one; one that fails keeps its id as its label.
-    const ids = found.steps.flatMap((s) => s.focus).filter((n, i, all) => all.indexOf(n) === i);
+    const ids = found.steps
+      .flatMap((s) => [...s.focus, ...(s.checkpoint ? [s.checkpoint.subject, ...s.checkpoint.choices, ...s.checkpoint.expected, ...s.checkpoint.edges.flatMap((e) => [e.source, e.target])] : [])])
+      .filter((n, i, all) => all.indexOf(n) === i);
     const nodes = (await Promise.all(ids.map((n) => this.#api.node(n).catch(() => null)))).filter((n): n is Node => n !== null);
     return { path: found, nodes };
   }
@@ -141,7 +143,9 @@ export class Player {
     if (was === "passed" || was === "failed") return;
     try {
       const p = await this.#api.markRead(step.id);
-      if (token === this.#token) this.progress = { ...this.progress, [step.id]: p.state };
+      // An answer that came back first is not overwritten by the read.
+      const now = this.progress[step.id];
+      if (token === this.#token && now !== "passed" && now !== "failed") this.progress = { ...this.progress, [step.id]: p.state };
     } catch {
       /* progress is a convenience; the path goes on */
     }
@@ -210,6 +214,7 @@ export class Player {
   close() {
     this.#token++;
     this.#srcToken++;
+    this.loading = false;
     this.view = null;
   }
 }
