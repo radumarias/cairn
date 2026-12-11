@@ -103,6 +103,15 @@ static DETECTED: Mutex<Option<Seen>> = Mutex::new(None);
 /// One detection at a time: the requests that wait read the one that ran.
 static DETECTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Whether the last detection of each repository found a ready agent, kept
+/// whatever the outcome, so a read of it never starts an agent CLI.
+static LAST_READY: Mutex<Option<HashMap<PathBuf, bool>>> = Mutex::new(None);
+
+fn last_ready(root: &Path) -> Option<bool> {
+    let seen = LAST_READY.lock().unwrap_or_else(PoisonError::into_inner);
+    seen.as_ref()?.get(root).copied()
+}
+
 fn recent(root: &Path) -> Option<Detected> {
     let seen = DETECTED.lock().unwrap_or_else(PoisonError::into_inner);
     let (at, d) = seen.as_ref()?.get(root)?;
@@ -140,6 +149,11 @@ pub(crate) async fn detect(root: &Path, fresh: bool) -> Detected {
         detections,
         provider,
     };
+    LAST_READY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .insert(root.to_owned(), found.provider.is_some());
     // Only a ready agent is remembered: a developer who signs in or installs
     // one must not wait out the TTL to be believed.
     if found.provider.is_some() {
@@ -176,6 +190,24 @@ pub(crate) async fn provider(root: &Path) -> Option<Arc<dyn Provider>> {
     match set {
         Some(set) => set,
         None => detect(root, false).await.provider,
+    }
+}
+
+/// Whether an agent was ready at the last detection. Cheap: it reads that
+/// result and detects only if none was made yet (once, since a result is kept
+/// whatever it found), so the narration slot can ask on every read.
+pub(crate) async fn agent_ready(root: &Path) -> bool {
+    let set = OVERRIDES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .and_then(|m| m.get(root).cloned());
+    if let Some(set) = set {
+        return set.is_some();
+    }
+    match last_ready(root) {
+        Some(ready) => ready,
+        None => detect(root, false).await.provider.is_some(),
     }
 }
 

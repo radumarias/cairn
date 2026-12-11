@@ -62,7 +62,7 @@
     (async () => {
       try {
         let view = await get("/api/narration", { kind: k, id: i, level: l }, { signal: ctl.signal });
-        if (view.narration === null && gen) {
+        if (view.narration === null && view.agent_ready && gen) {
           // A failed write keeps the empty view: the fallback shows.
           view = await post("/api/narration", { kind: k, id: i, level: l }, { signal: ctl.signal }).catch((e) => {
             if (ctl.signal.aborted) throw e;
@@ -101,7 +101,7 @@
       const view = await post("/api/narration", { kind, id, level: lvl }, { signal: ctl.signal });
       if (ctl.signal.aborted) return;
       vs = { status: "ready", view };
-      if (!view.narration) note = "Nothing was written: no agent is ready, or its answer cited no code. Settings lists the agents.";
+      if (!view.narration) note = "Nothing was written: the agent's answer cited no code.";
       else if (view.stale) note = "The agent could not write it again, so the old explanation stays.";
     } catch (e) {
       if (ctl.signal.aborted) return;
@@ -113,6 +113,8 @@
 
   const narration = $derived(vs.status === "ready" ? vs.view.narration : null);
   const stale = $derived(vs.status === "ready" && vs.view.stale);
+  /** An agent was ready at the server's last detection: otherwise no button offers to ask one. */
+  const canWrite = $derived(vs.status === "ready" && vs.view.agent_ready);
   const hasFallback = $derived(Boolean(fallback.signature || fallback.doc || fallback.summary));
 </script>
 
@@ -121,7 +123,7 @@
     {#if stale}
       <p class="stale">
         <span class="badge">stale</span> The code changed after this was written.
-        <button type="button" class="write" disabled={writing} onclick={write}>{writing ? "Writing..." : "Write it again"}</button>
+        {#if canWrite}<button type="button" class="write" disabled={writing} onclick={write}>{writing ? "Writing..." : "Write it again"}</button>{/if}
       </p>
     {/if}
     {@render heading?.()}
@@ -144,7 +146,7 @@
       {:else if fallback.summary}<p class="doc">{fallback.summary}</p>{/if}
       {#if !hasFallback}<p class="muted">Nothing to show for this yet.</p>{/if}
     {/if}
-    {#if vs.status === "ready" || (vs.status === "failed" && !vs.notFound)}
+    {#if canWrite || (vs.status === "failed" && !vs.notFound)}
       <p><button type="button" class="write" disabled={writing} onclick={write}>{writing ? "Writing..." : "Explain with the agent"}</button></p>
     {/if}
   {/if}

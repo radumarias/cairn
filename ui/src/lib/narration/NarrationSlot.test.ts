@@ -6,6 +6,9 @@ import generated from "../../../../fixtures/api/generateNarration.json?raw";
 import source from "../../../../fixtures/api/getSource.json?raw";
 import NarrationSlot from "./NarrationSlot.svelte";
 
+/** The empty slot as the server sends it when an agent is ready. */
+const emptyReady = empty.replace('"agent_ready": false', '"agent_ready": true');
+
 function serve(get: string, post: string) {
   vi.stubGlobal("fetch", vi.fn(async (u: URL, init?: RequestInit) => {
     const name = u.pathname.split("/").pop();
@@ -29,7 +32,7 @@ it("shows a cached narration and opens the code at a citation", async () => {
 });
 
 it("generates on open when nothing is cached", async () => {
-  serve(empty, generated);
+  serve(emptyReady, generated);
   render(NarrationSlot, { kind: "node", id: "router_router_route" });
   expect(await screen.findByText(/answers a read/)).toBeInTheDocument();
   expect(vi.mocked(fetch).mock.calls.some(([, i]) => (i as RequestInit | undefined)?.method === "POST")).toBe(true);
@@ -78,7 +81,7 @@ it("keeps the old narration and says so when it cannot be written again", async 
 });
 
 it("only reads the cache when told not to generate, and explains on request", async () => {
-  serve(empty, generated);
+  serve(emptyReady, generated);
   render(NarrationSlot, { kind: "node", id: "router_router_route", generate: false, fallback: { doc: "Picks the call." } });
   const explain = await screen.findByRole("button", { name: "Explain with the agent" });
   expect(screen.getByText("Picks the call.")).toBeInTheDocument();
@@ -89,17 +92,17 @@ it("only reads the cache when told not to generate, and explains on request", as
   expect(screen.queryByRole("button", { name: "Explain with the agent" })).toBeNull();
 });
 
-it("says why nothing came of Explain with no agent", async () => {
-  serve(empty, empty);
+it("says why nothing came of Explain when the answer cited no code", async () => {
+  serve(emptyReady, emptyReady);
   render(NarrationSlot, { kind: "node", id: "x", generate: false });
   await fireEvent.click(await screen.findByRole("button", { name: "Explain with the agent" }));
-  expect(await screen.findByText(/no agent is ready/)).toBeInTheDocument();
+  expect(await screen.findByText(/cited no code/)).toBeInTheDocument();
 });
 
 it("shows the code's own words while the agent writes", async () => {
   let answer: (r: Response) => void = () => {};
   vi.stubGlobal("fetch", vi.fn(async (_u: URL, init?: RequestInit) =>
-    init?.method === "POST" ? new Promise<Response>((ok) => (answer = ok)) : new Response(empty)));
+    init?.method === "POST" ? new Promise<Response>((ok) => (answer = ok)) : new Response(emptyReady)));
   render(NarrationSlot, { kind: "node", id: "x", fallback: { doc: "Own words." } });
   expect(await screen.findByText("Own words.")).toBeInTheDocument();
   expect(screen.getByText("Writing the explanation...")).toBeInTheDocument();
@@ -112,7 +115,7 @@ it("shows the code's own words while the agent writes", async () => {
 });
 
 it("offers to ask again after a generate-on-open write gave nothing", async () => {
-  serve(empty, empty);
+  serve(emptyReady, emptyReady);
   render(NarrationSlot, { kind: "node", id: "x" });
   expect(await screen.findByText(/No agent explanation yet/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Explain with the agent" })).toBeInTheDocument();
@@ -131,4 +134,19 @@ it("stays quiet when a cache-only slot cannot be read", async () => {
   expect(await screen.findByText("Own words.")).toBeInTheDocument();
   expect(screen.queryByText(/No explanation available/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Explain with the agent" })).toBeNull();
+});
+
+it("offers no agent when none is ready: no button, no write on open", async () => {
+  serve(empty, generated);
+  render(NarrationSlot, { kind: "node", id: "x", fallback: { doc: "Own words." } });
+  expect(await screen.findByText("Own words.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Explain with the agent" })).toBeNull();
+  expect(vi.mocked(fetch).mock.calls.some(([, i]) => (i as RequestInit | undefined)?.method === "POST")).toBe(false);
+});
+
+it("does not offer to write a stale narration again when no agent is ready", async () => {
+  serve(got.replace('"stale": false', '"stale": true').replace('"agent_ready": true', '"agent_ready": false'), generated);
+  render(NarrationSlot, { kind: "node", id: "router_router_route" });
+  expect(await screen.findByText("stale")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Write it again" })).toBeNull();
 });
