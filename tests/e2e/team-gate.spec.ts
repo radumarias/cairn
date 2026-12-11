@@ -219,7 +219,8 @@ test.describe("Teams gate on rust-notes: a plan from commit to team view, with n
     // Start here points at it too.
     await page.goto(base + "#/start");
     await expect(page.getByText("Your team has a plan for this repository")).toBeVisible();
-    await expect(page.getByRole("link", { name: PLAN.title, exact: true })).toHaveAttribute("href", `#/paths?id=${encodeURIComponent(PLAN.id)}`);
+    await expect(page.getByText(`Your team has a plan for this repository: ${PLAN.title}`)).toBeVisible();
+    await expect(page.getByRole("link", { name: /^(Start|Continue)$/ })).toHaveAttribute("href", `#/paths?id=${encodeURIComponent(PLAN.id)}`);
   });
 
   test("walking the plan in the player shows the notes and the checkpoints", async ({ page }) => {
@@ -441,6 +442,9 @@ test.describe("Teams gate on rust-notes: a plan from commit to team view, with n
     await expect(page).toHaveURL(new RegExp(`${escape(pathHref(PLAN.id, index))}$`));
     await expect(position(page)).toHaveText(`Step ${index + 1} of ${served.steps.length}`);
     await expect(page.getByTestId("step-problem")).toHaveText(/earlier version of this code/);
+    // The player also says the step changed since it was read, and marks it in the list.
+    await expect(page.getByTestId("stale-note")).toContainText("Changed since you last read this.");
+    await expect(page.getByRole("navigation", { name: `Steps of ${PLAN.title}` }).getByRole("listitem").nth(index).locator(".mark")).toHaveText("!");
     await expect(page.getByRole("region", { name: "From your team" })).toContainText(served.steps[index]!.note!);
     await expect.poll(async () => (await progress(page)).find((p) => p.step === EDITED_STEP)?.state).toBe("read");
   });

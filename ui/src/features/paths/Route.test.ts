@@ -179,6 +179,32 @@ describe("player", () => {
     expect(location.hash).toBe(pathHref("follow-request", 1));
   });
 
+  it("marks a stale step in the list and says on the step that it changed", async () => {
+    location.hash = pathHref("follow-request", 1);
+    render(Route, { api: fakeApi({}, [row("follow-request/2", "stale")]) });
+    await screen.findByText("Step 2 of 3");
+    expect(screen.getByTestId("stale-note")).toHaveTextContent("Changed since you last read this.");
+    const link = screen.getAllByRole("link").find((a) => a.textContent?.includes("changed since"))!;
+    expect(link.querySelector(".mark")!.textContent).toBe("!");
+  });
+
+  it("drops the changed notice once the stale step's checkpoint is answered", async () => {
+    location.hash = pathHref("follow-request", 2);
+    render(Route, { api: fakeApi({}, [row("follow-request/3", "stale")]) });
+    await screen.findByText("Step 3 of 3");
+    expect(screen.getByTestId("stale-note")).toBeInTheDocument();
+    await key("1");
+    await key("Enter");
+    await waitFor(() => expect(screen.queryByTestId("stale-note")).toBeNull());
+  });
+
+  it("shows no changed notice on a step that is not stale", async () => {
+    location.hash = pathHref("follow-request", 0);
+    render(Route, { api: fakeApi({}, [row("follow-request/2", "stale")]) });
+    await screen.findByText("Step 1 of 3");
+    expect(screen.queryByTestId("stale-note")).toBeNull();
+  });
+
   it("follows a step link in the URL", async () => {
     location.hash = pathHref("follow-request", 0);
     render(Route, { api: fakeApi() });

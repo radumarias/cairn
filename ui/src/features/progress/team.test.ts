@@ -70,7 +70,8 @@ describe("team view", () => {
     const table = screen.getAllByRole("table")[1]!;
     const rows = within(table).getAllByRole("row");
     expect(rows[0]!.textContent).toContain("Ana");
-    expect(rows[1]!.textContent).toContain("1. Welcome");
+    // A step with no code, no focus and a note is a heading: no number, as in the player.
+    expect(within(rows[1]!).getAllByRole("rowheader")[0]!.textContent).toBe("Welcome");
     expect(within(rows[1]!).getAllByRole("cell").map((c) => c.textContent)).toEqual(["read", "read"]);
     expect(within(rows[2]!).getAllByRole("cell").map((c) => c.textContent)).toEqual(["not read", "changed since"]);
   });

@@ -1,5 +1,6 @@
 <script lang="ts">
   // The files saved under `.cairn/team/`, side by side. Everything from a file is shown as text.
+  import { noteOnly } from "../paths/player.svelte";
   import {
     columns,
     memberStates,
@@ -113,7 +114,7 @@
       <tbody>
         {#each chosen.steps as s, n (n)}
           <tr>
-            <th scope="row">{n + 1}. {s.title}</th>
+            <th scope="row">{noteOnly(s) ? "" : `${n + 1}. `}{s.title}</th>
             {#each members as { states }, i (i)}
               {@const st = cellState(states, s.id)}
               <td data-state={st}>{stateText[st]}</td>
