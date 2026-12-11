@@ -440,8 +440,7 @@ The e2e browser gate stays Linux-only. Windows arm64 waits for demand.
 Proposed issues, in the format of `.github/ISSUE_TEMPLATE/task.md`. They are not
 created yet; numbers P1 to P7 are placeholders until the owner creates them.
 Create them before this note is merged, since merging closes #44 and its acceptance
-and the issues. Waves
-continue from T44 (wave 8): a task is in the wave after its latest blocker. Tasks
+criterion asks for both the note and the issues. Waves continue from T44 (wave 8): a task is in the wave after its latest blocker. Tasks
 that share a file are ordered by a blocker, so no two tasks that can be open at
 the same time own the same path. Waves 11 and 12 are new; their labels do not exist
 yet. Each task also gets a row in PLAN.md's task table when it is created.
