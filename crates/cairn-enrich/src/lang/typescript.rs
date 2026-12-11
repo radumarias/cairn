@@ -44,19 +44,16 @@ impl Language for TypeScript {
             siblings.clear();
             let mut cursor = parent.walk();
             siblings.extend(parent.children(&mut cursor));
-            // `export` wrappers are read through their parent, which knows the
-            // comment above them.
-            if parent.kind() != "export_statement" {
+            if !matches!(parent.kind(), "export_statement" | "ambient_declaration") {
                 for (j, &child) in siblings.iter().enumerate() {
                     let before = &siblings[..j];
-                    let (outer, inner) = match child.kind() {
-                        "export_statement" => match child.child_by_field_name("declaration") {
-                            Some(d) => (child, d),
-                            None => continue,
-                        },
-                        _ => (child, child),
-                    };
-                    symbols.extend(symbols_of(inner, outer, before, src));
+                    // `export`, `declare` and `export declare` wrappers are
+                    // read through here, which knows the comment above them.
+                    let mut inner = child;
+                    while let Some(next) = wrapped(inner) {
+                        inner = next;
+                    }
+                    symbols.extend(symbols_of(inner, child, before, src));
                 }
             }
             for &child in siblings.iter().rev() {
@@ -74,10 +71,22 @@ impl Language for TypeScript {
     }
 }
 
+/// The declaration inside an `export` or `declare` wrapper.
+fn wrapped(node: SyntaxNode<'_>) -> Option<SyntaxNode<'_>> {
+    match node.kind() {
+        "export_statement" => node.child_by_field_name("declaration"),
+        "ambient_declaration" => {
+            let mut cursor = node.walk();
+            node.named_children(&mut cursor).next()
+        }
+        _ => None,
+    }
+}
+
 /// Parses with the TypeScript grammar, or the TSX one when only that reads the
 /// source without errors.
 fn parse(source: &str, name: &'static str) -> Result<Tree, OutlineError> {
-    let mut best: Option<Tree> = None;
+    let mut best: Option<(usize, Tree)> = None;
     for language in [
         tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
         tree_sitter_typescript::LANGUAGE_TSX,
@@ -89,15 +98,38 @@ fn parse(source: &str, name: &'static str) -> Result<Tree, OutlineError> {
         let tree = parser
             .parse(source, None)
             .ok_or(OutlineError::NoTree(name))?;
-        let clean = !tree.root_node().has_error();
-        if best.is_none() || clean {
-            best = Some(tree);
+        let errors = error_count(&tree);
+        if best.as_ref().is_none_or(|(n, _)| errors < *n) {
+            best = Some((errors, tree));
         }
-        if clean {
+        if errors == 0 {
             break;
         }
     }
-    best.ok_or(OutlineError::NoTree(name))
+    best.map(|b| b.1).ok_or(OutlineError::NoTree(name))
+}
+
+/// The number of `ERROR` and missing nodes in a tree; 0 when it is clean.
+fn error_count(tree: &Tree) -> usize {
+    if !tree.root_node().has_error() {
+        return 0;
+    }
+    let mut cursor = tree.walk();
+    let mut count = 0;
+    loop {
+        let node = cursor.node();
+        if node.is_error() || node.is_missing() {
+            count += 1;
+        }
+        if node.has_error() && cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return count;
+            }
+        }
+    }
 }
 
 /// The symbols one statement or member defines. `outer` is `inner` or the
@@ -118,6 +150,9 @@ fn symbols_of(
         | "generator_function_declaration"
         | "function_signature"
         | "function_expression" => NodeKind::Function,
+        "method_signature" if inner.parent().is_some_and(|p| p.kind() == "object_type") => {
+            return Vec::new();
+        }
         "method_definition" | "method_signature" | "abstract_method_signature" => NodeKind::Method,
         "public_field_definition" => {
             if is_function(inner.child_by_field_name("value")) {
@@ -154,6 +189,10 @@ fn declarators(
     before: &[SyntaxNode<'_>],
     src: &[u8],
 ) -> Vec<Symbol> {
+    // Variables local to a function body are not definitions of the file.
+    if decl.parent().is_some_and(|p| p.kind() == "statement_block") {
+        return Vec::new();
+    }
     let mut cursor = decl.walk();
     let mut out = Vec::new();
     for (i, d) in decl
@@ -186,11 +225,12 @@ fn declarators(
             continue;
         };
         // The first declarator of a statement owns the `export const` prefix.
-        let from = if i == 0 { outer } else { d };
-        let mut sym = build(kind, name, d, outer, from, before, src);
-        // A function's signature stops before the arrow's body; a constant
-        // keeps a short value, like the Rust enricher.
-        sym.span = span_of(if i == 0 { outer } else { d });
+        // Later declarators of a statement stand alone: no prefix, no comment.
+        let sym = if i == 0 {
+            build(kind, name, d, outer, outer, before, src)
+        } else {
+            build(kind, name, d, d, d, &[], src)
+        };
         out.push(sym);
     }
     out
@@ -284,7 +324,10 @@ fn leading_doc(
 ) -> Option<(String, u32)> {
     let c = before.last().filter(|c| c.kind() == "comment")?;
     let raw = text(*c, src);
-    if !raw.starts_with("/**") || c.end_position().row + 1 < item.start_position().row {
+    if !raw.starts_with("/**")
+        || raw.len() < 5
+        || c.end_position().row + 1 < item.start_position().row
+    {
         return None;
     }
     // A comment that ends the previous statement's line is that statement's.
@@ -302,7 +345,10 @@ fn leading_doc(
 
 /// A JSDoc comment without `/**`, `*/` and the leading `*` of each line.
 fn clean_jsdoc(raw: &str) -> String {
-    let body = raw.trim_start_matches("/**").trim_end_matches("*/");
+    let body = raw
+        .trim_start_matches("/**")
+        .trim_end_matches("*/")
+        .trim_end_matches('*');
     let lines: Vec<&str> = body
         .lines()
         .map(|l| {
@@ -501,6 +547,36 @@ export default class {}
         );
         assert_eq!(find(&o, "s").kind, NodeKind::Method);
         assert_eq!(find(&o, "v").kind, NodeKind::Method);
+    }
+
+    #[test]
+    fn ambient_declarations_and_local_names() {
+        let o = outline(
+            "/** Parses. */\nexport declare function parse(x: string): number;\ndeclare class K { m(): void }\n/**/\nfunction p() {}\n/** The limit. */\nexport const A = 1, B = 2;\nfunction outer(cb: { done(): void }) {\n  const local = () => 1;\n}\n",
+        );
+        let parse = find(&o, "parse");
+        assert_eq!(parse.doc.as_deref(), Some("Parses."));
+        assert_eq!(
+            parse.signature.as_deref(),
+            Some("export declare function parse(x: string): number")
+        );
+        assert_eq!(parse.head.start, 1);
+        assert_eq!(find(&o, "K").signature.as_deref(), Some("declare class K"));
+        assert_eq!(find(&o, "p").doc, None);
+        assert_eq!(find(&o, "A").doc.as_deref(), Some("The limit."));
+        assert_eq!(find(&o, "B").doc, None);
+        assert_eq!(find(&o, "B").head, find(&o, "B").span);
+        let names: Vec<_> = o.symbols.iter().flat_map(|s| s.names.clone()).collect();
+        assert!(!names.contains(&"local".to_owned()) && !names.contains(&"done".to_owned()));
+    }
+
+    #[test]
+    fn jsx_with_a_syntax_error_is_still_read_as_tsx() {
+        let o = outline(
+            "const x = ;\nexport function App() {\n  return <div className=\"a\">hi</div>;\n}\nexport function B() {}\n",
+        );
+        assert_eq!(find(&o, "App").kind, NodeKind::Function);
+        assert_eq!(find(&o, "B").kind, NodeKind::Function);
     }
 
     #[test]
