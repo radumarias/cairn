@@ -48,6 +48,16 @@ describe("progress model", () => {
     } as unknown as ProgressData;
     expect(continueStep(d)?.stepId).toBe("orientation/1");
   });
+  it("treats a failed checkpoint as not done", () => {
+    const r = {
+      ...report,
+      progress: report.progress.map((p) =>
+        p.step === "follow-request/2" ? { ...p, state: "failed" } : p,
+      ),
+    };
+    const d = { ...data, report: r } as unknown as ProgressData;
+    expect(continueStep(d)?.stepId).toBe("follow-request/2");
+  });
   it("says stale over read for a node", () => {
     const n = nodeStates(data);
     expect(n.get("server_handle")).toBe("stale");

@@ -56,7 +56,7 @@ export function steps({ report, paths }: ProgressData): StepRef[] {
 export const staleSteps = (d: ProgressData): StepRef[] =>
   steps(d).filter((s) => s.state === "stale");
 
-/** Where Continue goes: the first stale step, else the first step not yet read; null when all are done. */
+/** Where Continue goes: the first stale step, else the first step not yet read or failed; null when all are done. */
 export function continueStep(d: ProgressData): StepRef | null {
   const all = steps(d);
   return (
@@ -71,7 +71,11 @@ export function nodeStates(d: ProgressData): Map<string, NodeState> {
   const out = new Map<string, NodeState>();
   for (const s of steps(d)) {
     const next: NodeState =
-      s.state === "stale" ? "stale" : s.state === "unread" ? "unread" : "read";
+      s.state === "stale"
+        ? "stale"
+        : s.state === "unread" || s.state === "failed"
+          ? "unread"
+          : "read";
     for (const n of s.focus) {
       const cur = out.get(n);
       if (cur === "stale" || (cur === "read" && next === "unread")) continue;
