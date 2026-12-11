@@ -70,6 +70,48 @@ enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+    /// Start, check and pin onboarding plans (`.cairn/plans/<name>.toml`).
+    Plan {
+        #[command(subcommand)]
+        command: PlanCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum PlanCommand {
+    /// Write a starting plan, `.cairn/plans/<name>.toml`; never overwrites.
+    New {
+        /// The plan's name: lower-case letters, digits and `-`.
+        name: String,
+        /// Repository.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Check every plan against the code. Exit 1 on an unreadable plan or a missing target.
+    Check {
+        /// Repository.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Also fail on an outdated note.
+        #[arg(long)]
+        strict: bool,
+    },
+    /// Write the current hash of the code into `content_hash` of notes.
+    ///
+    /// With no step named: the steps with a note and no pin yet. With step
+    /// ids: those steps, outdated or not. With --all: every step with a note.
+    Pin {
+        /// The plan's name.
+        plan: String,
+        /// Steps to pin.
+        steps: Vec<String>,
+        /// Pin every step with a note.
+        #[arg(long, conflicts_with = "steps")]
+        all: bool,
+        /// Repository.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
 }
 
 /// Doctor already printed its findings; only the exit code is left.
@@ -116,6 +158,20 @@ fn run(cli: Cli) -> Result<()> {
             dev,
         } => commands::serve::run(&engine, &path, &ServeOptions { port, no_open, dev }),
         Command::Bake { path } => commands::bake::run(&engine, &path),
+        Command::Plan { command } => match command {
+            PlanCommand::New { name, repo } => commands::plan::new(&engine, &repo, &name),
+            PlanCommand::Check { repo, strict } => commands::plan::check(&engine, &repo, strict),
+            PlanCommand::Pin {
+                plan,
+                steps,
+                all,
+                repo,
+            } => commands::plan::pin(
+                &engine,
+                &repo,
+                &commands::plan::PinArgs { plan, steps, all },
+            ),
+        },
     }
 }
 

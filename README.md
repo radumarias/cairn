@@ -65,6 +65,19 @@ A captioned walkthrough is recorded by `tests/e2e/demo/record.ts`.
 
 Every command except `doctor`, `--help` and `--version` exits with code 3 and the install hint when graphify is missing or too old.
 
+## Working as a team
+
+A lead can give newcomers an onboarding plan as files in the repository. There is no server and no account.
+
+1. The lead runs `cairn plan new onboarding`, edits `.cairn/plans/onboarding.toml`, runs `cairn plan check` and commits the file. `cairn plan pin onboarding` records the code each note was written for, so `check` can warn when the code has moved on. With an agent installed the lead may also walk the plan once and run `cairn bake`, so the lessons come along.
+2. A newcomer clones the repository and runs `cairn serve`. The plan is first on the Paths page. Their progress stays in their own `.cairn/cairn.db`.
+3. When asked, the newcomer opens Progress, chooses Export, reads what the file holds, saves it and sends it to the lead.
+4. The lead saves the files under `.cairn/team/` and opens the team view from the Progress page.
+
+`cairn plan check` prints `<file>:<line>: <message>` for each problem and exits 1 when a plan is unreadable or points at code that is not there, so a team can run it in CI. An outdated note is a warning; `--strict` makes it fail too. `cairn bake` and `cairn serve` report problems in plans and carry on.
+
+If the repository's `.gitignore` has the line `.cairn/`, change it to `.cairn/*` and add `!.cairn/plans/` and `!.cairn/bundle/` below it: git cannot re-include a file under an ignored directory. `.cairn/team/` is kept out of git once `cairn serve` has run.
+
 ## Development
 
 ```bash

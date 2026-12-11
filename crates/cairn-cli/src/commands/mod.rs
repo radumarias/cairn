@@ -3,6 +3,7 @@
 pub mod bake;
 pub mod build;
 pub mod doctor;
+pub mod plan;
 pub mod serve;
 
 use std::path::Path;

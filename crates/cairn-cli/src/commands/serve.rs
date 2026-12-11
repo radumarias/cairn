@@ -120,6 +120,10 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
     } = prepared;
     super::bake::import_bundle(&repo);
     let snapshot = Snapshot::build(&repo, graph).context("cannot build the server snapshot")?;
+    let (_, plans) = super::plan::compose(&repo, &snapshot);
+    for line in super::plan::serve_lines(&plans) {
+        eprintln!("{line}");
+    }
     let state = AppState::new(repo, snapshot);
     let serve_config = ServeConfig {
         port: options.port.or(config.serve.port),

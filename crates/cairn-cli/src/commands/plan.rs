@@ -1,0 +1,462 @@
+//! `cairn plan`: start, check and pin onboarding plans
+//! (`.cairn/plans/<name>.toml`, see `docs/design/teams.md`).
+//!
+//! Everything printed from a plan file or from the graph goes through
+//! [`escape`] first: the repository may be a stranger's.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write as _;
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use cairn_core::{NodeId, Path as CorePath, PlanProblemKind};
+use cairn_graph::engine::Engine;
+use cairn_paths::generators::{
+    CORE_ABSTRACTIONS_ID, Curriculum, ORIENTATION_ID, follow_request::FOLLOW_REQUEST_ID,
+};
+use cairn_paths::plans::{
+    self, ComposedPlan, Composer, Entry, PLANS_DIR, PlanInput, Unpinnable, is_valid_name,
+    read_plans,
+};
+use cairn_server::Snapshot;
+use cairn_store::bundle::looks_private;
+use toml_edit::{DocumentMut, Item, Value};
+
+use super::build::load;
+
+/// How many plans with problems the `bake` line names.
+const BAKE_NAMES: usize = 3;
+
+/// Escapes every character outside printable ASCII (and the backslash), so
+/// text from a plan file or the graph cannot drive the terminal.
+pub fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            ' '..='~' => out.push(c),
+            _ => {
+                let _ = write!(out, "{}", c.escape_unicode());
+            }
+        }
+    }
+    out
+}
+
+/// The plans of `repo`, read and composed over `snapshot` as `serve` serves
+/// them.
+pub fn compose(repo: &Path, snapshot: &Snapshot) -> (Vec<PlanInput>, Vec<ComposedPlan>) {
+    let lookup = |id: &NodeId| snapshot.node(id);
+    let curriculum = Curriculum::new(snapshot.graph(), snapshot.hierarchy(), snapshot.areas())
+        .with_nodes(&lookup)
+        .with_repo(repo);
+    let generated: Vec<CorePath> = curriculum.paths().into_iter().map(|g| g.path).collect();
+    let inputs = read_plans(repo);
+    let composed = Composer::new(&curriculum, &generated).compose_all(&inputs);
+    (inputs, composed)
+}
+
+/// Whether the plan has a problem that makes `cairn plan check` fail.
+fn has_error(plan: &ComposedPlan) -> bool {
+    plan.path
+        .problems
+        .iter()
+        .any(|p| p.kind != PlanProblemKind::NoteOutdated)
+}
+
+/// The text of a problem, as `cairn_paths::plans` words it, escaped.
+fn problem_text(plan: &ComposedPlan, i: usize) -> String {
+    let at = &plan.diagnostics[i];
+    // The message of an unreadable plan starts with its line already.
+    let text = at
+        .reason
+        .map_or_else(|| plan.path.problems[i].message.clone(), |r| r.to_string());
+    escape(&text)
+}
+
+/// One line per plan with a problem, for `cairn serve`'s start.
+pub fn serve_lines(plans: &[ComposedPlan]) -> Vec<String> {
+    plans
+        .iter()
+        .filter(|p| !p.path.problems.is_empty())
+        .map(|p| {
+            let n = p.path.problems.len();
+            format!(
+                "warning: plan {}: {n} problem{}: {} (run `cairn plan check`)",
+                escape(&p.file),
+                if n == 1 { "" } else { "s" },
+                problem_text(p, 0)
+            )
+        })
+        .collect()
+}
+
+/// The one line about the plans for `cairn bake`.
+pub fn bake_line(plans: &[ComposedPlan]) -> String {
+    if plans.is_empty() {
+        return "plans: none".to_owned();
+    }
+    let bad: Vec<&ComposedPlan> = plans
+        .iter()
+        .filter(|p| !p.path.problems.is_empty())
+        .collect();
+    let mut line = format!("plans: {}, {} with problems", plans.len(), bad.len());
+    if !bad.is_empty() {
+        let names: Vec<String> = bad
+            .iter()
+            .take(BAKE_NAMES)
+            .map(|p| escape(&p.file))
+            .collect();
+        let _ = write!(line, " ({}", names.join(", "));
+        if bad.len() > BAKE_NAMES {
+            let _ = write!(line, ", and {} more", bad.len() - BAKE_NAMES);
+        }
+        line.push(')');
+        line.push_str("; run `cairn plan check`");
+    }
+    line
+}
+
+/// `.cairn` and `.cairn/plans` must be real directories or absent; a link is
+/// never followed for writing.
+fn check_writable_dirs(repo: &Path) -> Result<()> {
+    for (rel, shown) in [(".cairn", ".cairn"), (".cairn/plans", PLANS_DIR)] {
+        match fs::symlink_metadata(repo.join(rel)) {
+            Ok(m) if m.file_type().is_symlink() => {
+                bail!("{shown} is a symbolic link; refusing to write behind it")
+            }
+            Ok(m) if !m.is_dir() => bail!("{shown} is not a directory"),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e).with_context(|| format!("cannot look at {shown}")),
+        }
+    }
+    Ok(())
+}
+
+fn check_name(name: &str) -> Result<()> {
+    if is_valid_name(name) {
+        Ok(())
+    } else {
+        bail!(
+            "a plan's name is lower-case letters, digits and `-`, starts with a letter or a digit, \
+             and has at most {} characters",
+            plans::MAX_NAME_CHARS
+        )
+    }
+}
+
+/// `cairn plan new`.
+pub fn new(engine: &Engine, repo: &Path, name: &str) -> Result<()> {
+    check_name(name)?;
+    let repo_root = repo
+        .canonicalize()
+        .with_context(|| format!("cannot open repository {}", repo.display()))?;
+    check_writable_dirs(&repo_root)?;
+    let prepared = load(engine, &repo_root)?;
+    let snapshot =
+        Snapshot::build(&prepared.repo, prepared.graph).context("cannot build the snapshot")?;
+    let lookup = |id: &NodeId| snapshot.node(id);
+    let curriculum = Curriculum::new(snapshot.graph(), snapshot.hierarchy(), snapshot.areas())
+        .with_nodes(&lookup)
+        .with_repo(&prepared.repo);
+    let generated: Vec<String> = curriculum
+        .paths()
+        .into_iter()
+        .map(|g| g.path.id.to_string())
+        .collect();
+    let text = template(name, &generated);
+
+    let dir = prepared.repo.join(PLANS_DIR);
+    fs::create_dir_all(&dir).with_context(|| format!("cannot create {PLANS_DIR}"))?;
+    // The directories were just made or checked; look again in case one was
+    // swapped for a link in between.
+    check_writable_dirs(&prepared.repo)?;
+    let file = dir.join(format!("{name}.toml"));
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                anyhow::anyhow!("{PLANS_DIR}/{name}.toml exists; not overwriting it")
+            } else {
+                anyhow::Error::new(e).context(format!("cannot write {PLANS_DIR}/{name}.toml"))
+            }
+        })?;
+    f.write_all(text.as_bytes())
+        .with_context(|| format!("cannot write {PLANS_DIR}/{name}.toml"))?;
+    println!("wrote {PLANS_DIR}/{name}.toml");
+    println!("edit it, then run `cairn plan check`");
+    Ok(())
+}
+
+/// The starting file: an `include` for each generated path that exists and a
+/// commented example of every other kind of entry.
+fn template(name: &str, generated: &[String]) -> String {
+    let mut s = format!("format = 1\ntitle = \"{name}\"\n\n");
+    for id in [ORIENTATION_ID, CORE_ABSTRACTIONS_ID, FOLLOW_REQUEST_ID] {
+        if generated.iter().any(|g| g == id) {
+            let _ = write!(s, "[[step]]\ninclude = \"{id}\"\n\n");
+        }
+    }
+    s.push_str(
+        "# More entries, in reading order. Remove the leading `# ` to use one.\n\
+         \n\
+         # A step with only a note.\n\
+         # [[step]]\n\
+         # id = \"welcome\"\n\
+         # title = \"Welcome\"\n\
+         # note = \"Start here.\"\n\
+         \n\
+         # A symbol in a file, with your note. `cairn plan pin` records the code it was written for.\n\
+         # [[step]]\n\
+         # id = \"the-store\"\n\
+         # file = \"src/store.rs\"\n\
+         # symbol = \"Store\"\n\
+         # note = \"Everything that persists goes through this.\"\n\
+         \n\
+         # A whole file.\n\
+         # [[step]]\n\
+         # id = \"errors\"\n\
+         # file = \"src/error.rs\"\n\
+         \n\
+         # The deep dive of the area that holds a file.\n\
+         # [[step]]\n\
+         # include = \"area-deep-dive\"\n\
+         # file = \"src/service.rs\"\n",
+    );
+    s
+}
+
+/// `cairn plan check`. Prints the problems; an error when the exit code is 1.
+pub fn check(engine: &Engine, repo: &Path, strict: bool) -> Result<()> {
+    let prepared = load(engine, repo)?;
+    let snapshot =
+        Snapshot::build(&prepared.repo, prepared.graph).context("cannot build the snapshot")?;
+    let (inputs, composed) = compose(&prepared.repo, &snapshot);
+    let root = prepared.repo.to_str();
+    let (mut errors, mut warnings) = (0usize, 0usize);
+    for (input, plan) in inputs.iter().zip(&composed) {
+        let file = escape(&plan.file);
+        for (i, problem) in plan.path.problems.iter().enumerate() {
+            let at = &plan.diagnostics[i];
+            let line = at.line.unwrap_or(1);
+            let text = problem_text(plan, i);
+            if problem.kind == PlanProblemKind::NoteOutdated {
+                warnings += 1;
+                println!("{file}:{line}: warning: {text}");
+            } else {
+                errors += 1;
+                println!("{file}:{line}: {text}");
+            }
+            for e in &at.elsewhere {
+                let mut s = format!("  suggestion: the same name is in {}", escape(&e.file));
+                if let Some(sym) = &e.symbol {
+                    let _ = write!(s, " as `{}`", escape(sym));
+                }
+                if let Some(l) = e.line {
+                    let _ = write!(s, " (line {l})");
+                }
+                println!("{s}");
+            }
+        }
+        for r in &plan.remarks {
+            println!("{file}:{}: remark: {}", r.line, escape(&r.message));
+        }
+        if let Ok(parsed) = &input.plan {
+            for entry in &parsed.entries {
+                if let Entry::Own(own) = entry
+                    && own.note.as_deref().is_some_and(|n| looks_private(n, root))
+                {
+                    warnings += 1;
+                    println!(
+                        "{file}:{}: warning: the note holds an absolute path or an email address; it will be committed",
+                        own.line
+                    );
+                }
+            }
+        }
+    }
+    let failed = composed.iter().filter(|p| has_error(p)).count();
+    println!(
+        "plans: {}, {errors} problem{}, {warnings} warning{}",
+        composed.len(),
+        if errors == 1 { "" } else { "s" },
+        if warnings == 1 { "" } else { "s" },
+    );
+    if failed > 0 || (strict && warnings > 0) {
+        bail!("the plans have problems");
+    }
+    Ok(())
+}
+
+/// Which steps `cairn plan pin` is asked for.
+#[derive(Debug, Clone, Default)]
+pub struct PinArgs {
+    /// The plan's name.
+    pub plan: String,
+    /// The step ids named; empty for the default form.
+    pub steps: Vec<String>,
+    /// `--all`.
+    pub all: bool,
+}
+
+/// `cairn plan pin`.
+pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
+    check_name(&args.plan)?;
+    let repo_root = repo
+        .canonicalize()
+        .with_context(|| format!("cannot open repository {}", repo.display()))?;
+    check_writable_dirs(&repo_root)?;
+    let rel = format!("{PLANS_DIR}/{}.toml", args.plan);
+    let path = repo_root.join(&rel);
+    match fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_file() => {}
+        Ok(_) => bail!("{rel} is not a regular file"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!("there is no plan {rel}"),
+        Err(e) => return Err(e).with_context(|| format!("cannot look at {rel}")),
+    }
+    let prepared = load(engine, &repo_root)?;
+    let snapshot =
+        Snapshot::build(&prepared.repo, prepared.graph).context("cannot build the snapshot")?;
+    let lookup = |id: &NodeId| snapshot.node(id);
+    let curriculum = Curriculum::new(snapshot.graph(), snapshot.hierarchy(), snapshot.areas())
+        .with_nodes(&lookup)
+        .with_repo(&prepared.repo);
+    let generated: Vec<CorePath> = curriculum.paths().into_iter().map(|g| g.path).collect();
+    let input = read_plans(&prepared.repo)
+        .into_iter()
+        .find(|i| i.name.as_deref() == Some(args.plan.as_str()))
+        .with_context(|| format!("there is no plan {rel}"))?;
+    let parsed = match &input.plan {
+        Ok(p) => p,
+        Err(e) => bail!("{rel} is unreadable: {}", escape(&e.to_string())),
+    };
+    let pins = Composer::new(&curriculum, &generated).pin(&args.plan, parsed);
+
+    // Which steps this form is about.
+    let mut chosen = Vec::new();
+    if args.steps.is_empty() {
+        for p in &pins {
+            if args.all || p.pinned.is_none() {
+                chosen.push(p);
+            } else if p.is_outdated() {
+                println!(
+                    "outdated: step `{}` is pinned to code that has changed; read its note again, then run `cairn plan pin {} {}`",
+                    escape(&p.id),
+                    args.plan,
+                    escape(&p.id)
+                );
+            }
+        }
+    } else {
+        for id in &args.steps {
+            match pins.iter().find(|p| &p.id == id) {
+                Some(p) => chosen.push(p),
+                None => bail!("{rel} has no step `{}` with a note", escape(id)),
+            }
+        }
+    }
+
+    let mut writes: Vec<(&str, &str)> = Vec::new();
+    for p in &chosen {
+        match &p.hash {
+            Ok(h) => writes.push((p.id.as_str(), h.as_str())),
+            Err(Unpinnable::TargetMissing) => println!(
+                "skipped: step `{}` (line {}): its file or symbol was not found",
+                escape(&p.id),
+                p.line
+            ),
+            Err(Unpinnable::NoHash) => println!(
+                "skipped: step `{}` (line {}): its code has no hash (it is not enriched)",
+                escape(&p.id),
+                p.line
+            ),
+        }
+    }
+    if writes.is_empty() {
+        if pins.iter().all(|p| p.hash.is_err()) {
+            println!("nothing can be pinned: no step with a note has a hash");
+        } else {
+            println!("nothing to pin");
+        }
+        return Ok(());
+    }
+
+    let text = fs::read_to_string(&path).with_context(|| format!("cannot read {rel}"))?;
+    let updated = write_hashes(&text, &writes)?;
+    // What is written must still be a plan, and the hashes the ones asked for.
+    plans::parse(&updated).map_err(|e| anyhow::anyhow!("pinning would break {rel}: {e}"))?;
+    // A link may have appeared while the graph was loading.
+    check_writable_dirs(&prepared.repo)?;
+    match fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_file() => {}
+        _ => bail!("{rel} is not a regular file"),
+    }
+    fs::write(&path, updated).with_context(|| format!("cannot write {rel}"))?;
+    for (id, hash) in &writes {
+        println!("pinned: step `{}` to {hash}", escape(id));
+    }
+    Ok(())
+}
+
+/// Sets `content_hash` on the `[[step]]` entries with these ids, changing
+/// nothing else in the text.
+fn write_hashes(text: &str, writes: &[(&str, &str)]) -> Result<String> {
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|_| anyhow::anyhow!("the plan file cannot be edited"))?;
+    let steps = doc
+        .get_mut("step")
+        .and_then(Item::as_array_of_tables_mut)
+        .context("the plan file has no steps")?;
+    for (id, hash) in writes {
+        let table = steps
+            .iter_mut()
+            .find(|t| t.get("id").and_then(Item::as_str) == Some(id))
+            .with_context(|| format!("step `{}` is not in the file", escape(id)))?;
+        let mut value = Value::from(*hash);
+        if let Some(old) = table.get("content_hash").and_then(Item::as_value) {
+            // Keep the spacing and the comment after the old value.
+            *value.decor_mut() = old.decor().clone();
+        } else {
+            // A fresh key goes after the last one, its value spaced as usual.
+            value.decor_mut().set_prefix(" ");
+        }
+        table.insert("content_hash", Item::Value(value));
+    }
+    Ok(doc.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_leaves_printable_ascii_and_escapes_the_rest() {
+        assert_eq!(escape("src/a b.rs"), "src/a b.rs");
+        assert_eq!(
+            escape("a\u{1b}[31m\n\u{202e}é"),
+            "a\\u{1b}[31m\\u{a}\\u{202e}\\u{e9}"
+        );
+        assert_eq!(escape("a\\b"), "a\\\\b");
+    }
+
+    #[test]
+    fn bake_line_counts_and_names_plans_with_problems() {
+        assert_eq!(bake_line(&[]), "plans: none");
+        assert!(serve_lines(&[]).is_empty());
+    }
+
+    #[test]
+    fn write_hashes_adds_and_replaces_in_place() {
+        let text = "title = \"t\"\n\n# c\n[[step]]\nid = \"a\" # x\nnote = \"n\"\n\n[[step]]\nid = \"b\"\nnote = \"n\"\ncontent_hash = \"old\" # keep\n";
+        let out = write_hashes(text, &[("a", "h1"), ("b", "h2")]).unwrap();
+        assert_eq!(
+            out,
+            "title = \"t\"\n\n# c\n[[step]]\nid = \"a\" # x\nnote = \"n\"\ncontent_hash = \"h1\"\n\n[[step]]\nid = \"b\"\nnote = \"n\"\ncontent_hash = \"h2\" # keep\n"
+        );
+    }
+}
