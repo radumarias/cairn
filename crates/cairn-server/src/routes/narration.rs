@@ -60,6 +60,7 @@ struct NarrationView {
     slot: NarrationSlot,
     narration: Option<Narration>,
     stale: bool,
+    agent_ready: bool,
 }
 
 fn internal(e: impl ToString) -> Error {
@@ -229,6 +230,7 @@ async fn get_narration(
         slot,
         narration: found.narration().cloned(),
         stale,
+        agent_ready: false,
     }))
 }
 
@@ -272,6 +274,7 @@ async fn generate_narration(
                 slot,
                 narration: None,
                 stale: false,
+                agent_ready: false,
             }));
         }
     }
@@ -289,6 +292,7 @@ async fn generate_narration(
         slot: slot.clone(),
         narration: found.narration().cloned(),
         stale: found.is_stale(),
+        agent_ready: false,
     };
     // A narration of the code as it is needs no agent, not even to find one.
     if matches!(cached, Lookup::Fresh(_)) {
@@ -311,6 +315,7 @@ async fn generate_narration(
             slot,
             narration: Some(n.clone()),
             stale: false,
+            agent_ready: false,
         })),
         // The agent could not write a new one: an old lesson beats none.
         None => Ok(Json(view(&cached))),

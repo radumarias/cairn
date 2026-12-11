@@ -4,5 +4,6 @@
     "id": "router_router_route"
   },
   "narration": null,
-  "stale": false
+  "stale": false,
+  "agent_ready": false
 }

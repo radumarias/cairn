@@ -38,7 +38,7 @@ export const httpTourApi: TourApi = {
       const v = await get("/api/narration", { kind: slot.kind, id: slot.id });
       return { narration: v.narration, stale: v.stale };
     } catch {
-      return { narration: null, stale: false };
+      return { narration: null, stale: false, agent_ready: false };
     }
   },
 };
