@@ -57,7 +57,7 @@ fn dir_and_largest(tree: &Hierarchy, draft: &Draft) -> Option<String> {
         return None;
     }
     let dir = common_dir(tree, &draft.members)?;
-    // The largest member with code; the earliest wins a tie, as for the area's id.
+    // The largest member with code, before any without; the earliest wins a tie.
     let largest = draft
         .members
         .iter()

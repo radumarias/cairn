@@ -122,12 +122,16 @@ fn open(graph: &Graph, tree: &Hierarchy, units: &mut Vec<Unit>, at: usize) {
 /// Cuts the tree into units that together hold every code node, at most
 /// [`MAX_UNITS`] of them.
 ///
-/// The largest openable unit is opened until there are [`MAX_AREAS`] units;
+/// The largest openable unit is opened until there are [`MAX_AREAS`] units
+/// with code;
 /// then the most impure one (by graphify's communities) while it is impure
 /// enough and its children fit. Files are never opened.
 pub(crate) fn cut(graph: &Graph, tree: &Hierarchy) -> Vec<Unit> {
     let mut units: Vec<Unit> = vec![vec![0]];
-    while units.len() < MAX_AREAS {
+    // Units with no code (manifests, CI files) fold into code later, so they
+    // do not count towards the areas the first openings aim for.
+    let with_code = |units: &[Unit]| units.iter().filter(|u| unit_has_code(tree, u)).count();
+    while with_code(&units) < MAX_AREAS && units.len() < MAX_UNITS {
         let best = (0..units.len())
             .filter_map(|k| openable(tree, &units[k]).map(|i| (k, i)))
             .max_by(|&(_, a), &(_, b)| tree.size_at(a).cmp(&tree.size_at(b)).then(b.cmp(&a)));
@@ -229,7 +233,7 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<
     // Manifests, CI files and other code-free units go with the code beside them.
     if groups.iter().any(|g| g.code) {
         while let Some(f) = (0..groups.len()).find(|&g| !groups[g].code) {
-            let pair = nearest_to(tree, &chains, &groups, f, true);
+            let pair = nearest_to(tree, &chains, &groups, f, true, too_big);
             join(&mut groups, &mut edges, pair);
         }
     }
@@ -299,7 +303,7 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<
             .min_by_key(|&g| (groups[g].size, g))
         {
             // Towards MIN_AREAS: a stray joins its neighbour in the tree.
-            nearest_to(tree, &chains, &groups, s, false)
+            nearest_to(tree, &chains, &groups, s, false, too_big)
         } else {
             // Then the best-tied pair by affinity / min(size_a, size_b),
             // while it is tied strongly enough.
@@ -368,18 +372,21 @@ fn anchor<'a>(chains: &'a [Vec<usize>], group: &Group) -> &'a [usize] {
 }
 
 /// Group `small` and the group nearest to it in the module tree, the lower
-/// index first: the deepest common ancestor of any two of their units; among
-/// equally near groups the largest when that ancestor is a directory or
-/// package, so that the strays of one directory do not gather into an area
-/// of their own, and the smallest when it is only the repository or its root
-/// package; then the earliest. With `code`, groups with code come before any
-/// other, so a code-free unit never makes an area on its own.
+/// index first. Joins that keep the group within half the code (`too_big`)
+/// come first while there are any; with `code`, groups with code come next,
+/// so a code-free unit never makes an area on its own. Then the deepest
+/// common ancestor of any two of their units, and a group that sits inside it
+/// before one spread above it, the nearest first. Among the rest, the largest
+/// when that ancestor is a directory or package, so that the strays of one
+/// directory do not gather into an area of their own, and the smallest when
+/// it is only the repository or its root package; then the earliest.
 fn nearest_to(
     tree: &Hierarchy,
     chains: &[Vec<usize>],
     groups: &[Group],
     small: usize,
     code: bool,
+    too_big: impl Fn(u64) -> bool,
 ) -> (usize, usize) {
     // The deepest item shared by a unit of `g` and a unit of `small`, as its
     // depth and the item.
@@ -395,13 +402,20 @@ fn nearest_to(
         }
         best
     };
-    // Groups with code when asked, then the deepest shared item, then the
-    // group that sits nearest to it.
+    // A group the join keeps within half the code, when there is one; groups
+    // with code when asked; the deepest shared item; then a group that sits
+    // inside that item before one spread above it, the nearest first.
+    let any_fits =
+        (0..groups.len()).any(|g| g != small && !too_big(groups[g].size + groups[small].size));
     let key = |g: usize| {
+        let (depth, _) = near(g);
+        let at = anchor(chains, &groups[g]).len();
         (
+            !any_fits || !too_big(groups[g].size + groups[small].size),
             code && groups[g].code,
-            near(g).0,
-            std::cmp::Reverse(anchor(chains, &groups[g]).len()),
+            depth,
+            at >= depth,
+            std::cmp::Reverse(at),
         )
     };
     let others = (0..groups.len()).filter(|&g| g != small);

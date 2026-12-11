@@ -693,3 +693,92 @@ fn a_real_workspace_rolls_up_by_crate_into_balanced_areas() {
         assert_eq!(first, dump(&build(&json.shuffled(seed), &packages).1));
     }
 }
+
+/// Manifests and other code-free files at the root do not count towards the
+/// areas the cut aims for: a crate with many of them still has its `src/`
+/// opened into five to nine areas, and none of them is an area of its own.
+#[test]
+fn code_free_files_do_not_stop_the_cut() {
+    let mut j = GraphJson::new();
+    for path in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "README.md",
+        "rustfmt.toml",
+        "deny.toml",
+        ".github/workflows/ci.yml",
+        "docs/guide.md",
+    ] {
+        j.file(path, Some(90));
+    }
+    for d in 0..6u32 {
+        for f in 0..3u32 {
+            // One community: nothing in `src/` is impure enough to open.
+            let path = format!("src/d{d}/f{f}.rs");
+            let file = j.file(&path, Some(0));
+            for k in 0..4 {
+                let s = j.sym(&format!("d{d}f{f}s{k}"), "s()", &path, 2 + k, Some(0));
+                j.edge(&file, &s, "contains", "EXTRACTED");
+            }
+        }
+    }
+    j.file("tests/it.rs", Some(7));
+    let g = j.graph();
+    let (tree, areas) = build(&g, &[String::new()].into());
+    assert_sound(&g, &tree, &areas);
+    let n = areas.areas.len();
+    assert!(
+        (MIN_AREAS..=MAX_AREAS).contains(&n),
+        "{n} areas: {}",
+        dump(&areas)
+    );
+    for a in &areas.areas {
+        assert!(
+            a.members
+                .iter()
+                .any(|m| m.as_str().contains("src/") || m.as_str().contains("tests")),
+            "{} holds no code",
+            a.name
+        );
+    }
+}
+
+/// A stray never pushes the group it joins past half the code while another
+/// group could take it.
+#[test]
+fn a_stray_does_not_push_an_area_past_half() {
+    let mut j = GraphJson::new();
+    let mut add = |path: &str, syms: u32, community: u32| {
+        let file = j.file(path, Some(community));
+        for k in 0..syms {
+            let s = j.sym(
+                &format!("{}{k}", path.replace(['/', '.'], "_")),
+                "s()",
+                path,
+                2 + k,
+                Some(community),
+            );
+            j.edge(&file, &s, "contains", "EXTRACTED");
+        }
+    };
+    // `big/core.rs` holds just under half; the stray sits beside it.
+    add("big/core.rs", 104, 0);
+    add("big/stray.rs", 4, 9);
+    for (c, dir) in ["a", "b", "c", "d", "e"].iter().enumerate() {
+        for f in 0..4 {
+            add(&format!("{dir}/f{f}.rs"), 4, c as u32 + 1);
+        }
+    }
+    let g = j.graph();
+    let (tree, areas) = build(&g, &BTreeSet::new());
+    assert_sound(&g, &tree, &areas);
+    let total: u32 = areas.areas.iter().map(|a| a.size).sum();
+    for a in &areas.areas {
+        assert!(
+            a.size * 2 <= total,
+            "{} holds {} of {total}",
+            a.name,
+            a.size
+        );
+    }
+}

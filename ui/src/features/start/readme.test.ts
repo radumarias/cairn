@@ -30,3 +30,19 @@ it("keeps markup as text and is empty without prose", () => {
   expect(firstParagraph("a <b>bold</b> claim")).toBe("a bold claim");
   expect(firstParagraph("snake_case_name stays")).toBe("snake_case_name stays");
 });
+
+it("skips underlined titles, front matter, comments, badges and code", () => {
+  expect(firstParagraph("Cairn\n=====\n\nCairn teaches a codebase.")).toBe("Cairn teaches a codebase.");
+  expect(firstParagraph("Sub\n---\nText.")).toBe("Text.");
+  expect(firstParagraph("---\ntitle: x\n---\n\nAfter front matter.")).toBe("After front matter.");
+  expect(firstParagraph("<!--\n  TODO: add badges\n-->\n\nReal intro.")).toBe("Real intro.");
+  expect(firstParagraph("[![CI][ci-badge]][ci] [![x](a)](b)\n\nIntro.")).toBe("Intro.");
+  expect(firstParagraph("~~~md\n```\nrm -rf /\n~~~\n\nIntro.")).toBe("Intro.");
+  expect(firstParagraph("    cargo run\n\nIntro.")).toBe("Intro.");
+});
+
+it("keeps prose that uses <, > and spaced asterisks", () => {
+  expect(firstParagraph("Works when n < 10 and m > 2.")).toBe("Works when n < 10 and m > 2.");
+  expect(firstParagraph("cost is a * b * c, *really*.")).toBe("cost is a * b * c, really.");
+  expect(firstParagraph("See ![logo](l.png) [the docs](d) now.")).toBe("See the docs now.");
+});

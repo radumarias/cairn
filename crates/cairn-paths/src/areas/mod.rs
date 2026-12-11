@@ -13,8 +13,9 @@
 //! ```
 //!
 //! 1. The hierarchy is cut into units, whole subtrees: the largest items are
-//!    opened until there are enough units, then the items whose nodes are spread
-//!    over several Leiden communities. Files are never opened.
+//!    opened until there are enough units with code, then the items whose
+//!    nodes are spread over several Leiden communities. Files are never
+//!    opened.
 //! 2. Units merge into at most [`MAX_AREAS`] areas, rolled up along the
 //!    module tree: inside the deepest directory or package first, and there
 //!    by shared community mass and the edges between them. A unit with no code
@@ -22,7 +23,8 @@
 //!    takes no area of its own, and no area grows past half the code while
 //!    another merge is possible. Then, while pairs are strongly coupled, on
 //!    towards [`MIN_AREAS`]. Fewer than five areas happen only when the
-//!    repository has fewer than five files or nothing else can be opened.
+//!    repository has fewer than five files with code or nothing else can be
+//!    opened.
 //! 3. An area's members are the topmost items wholly inside it; its name comes
 //!    from their paths (never from a config file while it holds code), and
 //!    its id from its largest member, so both stay the same while the code

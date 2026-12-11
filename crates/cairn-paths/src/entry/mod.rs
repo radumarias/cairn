@@ -192,8 +192,8 @@ impl Detectors {
     }
 
     /// Every entry point the detectors find, once each: strongest kind
-    /// first, then the surest file by [`main_rank`] (a package's
-    /// `src/main.rs` before a `src/bin/` helper), then by node id. A node
+    /// first, then, for a `main`, the surest file by [`main_rank`] (a
+    /// package's `src/main.rs` before a `src/bin/` helper), then by node id. A node
     /// found more than once keeps its strongest kind and that finding's
     /// reason; a node that is not in the graph is dropped, and so is one in a
     /// file [beside the program](is_beside_the_program) when any entry point
@@ -219,11 +219,14 @@ impl Detectors {
                     .is_some_and(is_beside_the_program)
             });
         let mut out = if program.is_empty() { beside } else { program };
-        let rank = |e: &EntryPoint| {
-            cx.graph
+        // Only a `main` is ranked by its file; other kinds keep the id order.
+        let rank = |e: &EntryPoint| match e.kind {
+            EntryKind::Binary | EntryKind::Main => cx
+                .graph
                 .node(&e.node)
                 .and_then(|n| n.file.as_deref())
-                .map_or(u8::MAX, main_rank)
+                .map_or(u8::MAX, main_rank),
+            _ => 0,
         };
         out.sort_by(|a, b| {
             (a.kind, rank(a))
