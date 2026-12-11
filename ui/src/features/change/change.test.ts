@@ -119,7 +119,7 @@ describe("change prep", () => {
     );
   });
 
-  it("says so when nothing matches and shows a failed prep", async () => {
+  it("says so when nothing matches", async () => {
     render(Route, { api: fake({ search: async () => [] }) });
     await fireEvent.input(screen.getByLabelText("Symbol to change"), {
       target: { value: "zzz" },

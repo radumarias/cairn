@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { nodeHash } from "../../lib/workspace";
   import { httpChangeApi, type ChangeApi, type ChangePrep, type Node } from "./api";
   import { clearBlastRadius, showBlastRadius } from "./overlay.svelte";
-  import { openReading, readingHref } from "./reading";
+  import { openReading, readingHref, storeReading } from "./reading";
 
   let { api = httpChangeApi }: { api?: ChangeApi } = $props();
 
@@ -12,6 +13,8 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
   let run = 0;
+  // A request that ends after the screen is gone must not leave an overlay behind.
+  onDestroy(() => run++);
 
   const byId = $derived(new Map((prep?.nodes ?? []).map((n) => [n.id, n] as const)));
   const label = (id: string) => byId.get(id)?.label ?? id;
@@ -38,11 +41,14 @@
     const mine = ++run;
     busy = true;
     error = null;
+    prep = null;
+    clearBlastRadius();
     try {
       const p = await api.prep(id);
       if (mine !== run) return;
       prep = p;
       candidates = null;
+      storeReading(p.reading);
       showBlastRadius(p);
     } catch (err) {
       if (mine === run) error = err instanceof Error ? err.message : "The change prep failed.";
@@ -93,7 +99,7 @@
     </p>
     <h3>Blast radius <span class="count">{prep.affected.length}</span></h3>
     <ul aria-label="Affected">
-      {#each prep.affected as id (id)}
+      {#each [...new Set(prep.affected)] as id (id)}
         <li><a href={nodeHash(id)}>{label(id)}</a></li>
       {:else}
         <li class="note">Nothing depends on it.</li>
@@ -101,7 +107,7 @@
     </ul>
     <h3>Tests <span class="count">{prep.tests.length}</span></h3>
     <ul aria-label="Tests">
-      {#each prep.tests as id (id)}
+      {#each [...new Set(prep.tests)] as id (id)}
         <li><a href={nodeHash(id)}>{label(id)}</a></li>
       {:else}
         <li class="note">No test exercises it.</li>
