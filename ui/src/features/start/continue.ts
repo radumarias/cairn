@@ -1,5 +1,5 @@
 // The card on Start here that leads into the paths: "Start the Orientation path"
-// before anything is read, "Continue: <step>" after, nothing when every step is read.
+// before anything is read, "Continue: <step>" after, "See all paths" when every step is read.
 import { continueStep, steps, stepHref, type ProgressData } from "../progress/model";
 
 export interface StartCard {
