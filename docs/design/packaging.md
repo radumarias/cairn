@@ -16,7 +16,7 @@ end. A task that relies on one checks it again, because release tooling moves fa
 | `cargo install` | Not from crates.io for now. The names `cairn`, `cairn-cli` and `cairn-core` belong to other projects there, and the embedded UI cannot be published as the crates stand. Building from source stays as the README says. |
 | Installers | The `dist` shell installer and a Homebrew tap. The PowerShell installer when Windows ships. Nothing else yet. |
 | Desktop wrapper | Not now. `cairn serve` opening the browser stays the way to run Cairn. Conditions for revisiting are below. |
-| graphify (R1) | Explained by every installer's closing message, the README, every command's error and `cairn doctor`. The install and upgrade hints carry the supported range. Cairn never installs graphify itself. |
+| graphify (R1) | Explained by the shell and PowerShell installers' closing message, the README, every command's error and `cairn doctor`. The install and upgrade hints carry the supported range. Cairn never installs graphify itself. |
 
 ## What exists today
 
@@ -59,8 +59,9 @@ artifact attestations (`github-attestations = true`, marked experimental).
 
 The UI goes in through `github-build-setup`: a file of steps that `dist` inserts
 into each build job right after checkout (checked). The steps install Node 22, run
-`npm ci && npm run build` in `ui/`, and set `CAIRN_REQUIRE_UI=1` (see the guard
-below). The setup file lives outside `.github/workflows/` (for example
+`npm ci && npm run build` in `ui/`, and write `CAIRN_REQUIRE_UI=1` to
+`$GITHUB_ENV` (see the guard below), because a variable exported inside one step
+does not reach the later build step `dist` generates. The setup file lives outside `.github/workflows/` (for example
 `.github/build-setup.yml`) so GitHub does not run it as a workflow. Each build job
 builds the UI itself; the inputs are the same lockfile and sources, and it costs
 about a minute per job.
@@ -107,11 +108,10 @@ Runners are pinned with `[dist.github-custom-runners]`. Pin versioned labels, no
 
 Static musl instead of glibc: a glibc build on `ubuntu-24.04` links against glibc
 2.39 and can need symbols newer than Debian 12 (2.36), RHEL 9 (2.34) or Ubuntu
-22.04 (2.35) provide. The known cost of
-musl is a slower allocator under many threads. The release task measures
-`cairn build` on a large repository (for example axum) with both builds; if musl is
-more than 20% slower, it sets `mimalloc` (MIT) as the global allocator in
-`crates/cairn-cli/src/main.rs`.
+22.04 (2.35) provide. The known cost of musl is a slower allocator under many
+threads. The release task measures `cairn build` on a large repository (for
+example axum) with both builds; if musl is more than 20% slower, a follow-up issue
+sets `mimalloc` (MIT) as the global allocator in `crates/cairn-cli/src/main.rs`.
 
 ### The UI guard
 
@@ -121,8 +121,7 @@ is not built". `crates/cairn-server/build.rs` gets one rule: when `CAIRN_REQUIRE
 is set, a missing `ui/dist/index.html` is a build error. The script also prints
 `cargo:rerun-if-env-changed=CAIRN_REQUIRE_UI`; it already prints
 `rerun-if-changed` lines, and with those cargo would otherwise reuse a cached run
-that passed without the variable. Development builds are unchanged. The e2e job in `ci.yml` sets it too, since it always builds the UI
-first.
+that passed without the variable. Development builds are unchanged.
 
 ### Smoke test
 
@@ -378,7 +377,8 @@ right after installing, it warns about a missing graph. Changes (task P2, all in
   - uv is missing: print the uv install link and the graphify line.
   - uv is present and graphify is installed in uv's tool directory
     (`uv tool dir --bin`) but that directory is not on `PATH`: say so, and suggest
-    `uv tool update-shell` or `CAIRN_GRAPHIFY_BIN=<that path>`. This is the most
+    `uv tool update-shell`, or `CAIRN_GRAPHIFY_BIN` set to the executable in it
+    (`<dir>/graphify`, `graphify.exe` on Windows), not to the directory. This is the most
     likely failure right after a first install. The uv probe runs with the user's
     own environment, not the scrubbed one Cairn gives graphify: uv's answer
     depends on `UV_TOOL_BIN_DIR`, `UV_TOOL_DIR`, `XDG_BIN_HOME` and
@@ -434,8 +434,20 @@ The e2e browser gate stays Linux-only. Windows arm64 waits for demand.
 
 Proposed issues, in the format of `.github/ISSUE_TEMPLATE/task.md`. They are not
 created yet; numbers P1 to P7 are placeholders until the owner creates them. Waves
-continue from T44 (wave 8): a task is in the wave after its latest blocker. Each
-also gets a row in PLAN.md's task table when it is created.
+continue from T44 (wave 8): a task is in the wave after its latest blocker. Tasks
+that share a file are ordered by a blocker, so no two tasks that can be open at
+the same time own the same path. Waves 11 and 12 are new; their labels do not exist
+yet. Each task also gets a row in PLAN.md's task table when it is created.
+
+| Task | Wave | Blocked by | Parallel with |
+| --- | --- | --- | --- |
+| P1 Contract: graphify hints name the range | 9 | #44 | P4 |
+| P4 Release workflow with `dist` | 9 | #44 | P1 |
+| P2 `cairn doctor` after install | 10 | P1 | P5 |
+| P5 Homebrew tap | 10 | P4, owner setup | P2 |
+| P3 Windows in CI | 11 | P1, P2, owner decision | P6 |
+| P6 Install documentation | 11 | P1, P2, P4 | P3 |
+| P7 Windows release | 12 | P3, P4, P5, P6 | none |
 
 ### P1: Contract: the graphify install and upgrade hints name the supported range
 
@@ -459,7 +471,7 @@ keeps both equal to the range Cairn checks.
 
 #### Subtasks
 
-- [ ] Change both constants and their doc comments; update the assertions in `crates/cairn-core/tests/contract/types.rs` that pin the exact strings. — model: claude-sonnet-5-5, effort: low (two strings)
+- [ ] Change both constants and their doc comments; update everything that pins the old strings: the assertions in `crates/cairn-core/tests/contract/types.rs`, the error fixtures `fixtures/api/error.engine_missing.json` and `error.engine_too_old.json` (the contract test compares them with the Rust message), the hint assertions in `crates/cairn-cli/tests/cli.rs` and the message tests in `crates/cairn-graph/src/engine/mod.rs`. — model: claude-sonnet-5-5, effort: low (strings and their pins)
 - [ ] Check the upgrade command against a real uv and record the run. — model: claude-sonnet-5-5, effort: medium (uv behaviour, needs network once)
 - [ ] Add the consistency test in `crates/cairn-graph/src/engine/`. — model: claude-sonnet-5-5, effort: medium (parse the bounds, not compare strings)
 - [ ] Update the `ci.yml` grep, the ARCHITECTURE.md row and the README prerequisite. — model: claude-haiku-5-5, effort: low (text)
@@ -468,9 +480,9 @@ keeps both equal to the range Cairn checks.
 
 - **Model:** claude-sonnet-5-5 · **Effort:** medium — a deliberate step down from T4, which AGENT_WORKFLOW.md gives contract work: two strings and a test, no new type or field. The pull request is still reviewed at tier T4 like every `contract` pull request.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 9 · **Parallel with:** P2, P4
+- **Wave:** 9 · **Parallel with:** P4
 - **Blocked by:** #44
-- **Owns:** `crates/cairn-core/src/error.rs`, `crates/cairn-core/tests/contract/types.rs` (the graphify command assertions only), `crates/cairn-graph/src/engine/mod.rs` (test only), `.github/workflows/ci.yml` (the R1 step only), `docs/plan/ARCHITECTURE.md` (the two graphify rows), `README.md` (the graphify prerequisite only)
+- **Owns:** `crates/cairn-core/src/error.rs`, `crates/cairn-core/tests/contract/types.rs` (the graphify command assertions only), `fixtures/api/error.engine_missing.json` and `fixtures/api/error.engine_too_old.json`, `crates/cairn-cli/tests/cli.rs` (the hint assertions only), `crates/cairn-graph/src/engine/mod.rs` (tests only), `.github/workflows/ci.yml` (the R1 step only), `docs/plan/ARCHITECTURE.md` (the two graphify rows), `README.md` (the graphify prerequisite only)
 
 #### Context
 
@@ -479,7 +491,7 @@ keeps both equal to the range Cairn checks.
 
 ### P2: `cairn doctor` checks the machine right after install
 
-Labels: `area:cli`, `wave:9`, `model:sonnet`, `effort:medium`, `parallel-ok`
+Labels: `area:cli`, `wave:10`, `model:sonnet`, `effort:medium`, `parallel-ok`
 
 #### Outcome
 
@@ -493,7 +505,7 @@ installed".
 - [ ] `cairn doctor` run in an empty temporary directory prints the graphify and agents sections and no repository section, and exits 0 with a fake graphify on `PATH`.
 - [ ] `cairn doctor` run in a directory holding graphify's output directory (also when renamed through `GRAPHIFY_OUT`) or `.cairn/` still prints the repository section, stale-graph warning included.
 - [ ] `cairn doctor <path>` prints what it prints today (existing tests unchanged or updated only for the new section order).
-- [ ] With no graphify on `PATH` and a fake `uv` whose `uv tool dir --bin` names a directory holding a fake `graphify`, doctor exits 3 and suggests `uv tool update-shell` and `CAIRN_GRAPHIFY_BIN`.
+- [ ] With no graphify on `PATH` and a fake `uv` whose `uv tool dir --bin` names a directory holding a fake `graphify`, doctor exits 3 and suggests `uv tool update-shell` and `CAIRN_GRAPHIFY_BIN` set to the full path of that `graphify` executable.
 - [ ] The uv probe sees the user's `UV_TOOL_BIN_DIR` (a test sets it and the fake `uv` echoes it back).
 - [ ] With neither graphify nor uv, doctor exits 3 and prints the uv install link and `GRAPHIFY_INSTALL_COMMAND`.
 - [ ] Exit code 3 for a path that is not a directory and for a broken `.cairn/config.toml` is kept, with and without an explicit path.
@@ -510,8 +522,8 @@ installed".
 
 - **Model:** claude-sonnet-5-5 · **Effort:** medium — CLI work against a written design.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 9 · **Parallel with:** P1, P4
-- **Blocked by:** #44
+- **Wave:** 10 · **Parallel with:** P5
+- **Blocked by:** P1 (both edit `crates/cairn-cli/tests/cli.rs` and the README)
 - **Owns:** `crates/cairn-cli/src/commands/doctor.rs`, `crates/cairn-cli/src/main.rs` (the `Doctor` arguments only), `crates/cairn-cli/tests/`, `README.md` (the `cairn doctor` lines only)
 
 #### Context
@@ -522,7 +534,7 @@ installed".
 
 ### P3: Windows in CI
 
-Labels: `area:infra`, `wave:10`, `model:opus`, `effort:high`, `parallel-ok`
+Labels: `area:infra`, `wave:11`, `model:opus`, `effort:high`, `parallel-ok`
 
 #### Outcome
 
@@ -546,9 +558,9 @@ be released.
 
 - **Model:** claude-opus-5-5 · **Effort:** high — process and path behaviour on a new OS is subtle; the CI wiring alone would be T2.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 10 · **Parallel with:** P5, P6
-- **Blocked by:** P1 (both edit `ci.yml`); the owner's decision on Windows (open question 2)
-- **Owns:** `.github/workflows/ci.yml`; `.gitattributes`; `cfg(windows)` code in `crates/cairn-graph/src/engine/` and `crates/cairn-agent/src/runner.rs`; the `cfg(unix)` gates and their Windows counterparts in tests in any crate (today: `cairn-agent`, `cairn-cli`, `cairn-enrich`, `cairn-graph`, `cairn-narrate`, `cairn-paths`, `cairn-server`). Behaviour on Linux and macOS does not change; a fix that would change it is a separate issue.
+- **Wave:** 11 · **Parallel with:** P6
+- **Blocked by:** P1 (both edit `ci.yml`), P2 (both edit `crates/cairn-cli/tests/`); the owner's decision on Windows (open question 2)
+- **Owns:** `.github/workflows/ci.yml`; `.gitattributes`; Windows fixes in the source of any crate except `cairn-core`, either behind `cfg(windows)` or as a change that leaves behaviour on Linux and macOS as it is (for example `crates/cairn-graph/src/engine/`, `crates/cairn-agent/src/runner.rs`, the redirect file and shutdown in `crates/cairn-cli/src/commands/serve.rs`, path handling); the `cfg(unix)` gates and their Windows counterparts in tests in any crate (today: `cairn-agent`, `cairn-cli`, `cairn-enrich`, `cairn-graph`, `cairn-narrate`, `cairn-paths`, `cairn-server`). A fix that would change behaviour on Linux or macOS, or the contract, is a separate issue.
 
 #### Context
 
@@ -573,31 +585,31 @@ GitHub Release with checksums, attestations and a shell installer.
 - [ ] A dry run on this task's own pull request (`pr-run-mode = "upload"` while it is open, back to `"plan"` before merging; no tag is pushed) produces the four archives, and the smoke job passes on each: `--version` prints the workspace version, exit 3 without graphify, `cairn build` on `fixtures/repos/rust-notes` with graphify, and the tokened URL that `cairn serve` prints returns the real UI.
 - [ ] `gh attestation verify <archive> --repo radumarias/cairn` succeeds for one archive.
 - [ ] The installer's closing message is the one in the design note and names `cairn doctor`.
-- [ ] musl and a glibc build are timed on `cairn build` of a large repository; the numbers and the allocator decision are in the pull request.
+- [ ] musl and a glibc build are timed on `cairn build` of a large repository; the numbers are in the pull request, and if musl is more than 20% slower a follow-up issue for the allocator is opened.
 - [ ] `RELEASING.md` says how to cut a release, and that the first tag waits for P1 and P2: the installer message names `cairn doctor` and the install line, and both are only right once those are merged.
 
 #### Subtasks
 
 - [ ] `dist init`; config in `dist-workspace.toml`: targets, `github-custom-runners` with versioned labels, `installers = ["shell"]`, `github-attestations`, `install-success-msg`. — model: claude-sonnet-5-5, effort: medium (config against docs)
 - [ ] `.github/build-setup.yml`: Node 22, `npm ci && npm run build` in `ui/`, `CAIRN_REQUIRE_UI=1`. — model: claude-sonnet-5-5, effort: low (CI steps)
-- [ ] The `CAIRN_REQUIRE_UI` rule in `crates/cairn-server/build.rs`, and the variable in `ci.yml`'s e2e build step. — model: claude-sonnet-5-5, effort: low (one check)
+- [ ] The `CAIRN_REQUIRE_UI` rule in `crates/cairn-server/build.rs`, with `rerun-if-env-changed`; the build-setup file writes the variable to `$GITHUB_ENV`. — model: claude-sonnet-5-5, effort: low (one check)
 - [ ] The smoke-test job: confirm `host-jobs` can see the built archives, else use the `pr-run-mode` fallback. — model: claude-sonnet-5-5, effort: medium (workflow ordering)
-- [ ] Measure musl against glibc and add `mimalloc` if the design note's threshold is crossed. — model: claude-sonnet-5-5, effort: medium (measurement)
+- [ ] Measure musl against glibc; open the allocator follow-up if the design note's threshold is crossed. — model: claude-sonnet-5-5, effort: medium (measurement)
 - [ ] Write `RELEASING.md`. — model: claude-haiku-5-5, effort: low (docs)
 
 #### Execution
 
 - **Model:** claude-sonnet-5-5 · **Effort:** medium — known packaging practice against a written design.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 9 · **Parallel with:** P1, P2
+- **Wave:** 9 · **Parallel with:** P1
 - **Blocked by:** #44
-- **Owns:** `dist-workspace.toml`, `.github/workflows/release.yml`, `.github/build-setup.yml`, `.github/workflows/ci.yml` (the e2e "Build cairn" step's environment only), `crates/cairn-server/build.rs`, `crates/cairn-cli/src/main.rs` (global allocator only, if needed), `Cargo.toml` (`[profile.dist]` only), `RELEASING.md`
+- **Owns:** `dist-workspace.toml`, `.github/workflows/release.yml`, `.github/build-setup.yml`, `crates/cairn-server/build.rs`, `Cargo.toml` (`[profile.dist]` only), `RELEASING.md`
 
 #### Context
 
 - docs/design/packaging.md, section 1. Pin third-party actions to a commit SHA in `release.yml`'s custom parts; `astral-sh/setup-uv` has no major tags since v8.
 - `dist` treats hand edits to `release.yml` as an error; use config and the build-setup file. `allow-dirty = ["ci"]` only with a reason in the pull request.
-- P1 also edits `ci.yml` (the R1 step); the hunks are far apart, rebase if needed.
+- `ci.yml` is not touched here; P1 and P3 own it.
 
 ### P5: Homebrew tap
 
@@ -612,7 +624,6 @@ and Linux, and each release updates the formula.
 
 - [ ] `dist-workspace.toml` adds the `homebrew` installer, `tap = "radumarias/homebrew-tap"`, `publish-jobs = ["homebrew"]` and uv as a run dependency.
 - [ ] After a release (or pre-release), `brew install radumarias/tap/cairn && cairn --version` works on `macos-15` and `ubuntu-24.04` in a workflow run, and `brew deps radumarias/tap/cairn` lists `uv`.
-- [ ] The formula's `test do` block runs `cairn --version` and needs no graphify.
 
 #### Subtasks
 
@@ -623,7 +634,7 @@ and Linux, and each release updates the formula.
 
 - **Model:** claude-sonnet-5-5 · **Effort:** low — configuration once P4 exists.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 10 · **Parallel with:** P3, P6
+- **Wave:** 10 · **Parallel with:** P2
 - **Blocked by:** P4; the owner creating the tap repository and the `HOMEBREW_TAP_TOKEN` secret (open question 4)
 - **Owns:** `dist-workspace.toml`, `.github/workflows/release.yml` (regenerated), `.github/workflows/brew-check.yml`
 
@@ -633,7 +644,7 @@ and Linux, and each release updates the formula.
 
 ### P6: Install documentation
 
-Labels: `area:docs`, `wave:10`, `model:sonnet`, `effort:low`, `parallel-ok`
+Labels: `area:docs`, `wave:11`, `model:sonnet`, `effort:low`, `parallel-ok`
 
 #### Outcome
 
@@ -655,7 +666,7 @@ one page, graphify included, and knows how to check and uninstall.
 
 - **Model:** claude-sonnet-5-5 · **Effort:** low — writing against the design and the shipped installers.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 10 · **Parallel with:** P3, P5
+- **Wave:** 11 · **Parallel with:** P3
 - **Blocked by:** P1, P2, P4
 - **Owns:** `docs/install.md`, `README.md` (the Quickstart section)
 
@@ -665,7 +676,7 @@ one page, graphify included, and knows how to check and uninstall.
 
 ### P7: Windows release
 
-Labels: `area:infra`, `wave:11`, `model:sonnet`, `effort:medium`, `parallel-ok`
+Labels: `area:infra`, `wave:12`, `model:sonnet`, `effort:medium`, `parallel-ok`
 
 #### Outcome
 
@@ -688,8 +699,8 @@ Windows, marked as a preview.
 
 - **Model:** claude-sonnet-5-5 · **Effort:** medium — config and CI once Windows builds.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
-- **Wave:** 11 · **Parallel with:** none
-- **Blocked by:** P3, P4, P6
+- **Wave:** 12 · **Parallel with:** none
+- **Blocked by:** P3, P4, P5 (both regenerate `release.yml` from `dist-workspace.toml`), P6
 - **Owns:** `dist-workspace.toml`, `.github/workflows/release.yml` (regenerated), `docs/install.md` (the Windows section)
 
 #### Context
