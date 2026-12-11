@@ -605,3 +605,20 @@ async fn a_link_for_the_team_directory_is_neither_written_nor_read() {
         );
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_directory_that_cannot_be_written_is_still_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture(vec![]);
+    save(&f, "Ana.JSON", &export_of(vec![]));
+    fs::set_permissions(team_dir(&f), fs::Permissions::from_mode(0o555)).unwrap();
+    let writable = fs::write(team_dir(&f).join("probe"), "").is_ok();
+    let (_, v) = get(&f.router, "/api/team").await;
+    fs::set_permissions(team_dir(&f), fs::Permissions::from_mode(0o755)).unwrap();
+    if !writable {
+        validate("TeamView", &v);
+        assert_eq!(v["members"][0]["file"], "Ana.JSON");
+        assert_eq!(v["message"], Value::Null);
+    }
+}

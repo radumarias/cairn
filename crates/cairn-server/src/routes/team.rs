@@ -58,7 +58,7 @@ struct TeamView {
 /// Makes `<root>/.cairn/team/` and the `.gitignore` in it, when missing, and
 /// returns the directory. Fails, writing nothing, when `.cairn` or
 /// `.cairn/team` is a link or not a directory. An existing `.gitignore` is
-/// never touched (`create_new`).
+/// never touched (`create_new`); one that cannot be written does not fail it.
 pub(crate) fn prepare(root: &Path) -> Result<PathBuf, String> {
     let cairn = root.join(".cairn");
     let team = cairn.join("team");
@@ -81,18 +81,16 @@ pub(crate) fn prepare(root: &Path) -> Result<PathBuf, String> {
     if !fs::symlink_metadata(&team).is_ok_and(|m| m.is_dir()) {
         return Err(".cairn/team is not a directory.".to_owned());
     }
-    match fs::OpenOptions::new()
+    // Best effort: a directory that cannot be written to (a read-only mount)
+    // can still be read, so the files in it are shown. `create_new` never
+    // overwrites a `.gitignore` that exists.
+    if let Ok(mut f) = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(team.join(".gitignore"))
     {
-        Ok(mut f) => {
-            // Ignores everything in the directory, this file included.
-            f.write_all(b"*\n")
-                .map_err(|_| ".cairn/team/.gitignore cannot be written.".to_owned())?;
-        }
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-        Err(_) => return Err(".cairn/team/.gitignore cannot be written.".to_owned()),
+        // Ignores everything in the directory, this file included.
+        let _ = f.write_all(b"*\n");
     }
     Ok(team)
 }
@@ -167,7 +165,7 @@ async fn get_team(State(state): State<AppState>) -> ApiResult<TeamView> {
             Ok(rd) => rd
                 .filter_map(Result::ok)
                 .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| n.ends_with(".json"))
+                .filter(|n| n.to_ascii_lowercase().ends_with(".json"))
                 .collect(),
             Err(_) => {
                 return TeamView {
