@@ -61,7 +61,7 @@ export function continueStep(d: ProgressData): StepRef | null {
   const all = steps(d);
   return (
     all.find((s) => s.state === "stale") ??
-    all.find((s) => s.state === "unread") ??
+    all.find((s) => s.state === "unread" || s.state === "failed") ??
     null
   );
 }

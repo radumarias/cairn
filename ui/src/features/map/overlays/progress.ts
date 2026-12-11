@@ -48,8 +48,12 @@ export default defineOverlay({
   async prepare() {
     const mine = ++loads;
     setProgressData(null);
-    const d = await loadProgress();
-    if (mine === loads) setProgressData(d);
+    try {
+      const d = await loadProgress();
+      if (mine === loads) setProgressData(d);
+    } catch (e) {
+      if (mine === loads) throw e;
+    }
   },
   node: (item, base): Partial<NodeStyle> | void => {
     const s = stateOf(item);

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { areaState, continueStep, loadProgress, staleSteps, type ProgressData } from "./model";
+  import { areaState, continueStep, loadProgress, steps, staleSteps, type ProgressData } from "./model";
 
   interface Props {
     load?: () => Promise<ProgressData>;
@@ -32,6 +32,8 @@
   {:else}
     {#if next}
       <a class="continue" href={next.href}>Continue: {next.title}</a>
+    {:else if steps(data).length === 0}
+      <p class="muted">No paths yet.</p>
     {:else}
       <p class="muted">Every step is read.</p>
     {/if}
