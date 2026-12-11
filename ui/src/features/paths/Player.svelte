@@ -1,0 +1,137 @@
+<script lang="ts">
+  import { CodeView } from "../../lib/code-view";
+  import CheckpointCard from "./CheckpointCard.svelte";
+  import LessonSlot from "./LessonSlot.svelte";
+  import { minutesLabel, type Player } from "./player.svelte";
+  import { pathHref } from "./url";
+
+  let { player }: { player: Player } = $props();
+  const path = $derived(player.path);
+  const step = $derived(player.step);
+  const last = $derived(!!path && player.index === path.steps.length - 1);
+  const finished = $derived(!!path && player.done === path.steps.length);
+
+  function typing(t: EventTarget | null): boolean {
+    if (!(t instanceof HTMLElement)) return false;
+    if (t.tagName === "TEXTAREA" || t.tagName === "SELECT") return true;
+    if (t.tagName !== "INPUT") return false;
+    return !["checkbox", "radio", "button", "submit", "reset"].includes((t as HTMLInputElement).type);
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (!location.hash.startsWith("#/paths") || !path) return;
+    if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+    if (e.target instanceof Element && e.target.closest("[role='dialog'], [role='alertdialog']")) return;
+    const inCode = e.target instanceof Element && !!e.target.closest(".cm-editor");
+    let handled = true;
+    if (/^[1-9]$/.test(e.key) && player.checkpoint) player.choose(Number(e.key) - 1);
+    else if ((e.key === "ArrowRight" && !inCode) || e.key === "n" || e.key === "j") void player.next();
+    else if ((e.key === "ArrowLeft" && !inCode) || e.key === "p" || e.key === "k") void player.prev();
+    else if (e.key === "Enter" && player.checkpoint && !player.result && player.chosen.length && !(e.target instanceof HTMLAnchorElement)) void player.submit();
+    else if (e.key === "r" && player.result && !player.result.correct) player.retry();
+    else handled = false;
+    if (handled) e.preventDefault();
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+{#if player.error && !path}
+  <section class="msg"><p class="error" role="alert">Could not open the path: {player.error}</p><p><a href="#/paths">Back to the paths</a></p></section>
+{:else if !path || !step}
+  <section class="msg"><p class="muted" role="status">Loading the path.</p></section>
+{:else}
+  <div class="player" data-testid="player">
+    <nav class="steps" aria-label="Steps of {path.title}">
+      <p class="back"><a href="#/paths">All paths</a></p>
+      <h2>{path.title}</h2>
+      <ol>
+        {#each path.steps as s, i (s.id)}
+          <li>
+            <a href={pathHref(path.id, i)} aria-current={i === player.index ? "step" : undefined} class:cur={i === player.index}>
+              <span class="mark" aria-hidden="true">{player.progress[s.id] === "passed" ? "✓" : player.progress[s.id] === "failed" ? "✗" : player.progress[s.id] === "read" ? "•" : ""}</span>
+              <span>{i + 1}. {s.title}</span>
+              <span class="sr">{player.progress[s.id] ?? "not read"}</span>
+            </a>
+          </li>
+        {/each}
+      </ol>
+    </nav>
+
+    <main class="lesson" aria-labelledby="step-h">
+      <h3 id="step-h">{step.title}</h3>
+      {#if player.error}<p class="error" role="alert">{player.error}</p>{/if}
+      <LessonSlot pathId={path.id} {step} nodes={player.nodes} />
+      {#if player.source}
+        {@const at = player.place(step)}
+        <div class="code">
+          <CodeView
+            text={player.source.text}
+            file={player.source.file}
+            firstLine={player.source.span.start}
+            highlight={at ? { start: at.start, end: at.end } : null}
+          />
+        </div>
+      {:else if player.sourceError}
+        <p class="error" role="alert">Could not load the code: {player.sourceError}</p>
+      {/if}
+      {#if player.checkpoint}<CheckpointCard {player} />{/if}
+      <div class="nav">
+        <button type="button" onclick={() => player.prev()} disabled={player.index === 0}><kbd>p</kbd> Previous</button>
+        <button type="button" class="primary" onclick={() => player.next()} disabled={last}>Next <kbd>n</kbd></button>
+      </div>
+      {#if last && finished}
+        <p class="done" role="status">You reached the end of this path. <a href="#/paths">Pick another path</a></p>
+      {/if}
+    </main>
+
+    <aside class="facts" aria-label="Position and facts">
+      <h3>Position</h3>
+      <p data-testid="position">Step {player.index + 1} of {path.steps.length}</p>
+      <p class="muted">{minutesLabel(step.minutes)} here, {minutesLabel(player.minutesLeft)} left. {player.done} of {path.steps.length} read.</p>
+      <h3>In the graph</h3>
+      {#each step.focus as id (id)}
+        {@const n = player.nodes[id]}
+        <dl>
+          <dt><a href="#/node?id={encodeURIComponent(id)}">{n?.label ?? id}</a></dt>
+          {#if n}
+            <dd>{n.kind}{n.complexity ? `, ${n.complexity}` : ""}</dd>
+            {#if n.file}<dd class="at">{n.file}{n.span ? `:${n.span.start}` : ""}</dd>{/if}
+          {/if}
+        </dl>
+      {/each}
+      <p class="keys muted">Keys: <kbd>n</kbd> / <kbd>p</kbd> or arrows move; <kbd>1</kbd>-<kbd>9</kbd> choose; <kbd>Enter</kbd> checks.</p>
+    </aside>
+  </div>
+{/if}
+
+<style>
+  .msg { padding: var(--space-4); }
+  .player { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr) minmax(12rem, 16rem); gap: var(--space-4); padding: var(--space-4); align-items: start; }
+  @media (max-width: 60rem) { .player { grid-template-columns: 1fr; } }
+  h2 { font-size: var(--text-base); margin: 0 0 var(--space-2); }
+  h3 { font-size: var(--text-sm); margin: 0 0 var(--space-2); }
+  .facts h3 { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin-top: var(--space-3); }
+  .back { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  ol a { display: flex; gap: var(--space-2); padding: 0.3rem var(--space-2); border-radius: var(--radius); color: inherit; text-decoration: none; font-size: var(--text-sm); }
+  ol a:hover { background: var(--accent-soft); }
+  ol a.cur { background: var(--accent-soft); border: 1px solid var(--accent-line); font-weight: 600; }
+  a:focus-visible, button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+  .mark { width: 1ch; color: var(--accent); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lesson { display: grid; gap: var(--space-3); min-width: 0; }
+  .code { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .nav { display: flex; justify-content: space-between; gap: var(--space-2); }
+  .primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button:disabled { opacity: 0.5; }
+  kbd { font-family: var(--mono); font-size: var(--text-xs); border: 1px solid var(--border-strong); border-radius: 4px; padding: 0 0.35rem; }
+  dl { margin: 0 0 var(--space-2); }
+  dt { font-family: var(--mono); font-size: var(--text-sm); }
+  dd { margin: 0; color: var(--muted); font-size: var(--text-xs); }
+  .at { font-family: var(--mono); }
+  .keys { font-size: var(--text-xs); margin-top: var(--space-3); }
+  .error { color: var(--danger); }
+  .done { color: var(--accent); }
+  p { margin: 0 0 var(--space-1); }
+</style>
