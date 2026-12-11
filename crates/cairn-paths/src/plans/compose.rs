@@ -21,7 +21,8 @@ use crate::generators::{
 };
 use crate::progress::{Nodes, step_hash};
 
-/// How many places [`Diagnostic::elsewhere`] lists at most.
+/// How many places [`Diagnostic::elsewhere`] lists at most, and how many
+/// candidates the message of an ambiguous name names.
 const MAX_ELSEWHERE: usize = 10;
 
 /// Words of a note read in a minute.
@@ -547,7 +548,11 @@ impl<'c, 'a> Composer<'c, 'a> {
             ),
             Resolved::NotFound => return Err(not_found()),
             Resolved::Ambiguous(found) => {
-                let list: Vec<String> = found.iter().map(describe).collect();
+                let mut list: Vec<String> =
+                    found.iter().take(MAX_ELSEWHERE).map(describe).collect();
+                if found.len() > MAX_ELSEWHERE {
+                    list.push(format!("and {} more", found.len() - MAX_ELSEWHERE));
+                }
                 return Err((
                     format!(
                         "`{}` in {path} is ambiguous: {}",
