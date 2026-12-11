@@ -73,12 +73,12 @@ A task that needs a new module adds it to this list in the same pull request.
 cairn-graph     engine  load  query
 cairn-enrich    lang::{rust, python, typescript}  concepts  calls
 cairn-paths     hierarchy  areas  order  generators::{follow_request}  entry
-                checkpoints  progress  change
+                checkpoints  progress  change  plans
 cairn-agent     providers::{claude_code, codex, gemini, ollama}
 cairn-narrate   ask
 cairn-store     bundle
-cairn-server    routes::{paths, progress, narration, ask, change, agents}  watch
-cairn-cli       commands::{doctor, bake}
+cairn-server    routes::{paths, progress, narration, ask, change, agents, team}  watch
+cairn-cli       commands::{doctor, bake, plan}
 ```
 
 Two files per crate stay shared: `Cargo.toml` and the crate root. Adding a
@@ -138,12 +138,14 @@ documentation of the Rust types and of the schemas.
 | `HierarchyItem` | `id`, `level` (repo, package, module, file, symbol), `label`, `parent`, `children`, `node`, `counts` (a `CategoryCount` for each category in the subtree: `category`, `files`, `symbols`) |
 | `Area` | `id`, `name`, `members`, `size`, `cohesion`, `hubs`, `summary`, `complexity` |
 | `Link` | `source`, `target`, `relation`, `count`, `confidence`: the edges between two areas, or between two hierarchy items, rolled up for the map |
-| `Path` | `id`, `kind` (orientation, core_abstractions, follow_request, area_deep_dive, task), `title`, `steps` |
-| `Step` | `id`, `title`, `focus` (nodes), `source` (file and span), `slot` (narration slot), `checkpoint`, `minutes` |
+| `Path` | `id`, `kind` (orientation, core_abstractions, follow_request, area_deep_dive, task, plan), `title`, `steps`, `problems` (a list of `PlanProblem`, empty unless the path is a plan with something wrong) |
+| `Step` | `id`, `title`, `focus` (nodes), `source` (file and span), `slot` (narration slot), `checkpoint`, `minutes`, `note` (the lead's words in a plan, or none) |
+| `PlanProblem` | `kind` (unreadable, target_missing, note_outdated), `step` (none when the problem is the plan's), `message` |
 | `Checkpoint` | `template` (who_calls, implements, defined_in, affected_by_change), `subject`, `choices`, `expected`, `edges` (the edges that justify the answer) |
 | `Narration` | `sentences`; a `Sentence` has `text` and at least one `Citation` (`file`, `line`) |
 | `NarrationSlot` | `kind` (node, step, area, path_intro), `id` |
 | `Progress` | `learner`, `step`, `state` (read, passed, failed, stale), `content_hash` seen |
+| `ProgressExport` | `schema_version`, `learner` (a name the person typed), `exported_on` (a day, in UTC), `progress` (a list of `Progress`) |
 | `Domain` | `id`, `name`, `summary` (a `Summary` whose source is agent), `entities` (the nodes that model it, never empty) |
 | `DomainFlow` | `id`, `name`, `steps`; a `FlowStep` has `text`, `within` (its domain) and `cites` (nodes, never empty) |
 | `Error` | one enum: engine missing, engine too old, graph schema unsupported, invalid graph, not found, invalid request, unauthorized, internal |
@@ -200,8 +202,58 @@ issue and this repository, without reading Understand-Anything's code or files
 | `affected` in `getDiff` follows every edge backwards except containment (`Relation::is_containment`). | Callers, importers, implementers and tests depend on a node; the file or type that merely holds it does not. |
 | `exportGraph` is a `POST` whose body is a `GraphFilter`, and the export records that filter and a `schema_version`. | The filter holds area ids, which can contain any character, so it travels in a JSON body like every other id. A file that says what was left out cannot be mistaken for the whole graph. |
 | `GraphFilter` is read strictly: every list must be written and an unknown field is refused. It is the one type that does not default what is missing. | It is a request, not stored data. A misspelt list read as "no filter" would answer with the whole graph where a `400` is due. |
-| An export is for other tools. Cairn has no code path that loads one. | R1: the graph Cairn serves always comes from the local graphify CLI. |
+| A graph export is for other tools. Cairn has no code path that loads one. | R1: the graph Cairn serves always comes from the local graphify CLI. (Narrowed in TM0 from "an export": a progress export is read back, by Import and by the team view. No graph is loaded from either.) |
 | The workspace operations and fields are settled, not `x-unstable`, although the code that fills them comes later. Until then the server answers a workspace operation with `404` and writes the empty values. | UX1 to UX10 build against the Rust types and the mocks in `fixtures/api/`, and a client has to show a missing grade or summary anyway. |
+
+### Decisions for teams
+
+Decided by the owner on 2026-12-11 for the team features of M4
+([#45](https://github.com/radumarias/cairn/issues/45)): files in the
+repository, no server. The design is in
+[docs/design/teams.md](../design/teams.md); the rows below are its decisions,
+recorded here in TM0 ([#162](https://github.com/radumarias/cairn/issues/162))
+for the tasks TM1 to TM9. The file formats and names were designed from the
+issue and this repository, without reading Understand-Anything's code or files
+(R5).
+
+| Decision | Reason |
+| --- | --- |
+| Team features are files in the repository. There is no Cairn server for a team, no account and no sync. Decided by the owner on 2026-12-11. | Local-first is the product; R1 to R5 hold with nothing added to trust. |
+| An onboarding plan is `.cairn/plans/<name>.toml`, written by hand, committed, and never rewritten by Cairn except for `content_hash` by `cairn plan pin`. | A plan is a source, reviewed in a pull request like code. |
+| A plan names code by file path and symbol name, never by a graph id, and is resolved against the graph on each load. | Graph ids change when code moves; a plan must outlive that and must be writable by hand. |
+| A plan is a `Path` of kind `plan`, `plan:<name>`. An own step is `plan:<name>/<id>` with `id` given in the file; an included step keeps its generated id. | The player, checkpoints, narration and progress work unchanged, and a step read once is read everywhere. |
+| A plan's file step has the file node alone as focus; a symbol step has the nodes the name resolves to. | `step_hash` digests the ids and hashes of the focus. A focus picked by rank would change, and with it the hash, when code elsewhere changed. |
+| What a plan cannot resolve is a `PlanProblem` on the path. The lead's note is always shown; only the code beside it degrades. | A plan that silently lost a step would mislead a newcomer more than one that says what is missing. |
+| A plan file is untrusted: strict and bounded parsing, files only from the graph's own list, text rendered as text. | It arrives with a cloned repository. |
+| The store holds the progress of `local` only. Another person's progress is read from an exported file each time and never stored. | No identity to manage, nothing to leak, and removing a person is deleting a file. |
+| A progress export holds step ids, states and content hashes, a typed name and a date. Wrong answers are left out unless asked for. It is written only on request and never into the repository. | The person can read all of it before handing it over. |
+| `.cairn/team/` is ignored by git through a `.gitignore` inside it, which `cairn serve` writes at start when there is none. Cairn changes no other `.gitignore`. | Other people's progress does not reach a remote by accident, also when the files are saved before the team view is first opened, and a `.cairn/.gitignore` a team committed is never rewritten. |
+| Plans are not part of the bundle, and `bake` never touches progress. | The bundle is replaceable output; a plan is a source; progress is personal. |
+
+Four product choices in the design note are still open with the owner. The
+contract is built on the note's defaults: wrong answers are left out of an
+export unless asked for, `.cairn/team/` is ignored by git, a note is plain
+text, and a plan is written by hand. The first is the one the contract shows,
+as `wrong_answers` in the request of `exportProgress`.
+
+Taken in TM0 on 2026-12-11, where the design note left the shape to the
+contract:
+
+| Decision | Reason |
+| --- | --- |
+| A step id names one step, and the same step can stand in a generated path and in a plan. Within one path an id appears once. This replaces "unique across all paths" on `Step.id`, on `StepId` and in the spec. | An included step keeps its generated id so that progress, which is kept by step alone, counts in both paths. Nobody may key every step of every path by id and expect no repeat. |
+| `Step.note` and `Path.problems` are required in the spec and read as none and as an empty list from a document without them. Only a path of kind `plan` has either. | The rule of the workspace fields: the server always writes a field, and JSON from an earlier build still loads. |
+| `PlanProblem.kind` has three values, `unreadable`, `target_missing` and `note_outdated`, in a type of its own, `PlanProblemKind`. The reason in detail is the `message`. | The three are what a client acts on: a plan it cannot show, a step shown without its code, a note to read with care. A new reason then needs no contract change. |
+| A step has no code only when its `source` is none and its `focus` is empty. | A generated step can have focus nodes and no span of its own, and still shows their code; a note-only step of a plan has neither. |
+| `listPaths` puts the plans first, in the order of their file names. | The lead's plan is the first suggestion, and Continue and Start here follow the order of the list. |
+| `ProgressExport` is a `cairn-core` type at the crate root, with `PROGRESS_EXPORT_SCHEMA_VERSION`. The other bodies of the team operations (`ProgressExportOptions`, `ProgressImportResult`, `TeamView`, `TeamMember`, `UnreadableFile`) are schemas in the spec and types in the server, like `ProgressReport`. | The server writes an export and reads it back, in two routes. The split of the M2 progress bodies is kept until those are promoted. |
+| An export that lacks a property is refused; a property this build does not know is passed over. | A file cut short is not an export. A team runs builds of different ages, and a field added later must not lock an older build out of the rest. |
+| `exported_on` is text of the form `YYYY-MM-DD` and no type checks it. A reader shows it as text. | `cairn-core` depends on `serde` and `thiserror` alone, and the value is shown, not computed with. A file from someone else can hold anything there. |
+| `Progress.learner` is `local` in the store and in the records of an export. In a `TeamMember`'s report it is the name typed into that file. | One record type serves the store, the file and the team view, and a report says whose it is. |
+| `getTeam` lists members and unreadable files in the order of their file names, and reads the first 200 by name. The four counts of `importProgress` add up to the number of records in the file. | A view read on each request must not reorder its rows, and a count a client can check against the file shows that nothing was dropped unseen. |
+| The team operations, the kind `plan`, `Step.note`, `Path.problems` and every schema added for them carry `x-unstable: true`. The M2 path and progress operations were not promoted here. | They extend `Path`, `Step`, `Progress` and `ProgressReport`, which still carry the marker although T24 is closed, and the contract test refuses a settled operation that uses a sketched schema. Promoting the M2 operations, and deciding whether their bodies move into `cairn-core`, is one step with promoting these; it waits for the owner to say who takes it. |
+| No error code is added and `cairn-store` does not change. A team operation that is not served yet answers `404`. | A body that is not an export is an `invalid_request`; the store already keeps `(learner, step, state, content_hash)`. |
+| Plans have mock variants, not a changed main mock: `listPaths.plan.json` and `getPath.plan.json`. `getTeam` has `getTeam.empty.json` and `getTeam.unusable.json` beside its main mock. | The UI tests of M2 read `listPaths.json` and `getPath.json` as they are; TM5, TM6 and TM9 need each state of a plan and of the team view to build against. |
 
 ### HTTP contract (`api/openapi.yaml`)
 
@@ -227,6 +279,8 @@ with them directly. Its opening description is the reference; in short:
 - **`x-unstable: true`** marks the M2 and M3 operations and the schemas only they
   use. They are sketches: the server does not implement them yet, and T24 (M2) and
   T36 (M3) each start with a contract pull request that settles and promotes them.
+  The team operations of M4 (`exportProgress`, `importProgress`, `getTeam`) and
+  what plans add to a path carry the marker too; see "Decisions for teams".
 - **Mock responses** live in `fixtures/api/`, one per operation and named after
   the `operationId`; the naming table is in the spec. The UI is built against them.
 
@@ -376,8 +430,38 @@ agent and no account.
 ## Storage and sharing (`cairn-store`)
 
 SQLite in `<repo>/.cairn/cairn.db` holds the narration cache, progress, notes and
-settings. `cairn bake` exports narrations to `<repo>/.cairn/bundle/` as JSON so a
-team can commit them; teammates then read lessons with no agent installed.
+settings. The progress it holds is that of one learner, `local`; nobody else's
+is ever stored. The database is kept out of git by the `.gitignore` Cairn
+writes into `.cairn/`.
+
+A team shares files in the repository. There is no Cairn server for a team, no
+account and no sync (see "Decisions for teams" and
+[docs/design/teams.md](../design/teams.md)).
+
+| | `.cairn/plans/` | `.cairn/bundle/` | `.cairn/team/` | exported progress |
+| --- | --- | --- | --- | --- |
+| Holds | onboarding plans, one `<name>.toml` each | narrations, areas and domains as JSON | the progress files a lead was handed | one person's progress, as a `ProgressExport` |
+| Written by | the lead, by hand | `cairn bake` | the lead, saving files | the browser, on request |
+| Committed | yes | yes | no, by default | never written into the repository |
+| Read by | `serve`, `plan`, `bake` | `serve` | the team view | Import, the team view |
+
+- **Lessons.** `cairn bake` exports narrations to `.cairn/bundle/` so a team can
+  commit them; teammates then read lessons with no agent installed.
+- **Plans.** A lead writes `.cairn/plans/<name>.toml` and commits it. A plan is
+  a source, not part of the bundle: Cairn resolves it against the graph on each
+  load and never rewrites it, except that `cairn plan pin` writes
+  `content_hash` values. It is untrusted input, since it arrives with a cloned
+  repository.
+- **Progress.** A person's progress leaves their checkout only as a file they
+  export from the Progress page and hand over themselves. Import reads such a
+  file into the reader's own progress. The team view reads the files a lead
+  saved under `.cairn/team/` on each request and stores nothing.
+- **`.cairn/team/` stays out of git.** `cairn serve` makes the directory at
+  start and writes a `.gitignore` into it that ignores everything there, unless
+  one exists. Cairn changes no other `.gitignore`.
+- **No links.** `.cairn/plans`, `.cairn/team` and the files in them are read
+  and written only when they are real directories and files inside the
+  repository; a symbolic link is not followed.
 
 ## Testing
 

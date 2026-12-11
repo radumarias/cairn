@@ -267,7 +267,8 @@ export interface paths {
         };
         /**
          * Learning paths
-         * @description Every learning path generated for the repository.
+         * @description Every learning path on offer: the plans committed to the repository
+         *     under `.cairn/plans/`, then the paths generated for it.
          */
         get: operations["listPaths"];
         put?: never;
@@ -337,6 +338,102 @@ export interface paths {
          * @description Records that the learner has read a step, with the content hash seen.
          */
         post: operations["markProgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/progress/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export progress
+         * @description The learner's own progress as one document, which the browser saves as
+         *     a file for the person to hand over themselves. It changes nothing and
+         *     writes no file; it is a `POST` so that the name typed in travels in a
+         *     body. The document holds one record for each step the learner has
+         *     opened, as `getProgress` reports it, with two exceptions: a `failed`
+         *     record is written as `read` unless `wrong_answers` is `true`, and a
+         *     record whose step id holds an absolute path is left out. No agent is
+         *     involved.
+         */
+        post: operations["exportProgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/progress/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import progress
+         * @description Merges an exported file into the learner's own progress, for a new
+         *     clone or a new machine. It cannot be undone, so a client asks before
+         *     it sends. Reading someone else's file without merging it is `getTeam`.
+         *
+         *     A record is judged against the code being served, by its content hash
+         *     and not by the state it arrived with: it is current when its hash is
+         *     the step's hash now, and a current record that arrived `stale` is
+         *     taken as `read`. Where there is nothing to compare, because the
+         *     record or the step has no hash, it is current unless it arrived
+         *     `stale`.
+         *
+         *     Between a record of the file and the learner's own record for the
+         *     same step, a current one wins over one that is not; of two current
+         *     ones, the one with a hash wins, then `passed` over `failed` over
+         *     `read`; otherwise the learner's own stays. A record with no
+         *     counterpart is stored, as `stale` when it is not current. A record
+         *     for a step that no path has now is not stored. Every stored record
+         *     has the learner `local`, and importing the same file a second time
+         *     changes nothing.
+         *
+         *     A body that is not an export, or whose `schema_version` the server
+         *     does not know, gets `400`, and so does a body over 4 MiB. No agent is
+         *     involved.
+         */
+        post: operations["importProgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Team view
+         * @description The exported progress files that were saved under `.cairn/team/` of
+         *     the repository, each reported on against the code being served. The
+         *     files are read on each request. Nothing is merged, stored or sent,
+         *     and the learner's own progress is untouched; removing a person is
+         *     deleting a file. Only the `*.json` files directly in that directory
+         *     are read: the first 200 by name, and nothing through a symbolic link.
+         *     A file over 4 MiB is not read and is listed as unreadable. No agent
+         *     is involved.
+         */
+        get: operations["getTeam"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -517,7 +614,10 @@ export interface components {
          */
         PathId: string;
         /**
-         * @description The id of a step, minted by Cairn. Opaque, and unique across all paths.
+         * @description The id of a step, minted by Cairn. Opaque. It names one step, so
+         *     progress is kept by step alone. The same step can stand in a generated
+         *     path and in a plan, so the steps of two paths can share an id; within
+         *     one path an id appears once.
          * @example follow-request/2
          */
         StepId: string;
@@ -1438,13 +1538,17 @@ export interface components {
             message: string;
         };
         /**
-         * @description Which generator made a path: a tour of the areas, the hubs in dependency
-         *     order, one call chain from an entry point, the files of one area, or
-         *     the reading list for a planned change.
+         * @description Where a path comes from. Five kinds are generated: a tour of the
+         *     areas, the hubs in dependency order, one call chain from an entry
+         *     point, the files of one area, and the reading list for a planned
+         *     change. `plan` is an onboarding plan, composed from a plan file a lead
+         *     committed to the repository (`.cairn/plans/<name>.toml`); it can
+         *     hold steps of generated paths, under their own ids, and steps of the
+         *     lead's own.
          * @example follow_request
          * @enum {string}
          */
-        PathKind: "orientation" | "core_abstractions" | "follow_request" | "area_deep_dive" | "task";
+        PathKind: "orientation" | "core_abstractions" | "follow_request" | "area_deep_dive" | "task" | "plan";
         /**
          * @description A range of lines in a named file.
          * @example {
@@ -1552,17 +1656,44 @@ export interface components {
          *         "id": "main_main"
          *       },
          *       "checkpoint": null,
-         *       "minutes": 1
+         *       "minutes": 1,
+         *       "note": null
+         *     }
+         * @example {
+         *       "id": "plan:onboarding/store-trait",
+         *       "title": "Store",
+         *       "focus": [
+         *         "store_store"
+         *       ],
+         *       "source": {
+         *         "file": "src/store.rs",
+         *         "span": {
+         *           "start": 4,
+         *           "end": 9
+         *         }
+         *       },
+         *       "slot": {
+         *         "kind": "node",
+         *         "id": "store_store"
+         *       },
+         *       "checkpoint": null,
+         *       "minutes": 1,
+         *       "note": "Everything that persists goes through this trait."
          *     }
          */
         Step: {
-            /** @description The step's id. */
+            /** @description The step's id. The same step can stand in a generated path and in a plan. */
             id: components["schemas"]["StepId"];
             /** @description A short heading for the step. */
             title: string;
             /** @description The nodes the step is about, most important first. */
             focus: components["schemas"]["NodeId"][];
-            /** @description The code to show beside the lesson. `null` for a step with no code. */
+            /**
+             * @description The code to show beside the lesson. `null` for a step with no
+             *     span of its own. A step has no code at all only when `source` is
+             *     `null` and `focus` is empty; a step with focus nodes and no
+             *     `source` still has the code of those nodes.
+             */
             source: components["schemas"]["SourceSpan"] | null;
             /** @description The narration slot that holds this step's lesson. */
             slot: components["schemas"]["NarrationSlot"];
@@ -1570,6 +1701,13 @@ export interface components {
             checkpoint: components["schemas"]["Checkpoint"] | null;
             /** @description An estimate of the reading time, in minutes. */
             minutes: number;
+            /**
+             * @description What the lead who wrote the plan says about this step, as plain
+             *     text with line breaks; never HTML and never Markdown. `null` for
+             *     a generated step, in a plan too, and for a plan step written
+             *     without a note.
+             */
+            note: string | null;
         };
         /**
          * @description A learning path: steps in the order they should be read.
@@ -1577,18 +1715,78 @@ export interface components {
          *       "id": "follow-request",
          *       "kind": "follow_request",
          *       "title": "Follow a request",
-         *       "steps": []
+         *       "steps": [],
+         *       "problems": []
+         *     }
+         * @example {
+         *       "id": "plan:onboarding",
+         *       "kind": "plan",
+         *       "title": "Backend onboarding",
+         *       "steps": [],
+         *       "problems": [
+         *         {
+         *           "kind": "target_missing",
+         *           "step": null,
+         *           "message": "No area deep dive was found for src/cache.rs, so nothing is included for it."
+         *         }
+         *       ]
          *     }
          */
         Path: {
             /** @description The path's id. */
             id: components["schemas"]["PathId"];
-            /** @description Which generator made the path. */
+            /** @description Where the path comes from. */
             kind: components["schemas"]["PathKind"];
             /** @description The path's name. */
             title: string;
-            /** @description The steps, in reading order. */
+            /** @description The steps, in reading order. A step id appears once in them. */
             steps: components["schemas"]["Step"][];
+            /**
+             * @description What is wrong with a plan against the code being served, in the
+             *     order of the plan file. `[]` for a plan with nothing wrong and
+             *     for every path whose kind is not `plan`. A plan with problems is
+             *     still a path to show: the lead's words always reach the reader,
+             *     and only the code beside them is missing.
+             */
+            problems: components["schemas"]["PlanProblem"][];
+        };
+        /**
+         * @description What kind of thing is wrong with a plan. It is what a client acts on;
+         *     the reason in detail is the problem's `message`. `unreadable`: the
+         *     plan file could not be read as a plan, so the path has no steps.
+         *     `target_missing`: a file, a symbol or a generated path the plan names
+         *     was not found; a step it belongs to is kept, with its note and with
+         *     less code or none. `note_outdated`: the code of a step changed after
+         *     the lead last confirmed the step's note against it.
+         * @example target_missing
+         * @enum {string}
+         */
+        PlanProblemKind: "unreadable" | "target_missing" | "note_outdated";
+        /**
+         * @description One thing that is wrong with a plan against the code being served.
+         * @example {
+         *       "kind": "note_outdated",
+         *       "step": "plan:onboarding/store-trait",
+         *       "message": "This note was written for an earlier version of this code."
+         *     }
+         * @example {
+         *       "kind": "unreadable",
+         *       "step": null,
+         *       "message": "Line 7: unknown key."
+         *     }
+         */
+        PlanProblem: {
+            /** @description What kind of problem it is. */
+            kind: components["schemas"]["PlanProblemKind"];
+            /**
+             * @description The step of this path the problem is about. `null` when it is
+             *     about the plan as a whole, as every `unreadable` problem is, or
+             *     about an entry of the plan that gave no step. A `note_outdated`
+             *     problem always names a step.
+             */
+            step: components["schemas"]["StepId"] | null;
+            /** @description What is wrong, for the reader, as plain text. */
+            message: string;
         };
         /**
          * @description A pointer from a sentence to the code that supports it.
@@ -1661,7 +1859,11 @@ export interface components {
          *     }
          */
         Progress: {
-            /** @description Who the record belongs to. A single-user build always writes `local`. */
+            /**
+             * @description Who the record belongs to. The store and the records of a
+             *     `ProgressExport` always hold `local`. In a `TeamMember`'s report
+             *     it is the name typed into that member's file.
+             */
             learner: string;
             /** @description The step. */
             step: components["schemas"]["StepId"];
@@ -1673,9 +1875,62 @@ export interface components {
              */
             content_hash: string | null;
         };
+        /**
+         * @description One person's progress as a file: what `exportProgress` answers, what
+         *     `importProgress` takes, and what `getTeam` reads from `.cairn/team/`.
+         *     It holds step ids, states and content hashes, a name the person typed
+         *     and a date. It holds no source, no lesson, no note, no time of day
+         *     and nothing about the machine it was written on. A step id is built
+         *     from names of the repository, such as a file path or a symbol.
+         * @example {
+         *       "schema_version": 1,
+         *       "learner": "Ana",
+         *       "exported_on": "2026-12-11",
+         *       "progress": [
+         *         {
+         *           "learner": "local",
+         *           "step": "follow-request/1",
+         *           "state": "read",
+         *           "content_hash": "f910ce1acb41936c"
+         *         },
+         *         {
+         *           "learner": "local",
+         *           "step": "plan:onboarding/welcome",
+         *           "state": "read",
+         *           "content_hash": null
+         *         }
+         *       ]
+         *     }
+         */
+        ProgressExport: {
+            /**
+             * @description The version of this format, `1` today. It goes up when a reader of
+             *     the previous version would misread the file. A reader refuses a
+             *     version it does not know.
+             */
+            schema_version: number;
+            /**
+             * @description The name the person typed when exporting, as plain text. It can
+             *     be empty. Cairn never fills it in from the machine.
+             */
+            learner: string;
+            /**
+             * @description The day the file was written, in UTC, as `YYYY-MM-DD`. A file from
+             *     someone else can hold any text here; a reader shows it as text.
+             */
+            exported_on: string;
+            /**
+             * @description One record for each step the person has opened, sorted by step.
+             *     Each has the learner `local`.
+             */
+            progress: components["schemas"]["Progress"][];
+        };
         /** @description The learning paths on offer. */
         PathList: {
-            /** @description The paths, in the order they are suggested. */
+            /**
+             * @description The paths, in the order they are suggested: the plans first, in
+             *     the order of their file names, then the generated paths.
+             */
             paths: components["schemas"]["Path"][];
         };
         /** @description One learning path, ready to play. */
@@ -1712,7 +1967,11 @@ export interface components {
             /** @description How many of them the learner read before their code changed. */
             stale: number;
         };
-        /** @description Everything the progress page shows. */
+        /**
+         * @description Everything the progress page shows about one learner: the reader's
+         *     own progress in `getProgress`, and in `getTeam` that of the person
+         *     whose file a `TeamMember` stands for.
+         */
         ProgressReport: {
             /** @description One record for each step the learner has opened. */
             progress: components["schemas"]["Progress"][];
@@ -1723,6 +1982,82 @@ export interface components {
         ProgressMark: {
             /** @description The step that was read. */
             step: components["schemas"]["StepId"];
+        };
+        /** @description A request to write the learner's progress as a `ProgressExport`. */
+        ProgressExportOptions: {
+            /**
+             * @description The name to write into the export, as the person typed it. It can
+             *     be empty.
+             */
+            learner: string;
+            /**
+             * @description Whether a `failed` record keeps its state. With `false` it is
+             *     written as `read`, so the file does not say which checkpoints
+             *     were answered wrongly.
+             */
+            wrong_answers: boolean;
+        };
+        /**
+         * @description What `importProgress` did with the records of the file. Each record
+         *     is counted once, so the four numbers add up to the number of records
+         *     in the file.
+         */
+        ProgressImportResult: {
+            /** @description Records stored for a step the learner had no record for. */
+            added: number;
+            /** @description Records that replaced the learner's own record for the step. */
+            updated: number;
+            /** @description Records left out because the learner's own record for the step stays. */
+            kept: number;
+            /** @description Records for a step that no path has now. They are not stored. */
+            unknown: number;
+        };
+        /** @description A file under `.cairn/team/` that was not read as a progress export. */
+        UnreadableFile: {
+            /** @description The file's name inside `.cairn/team/`, as plain text. */
+            file: string;
+            /** @description Why it was not read, for the reader, as plain text. */
+            message: string;
+        };
+        /**
+         * @description One exported progress file under `.cairn/team/`, reported on against
+         *     the code being served. Two files with the same name typed in are two
+         *     members; nothing is guessed about who is who.
+         */
+        TeamMember: {
+            /** @description The file's name inside `.cairn/team/`, as plain text. */
+            file: string;
+            /** @description The name typed into the file, as plain text. It can be empty. */
+            learner: string;
+            /** @description The day the file says it was written, as plain text. */
+            exported_on: string;
+            /**
+             * @description The file's records for steps this checkout has, with coverage for
+             *     each area. A record is judged against the code being served by
+             *     its content hash alone, as `importProgress` judges one: `stale`
+             *     when the hash differs from the step's hash now, and `read` when a
+             *     record that arrived `stale` matches it. So `stale` means changed
+             *     against this checkout, whatever the person's own checkout was.
+             *     Each record has the member's `learner` as its learner.
+             */
+            report: components["schemas"]["ProgressReport"];
+            /** @description How many records of the file are for a step that no path has now. They are not in `report`. */
+            unknown: number;
+        };
+        /** @description The exported progress files under `.cairn/team/`, side by side. */
+        TeamView: {
+            /** @description One entry for each file that is a progress export, in the order of the file names. */
+            members: components["schemas"]["TeamMember"][];
+            /** @description The files that were not read as a progress export, in the order of the file names. */
+            unreadable: components["schemas"]["UnreadableFile"][];
+            /** @description How many files past the 200th were left out. They are in neither list. */
+            not_read: number;
+            /**
+             * @description Why the directory as a whole cannot be used, for the reader, as
+             *     plain text; both lists are then empty. `null` when it can be
+             *     used, also when it does not exist or holds no file.
+             */
+            message: string | null;
         };
         /** @description A narration slot and what fills it. */
         NarrationView: {
@@ -2345,6 +2680,86 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    exportProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgressExportOptions"];
+            };
+        };
+        responses: {
+            /** @description The export. With nothing opened yet, `progress` is empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgressExport"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    importProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgressExport"];
+            };
+        };
+        responses: {
+            /** @description What became of the records of the file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgressImportResult"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    getTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The view. With no such directory, or no file in it, both lists
+             *     are empty, `not_read` is `0` and `message` is `null`; that is an
+             *     answer, not an error.
+             */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             default: components["responses"]["Failure"];
         };
     };

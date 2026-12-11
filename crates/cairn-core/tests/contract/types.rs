@@ -8,7 +8,8 @@ use cairn_core::api::{
 use cairn_core::{
     Area, Complexity, Confidence, Error, ErrorBody, ErrorCode, GRAPHIFY_INSTALL_COMMAND,
     GRAPHIFY_UPGRADE_COMMAND, HierarchyItem, HierarchyLevel, Node, NodeCategory, NodeId, NodeKind,
-    PathKind, ProgressState, QuestionTemplate, Relation, SlotKind, SummarySource,
+    PROGRESS_EXPORT_SCHEMA_VERSION, Path, PathKind, PlanProblemKind, ProgressExport, ProgressState,
+    QuestionTemplate, Relation, SlotKind, Step, SummarySource,
 };
 use serde_json::{Value, json};
 
@@ -204,6 +205,16 @@ fn enums_match_spec() {
             FollowRequest,
             AreaDeepDive,
             Task,
+            Plan,
+        }
+    );
+    assert_enum_matches_spec!(
+        spec,
+        "PlanProblemKind",
+        PlanProblemKind {
+            Unreadable,
+            TargetMissing,
+            NoteOutdated,
         }
     );
     assert_enum_matches_spec!(
@@ -331,6 +342,64 @@ fn a_document_without_the_workspace_fields_still_reads() {
     assert_eq!((area.summary, area.complexity), (None, None));
 }
 
+/// JSON written before plans existed still reads: a step has no note and a
+/// path no problems. Writing always includes both, so the spec keeps every
+/// property required.
+#[test]
+fn a_document_without_the_plan_fields_still_reads() {
+    let spec = spec();
+    let all = schemas(&spec);
+    for (name, field, empty) in [
+        ("Step", "note", Value::Null),
+        ("Path", "problems", json!([])),
+    ] {
+        let schema = &all[name];
+        assert!(
+            schema["required"]
+                .as_array()
+                .is_some_and(|required| required.contains(&json!(field))),
+            "`{name}.{field}` is always written"
+        );
+        let examples = schema["examples"].as_array().expect("examples is a list");
+        assert!(
+            examples.iter().any(|example| example[field] != empty),
+            "an example of `{name}` shows `{field}` with a value"
+        );
+        for (i, example) in examples.iter().enumerate() {
+            let mut old = example.clone();
+            let shown = old
+                .as_object_mut()
+                .expect("an example of an object schema is an object")
+                .remove(field);
+            assert!(shown.is_some(), "example {i} of `{name}` shows `{field}`");
+            let back = rust_type(name).expect("the schema has a Rust type")(&old)
+                .unwrap_or_else(|e| panic!("`{name}` without `{field}` does not read: {e}"));
+            assert_eq!(back[field], empty, "`{name}.{field}` when it is missing");
+            validate(
+                &spec,
+                &schema_ref(name),
+                &back,
+                &format!("`{name}` read without `{field}` and written back"),
+            );
+        }
+    }
+
+    // The same, as the types themselves see it, on a path as a build before
+    // plans wrote it.
+    let path: Path = read(&json!({
+        "id": "follow-request", "kind": "follow_request", "title": "Follow a request",
+        "steps": [{
+            "id": "follow-request/1", "title": "Execution starts in main",
+            "focus": ["main_main"], "source": null,
+            "slot": { "kind": "node", "id": "main_main" }, "checkpoint": null, "minutes": 1,
+        }],
+    }));
+    assert!(path.problems.is_empty());
+    let [Step { note: None, .. }] = path.steps.as_slice() else {
+        panic!("one step, with no note: {:?}", path.steps);
+    };
+}
+
 /// A filter that is misspelt or cut short must not read as "keep everything":
 /// what the schema refuses in a request body, the Rust type refuses too.
 #[test]
@@ -379,6 +448,59 @@ fn the_export_version_is_the_one_in_the_spec() {
         said.contains(&format!("`{EXPORT_SCHEMA_VERSION}` today")),
         "the description names the current version: {said}"
     );
+}
+
+#[test]
+fn the_progress_export_version_is_the_one_in_the_spec() {
+    let spec = spec();
+    let export = &schemas(&spec)["ProgressExport"];
+    assert_eq!(
+        export["examples"][0]["schema_version"],
+        json!(PROGRESS_EXPORT_SCHEMA_VERSION)
+    );
+    let said = export["properties"]["schema_version"]["description"]
+        .as_str()
+        .expect("schema_version is described");
+    assert!(
+        said.contains(&format!("`{PROGRESS_EXPORT_SCHEMA_VERSION}` today")),
+        "the description names the current version: {said}"
+    );
+}
+
+/// An export is a file that goes from one build to another. A document cut
+/// short is not an export, so nothing in it is defaulted; a property a later
+/// build adds does not stop this one from reading the rest.
+#[test]
+fn a_progress_export_needs_every_property_and_tolerates_a_new_one() {
+    let spec = spec();
+    let whole = schemas(&spec)["ProgressExport"]["examples"][0].clone();
+    assert!(serde_json::from_value::<ProgressExport>(whole.clone()).is_ok());
+    let fields: Vec<String> = whole
+        .as_object()
+        .expect("an export is an object")
+        .keys()
+        .cloned()
+        .collect();
+    for field in fields {
+        let mut short = whole.clone();
+        short
+            .as_object_mut()
+            .expect("an export is an object")
+            .remove(&field);
+        assert!(
+            !violations(&spec, &schema_ref("ProgressExport"), &short, &field).is_empty(),
+            "the schema refuses an export without `{field}`"
+        );
+        assert!(
+            serde_json::from_value::<ProgressExport>(short).is_err(),
+            "the Rust type refuses an export without `{field}`"
+        );
+    }
+    let mut later = whole.clone();
+    later["added_later"] = json!(true);
+    let read: ProgressExport =
+        serde_json::from_value(later).expect("an unknown property is passed over");
+    assert_eq!(json!(read), whole);
 }
 
 #[test]

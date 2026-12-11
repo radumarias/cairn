@@ -94,6 +94,7 @@ async fn get_change_prep(
                 },
                 checkpoint: None,
                 minutes: 1,
+                note: None,
             });
         }
         let title = snap
@@ -104,6 +105,7 @@ async fn get_change_prep(
             kind: PathKind::Task,
             title: format!("Before changing {title}"),
             steps,
+            problems: Vec::new(),
         };
         // Every node named above, once.
         let mut seen = HashSet::new();

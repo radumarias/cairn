@@ -1,0 +1,310 @@
+{
+  "path": {
+    "id": "plan:onboarding",
+    "kind": "plan",
+    "title": "Backend onboarding",
+    "steps": [
+      {
+        "id": "plan:onboarding/welcome",
+        "title": "Welcome",
+        "focus": [],
+        "source": null,
+        "slot": {
+          "kind": "step",
+          "id": "plan:onboarding/welcome"
+        },
+        "checkpoint": null,
+        "minutes": 1,
+        "note": "This plan takes about half an hour.\nFollow one request from main to the router, then read how a value is stored."
+      },
+      {
+        "id": "follow-request/1",
+        "title": "Execution starts in main",
+        "focus": [
+          "main_main"
+        ],
+        "source": {
+          "file": "src/main.rs",
+          "span": {
+            "start": 3,
+            "end": 5
+          }
+        },
+        "slot": {
+          "kind": "node",
+          "id": "main_main"
+        },
+        "checkpoint": null,
+        "minutes": 1,
+        "note": null
+      },
+      {
+        "id": "follow-request/2",
+        "title": "The server reads a request",
+        "focus": [
+          "server_run",
+          "server_handle"
+        ],
+        "source": {
+          "file": "src/server.rs",
+          "span": {
+            "start": 8,
+            "end": 23
+          }
+        },
+        "slot": {
+          "kind": "step",
+          "id": "follow-request/2"
+        },
+        "checkpoint": null,
+        "minutes": 2,
+        "note": null
+      },
+      {
+        "id": "follow-request/3",
+        "title": "The router picks a store call",
+        "focus": [
+          "router_router_route"
+        ],
+        "source": {
+          "file": "src/router.rs",
+          "span": {
+            "start": 13,
+            "end": 21
+          }
+        },
+        "slot": {
+          "kind": "node",
+          "id": "router_router_route"
+        },
+        "checkpoint": {
+          "template": "who_calls",
+          "subject": "router_router_route",
+          "choices": [
+            "main_main",
+            "server_handle",
+            "store_memorystore_get"
+          ],
+          "expected": [
+            "server_handle"
+          ],
+          "edges": [
+            {
+              "source": "server_handle",
+              "target": "router_router_route",
+              "relation": "calls",
+              "confidence": "EXTRACTED",
+              "score": 1.0,
+              "file": "src/server.rs",
+              "line": 21,
+              "context": null
+            }
+          ]
+        },
+        "minutes": 2,
+        "note": null
+      },
+      {
+        "id": "plan:onboarding/store-trait",
+        "title": "Store",
+        "focus": [
+          "store_store"
+        ],
+        "source": {
+          "file": "src/store.rs",
+          "span": {
+            "start": 4,
+            "end": 9
+          }
+        },
+        "slot": {
+          "kind": "node",
+          "id": "store_store"
+        },
+        "checkpoint": null,
+        "minutes": 1,
+        "note": "Everything that persists goes through this trait. MemoryStore is the only implementation today."
+      },
+      {
+        "id": "plan:onboarding/dispatch",
+        "title": "Where a request is dispatched",
+        "focus": [
+          "router_rs"
+        ],
+        "source": {
+          "file": "src/router.rs",
+          "span": {
+            "start": 1,
+            "end": 23
+          }
+        },
+        "slot": {
+          "kind": "node",
+          "id": "router_rs"
+        },
+        "checkpoint": null,
+        "minutes": 2,
+        "note": "Read this before you add a command: every new one needs an arm here."
+      }
+    ],
+    "problems": [
+      {
+        "kind": "note_outdated",
+        "step": "plan:onboarding/store-trait",
+        "message": "This note was written for an earlier version of this code."
+      },
+      {
+        "kind": "target_missing",
+        "step": "plan:onboarding/dispatch",
+        "message": "`Router.dispatch` was not found in src/router.rs, so the whole file is shown."
+      },
+      {
+        "kind": "target_missing",
+        "step": null,
+        "message": "No area deep dive was found for src/cache.rs, so nothing is included for it."
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "main_main",
+      "label": "main()",
+      "kind": "function",
+      "file": "src/main.rs",
+      "span": {
+        "start": 3,
+        "end": 5
+      },
+      "signature": "fn main()",
+      "doc": null,
+      "community": 0,
+      "content_hash": "f910ce1acb41936c",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Function in main.rs; calls run() in server.rs.",
+        "source": "graph"
+      }
+    },
+    {
+      "id": "server_run",
+      "label": "run()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 8,
+        "end": 15
+      },
+      "signature": "pub fn run()",
+      "doc": "Reads requests from standard input until it closes.",
+      "community": 0,
+      "content_hash": "a49d4ac770e3e274",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "Reads requests from standard input until it closes.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "server_handle",
+      "label": "handle()",
+      "kind": "function",
+      "file": "src/server.rs",
+      "span": {
+        "start": 18,
+        "end": 23
+      },
+      "signature": "fn handle(router: &Router<MemoryStore>, line: &str) -> Response",
+      "doc": "Parses one line and hands the request to the router.",
+      "community": 0,
+      "content_hash": "14b20c7c2b9e6ee3",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Parses one line and hands the request to the router.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "router_router_route",
+      "label": ".route()",
+      "kind": "method",
+      "file": "src/router.rs",
+      "span": {
+        "start": 13,
+        "end": 21
+      },
+      "signature": "pub fn route(&self, request: &Request) -> Response",
+      "doc": "Picks the store call that answers a request.",
+      "community": 0,
+      "content_hash": "168a30ae90b12880",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "Picks the store call that answers a request.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "store_memorystore_get",
+      "label": ".get()",
+      "kind": "method",
+      "file": "src/store.rs",
+      "span": {
+        "start": 17,
+        "end": 19
+      },
+      "signature": "fn get(&self, key: &str) -> Option<String>",
+      "doc": null,
+      "community": 1,
+      "content_hash": "56b9094ca3bf31ac",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Method of MemoryStore in store.rs; called by .route() in router.rs.",
+        "source": "graph"
+      }
+    },
+    {
+      "id": "store_store",
+      "label": "Store",
+      "kind": "trait",
+      "file": "src/store.rs",
+      "span": {
+        "start": 4,
+        "end": 9
+      },
+      "signature": "pub trait Store",
+      "doc": "Where values are kept.",
+      "community": 1,
+      "content_hash": "8c4bb06ff03cff3d",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Where values are kept.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "router_rs",
+      "label": "router.rs",
+      "kind": "file",
+      "file": "src/router.rs",
+      "span": {
+        "start": 1,
+        "end": 23
+      },
+      "signature": null,
+      "doc": null,
+      "community": 0,
+      "content_hash": "612103ba4c1c28e7",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "File with 1 struct and 1 method; imports from store.rs.",
+        "source": "graph"
+      }
+    }
+  ]
+}

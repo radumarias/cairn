@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "learner": "Ana",
+  "exported_on": "2026-12-04",
+  "progress": [
+    {
+      "learner": "local",
+      "step": "follow-request/1",
+      "state": "read",
+      "content_hash": "f910ce1acb41936c"
+    },
+    {
+      "learner": "local",
+      "step": "follow-request/2",
+      "state": "passed",
+      "content_hash": "a49d4ac770e3e274"
+    },
+    {
+      "learner": "local",
+      "step": "orientation/2",
+      "state": "read",
+      "content_hash": null
+    },
+    {
+      "learner": "local",
+      "step": "plan:onboarding/welcome",
+      "state": "read",
+      "content_hash": null
+    },
+    {
+      "learner": "local",
+      "step": "task:store_memorystore_put/1",
+      "state": "read",
+      "content_hash": "8887bae0c080269a"
+    }
+  ]
+}

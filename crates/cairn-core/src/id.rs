@@ -86,8 +86,9 @@ string_newtype! {
 }
 
 string_newtype! {
-    /// The id of a [`Step`](crate::Step), minted by Cairn. It is unique across
-    /// all paths, so progress can be keyed by step alone.
+    /// The id of a [`Step`](crate::Step), minted by Cairn. It names one step,
+    /// so progress is keyed by step alone. The same step can stand in a
+    /// generated path and in a plan; within one path it appears once.
     StepId
 }
 

@@ -69,6 +69,7 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
             },
             checkpoint: None,
             minutes,
+            note: None,
         });
         let builds_on: Vec<String> = order
             .depends_on(&area.id)
@@ -99,6 +100,7 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
             kind: PathKind::Orientation,
             title: "Orientation".to_owned(),
             steps,
+            problems: Vec::new(),
         },
         why,
     }

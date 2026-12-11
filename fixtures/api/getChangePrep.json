@@ -32,7 +32,8 @@
           "id": "store_store"
         },
         "checkpoint": null,
-        "minutes": 1
+        "minutes": 1,
+        "note": null
       },
       {
         "id": "task:store_memorystore_get/2",
@@ -52,7 +53,8 @@
           "id": "router_router_route"
         },
         "checkpoint": null,
-        "minutes": 2
+        "minutes": 2,
+        "note": null
       },
       {
         "id": "task:store_memorystore_get/3",
@@ -72,9 +74,11 @@
           "id": "roundtrip_put_then_get"
         },
         "checkpoint": null,
-        "minutes": 1
+        "minutes": 1,
+        "note": null
       }
-    ]
+    ],
+    "problems": []
   },
   "nodes": [
     {

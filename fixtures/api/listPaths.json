@@ -18,7 +18,8 @@
             "id": "area:serving"
           },
           "checkpoint": null,
-          "minutes": 3
+          "minutes": 3,
+          "note": null
         },
         {
           "id": "orientation/2",
@@ -33,9 +34,11 @@
             "id": "area:storage"
           },
           "checkpoint": null,
-          "minutes": 2
+          "minutes": 2,
+          "note": null
         }
-      ]
+      ],
+      "problems": []
     },
     {
       "id": "follow-request",
@@ -60,7 +63,8 @@
             "id": "main_main"
           },
           "checkpoint": null,
-          "minutes": 1
+          "minutes": 1,
+          "note": null
         },
         {
           "id": "follow-request/2",
@@ -81,7 +85,8 @@
             "id": "follow-request/2"
           },
           "checkpoint": null,
-          "minutes": 2
+          "minutes": 2,
+          "note": null
         },
         {
           "id": "follow-request/3",
@@ -124,9 +129,11 @@
               }
             ]
           },
-          "minutes": 2
+          "minutes": 2,
+          "note": null
         }
-      ]
+      ],
+      "problems": []
     }
   ]
 }
