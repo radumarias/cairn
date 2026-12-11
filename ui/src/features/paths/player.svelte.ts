@@ -66,6 +66,9 @@ export class Player {
   /** Called when the step shown changes, so the URL can follow. */
   onstep: (id: string, index: number) => void = () => {};
 
+  /** The path being opened, until it has loaded. */
+  opening = $state<string | null>(null);
+
   #api: PathsApi;
   #token = 0;
   #srcToken = 0;
@@ -88,6 +91,7 @@ export class Player {
   async open(id: string, at: number | null): Promise<void> {
     const token = ++this.#token;
     this.loading = true;
+    this.opening = id;
     this.error = null;
     try {
       const [view, rows] = await Promise.all([this.#load(id), this.#api.progress().catch(() => [])]);
@@ -104,7 +108,10 @@ export class Player {
         this.error = message(e);
       }
     } finally {
-      if (token === this.#token) this.loading = false;
+      if (token === this.#token) {
+        this.loading = false;
+        this.opening = null;
+      }
     }
   }
 
@@ -215,6 +222,7 @@ export class Player {
     this.#token++;
     this.#srcToken++;
     this.loading = false;
+    this.opening = null;
     this.view = null;
   }
 }

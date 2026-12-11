@@ -22,6 +22,8 @@
     const next = parsePathsHash(location.hash);
     const openId = player.path?.id ?? null;
     if (next.id && next.id === openId && next.step !== null && next.step !== player.index) void player.goto(next.step);
+    // The same path failed to open: following its link again tries again.
+    else if (next.id && next.id === loc.id && !openId && !player.loading) void player.open(next.id, next.step);
     loc = next;
   }
 
@@ -31,7 +33,7 @@
     const want = id;
     untrack(() => {
       if (!want) player.close();
-      else if (want !== player.path?.id) void player.open(want, loc.step);
+      else if (want !== (player.opening ?? player.path?.id)) void player.open(want, loc.step);
     });
   });
 

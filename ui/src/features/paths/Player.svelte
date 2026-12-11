@@ -75,7 +75,7 @@
       {:else if player.sourceError}
         <p class="error" role="alert">Could not load the code: {player.sourceError}</p>
       {/if}
-      {#if player.checkpoint}<CheckpointCard {player} />{/if}
+      {#if player.checkpoint}<CheckpointCard {player} cp={player.checkpoint} />{/if}
       <div class="nav">
         <button type="button" onclick={() => player.prev()} disabled={player.index === 0}><kbd>p</kbd> Previous</button>
         <button type="button" class="primary" onclick={() => player.next()} disabled={last}>Next <kbd>n</kbd></button>

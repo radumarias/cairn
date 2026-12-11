@@ -1,9 +1,9 @@
 <script lang="ts">
   import { confidenceLabel, question } from "./checkpoint";
+  import type { Checkpoint } from "./api";
   import type { Player } from "./player.svelte";
 
-  let { player }: { player: Player } = $props();
-  const cp = $derived(player.checkpoint!);
+  let { player, cp }: { player: Player; cp: Checkpoint } = $props();
   const result = $derived(player.result);
   const chosen = $derived(player.chosen);
   const single = $derived(cp.expected.length === 1);
@@ -13,7 +13,7 @@
   <h3>Check yourself</h3>
   <p class="q">{question(cp, player.label(cp.subject))}</p>
   <p class="hint">
-    {single ? "Press a number to choose" : "Press numbers to choose every one that applies"}, then Enter to check.
+    {single ? "Press a number (1 to 9) to choose" : "Press numbers (1 to 9) to choose every one that applies"}, then Enter to check.
   </p>
   <ul>
     {#each cp.choices as id, n (id)}
@@ -28,7 +28,7 @@
           class:wrong={!!result && !right && chosen.includes(id)}
           onclick={() => player.choose(n)}
         >
-          <kbd>{n + 1}</kbd>
+          {#if n < 9}<kbd>{n + 1}</kbd>{/if}
           <span class="l">{player.label(id)}</span>
           {#if result && right}<span class="tag">right answer</span>{/if}
         </button>
