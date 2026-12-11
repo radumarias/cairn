@@ -97,6 +97,9 @@ pub(crate) async fn chosen(root: &Path) -> Option<String> {
 /// spawns it, so a burst of requests must not do that for each one.
 const DETECTION_TTL: Duration = Duration::from_secs(30);
 
+/// How long a "no agent" answer to `agent_ready` is believed.
+const NO_AGENT_TTL: Duration = Duration::from_secs(10);
+
 type Seen = HashMap<PathBuf, (Instant, Detected)>;
 static DETECTED: Mutex<Option<Seen>> = Mutex::new(None);
 
@@ -219,13 +222,18 @@ pub(crate) fn agent_ready_cached(root: &Path) -> bool {
 /// result is kept whatever it found); when the last one is older than the
 /// detection TTL it detects again in the background, so that an agent that was
 /// installed or signed in to since is found by a later read without this one
-/// waiting on an agent CLI.
+/// waiting on an agent CLI. A "no agent" result is believed for a shorter time
+/// ([`NO_AGENT_TTL`]) and then detected again before it is answered, as the
+/// client hides its buttons on it and a developer who signs in must not wait.
 pub(crate) async fn agent_ready(root: &Path) -> bool {
     if let Some(set) = override_for(root) {
         return set.is_some();
     }
     match last_ready(root) {
         None => detect(root, false).await.provider.is_some(),
+        Some((at, false)) if at.elapsed() >= NO_AGENT_TTL => {
+            detect(root, false).await.provider.is_some()
+        }
         Some((at, ready)) => {
             if at.elapsed() >= DETECTION_TTL {
                 // Claim the refresh so a burst of reads starts one detection.

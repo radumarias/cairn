@@ -222,11 +222,17 @@ async fn get_narration(
     let level = q.level.unwrap_or_default();
     let root = state.repo_root().to_owned();
     let chosen = chosen(&root).await;
-    let ready = agent_ready(&root).await;
+    let ready_root = root.clone();
     let found = tokio::task::spawn_blocking(move || lookup(&root, chosen, &input, level))
         .await
         .map_err(internal)?;
     let stale = found.is_stale();
+    // A fresh narration offers no write, so it does not wait for a detection.
+    let ready = if matches!(found, Lookup::Fresh(_)) {
+        agent_ready_cached(&ready_root)
+    } else {
+        agent_ready(&ready_root).await
+    };
     Ok(Json(NarrationView {
         slot,
         narration: found.narration().cloned(),
@@ -275,7 +281,7 @@ async fn generate_narration(
                 slot,
                 narration: None,
                 stale: false,
-                agent_ready: agent_ready_cached(state.repo_root()),
+                agent_ready: agent_ready(state.repo_root()).await,
             }));
         }
     }

@@ -6,8 +6,10 @@ import generated from "../../../../fixtures/api/generateNarration.json?raw";
 import source from "../../../../fixtures/api/getSource.json?raw";
 import NarrationSlot from "./NarrationSlot.svelte";
 
+/** A fixture with `agent_ready` set. */
+const withReady = (raw: string, ready: boolean) => JSON.stringify({ ...JSON.parse(raw), agent_ready: ready });
 /** The empty slot as the server sends it when an agent is ready. */
-const emptyReady = empty.replace('"agent_ready": false', '"agent_ready": true');
+const emptyReady = withReady(empty, true);
 
 function serve(get: string, post: string) {
   vi.stubGlobal("fetch", vi.fn(async (u: URL, init?: RequestInit) => {
@@ -145,7 +147,7 @@ it("offers no agent when none is ready: no button, no write on open", async () =
 });
 
 it("does not offer to write a stale narration again when no agent is ready", async () => {
-  serve(got.replace('"stale": false', '"stale": true').replace('"agent_ready": true', '"agent_ready": false'), generated);
+  serve(withReady(got.replace('"stale": false', '"stale": true'), false), generated);
   render(NarrationSlot, { kind: "node", id: "router_router_route" });
   expect(await screen.findByText("stale")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Write it again" })).toBeNull();

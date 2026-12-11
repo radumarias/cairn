@@ -68,7 +68,7 @@ it("shows a cached explanation with its citations, and never asks the agent by i
 });
 
 it("offers Explain when nothing is cached", async () => {
-  serve({ node: [200, node], neighbours: [200, neighbours], source: [200, source], narration: [200, notNarrated.replace('"agent_ready": false', '"agent_ready": true')] });
+  serve({ node: [200, node], neighbours: [200, neighbours], source: [200, source], narration: [200, JSON.stringify({ ...JSON.parse(notNarrated), agent_ready: true })] });
   render(Route);
   expect(await screen.findByRole("button", { name: "Explain with the agent" })).toBeInTheDocument();
   expect(screen.queryByText(/No agent explanation yet/)).toBeNull();
