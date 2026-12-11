@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use cairn_core::{HierarchyId, HierarchyItem, HierarchyLevel};
 
-use super::Draft;
+use super::{Draft, has_code};
 use crate::hierarchy::{Hierarchy, ROOT_PACKAGE_ID};
 
 /// File stems that say nothing about their file; the directory names it.
@@ -57,13 +57,13 @@ fn dir_and_largest(tree: &Hierarchy, draft: &Draft) -> Option<String> {
         return None;
     }
     let dir = common_dir(tree, &draft.members)?;
-    // The largest member; the earliest wins a tie, as for the area's id.
+    // The largest member with code, before any without; the earliest wins a tie.
     let largest = draft
         .members
         .iter()
         .filter_map(|m| tree.get(m))
         .rev()
-        .max_by_key(|m| tree.size(&m.id))?;
+        .max_by_key(|m| (has_code(m), tree.size(&m.id)))?;
     Some(format!("{dir}: {}", piece(tree, largest)))
 }
 
@@ -158,8 +158,9 @@ fn is_top(item: &HierarchyItem) -> bool {
 fn member_name(tree: &Hierarchy, draft: &Draft, qualified: bool) -> String {
     let mut members: Vec<&HierarchyItem> =
         draft.members.iter().filter_map(|m| tree.get(m)).collect();
+    // Members with code first, so a manifest never names an area of code.
     // Stable: equal sizes keep pre-order.
-    members.sort_by_key(|m| std::cmp::Reverse(tree.size(&m.id)));
+    members.sort_by_key(|m| std::cmp::Reverse((has_code(m), tree.size(&m.id))));
     let mut pieces: Vec<String> = members.iter().map(|m| piece(tree, m)).collect();
     // Two members with the same short name are told apart by their paths.
     let mut distinct = pieces.clone();

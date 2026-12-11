@@ -133,10 +133,12 @@ test("the path tool draws the route on the canvas and marks the weakest hop", as
 
 test("the path tool takes clicks on canvas cards", async ({ page }) => {
   await page.goto(url("#/explore"));
+  // Down to the files of an area, before the panel opens over the canvas;
+  // with the path tool on, a click on a card picks instead of opening.
+  await page.getByRole("button", { name: /^Open area .*service/ }).click();
+  await expect(page).toHaveURL(/#\/explore\?in=area/);
   await page.getByRole("button", { name: "Path", exact: true }).click();
   const panel = page.getByTestId("path-panel");
-  // Down to the files of an area; a click there picks instead of opening.
-  await page.getByRole("button", { name: /^Open area .*service/ }).click();
   await panel.getByRole("button", { name: "Undirected", exact: true }).click();
   await page.locator('[data-card="file:src/handler.rs"]').click();
   await expect(panel.locator(".picked")).toHaveCount(1);

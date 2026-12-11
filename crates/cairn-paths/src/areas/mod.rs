@@ -13,15 +13,22 @@
 //! ```
 //!
 //! 1. The hierarchy is cut into units, whole subtrees: the largest items are
-//!    opened until there are enough units, then the items whose nodes are spread
-//!    over several Leiden communities. Files are never opened.
-//! 2. Units merge by shared community mass and the edges between them, into at
-//!    most [`MAX_AREAS`] areas and, while pairs are strongly coupled, towards
-//!    [`MIN_AREAS`]. Fewer than five areas happen only when the repository has
-//!    fewer than five files or nothing else can be opened.
+//!    opened until there are enough units with code, then the items whose
+//!    nodes are spread over several Leiden communities. Files are never
+//!    opened.
+//! 2. Units merge into at most [`MAX_AREAS`] areas, rolled up along the
+//!    module tree: inside the deepest directory or package first, and there
+//!    by shared community mass and the edges between them. A small unit with
+//!    no code (a manifest) goes with the code beside it, a small unit tied to nothing
+//!    takes no area of its own, and no area grows past half the nodes while
+//!    another merge is possible. Then, while pairs are strongly coupled, on
+//!    towards [`MIN_AREAS`]. Fewer than five areas happen only when the
+//!    repository has fewer than five files with code or nothing else can be
+//!    opened.
 //! 3. An area's members are the topmost items wholly inside it; its name comes
-//!    from their paths, and its id from its largest member, so both stay the
-//!    same while the code is unchanged.
+//!    from their paths and its id from its largest member, members with code
+//!    before any without (never a config file while it holds code), so both
+//!    stay the same while the code is unchanged.
 //!
 //! Every code node of the hierarchy lies in exactly one area; external names
 //! lie in none. The output never depends on the order of `graph.json`.
@@ -35,7 +42,7 @@ mod tests;
 
 use std::collections::{BTreeMap, HashMap};
 
-use cairn_core::{Area, AreaId, HierarchyId, Link, NodeId};
+use cairn_core::{Area, AreaId, HierarchyId, HierarchyItem, Link, NodeCategory, NodeId};
 use cairn_graph::load::Graph;
 
 use crate::hierarchy::{Hierarchy, Rollup};
@@ -152,6 +159,14 @@ impl Areas {
     }
 }
 
+/// Whether an item holds code or test code, not only config, docs, infra or
+/// data.
+pub(crate) fn has_code(item: &HierarchyItem) -> bool {
+    item.counts
+        .iter()
+        .any(|c| matches!(c.category, NodeCategory::Code | NodeCategory::Test))
+}
+
 /// An area before it is named.
 #[derive(Debug)]
 pub(crate) struct Draft {
@@ -167,11 +182,12 @@ impl Draft {
             .iter()
             .map(|m| tree.size(m))
             .fold(0u32, u32::saturating_add);
-        // The largest member names the area; the earliest wins a tie.
+        // The largest member with code names the area, before any without;
+        // the earliest wins a tie.
         let largest = members
             .iter()
             .rev()
-            .max_by_key(|m| tree.size(m))
+            .max_by_key(|m| (tree.get(m).is_some_and(has_code), tree.size(m)))
             .expect("an area has a member");
         Self {
             id: AreaId::new(format!("area:{largest}")),
