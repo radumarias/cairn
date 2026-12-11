@@ -372,7 +372,7 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
                 p.line
             ),
             Err(Unpinnable::NoHash) => println!(
-                "skipped: step `{}` (line {}): its code has no hash (it is not enriched)",
+                "skipped: step `{}` (line {}): it has no code with a hash (a note alone, or code that is not enriched)",
                 escape(&p.id),
                 p.line
             ),
@@ -394,8 +394,8 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
     let text = fs::read_to_string(&path).with_context(|| format!("cannot read {rel}"))?;
     let updated = write_hashes(&text, &writes)?;
     // What is written must still be a plan, and the hashes the ones asked for.
-    let reparsed =
-        plans::parse(&updated).map_err(|e| anyhow::anyhow!("pinning would break {rel}: {e}"))?;
+    let reparsed = plans::parse(&updated)
+        .map_err(|e| anyhow::anyhow!("pinning would break {rel}: {}", escape(&e.to_string())))?;
     for (id, hash) in &writes {
         let ok = reparsed.entries.iter().any(|e| {
             matches!(e, Entry::Own(o) if o.id == *id && o.content_hash.as_deref() == Some(*hash))
@@ -412,7 +412,7 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
     }
     fs::write(&path, updated).with_context(|| format!("cannot write {rel}"))?;
     for (id, hash) in &writes {
-        println!("pinned: step `{}` to {hash}", escape(id));
+        println!("pinned: step `{}` to {}", escape(id), escape(hash));
     }
     Ok(())
 }
