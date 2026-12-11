@@ -23,7 +23,7 @@ export const noteOnly = (step: Pick<Step, "source" | "focus" | "note">): boolean
 export const problemsOf = (path: Pick<Path, "problems">) => path.problems ?? [];
 
 /** The problems of a plan that are about the plan as a whole. */
-export const planWide = (path: Pick<Path, "problems">) => problemsOf(path).filter((p) => p.step === null);
+export const planWide = (path: Pick<Path, "problems" | "steps">) => problemsOf(path).filter((p) => p.step == null || !path.steps.some((s) => s.id === p.step));
 
 /** The problems of one step. */
 export const stepProblems = (path: Pick<Path, "problems">, step: string) => problemsOf(path).filter((p) => p.step === step);
