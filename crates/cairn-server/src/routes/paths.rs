@@ -199,10 +199,10 @@ pub fn plan_fingerprint(root: &std::path::Path, reads: &mut Reads) -> u64 {
         };
         let mut bytes = Vec::new();
         // Never past the limit, whatever the file grew to since the check.
-        let n = file
-            .take(MAX_PLAN_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .unwrap_or(0);
+        let Ok(n) = file.take(MAX_PLAN_BYTES + 1).read_to_end(&mut bytes) else {
+            "read error".hash(&mut h);
+            continue;
+        };
         reads.files += 1;
         reads.bytes += n as u64;
         reads.largest = reads.largest.max(n as u64);
@@ -239,9 +239,11 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
     let built = tokio::task::spawn_blocking(move || {
         // The lock is held across the build, so requests that arrive together
         // build once.
-        let fingerprint = plan_fingerprint(&root, &mut Reads::default());
         let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
         seen.retain(|c| c.snap.strong_count() > 0);
+        // Inside the lock, so a slow request never stores an older fingerprint
+        // over a newer one.
+        let fingerprint = plan_fingerprint(&root, &mut Reads::default());
         let at = match seen.iter().position(|c| c.snap.as_ptr() == Arc::as_ptr(&s)) {
             Some(at) => at,
             None => {
