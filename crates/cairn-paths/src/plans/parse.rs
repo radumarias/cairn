@@ -140,7 +140,7 @@ pub enum Reason {
     LinkedDir,
     /// `.cairn` or `.cairn/plans` is not a directory.
     NotADir,
-    /// `.cairn/plans` could not be listed.
+    /// `.cairn` or `.cairn/plans` could not be read.
     DirUnreadable,
     /// `.cairn/plans` holds more than [`MAX_DIR_ENTRIES`](super::MAX_DIR_ENTRIES)
     /// entries.
@@ -203,6 +203,8 @@ pub enum Reason {
     NoFileNorNote,
     /// An own step with no `file` and no `title`.
     NoTitle,
+    /// `content_hash` on a step with no `note`.
+    HashWithoutNote,
 }
 
 impl fmt::Display for Reason {
@@ -213,7 +215,7 @@ impl fmt::Display for Reason {
                 "`.cairn` or `.cairn/plans` is a symbolic link; no plan is read through a link",
             ),
             Self::NotADir => f.write_str("`.cairn` or `.cairn/plans` is not a directory"),
-            Self::DirUnreadable => f.write_str("`.cairn/plans` could not be listed"),
+            Self::DirUnreadable => f.write_str("`.cairn` or `.cairn/plans` could not be read"),
             Self::DirTooLarge => write!(
                 f,
                 "`.cairn/plans` holds more than {MAX_DIR_ENTRIES} entries; no plan in it is read"
@@ -282,6 +284,9 @@ impl fmt::Display for Reason {
             Self::SymbolWithoutFile => f.write_str("`symbol` needs `file`"),
             Self::NoFileNorNote => f.write_str("a step needs `file` or `note`"),
             Self::NoTitle => f.write_str("a step with no `file` needs a `title`"),
+            Self::HashWithoutNote => {
+                f.write_str("`content_hash` pins a note, and the step has no `note`")
+            }
         }
     }
 }
@@ -306,8 +311,10 @@ impl PlanError {
     }
 }
 
-/// Reads the text of a plan file. The first error found, in the order of the
-/// file, is returned.
+/// Reads the text of a plan file. The first error found is returned: `format`
+/// first, as a newer format may have keys this build does not know, then in
+/// the order of the file; what an entry is (`include` or `id`) is checked
+/// before its other keys.
 pub fn parse(text: &str) -> Result<PlanFile, PlanError> {
     let lines = Lines::new(text);
     let doc = DeTable::parse(text).map_err(|e| PlanError {
@@ -340,8 +347,9 @@ impl Lines {
 type Table<'i> = DeTable<'i>;
 type Value<'i> = Spanned<DeValue<'i>>;
 
-/// A known key of a table, its span and its value.
-type Field<'t, 'i> = (&'static str, Range<usize>, &'t Value<'i>);
+/// A key of a table, `None` when the format does not know it, its span and
+/// its value.
+type Field<'t, 'i> = (Option<&'static str>, Range<usize>, &'t Value<'i>);
 
 const TOP_KEYS: [&str; 3] = ["format", "title", "step"];
 const ENTRY_KEYS: [&str; 7] = [
@@ -370,24 +378,18 @@ impl Reader<'_> {
         self.lines.at(span.start)
     }
 
-    /// The entries of a table in the order of the file, each known key with
-    /// its value; the first unknown key is an error.
-    fn known<'t, 'i>(
-        &self,
-        table: &'t Table<'i>,
-        keys: &[&'static str],
-    ) -> Result<Vec<Field<'t, 'i>>, PlanError> {
-        let mut entries: Vec<_> = table.iter().collect();
-        entries.sort_by_key(|(k, _)| k.span().start);
+    /// The entries of a table in the order of the file, each key as one of
+    /// `keys` or `None`.
+    fn fields<'t, 'i>(&self, table: &'t Table<'i>, keys: &[&'static str]) -> Vec<Field<'t, 'i>> {
+        let mut entries: Vec<Field<'t, 'i>> = table
+            .iter()
+            .map(|(k, v)| {
+                let known = keys.iter().copied().find(|known| *known == k.get_ref());
+                (known, k.span(), v)
+            })
+            .collect();
+        entries.sort_by_key(|(_, at, _)| at.start);
         entries
-            .into_iter()
-            .map(
-                |(k, v)| match keys.iter().find(|known| **known == k.get_ref()) {
-                    Some(known) => Ok((*known, k.span(), v)),
-                    None => Err(self.err(k.span(), Reason::UnknownKey)),
-                },
-            )
-            .collect()
     }
 
     fn string(&self, key: &'static str, v: &Value<'_>) -> Result<String, PlanError> {
@@ -447,11 +449,12 @@ impl Reader<'_> {
         }
         let mut title = None;
         let mut entries = Vec::new();
-        for (key, _, v) in self.known(doc, &TOP_KEYS)? {
+        for (key, at, v) in self.fields(doc, &TOP_KEYS) {
             match key {
-                "title" => title = Some(self.bounded(key, v, MAX_TITLE_CHARS)?),
-                "step" => entries = self.entries(v)?,
-                _ => {}
+                None => return Err(self.err(at, Reason::UnknownKey)),
+                Some(key @ "title") => title = Some(self.bounded(key, v, MAX_TITLE_CHARS)?),
+                Some("step") => entries = self.entries(v)?,
+                Some(_) => {}
             }
         }
         if !format_seen {
@@ -504,10 +507,15 @@ impl Reader<'_> {
     }
 
     fn entry(&self, table: &Table<'_>, span: Range<usize>) -> Result<Entry, PlanError> {
-        let fields = self.known(table, &ENTRY_KEYS)?;
+        let fields = self.fields(table, &ENTRY_KEYS);
         // The line of the entry's `[[step]]`, or of its `{` when inline.
         let line = self.line(span);
-        let get = |key: &str| fields.iter().find(|(k, ..)| *k == key).map(|(_, _, v)| *v);
+        let get = |key: &str| {
+            fields
+                .iter()
+                .find(|(k, ..)| *k == Some(key))
+                .map(|(_, _, v)| *v)
+        };
         match (get("include"), get("id")) {
             (Some(_), Some(id)) => Err(self.err(id.span(), Reason::IncludeAndId)),
             (None, None) => Err(PlanError {
@@ -532,10 +540,13 @@ impl Reader<'_> {
         let mut file = None;
         for (key, at, v) in fields {
             match *key {
-                "include" => {}
-                "file" if generator == Include::AreaDeepDive => file = Some(self.text(key, v)?),
-                "file" => return Err(self.err(at.clone(), Reason::FileOnlyForDeepDive)),
-                other => return Err(self.err(at.clone(), Reason::NotWithInclude(other))),
+                None => return Err(self.err(at.clone(), Reason::UnknownKey)),
+                Some("include") => {}
+                Some(key @ "file") if generator == Include::AreaDeepDive => {
+                    file = Some(self.text(key, v)?);
+                }
+                Some("file") => return Err(self.err(at.clone(), Reason::FileOnlyForDeepDive)),
+                Some(other) => return Err(self.err(at.clone(), Reason::NotWithInclude(other))),
             }
         }
         if generator == Include::AreaDeepDive && file.is_none() {
@@ -562,8 +573,12 @@ impl Reader<'_> {
             content_hash: None,
         };
         let mut symbol_at = None;
+        let mut hash_at = None;
         for (key, at, v) in fields {
-            match *key {
+            let Some(key) = *key else {
+                return Err(self.err(at.clone(), Reason::UnknownKey));
+            };
+            match key {
                 "id" => {
                     let id = self.string(key, v)?;
                     if !is_valid_name(&id) {
@@ -580,9 +595,13 @@ impl Reader<'_> {
                 "note" => step.note = Some(self.bounded(key, v, MAX_NOTE_CHARS)?),
                 "content_hash" => {
                     step.content_hash = Some(self.bounded(key, v, MAX_HASH_CHARS)?);
+                    hash_at = Some(at.clone());
                 }
                 _ => {}
             }
+        }
+        if let (Some(at), None) = (hash_at, &step.note) {
+            return Err(self.err(at, Reason::HashWithoutNote));
         }
         let fail = |reason| PlanError {
             line: Some(line),

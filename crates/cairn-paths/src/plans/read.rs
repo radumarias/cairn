@@ -9,8 +9,9 @@
 //! [`MAX_PLAN_BYTES`], and never read past that. On Unix the file opened must
 //! be the one that was checked (same device and inode), so a file swapped for
 //! a link between the check and the open is refused. The window that remains
-//! is a directory swapped for a link during the read, which needs someone who
-//! can already write to the repository.
+//! is a directory swapped for a link during the read, or a file swapped for a
+//! FIFO between the check and the open, which blocks the open; both need
+//! someone who can already write to the repository at that moment.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -73,11 +74,13 @@ pub fn read_plans(repo_root: &Path) -> Vec<PlanInput> {
     }
     // The directory, links resolved, is where it was checked to be.
     let inside = match (repo_root.canonicalize(), dir.canonicalize()) {
-        (Ok(root), Ok(real)) => real == root.join(".cairn").join("plans"),
-        _ => false,
+        (Ok(root), Ok(real)) => Some(real == root.join(".cairn").join("plans")),
+        _ => None,
     };
-    if !inside {
-        return vec![PlanInput::placeholder(PLANS_DIR, Reason::LinkedDir)];
+    match inside {
+        Some(true) => {}
+        Some(false) => return vec![PlanInput::placeholder(PLANS_DIR, Reason::LinkedDir)],
+        None => return vec![PlanInput::placeholder(PLANS_DIR, Reason::DirUnreadable)],
     }
     let mut names = match list(&dir) {
         Ok(names) => names,

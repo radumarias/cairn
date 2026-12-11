@@ -797,6 +797,18 @@ fn the_rules_of_an_entry_are_kept() {
         ("id = \"a\"\nfile = \"\"", Reason::Empty("file")),
         ("id = \"-a\"\nfile = \"f\"", Reason::BadId),
         ("include = \"Orientation\"", Reason::UnknownInclude),
+        (
+            "id = \"a\"\nfile = \"f\"\ncontent_hash = \"0123456789abcdef\"",
+            Reason::HashWithoutNote,
+        ),
+        // The first error in the order of the file, not the unknown key first.
+        (
+            "id = \"a\"\ntitle = 5\nnte = \"x\"",
+            Reason::WrongType {
+                key: "title",
+                want: "a string",
+            },
+        ),
     ] {
         let e = parse(&format!("{base}[[step]]\n{entry}\n")).expect_err(entry);
         assert_eq!(e.reason, reason, "{entry}");
@@ -1082,9 +1094,9 @@ fn draw_plan(rng: &mut Rng, fx: &Fx) -> String {
                 }
                 if n != 3 || rng.below(2) == 0 {
                     text.push_str("note = \"N\"\n");
-                }
-                if rng.below(3) == 0 {
-                    text.push_str("content_hash = \"0123456789abcdef\"\n");
+                    if rng.below(3) == 0 {
+                        text.push_str("content_hash = \"0123456789abcdef\"\n");
+                    }
                 }
             }
         }
@@ -1200,4 +1212,26 @@ fn a_deep_dive_that_leaves_its_file_out_is_remarked_on() {
     let all: Vec<Path> = c.paths().into_iter().map(|g| g.path).collect();
     let composed = Composer::new(&c, &all).compose("o.toml", "o", &plan);
     assert!(composed.remarks.is_empty());
+}
+
+#[test]
+fn a_plan_built_by_hand_loses_no_entry_silently() {
+    let fx = Fx::load("rust-notes");
+    let plan = PlanFile {
+        title: "Hand".into(),
+        entries: vec![Entry::Include(IncludeEntry {
+            line: 3,
+            include: Include::AreaDeepDive,
+            file: None,
+        })],
+    };
+    let composed = fx.with(|c, _| c.compose("h.toml", "h", &plan));
+    assert_eq!(
+        problems(&composed),
+        [(
+            PlanProblemKind::TargetMissing,
+            None,
+            Reason::DeepDiveNeedsFile.to_string().as_str()
+        )]
+    );
 }

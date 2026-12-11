@@ -359,7 +359,11 @@ impl<'c, 'a> Composer<'c, 'a> {
     /// The id of the deep dive the entry names, or `None` after recording why
     /// there is none.
     fn deep_dive_of(&self, inc: &IncludeEntry, b: &mut Builder) -> Option<String> {
-        let file = inc.file.as_ref()?;
+        let Some(file) = inc.file.as_ref() else {
+            // `parse` refuses this; a plan built by hand can still hold it.
+            b.missing(None, Reason::DeepDiveNeedsFile.to_string(), at(inc.line));
+            return None;
+        };
         let Some(item) = self.file_item(file) else {
             b.missing(
                 None,
@@ -436,6 +440,7 @@ impl<'c, 'a> Composer<'c, 'a> {
         };
         step.note = own.note.clone();
         if !target_missing
+            && own.note.is_some()
             && let Some(pinned) = &own.content_hash
             && let Some(now) = self.hash(&step)
             && *pinned != now
