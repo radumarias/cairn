@@ -15,8 +15,11 @@ export function firstParagraph(markdown: string): string {
   const fm = lines[0]?.trim();
   if ((fm === "---" && /^[\w-]+\s*:/.test(lines[1] ?? "")) || (fm === "+++" && /^[\w-]+\s*=/.test(lines[1] ?? ""))) {
     const end = lines.findIndex((l, k) => k > 0 && (fm === "+++" ? /^\+\+\+$/ : /^(---|\.\.\.)$/).test(l.trim()));
-    if (end > 0) i = end + 1;
+    // Front matter has no blank line; a rule above a note is no front matter.
+    if (end > 0 && lines.slice(1, end).every((l) => l.trim() !== "")) i = end + 1;
   }
+  // Inside <pre>, <script>, <style> or <textarea>: skipped up to its closing tag.
+  let rawTag: string | null = null;
   let fence: string | null = null;
   let comment = false;
   // Inside an HTML block or a table: skipped up to the next blank line.
@@ -25,6 +28,10 @@ export function firstParagraph(markdown: string): string {
   for (; i < lines.length; i++) {
     const raw = lines[i]!;
     const line = raw.trim();
+    if (rawTag !== null) {
+      if (line.toLowerCase().includes(`</${rawTag}`)) rawTag = null;
+      continue;
+    }
     if (comment) {
       const end = line.indexOf("-->");
       if (end < 0) continue;
@@ -89,6 +96,15 @@ export function firstParagraph(markdown: string): string {
     if (!paragraph.length && !/[\p{L}\p{N}]/u.test(line.replace(IMAGE, "").replace(LINK, "$1"))) continue;
     if (htmlBlock(line)) {
       if (paragraph.length) break;
+      const tag = /^<(pre|script|style|textarea)\b/i.exec(line)?.[1]?.toLowerCase();
+      if (tag && !line.toLowerCase().includes(`</${tag}`)) rawTag = tag;
+      else block = true;
+      continue;
+    }
+    // reStructuredText (README.rst): a directive or comment (`.. image::`)
+    // and its indented lines, and a field (`:target:`).
+    if (/^\.\.(\s|$)/.test(line) || /^:[\w-]+:(\s|$)/.test(line)) {
+      if (paragraph.length) break;
       block = true;
       continue;
     }
@@ -99,8 +115,15 @@ export function firstParagraph(markdown: string): string {
     paragraph.push(line);
   }
   const text = plain(paragraph.join(" "));
-  return /[\p{L}\p{N}]/u.test(text) ? text : "";
+  if (!/[\p{L}\p{N}]/u.test(text)) return "";
+  // A long first paragraph would push the areas off the first screen.
+  if (text.length <= MAX_CHARS) return text;
+  const cut = text.slice(0, MAX_CHARS);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), MAX_CHARS / 2)).trimEnd()}\u2026`;
 }
+
+/** The longest intro shown: about four lines of the Start page. */
+export const MAX_CHARS = 400;
 
 /** A line that starts an HTML block: a block-level tag, or tags alone on the line. */
 function htmlBlock(line: string): boolean {

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { firstParagraph } from "./readme";
+import { MAX_CHARS, firstParagraph } from "./readme";
 
 it("takes the first paragraph of prose as plain text", () => {
   const md = [
@@ -88,4 +88,13 @@ it("reads links around code, prose after a long comment and an intro that opens 
   expect(firstParagraph("A **`foo`** call.")).toBe("A foo call.");
   expect(firstParagraph("<!--\nTODO\n-->Intro here.\n\nMore.")).toBe("Intro here.");
   expect(firstParagraph('<img src="i.svg" height="20"> Cairn teaches a codebase.\n\nMore.')).toBe("Cairn teaches a codebase.");
+});
+
+it("reads README.rst, raw HTML blocks, a rule above a note, and caps a long intro", () => {
+  expect(firstParagraph("Proj\n====\n\n.. image:: https://ci/badge.svg\n   :target: https://ci\n\nProj does X.")).toBe("Proj does X.");
+  expect(firstParagraph("<pre>\n  ____\n\n | __ ) anner\n</pre>\n\nReal intro.")).toBe("Real intro.");
+  expect(firstParagraph("---\nNote: this project is in beta.\n\nCairn teaches a codebase.")).toBe("Note: this project is in beta.");
+  const long = firstParagraph("word ".repeat(200));
+  expect(long.length).toBeLessThanOrEqual(MAX_CHARS + 1);
+  expect(long.endsWith("…")).toBe(true);
 });
