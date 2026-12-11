@@ -33,6 +33,11 @@ use crate::areas::Areas;
 /// enrichment fills `content_hash`.
 pub type Nodes = HashMap<NodeId, Node>;
 
+mod team;
+pub use team::{Judged, Merged, export, judge, judge_all, merge, utc_date};
+
+#[cfg(test)]
+mod team_tests;
 #[cfg(test)]
 mod tests;
 

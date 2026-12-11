@@ -16,6 +16,7 @@ pub mod export;
 pub mod narration;
 pub mod paths;
 pub mod progress;
+pub mod team;
 
 /// Every API route, relative to the token.
 pub fn api() -> Router<AppState> {
@@ -23,6 +24,7 @@ pub fn api() -> Router<AppState> {
         .merge(explorer::router())
         .merge(paths::router())
         .merge(progress::router())
+        .merge(team::router())
         .merge(narration::router())
         .merge(ask::router())
         .merge(change::router())

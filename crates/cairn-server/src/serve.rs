@@ -90,6 +90,9 @@ pub async fn bind(config: ServeConfig, state: AppState) -> Result<Running, Serve
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, config.port.unwrap_or(0)));
     let listener = TcpListener::bind(addr).await.map_err(ServeError::Bind)?;
     let port = listener.local_addr().map_err(ServeError::Bind)?.port();
+    // Keeps other people's progress files out of git before the first one is
+    // saved. Best effort: a link or a read-only checkout is reported by getTeam.
+    let _ = crate::routes::team::prepare(state.repo_root());
     Ok(Running {
         url: format!("http://127.0.0.1:{port}/{token}/"),
         port,
