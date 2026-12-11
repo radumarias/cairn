@@ -1,0 +1,30 @@
+# Fails if the hand-edited release.yml could publish before smoke succeeds.
+# See RELEASING.md, "Hand edits to release.yml".
+name: Release gate
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/workflows/smoke.yml"
+      - ".github/scripts/check-release-gate.py"
+      - "dist-workspace.toml"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/workflows/smoke.yml"
+      - ".github/scripts/check-release-gate.py"
+      - "dist-workspace.toml"
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/check-release-gate.py

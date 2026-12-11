@@ -2,12 +2,22 @@
 //!
 //! `cargo build` never runs npm. If `ui/dist` is missing, the server embeds
 //! nothing and serves a placeholder page that says to run `npm run build`.
+//!
+//! Release builds set `CAIRN_REQUIRE_UI`; then a missing `ui/dist/index.html`
+//! is a build error, so a release can never ship the placeholder.
 
 use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 fn main() {
+    // Without this line cargo would reuse a cached run that passed with the
+    // variable unset.
+    println!("cargo:rerun-if-env-changed=CAIRN_REQUIRE_UI");
+    require_ui(
+        std::env::var_os("CAIRN_REQUIRE_UI").is_some_and(|v| !v.is_empty()),
+        Path::new("../../ui/dist/index.html"),
+    );
     let dist = Path::new("../../ui/dist");
     // A missing path makes cargo rerun the script on every build, so watch
     // `ui/dist` only when it exists. Before the first `npm run build`, watch
@@ -25,6 +35,15 @@ fn main() {
     walk(dist, &mut stamp);
     // An env var that changes forces the crate holding the embed to recompile.
     println!("cargo:rustc-env=CAIRN_UI_DIST_STAMP={stamp}");
+}
+
+fn require_ui(required: bool, index: &Path) {
+    if required && !index.is_file() {
+        eprintln!(
+            "error: CAIRN_REQUIRE_UI is set but ui/dist/index.html is missing; run `npm ci && npm run build` in ui/ before building cairn-server"
+        );
+        std::process::exit(1);
+    }
 }
 
 fn walk(dir: &Path, stamp: &mut u128) {
