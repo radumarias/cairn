@@ -77,20 +77,41 @@ export function get<P extends GetPath>(
   return send(buildUrl(path, query), init);
 }
 
+type PostListener = (path: PostPath) => void;
+const postListeners = new Set<PostListener>();
+
+/**
+ * Be told of every POST the server accepted, by its path: a view that shows
+ * what another one writes (the canvas's progress marks, after the path player
+ * or the tour records a step) reloads then. Returns a function that stops it.
+ */
+export function onPosted(listener: PostListener): () => void {
+  postListeners.add(listener);
+  return () => void postListeners.delete(listener);
+}
+
 /** POST a JSON body to `api/...` relative to the page. */
-export function post<P extends PostPath>(
+export async function post<P extends PostPath>(
   path: P,
   body: BodyOf<Op<P, "post">>,
   init?: RequestInit,
 ): Promise<JsonOk<Op<P, "post">>> {
   const headers = new Headers(init?.headers);
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  return send(buildUrl(path, undefined), {
+  const out = await send<JsonOk<Op<P, "post">>>(buildUrl(path, undefined), {
     ...init,
     method: "POST",
     headers,
     body: JSON.stringify(body),
   });
+  for (const l of postListeners) {
+    try {
+      l(path);
+    } catch {
+      /* a listener's failure is its own; the caller has its answer */
+    }
+  }
+  return out;
 }
 
 export const api = {

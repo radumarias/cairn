@@ -43,6 +43,12 @@ it("closes on Escape", async () => {
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
+it("closes on Escape when focus has left it", async () => {
+  await openAndType("x");
+  await fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
 it("renders labels as text", async () => {
   const evil = JSON.stringify({ nodes: [{ ...JSON.parse(search).nodes[0], label: "<img src=x onerror=alert(1)>" }] });
   vi.mocked(fetch).mockImplementation(async () => new Response(evil));

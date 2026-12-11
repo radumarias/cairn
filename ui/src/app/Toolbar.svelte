@@ -2,6 +2,7 @@
   import DiffToggle from "../features/diff/DiffToggle.svelte";
   import { setTheme, theme, type ThemePreference } from "../lib/theme";
   import ExportMenu from "../features/export/ExportMenu.svelte";
+  import ProgressToggle from "../features/progress/ProgressToggle.svelte";
   import FilterMenu from "../features/filters/panel/FilterMenu.svelte";
   import { useWorkspace, viewHash, type CanvasView } from "../lib/workspace";
 
@@ -102,6 +103,7 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="12" r="1.7" /><circle cx="12.5" cy="4" r="1.7" /><path d="M5 11c4 0 2-6 6-6" /></svg>
           <span class="lbl">Path</span>
         </button>
+        <ProgressToggle />
       {/if}
     </div>
     <DiffToggle />
@@ -247,7 +249,8 @@
 
   .end { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
   .tools { display: flex; align-items: center; gap: var(--space-2); margin-right: var(--space-1); }
-  .tool {
+  /* Global inside the group: a feature's own switch (ProgressToggle) is styled the same. */
+  .tools :global(.tool) {
     height: 2.1rem;
     padding: 0 0.7rem;
     background: var(--bg);
@@ -255,9 +258,9 @@
     color: var(--muted);
     font-weight: 500;
   }
-  .tool svg { width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
-  .tool:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
-  .tool[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+  .tools :global(.tool svg) { width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+  .tools :global(.tool:hover:not(:disabled)) { color: var(--text); background: var(--surface-2); }
+  .tools :global(.tool[aria-pressed="true"]) { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
   .theme {
     display: flex;
     gap: 2px;

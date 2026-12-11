@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
 import Overlay from "./Overlay.svelte";
-import { SHORTCUTS, commandFor } from "./shortcuts";
+import { SHORTCUTS, commandFor, viewKeyBlocked } from "./shortcuts";
 
 function press(key: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) {
   const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
@@ -41,7 +41,43 @@ describe("commandFor", () => {
   });
 });
 
+describe("viewKeyBlocked", () => {
+  it("is off for a plain key, and on in a field, with a modifier or while a modal dialog is open", () => {
+    expect(viewKeyBlocked(press("n"))).toBe(false);
+    expect(viewKeyBlocked(press("n", {}, document.createElement("input")))).toBe(true);
+    expect(viewKeyBlocked(press("n", { altKey: true }))).toBe(true);
+    const slider = document.createElement("input");
+    slider.type = "range";
+    expect(viewKeyBlocked(press("ArrowRight", {}, slider))).toBe(true);
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    expect(viewKeyBlocked(press("n", {}, box))).toBe(false);
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    document.body.append(modal);
+    try {
+      // Focus is on the page, not in the dialog: still off, and the global keys too.
+      expect(viewKeyBlocked(press("n"))).toBe(true);
+      expect(commandFor(press("Escape"))).toBeNull();
+      expect(commandFor(press("?", { shiftKey: true }))).toBeNull();
+    } finally {
+      modal.remove();
+    }
+  });
+});
+
 describe("Overlay", () => {
+  it("lists the path player's keys", () => {
+    render(Overlay, { open: true });
+    const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(dialog).toHaveTextContent("Path player");
+    for (const text of ["Next step", "Previous step", "Choose a checkpoint answer", "Check the answer", "Try again after a wrong answer"]) {
+      expect(dialog).toHaveTextContent(text);
+    }
+  });
+
+
   it("lists the shortcuts and closes on Escape", async () => {
     const { rerender } = render(Overlay, { open: true });
     const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });

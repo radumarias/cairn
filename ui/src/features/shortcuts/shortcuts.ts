@@ -42,6 +42,16 @@ export const SHORTCUTS: ShortcutGroup[] = [
       { keys: ["Enter"], description: "Open the highlighted result" },
     ],
   },
+  {
+    title: "Path player",
+    items: [
+      { keys: ["n", "j", "Right"], description: "Next step" },
+      { keys: ["p", "k", "Left"], description: "Previous step" },
+      { keys: ["1-9"], description: "Choose a checkpoint answer" },
+      { keys: ["Enter"], description: "Check the answer" },
+      { keys: ["r"], description: "Try again after a wrong answer" },
+    ],
+  },
 ];
 
 function typing(target: EventTarget | null): boolean {
@@ -54,15 +64,37 @@ function typing(target: EventTarget | null): boolean {
   return !["checkbox", "radio", "button", "submit", "reset", "range", "color"].includes(type);
 }
 
+/** Keys typed into a field, pressed with a modifier, inside a dialog, or already handled. */
+function ignored(e: KeyboardEvent): boolean {
+  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return true;
+  if (typing(e.target)) return true;
+  return e.target instanceof Element && !!e.target.closest("[role='dialog'], [role='alertdialog']");
+}
+
+/**
+ * Whether a view's own single-key shortcuts (the path player's `n`, `p`, `1`-`9`)
+ * must leave this key press alone: whenever `commandFor` would (a field, a
+ * modifier, a dialog, a modal dialog open wherever focus is), and also on a
+ * slider or colour picker, which take arrows and digits themselves.
+ */
+export function viewKeyBlocked(e: KeyboardEvent): boolean {
+  if (ignored(e) || modalOpen()) return true;
+  return e.target instanceof HTMLInputElement && (e.target.type === "range" || e.target.type === "color");
+}
+
+/** A modal dialog (the search palette, this list, the welcome) is on screen. */
+function modalOpen(): boolean {
+  return typeof document !== "undefined" && document.querySelector("[aria-modal='true']") !== null;
+}
+
 /**
  * The global command a key press asks for, or null. Keys typed into a field,
- * pressed with a modifier, inside a dialog, or already handled by a view
- * (`defaultPrevented`) run nothing.
+ * pressed with a modifier, inside a dialog or while a modal dialog is open
+ * (it handles its own keys), or already handled by a view (`defaultPrevented`)
+ * run nothing.
  */
 export function commandFor(e: KeyboardEvent): Command | null {
-  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return null;
-  if (typing(e.target)) return null;
-  if (e.target instanceof Element && e.target.closest("[role='dialog'], [role='alertdialog']")) return null;
+  if (ignored(e) || modalOpen()) return null;
   switch (e.key) {
     case "/":
       return "search";

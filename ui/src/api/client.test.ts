@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { ApiError, get, post } from "./client";
+import { ApiError, get, onPosted, post } from "./client";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -44,4 +44,17 @@ it("posts a JSON body", async () => {
   const init = (f.mock.calls[0] as unknown[])[1] as RequestInit;
   expect(init.method).toBe("POST");
   expect(init.body).toBe('{"node":"a","status":"seen"}');
+});
+
+it("tells onPosted listeners of a POST the server accepted, and not of one it refused", async () => {
+  const seen: string[] = [];
+  const stop = onPosted((p) => seen.push(p));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+  await post("/api/checkpoint", { step: "s", answer: ["a"] } as never);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "not_found", message: "no" }), { status: 404 })));
+  await expect(post("/api/progress", { step: "s" } as never)).rejects.toBeInstanceOf(ApiError);
+  stop();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+  await post("/api/progress", { step: "s" } as never);
+  expect(seen).toEqual(["/api/checkpoint"]);
 });

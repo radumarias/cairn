@@ -1,6 +1,6 @@
 # End-to-end tests
 
-The milestone 1 and UX gates: the real `cairn` binary with the embedded UI, graphify, a
+The milestone 1, UX and milestone 2 gates: the real `cairn` binary with the embedded UI, graphify, a
 browser and no agent. `global-setup.ts` copies `fixtures/repos/rust-notes` to a
 temporary directory, starts `cairn serve <copy> --no-open --port 0`, and passes
 the printed URL to the tests. `m1.spec.ts` walks Start here, search, the node
@@ -37,6 +37,18 @@ filter, the path tool, export, the three modes, diff mode, the guided tour
 (`CAIRN_CLAUDE_BIN` and the like) pointing at a path that does not exist, so no
 agent is found even where one is installed; the spec checks `GET /api/agents`. Set `CAIRN_SELF_GRAPHIFY_OUT` to an existing `graphify-out` of
 this repository to reuse it instead of extracting again.
+
+## M2 gate
+
+`m2-gate.spec.ts` starts its own `cairn serve` (as the UX gate does, with no agent)
+on a scratch git copy of rust-notes and runs in order on it, since progress is
+kept in the copy's `.cairn/`: (a) the first path the curriculum lists
+(Orientation) completed with the keyboard alone, a wrong answer retried with `r`;
+(b) `src/validate.rs` edited on disk, then the lesson stale on the card canvas
+(Progress switch), the Overview graph overlay and the Progress page, whose link
+opens the player at that step; (c) change prep's reading list opened in the
+player. Paths, Progress and Change prep are opened from the toolbar's More menu.
+It runs with the real graphify and with the stand-in.
 
 ## Demo video
 

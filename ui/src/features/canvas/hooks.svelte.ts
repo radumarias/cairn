@@ -29,6 +29,12 @@ export interface EdgeMark {
 export interface CanvasOverlay {
   /** Unique; a second overlay with the same id replaces the first. */
   id: string;
+  /**
+   * `under`: a background layer (learning progress) below every other overlay,
+   * whatever the order they were added in: a card another overlay gives a tone
+   * or badge shows that mark alone; one it only fades keeps the background mark, faded.
+   */
+  layer?: "under";
   card?(card: Card): CardMark | null | undefined;
   edge?(edge: CanvasEdge): EdgeMark | null | undefined;
 }
@@ -65,23 +71,29 @@ class CanvasHooks {
     this.fitTo = ids && ids.length ? { ids: [...ids], seq: ++this.#seq } : null;
   }
 
-  /** The marks of all overlays on a card, merged: the last overlay's tone and badge win. */
+  /** The marks of all overlays on a card, merged: the last overlay's tone and badge win; `under` overlays go below. */
   cardMark(card: Card): CardMark | null {
-    let out: CardMark | null = null;
-    for (const o of this.overlays) {
-      const m = o.card?.(card);
-      if (m) out = { ...(out ?? {}), ...m };
-    }
-    return out;
+    return this.#merge((o) => o.card?.(card));
   }
 
   edgeMark(edge: CanvasEdge): EdgeMark | null {
-    let out: EdgeMark | null = null;
+    return this.#merge((o) => o.edge?.(edge));
+  }
+
+  #merge<M extends CardMark | EdgeMark>(markOf: (o: CanvasOverlay) => M | null | undefined): M | null {
+    let under: M | null = null;
+    let top: M | null = null;
     for (const o of this.overlays) {
-      const m = o.edge?.(edge);
-      if (m) out = { ...(out ?? {}), ...m };
+      const m = markOf(o);
+      if (!m) continue;
+      if (o.layer === "under") under = { ...(under ?? {}), ...m };
+      else top = { ...(top ?? {}), ...m };
     }
-    return out;
+    if (!under || !top) return top ?? under;
+    // A card another overlay points at (a tone or a badge) shows that overlay's
+    // mark alone: no background badge, colour or fade mixed into it.
+    if (top.tone !== undefined || ("badge" in top && top.badge !== undefined)) return top;
+    return { ...under, ...top };
   }
 }
 

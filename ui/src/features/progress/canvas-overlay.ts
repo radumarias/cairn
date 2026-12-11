@@ -1,5 +1,5 @@
-// A card-canvas version of the progress overlay. Not registered here: whoever
-// owns the canvas toolbar calls `addCanvasOverlay(progressCanvasOverlay(data))`.
+// A card-canvas version of the progress overlay. The toolbar's Progress switch
+// (`ProgressToggle`, `progressMode` in canvas-mode.svelte.ts) adds and reloads it.
 import type { CanvasOverlay } from "../canvas/hooks.svelte";
 import {
   areaState,

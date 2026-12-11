@@ -1,6 +1,6 @@
 # Cairn implementation plan
 
-Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). [#71](https://github.com/radumarias/cairn/issues/71) is decided: checkpoints may use `INFERRED` calls above a score threshold, and [#69](https://github.com/radumarias/cairn/issues/69) (Cairn's own call resolution) now blocks T21. The UX explorer workspace (UX0 to UX11, [milestone 5](https://github.com/radumarias/cairn/milestone/5)) is built and passed its gate on 2026-12-09, with notes: see [UX gate review](#ux-gate-review). Written on 2026-12-09.
+Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). [#71](https://github.com/radumarias/cairn/issues/71) is decided: checkpoints may use `INFERRED` calls above a score threshold, and [#69](https://github.com/radumarias/cairn/issues/69) (Cairn's own call resolution) now blocks T21. The UX explorer workspace (UX0 to UX11, [milestone 5](https://github.com/radumarias/cairn/milestone/5)) is built and passed its gate on 2026-12-09, with notes: see [UX gate review](#ux-gate-review). M2 (paths and progress) passed its gate on 2026-12-11, with notes: see [M2 gate review](#m2-gate-review). Written on 2026-12-09, M2 status on 2026-12-11.
 Tasks live as GitHub issues; this file is the map of how they fit together.
 
 Companion files: [ARCHITECTURE.md](ARCHITECTURE.md) (design and hard requirements),
@@ -407,7 +407,7 @@ Gate tasks record their outcome here.
 | Milestone | Gate task | Result | Date |
 | --- | --- | --- | --- |
 | M1 Read-only explorer | T19 | pass with notes ([#68](https://github.com/radumarias/cairn/pull/68), [review](#m1-gate-review)) | 2026-12-09 |
-| M2 Paths and progress | T27 | not started | |
+| M2 Paths and progress | T27 | pass with notes ([#130](https://github.com/radumarias/cairn/pull/130), [review](#m2-gate-review)) | 2026-12-11 |
 | M3 Narration and Ask via local agents | T40 | not started | |
 | UX explorer workspace | [#86](https://github.com/radumarias/cairn/issues/86) (UX11) | pass with notes ([#111](https://github.com/radumarias/cairn/pull/111), [review](#ux-gate-review)) | 2026-12-09 |
 
@@ -509,8 +509,74 @@ shows it."
 - [#115](https://github.com/radumarias/cairn/issues/115): polish (raw tour kind
   labels, the Domain view's stale breadcrumb, duplicate search results, canvas
   handles in the accessibility tree, list-like area names).
-- Still open from M1: [#73](https://github.com/radumarias/cairn/issues/73)
-  (one area holds most of Cairn's crates).
+- From M1: [#73](https://github.com/radumarias/cairn/issues/73)
+  (one area holds most of Cairn's crates), closed since.
+
+### M2 gate review
+
+Reviewed on 2026-12-11 at `claude-opus-5-5`, effort high, on
+[#130](https://github.com/radumarias/cairn/pull/130), against R1 to R5 and the gate
+statement. Result: **pass with notes**. No hard requirement is violated. Three
+integration gaps between the M2 tasks were closed in the gate, and three follow-ups
+are open.
+
+**Gate statement.** "A full learning path runs end to end with no agent configured."
+
+| Part | Holds | Evidence |
+| --- | --- | --- |
+| A full learning path | yes | `tests/e2e/m2-gate.spec.ts` (a) on a scratch git copy of rust-notes: Paths is opened from the toolbar, the first path the curriculum lists (Orientation, 5 steps, a checkpoint on each) is walked with keys only: `n` to move, one wrong answer and `r`, then each right answer by its number and `Enter`. Every verdict cites the graph's edge; the server records every step `passed`; the path list reads "5 of 5 read". |
+| Progress, and lessons going stale | yes | (b): with the canvas's Progress switch on, `check_title` is edited on disk; after the live refresh the canvas shows a `stale` card without a reload, `GET /api/progress` marks the steps that show it and nothing the learner had not read, the Overview graph's progress overlay loads, and the Progress page lists the lesson; its link (and Continue) opens the player at that step, and reading it clears the mark. |
+| Change prep into the player | yes | (c): Change prep from the toolbar, a symbol picked, "Read first" opens its reading list in the player and `n` moves through it. |
+| With no agent configured | yes | The server runs with every agent binary variable pointing at a path that does not exist (`serve.ts`); the spec asserts `GET /api/agents` lists the providers and none installed, and that no request leaves `127.0.0.1`. The lesson is the graph's own words (signature, doc comment or graph summary) and the code. CI also fails if an agent is on `PATH`. |
+
+The spec passes with the real graphify 0.9.128 and with the stand-in
+(`fake-graphify`); three repeated runs gave the same result.
+
+**Hard requirements.**
+
+| Id | Result | Evidence |
+| --- | --- | --- |
+| R1 | pass | Unchanged since M1: `main.rs` calls `require_engine` before every command but `doctor`, and the CI step for R1 still runs. Paths, checkpoints and progress are built from the snapshot the local graphify produced; there is no other source. |
+| R2 | pass | No new process or address: M2 adds routes over the served snapshot and the store (`.cairn/cairn.db`). `no_hosted_graphify_url_in_sources` still passes; the e2e spec routes every request off `127.0.0.1` to a failure list that must stay empty. |
+| R3 | pass for M2 | Paths, checkpoints and progress read no environment variable. `cairn-agent` and `cairn-narrate` are now linked (T36): agent CLIs get an environment cut to an allowlist (`runner::scrub_env`) and no code reads a key, but the gate for that code is T40, which checks R3 again. |
+| R4 | pass | Paths, checkpoints, progress and stale lessons run end to end with no agent (above). A step names a narration slot and the player shows the graph's words when there is none; checkpoints are graded by graph edges (`POST /api/checkpoint` returns the edges). |
+| R5 | pass | The name still appears only in `AGENTS.md`, `README.md` and the two plan files. The path, step, checkpoint and progress types are Cairn's own contract. A search of the repository, not a comparison against that project's code. |
+
+**Closed in the gate** (small edits outside `tests/e2e/`, allowed to this serial task):
+
+- T26 left `progressCanvasOverlay` unwired, so the default view showed no progress.
+  The toolbar now has a Progress switch on Explore
+  (`ui/src/features/progress/ProgressToggle.svelte`, `canvas-mode.svelte.ts`). It
+  reloads after any accepted `POST /api/progress` or `POST /api/checkpoint` (a
+  generic `onPosted` hook in `ui/src/api/client.ts`, so the path player and the
+  tour both refresh it; the curriculum is read again only when the graph changes),
+  after a live refresh and on coming back to Explore. Canvas overlays may now be a
+  background layer (`layer: "under"`): a tour, a diff or change prep keeps its
+  badges over the progress marks, and the cards they mark are not faded.
+- The path player's keys were missing from the shortcut list. They are listed now,
+  and the player uses `viewKeyBlocked` from `features/shortcuts`: no key while
+  focus is in a field or a dialog, and none while a modal dialog (search palette,
+  shortcut list, welcome) is open wherever focus is. The global keys (`/`, `?`,
+  Esc) also wait while a modal is open, and the palette closes on Esc when focus
+  has left it (before, Esc there went up a breadcrumb level behind the palette).
+- Paths, Progress and Change prep are reachable from the toolbar's More menu; the
+  spec reaches them that way.
+
+**Follow-ups.** None blocks M2.
+
+- [#131](https://github.com/radumarias/cairn/issues/131): change prep's reading
+  list has the id `change/<node>`, not the `task:` the player expects, so the
+  player asks the server first (404), and its steps record no progress (each
+  `POST /api/progress` gets 404).
+- [#132](https://github.com/radumarias/cairn/issues/132): Paths, Progress and
+  Change prep are only under More; Start here has no way into the first path; the
+  side-panel Tour and the full-screen player do not link to each other.
+- [#133](https://github.com/radumarias/cairn/issues/133): polish: area ids on the
+  Progress page, bare area names as Orientation step titles, fixed colours in the
+  map's progress overlay, spacing not from tokens.
+- The follow-ups of the earlier gates ([#73](https://github.com/radumarias/cairn/issues/73),
+  [#112](https://github.com/radumarias/cairn/issues/112) to
+  [#115](https://github.com/radumarias/cairn/issues/115)) are closed.
 
 ## Keeping this plan current
 
