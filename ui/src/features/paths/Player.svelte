@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CodeView } from "../../lib/code-view";
+  import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import CheckpointCard from "./CheckpointCard.svelte";
   import LessonSlot from "./LessonSlot.svelte";
   import { minutesLabel, type Player } from "./player.svelte";
@@ -11,17 +12,10 @@
   const last = $derived(!!path && player.index === path.steps.length - 1);
   const finished = $derived(!!path && player.done === path.steps.length);
 
-  function typing(t: EventTarget | null): boolean {
-    if (!(t instanceof HTMLElement)) return false;
-    if (t.tagName === "TEXTAREA" || t.tagName === "SELECT") return true;
-    if (t.tagName !== "INPUT") return false;
-    return !["checkbox", "radio", "button", "submit", "reset"].includes((t as HTMLInputElement).type);
-  }
-
+  // The keys are listed in the shortcuts overlay (features/shortcuts), which also decides when they are off.
   function onKey(e: KeyboardEvent) {
     if (!location.hash.startsWith("#/paths") || !path) return;
-    if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
-    if (e.target instanceof Element && e.target.closest("[role='dialog'], [role='alertdialog']")) return;
+    if (viewKeyBlocked(e)) return;
     const inCode = e.target instanceof Element && !!e.target.closest(".cm-editor");
     let handled = true;
     if (/^[1-9]$/.test(e.key) && player.checkpoint) player.choose(Number(e.key) - 1);
@@ -100,7 +94,7 @@
           {/if}
         </dl>
       {/each}
-      <p class="keys muted">Keys: <kbd>n</kbd> / <kbd>p</kbd> or arrows move; <kbd>1</kbd>-<kbd>9</kbd> choose; <kbd>Enter</kbd> checks.</p>
+      <p class="keys muted">Keys: <kbd>n</kbd> / <kbd>p</kbd> or arrows move; <kbd>1</kbd>-<kbd>9</kbd> choose; <kbd>Enter</kbd> checks; <kbd>?</kbd> lists all keys.</p>
     </aside>
   </div>
 {/if}

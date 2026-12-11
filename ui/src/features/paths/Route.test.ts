@@ -87,6 +87,27 @@ describe("player", () => {
     expect(screen.getByRole("button", { name: /Check answer/ })).toBeDisabled();
   });
 
+  it("leaves its keys alone while a modal dialog is open or a field has focus", async () => {
+    location.hash = pathHref("follow-request", 0);
+    render(Route, { api: fakeApi() });
+    await screen.findByText("Step 1 of 3");
+    // The search palette is open; focus has left it (a click on the page behind).
+    const palette = document.createElement("div");
+    palette.setAttribute("role", "dialog");
+    palette.setAttribute("aria-modal", "true");
+    document.body.append(palette);
+    await key("n");
+    expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+    palette.remove();
+    const field = document.createElement("input");
+    document.body.append(field);
+    await fireEvent.keyDown(field, { key: "n" });
+    expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+    field.remove();
+    await key("n");
+    await screen.findByText("Step 2 of 3");
+  });
+
   it("goes back with p and not before the first step", async () => {
     location.hash = pathHref("follow-request", 1);
     render(Route, { api: fakeApi() });

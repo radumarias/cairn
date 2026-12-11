@@ -42,6 +42,16 @@ export const SHORTCUTS: ShortcutGroup[] = [
       { keys: ["Enter"], description: "Open the highlighted result" },
     ],
   },
+  {
+    title: "Path player",
+    items: [
+      { keys: ["n", "j", "Right"], description: "Next step" },
+      { keys: ["p", "k", "Left"], description: "Previous step" },
+      { keys: ["1-9"], description: "Choose a checkpoint answer" },
+      { keys: ["Enter"], description: "Check the answer" },
+      { keys: ["r"], description: "Try again after a wrong answer" },
+    ],
+  },
 ];
 
 function typing(target: EventTarget | null): boolean {
@@ -54,15 +64,29 @@ function typing(target: EventTarget | null): boolean {
   return !["checkbox", "radio", "button", "submit", "reset", "range", "color"].includes(type);
 }
 
+/** Keys typed into a field, pressed with a modifier, inside a dialog, or already handled. */
+function ignored(e: KeyboardEvent): boolean {
+  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return true;
+  if (typing(e.target)) return true;
+  return e.target instanceof Element && !!e.target.closest("[role='dialog'], [role='alertdialog']");
+}
+
+/**
+ * Whether a view's own single-key shortcuts (the path player's `n`, `p`, `1`-`9`)
+ * must leave this key press alone: as for `commandFor`, and also while a modal
+ * dialog (the search palette, this list, the welcome) is open, wherever focus is.
+ */
+export function viewKeyBlocked(e: KeyboardEvent): boolean {
+  return ignored(e) || (typeof document !== "undefined" && document.querySelector("[aria-modal='true']") !== null);
+}
+
 /**
  * The global command a key press asks for, or null. Keys typed into a field,
  * pressed with a modifier, inside a dialog, or already handled by a view
  * (`defaultPrevented`) run nothing.
  */
 export function commandFor(e: KeyboardEvent): Command | null {
-  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return null;
-  if (typing(e.target)) return null;
-  if (e.target instanceof Element && e.target.closest("[role='dialog'], [role='alertdialog']")) return null;
+  if (ignored(e)) return null;
   switch (e.key) {
     case "/":
       return "search";
