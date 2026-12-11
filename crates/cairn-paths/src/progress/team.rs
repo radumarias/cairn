@@ -47,15 +47,13 @@ pub fn export(
     }
 }
 
-/// Whether a step id holds an absolute path: it starts with a separator, or
-/// a separator (`/`, `\`) or `:` is directly followed by one (`//x`, `:/x`,
-/// `C:\x`).
+/// Whether a step id holds an absolute path: it starts with a separator
+/// (`/` or `\`), or a `:` is directly followed by one (`file:/home/x`,
+/// `C:\x`). A doubled slash inside a relative path is not one.
 fn holds_absolute_path(id: &str) -> bool {
     let b = id.as_bytes();
     let sep = |c: u8| matches!(c, b'/' | b'\\');
-    b.first().is_some_and(|&c| sep(c))
-        || b.windows(2)
-            .any(|w| (sep(w[0]) || w[0] == b':') && sep(w[1]))
+    b.first().is_some_and(|&c| sep(c)) || b.windows(2).any(|w| w[0] == b':' && sep(w[1]))
 }
 
 /// A record of a file, judged against the code now. `now` is the step's hash

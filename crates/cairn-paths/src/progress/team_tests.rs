@@ -21,16 +21,17 @@ fn export_sorts_hides_failed_and_leaves_out_absolute_paths() {
         rec("/home/ana/x", Read, None),
         rec("area-deep-dive/file:/home/ana/x.rs", Read, None),
         rec("c:/x", Read, None),
+        rec("a/b//c", Read, None),
         rec("area:mod:src", Stale, Some("h3")),
     ];
     let e = export(&records, "Ana", "2026-12-11", false);
     let steps: Vec<_> = e.progress.iter().map(|r| r.step.as_str()).collect();
-    assert_eq!(steps, ["a/1", "area:mod:src", "b/2"]);
-    assert_eq!(e.progress[2].state, Read, "failed is written as read");
-    assert_eq!(e.progress[1].state, Stale);
+    assert_eq!(steps, ["a/1", "a/b//c", "area:mod:src", "b/2"]);
+    assert_eq!(e.progress[3].state, Read, "failed is written as read");
+    assert_eq!(e.progress[2].state, Stale);
     assert_eq!((e.learner.as_str(), e.schema_version), ("Ana", 1));
     let e = export(&records, "", "2026-12-11", true);
-    assert_eq!(e.progress[2].state, Failed);
+    assert_eq!(e.progress[3].state, Failed);
 }
 
 #[test]
