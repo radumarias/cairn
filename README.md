@@ -78,6 +78,8 @@ A lead can give newcomers an onboarding plan as files in the repository. There i
 
 If the repository's `.gitignore` has the line `.cairn/`, change it to `.cairn/*` and add `!.cairn/plans/` and `!.cairn/bundle/` below it: git cannot re-include a file under an ignored directory. `.cairn/team/` is kept out of git once `cairn serve` has run.
 
+A lead with an agent can fill the bundle with the lesson of every plan step in one go: `cairn bake --narrate-plans` first asks the agent, one call at a time, for each step that has code and no current lesson in the cache, prints how many it will ask for, and stops at the first usage limit the agent reports, baking what it has. Those calls count against your agent subscription, which is why it is a flag; a second run asks only for the lessons still missing. With no agent ready it says so and bakes what the cache holds.
+
 ## Development
 
 ```bash

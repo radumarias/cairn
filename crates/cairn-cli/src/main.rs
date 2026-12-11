@@ -69,6 +69,11 @@ enum Command {
         /// Repository to bake.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// First ask the local agent for the missing lesson of every plan step
+        /// that has code, one call at a time (they count against your agent's
+        /// limits), stopping at the first limit.
+        #[arg(long)]
+        narrate_plans: bool,
     },
     /// Start, check and pin onboarding plans (`.cairn/plans/<name>.toml`).
     Plan {
@@ -157,7 +162,10 @@ fn run(cli: Cli) -> Result<()> {
             no_open,
             dev,
         } => commands::serve::run(&engine, &path, &ServeOptions { port, no_open, dev }),
-        Command::Bake { path } => commands::bake::run(&engine, &path),
+        Command::Bake {
+            path,
+            narrate_plans,
+        } => commands::bake::run(&engine, &path, narrate_plans),
         Command::Plan { command } => match command {
             PlanCommand::New { name, repo } => commands::plan::new(&engine, &repo, &name),
             PlanCommand::Check { repo, strict } => commands::plan::check(&engine, &repo, strict),
