@@ -693,8 +693,9 @@ paths:
         Between a record of the file and the learner's own record for the
         same step, a current one wins over one that is not; of two current
         ones, the one with a hash wins, then `passed` over `failed` over
-        `read`; otherwise the learner's own stays. A record with no
-        counterpart is stored, as `stale` when it is not current. A record
+        `read`; otherwise the learner's own stays. A record with no hash
+        never replaces the learner's own record that has one, so an import
+        cannot clear a stale mark. A record with no counterpart is stored, as `stale` when it is not current. A record
         for a step that no path has now is not stored. Every stored record
         has the learner `local`, and importing the same file a second time
         changes nothing.
