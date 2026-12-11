@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workspace } from "../../lib/workspace";
+import plan from "../../../../fixtures/api/listPaths.plan.json";
+import planView from "../../../../fixtures/api/getPath.plan.json";
 import list from "../../../../fixtures/api/listPaths.json";
 import path from "../../../../fixtures/api/getPath.json";
 import progress from "../../../../fixtures/api/getProgress.json";
@@ -170,5 +172,55 @@ describe("tour tab", () => {
     await fireEvent.click(screen.getByRole("button", { name: "All tours" }));
     expect(canvasHooks.focus).toBeNull();
     expect(await screen.findByRole("region", { name: "Tours" })).toBeInTheDocument();
+  });
+});
+
+describe("plans in the tour", () => {
+  const planApi = (over: Partial<TourApi> = {}) => fakeApi({ paths: async () => plan as never, path: async () => planView as never, ...over });
+
+  it("lists the plan first, labelled, with its problems counted; a plan with no steps cannot be started", async () => {
+    mount(planApi());
+    const tours = screen.getByRole("region", { name: "Tours" });
+    const first = (await within(tours).findAllByRole("listitem"))[0]!;
+    expect(first).toHaveTextContent("Plan");
+    expect(first).toHaveTextContent("Backend onboarding");
+    expect(first).toHaveTextContent("3 problems");
+    const broken = screen.getByText("Line 7: unknown key.").closest("li")!;
+    expect(broken).toHaveTextContent("No steps");
+    expect(within(broken).queryByRole("button")).toBeNull();
+  });
+
+  it("shows a note as text, and the notices of the step and of the plan", async () => {
+    const html = structuredClone(planView) as { path: { steps: { note: string | null }[] } };
+    html.path.steps[4]!.note = "Read <b>this</b> first";
+    const { container } = mount(planApi({ path: async () => html as never }));
+    await fireEvent.click(await screen.findByRole("button", { name: /Backend onboarding/ }));
+    await screen.findByRole("heading", { name: "Welcome" });
+    expect(screen.getByTestId("plan-problem")).toHaveTextContent("src/cache.rs");
+    for (let i = 0; i < 4; i++) await fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByRole("heading", { name: "Store" });
+    expect(screen.getByRole("region", { name: "From your team" })).toHaveTextContent("Read <b>this</b> first");
+    expect(container.querySelector("b")).toBeNull();
+    expect(screen.getByTestId("step-problem")).toHaveTextContent("earlier version");
+  });
+
+  it("shows a note-only step alone and marks it read, with no hops on the way", async () => {
+    const callsFrom = vi.fn(async () => ({ nodes: [], edges: [] }));
+    const narration = vi.fn(async () => ({ narration: null, stale: false }));
+    const api = planApi({ callsFrom, narration });
+    mount(api);
+    await fireEvent.click(await screen.findByRole("button", { name: /Backend onboarding/ }));
+    await screen.findByRole("heading", { name: "Welcome" });
+    expect(screen.getByRole("region", { name: "From your team" })).toHaveTextContent("about half an hour");
+    expect(screen.queryByRole("heading", { name: "Components" })).toBeNull();
+    expect(canvasHooks.focus).toBeNull();
+    await waitFor(() => expect(api.markRead).toHaveBeenCalledWith("plan:onboarding/welcome"));
+    expect(narration).not.toHaveBeenCalled();
+    // The next step is a followed request step: still no hop label.
+    await fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByRole("heading", { name: "Execution starts in main" });
+    expect(screen.queryByTestId("hop")).toBeNull();
+    expect(screen.queryByText("weakest hop")).toBeNull();
+    expect(callsFrom).not.toHaveBeenCalled();
   });
 });

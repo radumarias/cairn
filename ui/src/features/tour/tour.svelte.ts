@@ -1,6 +1,6 @@
-import { addCanvasOverlay, focusCanvas } from "../canvas/hooks.svelte";
+import { addCanvasOverlay, canvasHooks, focusCanvas } from "../canvas/hooks.svelte";
 import type { Workspace } from "../../lib/workspace";
-import type { Checkpoint, CheckpointResult, Edge, Narration, Node, PathList, PathView, ProgressState, TourApi } from "./api";
+import type { Checkpoint, CheckpointResult, Edge, Narration, Node, PathList, PathView, ProgressState, Step, TourApi } from "./api";
 import { httpTourApi } from "./api";
 
 /** The edge that leads into a step of a follow-a-request path, or null when the graph does not show one. */
@@ -32,6 +32,9 @@ export function question(c: Checkpoint, label: string): string {
     case "affected_by_change": return `Which of these is affected if ${label} changes?`;
   }
 }
+
+/** A step that is only the lead's note: no code of its own, no focus nodes, a note. It has no narration and moves nothing. */
+export const noteOnly = (step: Pick<Step, "source" | "focus" | "note">): boolean => !step.source && step.focus.length === 0 && !!step.note;
 
 /** The tour player: the list of paths, the path being walked, and what the learner did in it. */
 export class Tour {
@@ -202,7 +205,8 @@ export class Tour {
       this.#ws.select(first);
       this.#ws.setTab("tour");
     }
-    focusCanvas(step.focus);
+    // A note-only step moves nothing; it only lets go of the rings of the step before.
+    if (!noteOnly(step) || canvasHooks.focus) focusCanvas(noteOnly(step) ? null : step.focus);
     const token = this.#token;
     const was = this.progress[step.id];
     // A step already passed or failed keeps its record; reading it again adds nothing.
@@ -214,6 +218,7 @@ export class Tour {
         /* progress is a convenience; the tour goes on */
       }
     }
+    if (noteOnly(step)) return;
     const n = await this.#api.narration(step.slot);
     if (token === this.#token && this.step?.id === step.id) {
       this.narration = n.narration;
