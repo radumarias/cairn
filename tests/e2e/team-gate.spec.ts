@@ -203,7 +203,7 @@ test.describe("Teams gate on rust-notes: a plan from commit to team view, with n
     await expect(tour.getByRole("region", { name: "From your team" })).toContainText("This plan takes about an hour.");
   });
 
-  test("the plan is first on #/paths, under From your team", async ({ page }) => {
+  test("the plan is first on #/paths, under From your team, and Start here links it", async ({ page }) => {
     await page.goto(base + "#/paths");
     const list = page.getByRole("region", { name: "Paths" });
     await expect(list.getByRole("heading", { level: 3 }).first()).toHaveText("From your team");
@@ -212,6 +212,10 @@ test.describe("Teams gate on rust-notes: a plan from commit to team view, with n
     await expect(link).toContainText(`Plan · ${served.steps.length} steps`);
     await expect(link).not.toContainText("problem");
     await expect(link).toHaveAttribute("href", `#/paths?id=${encodeURIComponent(PLAN.id)}`);
+    // Start here points at it too.
+    await page.goto(base + "#/start");
+    await expect(page.getByText("Your team has a plan for this repository")).toBeVisible();
+    await expect(page.getByRole("link", { name: PLAN.title, exact: true })).toHaveAttribute("href", `#/paths?id=${encodeURIComponent(PLAN.id)}`);
   });
 
   test("walking the plan in the player shows the notes and the checkpoints", async ({ page }) => {

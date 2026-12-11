@@ -209,7 +209,7 @@
               <button type="button" class="path" onclick={() => tour.start(p.id)}>
                 <span class="kind">{KIND[p.kind] ?? p.kind.replaceAll("_", " ")}</span>
                 <span class="title">{p.title}</span>
-                <span class="muted small">{plural(p.steps.length, "step")} · {minutes(p.steps)} min · {read} read{#if p.kind === "plan" && problems.length} · {problemsLabel(problems.length)}{/if}</span>
+                <span class="muted small">{plural(p.steps.length, "step")} · {minutes(p.steps)} min · {read} read{#if p.kind === "plan" && problems.length}{` · ${problemsLabel(problems.length)}`}{/if}</span>
                 {#if stale}<span class="chip inferred">{stale} changed since read</span>{/if}
               </button>
             {/if}
