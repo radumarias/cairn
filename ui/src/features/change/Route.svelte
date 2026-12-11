@@ -99,7 +99,7 @@
   {#if prep}
     <h3>Before changing {label(prep.target)}</h3>
     <p class="note">
-      {affected.length} affected on the canvas. <a href="#/explore">Show on Explore</a>
+      {affected.length} affected. <a href="#/explore">Show on Explore</a>
       <button type="button" class="ghost" onclick={clear}>Clear</button>
     </p>
     <h3>Blast radius <span class="count">{affected.length}</span></h3>
