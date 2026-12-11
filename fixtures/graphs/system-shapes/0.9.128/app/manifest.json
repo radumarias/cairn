@@ -1,0 +1,10 @@
+{
+ "package.json": {
+  "ast_hash": "3c83cb2125aabedd2b865de33b9bf971",
+  "semantic_hash": "3c83cb2125aabedd2b865de33b9bf971"
+ },
+ "src/main.ts": {
+  "ast_hash": "56750e83ec1a93e5bb4baaf19ade4bcd",
+  "semantic_hash": "56750e83ec1a93e5bb4baaf19ade4bcd"
+ }
+}

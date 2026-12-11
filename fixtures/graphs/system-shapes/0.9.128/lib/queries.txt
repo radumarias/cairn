@@ -1,0 +1,13 @@
+# $ graphify explain totalArea --all
+# Node: totalArea()
+#   ID:        src_total_totalarea
+#   Source:    src/total.ts L3
+#   Type:      code
+#   Community: 1
+#   Degree:    2
+#
+# Connections (2):
+#   <-- index.ts [re_exports] [EXTRACTED] src/index.ts:L2
+#   <-- total.ts [contains] [EXTRACTED] src/total.ts:L3
+callers src_total_totalarea -
+

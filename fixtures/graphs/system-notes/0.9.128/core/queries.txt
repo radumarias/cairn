@@ -1,0 +1,13 @@
+# $ graphify explain check_title --all
+# Node: check_title()
+#   ID:        src_validate_check_title
+#   Source:    src/validate.rs L2
+#   Type:      code
+#   Community: 0
+#   Degree:    2
+#
+# Connections (2):
+#   <-- create_note() [calls] [EXTRACTED] src/lib.rs:L18
+#   <-- validate.rs [contains] [EXTRACTED] src/validate.rs:L2
+callers src_validate_check_title src_lib_create_note
+

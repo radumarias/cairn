@@ -1,0 +1,13 @@
+# $ graphify explain check_args --all
+# Node: check_args()
+#   ID:        src_validate_check_args
+#   Source:    src/validate.rs L2
+#   Type:      code
+#   Community: 2
+#   Degree:    2
+#
+# Connections (2):
+#   <-- run_app() [calls] [EXTRACTED] src/main.rs:L9
+#   <-- validate.rs [contains] [EXTRACTED] src/validate.rs:L2
+callers src_validate_check_args src_main_run_app
+

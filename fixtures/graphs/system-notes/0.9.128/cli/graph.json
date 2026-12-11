@@ -1,0 +1,323 @@
+{
+ "directed": false,
+ "graph": {
+  "graphify_version": "0.9.128",
+  "schema_version": 1
+ },
+ "hyperedges": [],
+ "links": [
+  {
+   "_origin": "ast",
+   "_rust_use_module_path": {
+    "absolute": false,
+    "root": "notes_core",
+    "segments": [
+     "notes_core",
+     "Store"
+    ],
+    "written": "notes_core::Store"
+   },
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_main",
+   "source_file": "src/main.rs",
+   "source_location": "L3",
+   "target": "store",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "_rust_use_module_path": {
+    "absolute": false,
+    "root": "notes_core",
+    "segments": [
+     "notes_core",
+     "create_note"
+    ],
+    "written": "notes_core::create_note"
+   },
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_main",
+   "source_file": "src/main.rs",
+   "source_location": "L4",
+   "target": "create_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "_rust_use_module_path": {
+    "absolute": false,
+    "root": "notes_core",
+    "segments": [
+     "notes_core",
+     "store",
+     "MemoryStore"
+    ],
+    "written": "notes_core::store::MemoryStore"
+   },
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_main",
+   "source_file": "src/main.rs",
+   "source_location": "L5",
+   "target": "memorystore",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "_rust_use_module_path": {
+    "absolute": false,
+    "root": "super",
+    "segments": [
+     "super"
+    ],
+    "written": "super::*"
+   },
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_main",
+   "source_file": "src/main.rs",
+   "source_location": "L29",
+   "target": "super",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "call",
+   "relation": "calls",
+   "source": "src_main_main",
+   "source_file": "src/main.rs",
+   "source_location": "L18",
+   "target": "src_main_run_app",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "call",
+   "relation": "calls",
+   "source": "src_main_run_app",
+   "source_file": "src/main.rs",
+   "source_location": "L9",
+   "target": "src_validate_check_args",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_main",
+   "source_file": "src/main.rs",
+   "source_location": "L16",
+   "target": "src_main_main",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_main",
+   "source_file": "src/main.rs",
+   "source_location": "L32",
+   "target": "src_main_saves_and_loads",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_main",
+   "source_file": "src/main.rs",
+   "source_location": "L38",
+   "target": "src_main_needs_two_arguments",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_main",
+   "source_file": "src/main.rs",
+   "source_location": "L8",
+   "target": "src_main_run_app",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_validate",
+   "source_file": "src/validate.rs",
+   "source_location": "L2",
+   "target": "src_validate_check_args",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "INFERRED",
+   "confidence_score": 0.85,
+   "context": "macro_argument_call",
+   "relation": "calls",
+   "source": "src_main_needs_two_arguments",
+   "source_file": "src/main.rs",
+   "source_location": "L39",
+   "target": "src_main_run_app",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "INFERRED",
+   "confidence_score": 0.85,
+   "context": "macro_argument_call",
+   "relation": "calls",
+   "source": "src_main_saves_and_loads",
+   "source_file": "src/main.rs",
+   "source_location": "L34",
+   "target": "src_main_run_app",
+   "weight": 1.0
+  }
+ ],
+ "multigraph": false,
+ "nodes": [
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "src_main",
+   "label": "main.rs",
+   "norm_label": "main.rs",
+   "source_file": "src/main.rs",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_main_main",
+   "label": "main()",
+   "norm_label": "main()",
+   "source_file": "src/main.rs",
+   "source_location": "L16"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_main_needs_two_arguments",
+   "label": "needs_two_arguments()",
+   "norm_label": "needs_two_arguments()",
+   "source_file": "src/main.rs",
+   "source_location": "L38"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_main_run_app",
+   "label": "run_app()",
+   "norm_label": "run_app()",
+   "source_file": "src/main.rs",
+   "source_location": "L8"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_main_saves_and_loads",
+   "label": "saves_and_loads()",
+   "norm_label": "saves_and_loads()",
+   "source_file": "src/main.rs",
+   "source_location": "L32"
+  },
+  {
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "src_validate",
+   "label": "validate.rs",
+   "norm_label": "validate.rs",
+   "source_file": "src/validate.rs",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "src_validate_check_args",
+   "label": "check_args()",
+   "norm_label": "check_args()",
+   "source_file": "src/validate.rs",
+   "source_location": "L2"
+  },
+  {
+   "_origin": "ast",
+   "community": 3,
+   "ecosystem": "cargo",
+   "file_type": "code",
+   "id": "pkg_notes_cli",
+   "label": "notes-cli",
+   "norm_label": "notes-cli",
+   "source_file": "Cargo.toml",
+   "source_location": "L1",
+   "type": "package",
+   "version": "0.1.0"
+  },
+  {
+   "community": 0,
+   "external": true,
+   "file_type": "concept",
+   "id": "create_note",
+   "label": "create_note",
+   "norm_label": "create_note",
+   "source_file": "",
+   "type": "external"
+  },
+  {
+   "community": 0,
+   "external": true,
+   "file_type": "concept",
+   "id": "memorystore",
+   "label": "memorystore",
+   "norm_label": "memorystore",
+   "source_file": "",
+   "type": "external"
+  },
+  {
+   "community": 0,
+   "external": true,
+   "file_type": "concept",
+   "id": "store",
+   "label": "store",
+   "norm_label": "store",
+   "source_file": "",
+   "type": "external"
+  },
+  {
+   "community": 0,
+   "external": true,
+   "file_type": "concept",
+   "id": "super",
+   "label": "super",
+   "norm_label": "super",
+   "source_file": "",
+   "type": "external"
+  }
+ ]
+}

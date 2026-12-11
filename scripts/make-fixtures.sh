@@ -21,6 +21,10 @@ unset GRAPHIFY_OUT
 # tree name -> extra extract flags
 TREES=("rust-notes:--cargo" "py-inventory:" "ts-shapes:")
 
+# system dir -> "short=member-dir" pairs (staged under the short names, so the
+# merged graph's repository tags are core, cli, lib and app) and extract flags.
+SYSTEMS=("system-notes:core=notes-core,cli=notes-cli:--cargo" "system-shapes:lib=shapes-lib,app=shapes-app:")
+
 # name|kind|args...   (queries recorded for cairn-graph to cross-check). Every
 # endpoint is a unique symbol name; each query must exit 0 or the script fails.
 # `path` runs `graphify path A B --undirected`; `callers` runs
@@ -40,6 +44,10 @@ QUERIES=(
   "ts-shapes|callers|totalArea"
   "ts-shapes|explain|BaseShape"
   "ts-shapes|affected|totalArea"
+  "notes-core|callers|check_title"
+  "notes-cli|callers|check_args"
+  "shapes-lib|callers|totalArea"
+  "shapes-app|callers|report"
 )
 
 work="$(mktemp -d)"
@@ -131,22 +139,11 @@ run() {
   fi
 }
 
-for entry in "${TREES[@]}"; do
-  name="${entry%%:*}"; flags="${entry#*:}"
-  src="$ROOT/fixtures/repos/$name"
-  out="$work/out/$name"
-  # Extract from a copy so graphify-out never lands in the source tree and
-  # absolute paths of the checkout do not leak into the committed graph.
-  cp -R "$src" "$work/$name"
-  rm -rf "$work/$name/target" "$work/$name/graphify-out" "$work/$name/.pytest_cache" "$work/$name/node_modules"
-  find "$work/$name" -name __pycache__ -type d -prune -exec rm -rf {} +
-  # shellcheck disable=SC2086
-  (cd "$work/$name" && "$GRAPHIFY" extract . --code-only $flags >/dev/null)
-  mkdir -p "$out"
-  for f in graph.json manifest.json; do
-    python3 -I "$work/norm.py" "$work/$name/graphify-out/$f" "$work" "$real_work" > "$out/$f"
-  done
+# record_queries <out dir>: run the QUERIES of tree/member $name, write queries.txt.
+record_queries() {
+  local out="$1" q qn kind a b cmd g
   : > "$out/queries.txt"
+  grep -q "^$name|" <<<"$(printf '%s\n' "${QUERIES[@]}")" || { echo "no QUERIES entry for $name" >&2; exit 1; }
   for q in "${QUERIES[@]}"; do
     IFS='|' read -r qn kind a b <<<"$q"
     [ "$qn" = "$name" ] || continue
@@ -171,8 +168,55 @@ for entry in "${TREES[@]}"; do
     esac
     echo >> "$out/queries.txt"
   done
+}
+
+for entry in "${TREES[@]}"; do
+  name="${entry%%:*}"; flags="${entry#*:}"
+  src="$ROOT/fixtures/repos/$name"
+  out="$work/out/$name"
+  # Extract from a copy so graphify-out never lands in the source tree and
+  # absolute paths of the checkout do not leak into the committed graph.
+  cp -R "$src" "$work/$name"
+  rm -rf "$work/$name/target" "$work/$name/graphify-out" "$work/$name/.pytest_cache" "$work/$name/node_modules"
+  find "$work/$name" -name __pycache__ -type d -prune -exec rm -rf {} +
+  # shellcheck disable=SC2086
+  (cd "$work/$name" && "$GRAPHIFY" extract . --code-only $flags >/dev/null)
+  mkdir -p "$out"
+  for f in graph.json manifest.json; do
+    python3 -I "$work/norm.py" "$work/$name/graphify-out/$f" "$work" "$real_work" > "$out/$f"
+  done
+  record_queries "$out"
   # Checked after the queries, so a temp path in graphify's answers is caught too.
   if grep -rqF -e "$work" -e "$real_work" "$out"; then echo "temp path leaked into $name output" >&2; exit 1; fi
+done
+
+# Systems: extract each member on its own, stage the normalised graphs under the
+# short names (graphify tags a merged node with the staging directory's name),
+# merge in declared order and normalise the result.
+for entry in "${SYSTEMS[@]}"; do
+  sys="${entry%%:*}"; rest="${entry#*:}"; members="${rest%%:*}"; flags="${rest#*:}"
+  out="$work/out/$sys"
+  mkdir -p "$out" "$work/stage/$sys"
+  inputs=()
+  IFS=',' read -r -a pairs <<<"$members"
+  for pair in "${pairs[@]}"; do
+    short="${pair%%=*}"; dir="${pair#*=}"
+    cp -R "$ROOT/fixtures/repos/$sys/$dir" "$work/$dir"
+    rm -rf "$work/$dir/target" "$work/$dir/graphify-out" "$work/$dir/node_modules"
+    # shellcheck disable=SC2086
+    (cd "$work/$dir" && "$GRAPHIFY" extract . --code-only $flags >/dev/null)
+    mkdir -p "$out/$short" "$work/stage/$sys/$short/graphify-out"
+    for f in graph.json manifest.json; do
+      python3 -I "$work/norm.py" "$work/$dir/graphify-out/$f" "$work" "$real_work" > "$out/$short/$f"
+    done
+    name="$dir"; record_queries "$out/$short"
+    cp "$out/$short/graph.json" "$work/stage/$sys/$short/graphify-out/graph.json"
+    inputs+=("$work/stage/$sys/$short/graphify-out/graph.json")
+  done
+  "$GRAPHIFY" merge-graphs "${inputs[@]}" --out "$work/merged.raw.json" >/dev/null 2>>"$work/logs/$sys.err" \
+    || { cat "$work/logs/$sys.err" >&2; echo "merge-graphs failed in $sys" >&2; exit 1; }
+  python3 -I "$work/norm.py" "$work/merged.raw.json" "$work" "$real_work" > "$out/merged-graph.json"
+  if grep -rqF -e "$work" -e "$real_work" "$out"; then echo "temp path leaked into $sys output" >&2; exit 1; fi
 done
 
 # Every tree succeeded: only now touch fixtures/graphs/.
@@ -182,5 +226,13 @@ for entry in "${TREES[@]}"; do
   rm -rf "$dest"
   mkdir -p "$dest"
   cp "$work/out/$name/"* "$dest/"
+  echo "wrote $dest"
+done
+for entry in "${SYSTEMS[@]}"; do
+  sys="${entry%%:*}"
+  dest="$ROOT/fixtures/graphs/$sys/$PINNED"
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  cp -R "$work/out/$sys/." "$dest/"
   echo "wrote $dest"
 done

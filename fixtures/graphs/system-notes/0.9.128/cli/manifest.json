@@ -1,0 +1,14 @@
+{
+ "Cargo.toml": {
+  "ast_hash": "d40ddf7d5a12c188f7319cbe54283c18",
+  "semantic_hash": "d40ddf7d5a12c188f7319cbe54283c18"
+ },
+ "src/main.rs": {
+  "ast_hash": "b484c644226983ff383216b4d4afe350",
+  "semantic_hash": "b484c644226983ff383216b4d4afe350"
+ },
+ "src/validate.rs": {
+  "ast_hash": "89ea6845527f36ac5a0c5ef958414d1c",
+  "semantic_hash": "89ea6845527f36ac5a0c5ef958414d1c"
+ }
+}
