@@ -2088,6 +2088,14 @@ export interface components {
             narration: components["schemas"]["Narration"] | null;
             /** @description Whether the code changed after the narration was written. */
             stale: boolean;
+            /**
+             * @description Whether the last agent detection found an agent that is ready to
+             *     write. Read from that result and never starts an agent CLI, so it
+             *     can lag behind a sign-in or an install until `listAgents` or
+             *     Settings detects again. The client hides "Explain with the agent"
+             *     when it is `false`.
+             */
+            agent_ready: boolean;
         };
         /**
          * @description Who a narration is written for. `beginner` is new to the codebase and its

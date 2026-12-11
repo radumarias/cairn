@@ -29,5 +29,6 @@
       }
     ]
   },
-  "stale": false
+  "stale": false,
+  "agent_ready": true
 }
