@@ -557,14 +557,14 @@ test.describe("M3 gate on rust-notes, with no agent: every screen works on its f
     }
   });
 
-  test("the node panel shows the code and its relationships; Explain says no agent is ready", async ({ page }) => {
+  test("the node panel shows the code and its relationships; Explain is not offered", async ({ page }) => {
     await page.goto(base + "#/node?id=src_validate_check_title");
     const panel = page.getByRole("complementary", { name: "Side panel" });
     await opened(page, panel.getByRole("heading", { level: 2, name: /check_title/ }));
     await expect(panel.locator(".cm-content")).toContainText("pub fn check_title");
     await expect(panel.getByRole("heading", { name: "Relationships" })).toBeVisible();
-    await panel.getByRole("button", { name: "Explain with the agent" }).click();
-    await expect(panel.getByText(/no agent is ready/)).toBeVisible();
+    // With no agent ready the slot does not offer to ask one.
+    await expect(panel.getByRole("button", { name: "Explain with the agent" })).toHaveCount(0);
   });
 
   test("Ask shows the matching part of the graph", async ({ page }) => {

@@ -26,7 +26,7 @@ use cairn_store::Store;
 use cairn_store::bundle::{FORMAT, NARRATIONS_FILE, Narrations};
 use serde::{Deserialize, Serialize};
 
-use super::agents::{chosen, provider};
+use super::agents::{agent_ready, agent_ready_cached, chosen, provider};
 use super::paths::{Body, Q, built};
 use super::progress::store;
 use crate::error::ApiResult;
@@ -222,15 +222,22 @@ async fn get_narration(
     let level = q.level.unwrap_or_default();
     let root = state.repo_root().to_owned();
     let chosen = chosen(&root).await;
+    let ready_root = root.clone();
     let found = tokio::task::spawn_blocking(move || lookup(&root, chosen, &input, level))
         .await
         .map_err(internal)?;
     let stale = found.is_stale();
+    // A fresh narration offers no write, so it does not wait for a detection.
+    let ready = if matches!(found, Lookup::Fresh(_)) {
+        agent_ready_cached(&ready_root)
+    } else {
+        agent_ready(&ready_root).await
+    };
     Ok(Json(NarrationView {
         slot,
         narration: found.narration().cloned(),
         stale,
-        agent_ready: false,
+        agent_ready: ready,
     }))
 }
 
@@ -274,7 +281,7 @@ async fn generate_narration(
                 slot,
                 narration: None,
                 stale: false,
-                agent_ready: false,
+                agent_ready: agent_ready(state.repo_root()).await,
             }));
         }
     }
@@ -288,18 +295,18 @@ async fn generate_narration(
             .await
             .map_err(internal)?
     };
-    let view = |found: &Lookup| NarrationView {
+    let view = |found: &Lookup, ready: bool| NarrationView {
         slot: slot.clone(),
         narration: found.narration().cloned(),
         stale: found.is_stale(),
-        agent_ready: false,
+        agent_ready: ready,
     };
     // A narration of the code as it is needs no agent, not even to find one.
     if matches!(cached, Lookup::Fresh(_)) {
-        return Ok(Json(view(&cached)));
+        return Ok(Json(view(&cached, agent_ready_cached(&root))));
     }
     let Some(agent) = provider(&root).await else {
-        return Ok(Json(view(&cached)));
+        return Ok(Json(view(&cached, false)));
     };
     let cache = {
         let root = root.clone();
@@ -315,10 +322,10 @@ async fn generate_narration(
             slot,
             narration: Some(n.clone()),
             stale: false,
-            agent_ready: false,
+            agent_ready: true,
         })),
         // The agent could not write a new one: an old lesson beats none.
-        None => Ok(Json(view(&cached))),
+        None => Ok(Json(view(&cached, true))),
     }
 }
 #[cfg(test)]

@@ -103,6 +103,7 @@ async fn narration_with_no_agent_is_null_and_never_an_error() {
     assert_eq!(s, 200, "{v}");
     validate("NarrationView", &v);
     assert!(v["narration"].is_null() && v["stale"] == false);
+    assert_eq!(v["agent_ready"], false);
 
     let (s, v) = post(
         &f,
@@ -113,6 +114,19 @@ async fn narration_with_no_agent_is_null_and_never_an_error() {
     assert_eq!(s, 200, "{v}");
     validate("NarrationView", &v);
     assert!(v["narration"].is_null());
+    assert_eq!(v["agent_ready"], false);
+}
+
+#[tokio::test]
+async fn a_read_says_whether_an_agent_is_ready_without_asking_one() {
+    let (f, p) = with_agent(Some(vec![]));
+    let (_, v) = get(&f.router, "/api/narration?kind=node&id=router_dispatch").await;
+    validate("NarrationView", &v);
+    assert_eq!(v["agent_ready"], true);
+    assert!(p.unwrap().requests().is_empty());
+    use_provider(&f.root, None);
+    let (_, v) = get(&f.router, "/api/narration?kind=node&id=router_dispatch").await;
+    assert_eq!(v["agent_ready"], false);
 }
 
 #[tokio::test]
@@ -152,6 +166,7 @@ async fn a_generated_narration_is_cached_and_read_back_without_the_agent() {
         "dispatch picks the handler."
     );
     assert_eq!(p.as_ref().unwrap().requests().len(), 1);
+    assert_eq!(v["agent_ready"], true);
 
     // Now there is no agent: a read still shows it, for that level only.
     use_provider(&f.root, None);
