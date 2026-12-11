@@ -93,6 +93,37 @@ describe("player", () => {
     expect(asked.searchParams.get("id")).toBe("router_router_route");
   });
 
+  it("moves its own code view to a cited line instead of opening a second one", async () => {
+    narration(narrated);
+    location.hash = pathHref("follow-request", 2);
+    render(Route, { api: fakeApi() });
+    await screen.findByText("Step 3 of 3");
+    const cite = await screen.findByRole("button", { name: "src/router.rs:15" });
+    await waitFor(() => expect(document.querySelector(".code .cm-editor")).not.toBeNull());
+    await fireEvent.click(cite);
+    expect(screen.queryByRole("region", { name: /^Code at / })).toBeNull();
+    expect(cite).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(document.querySelectorAll(".code .cm-hl-line")).toHaveLength(1));
+    // Closing the citation takes the line mark off the code view.
+    const own = document.querySelectorAll(".code .cm-hl-line").length;
+    await fireEvent.click(cite);
+    await waitFor(() => expect(document.querySelectorAll(".code .cm-hl-line").length).toBeGreaterThan(own));
+    await fireEvent.click(cite);
+    await fireEvent.click(screen.getByRole("button", { name: "src/router.rs:18" }));
+    expect(screen.getByRole("button", { name: "src/router.rs:18" })).toHaveAttribute("aria-expanded", "true");
+    // Another line the code view holds moves its mark; no peek opens.
+    expect(screen.queryByRole("region", { name: /^Code at / })).toBeNull();
+    await waitFor(() => expect(document.querySelectorAll(".code .cm-hl-line")).toHaveLength(1));
+  });
+
+  it("keeps a heading with the focus labels above the agent's sentences", async () => {
+    narration(narrated);
+    location.hash = pathHref("follow-request", 2);
+    render(Route, { api: fakeApi() });
+    await screen.findByText(/answers a read by asking the store/);
+    expect(screen.getByTestId("lesson-about")).toHaveTextContent(/\S/);
+  });
+
   it("completes a whole path with the keyboard alone, with no narration", async () => {
     const api = fakeApi();
     location.hash = pathHref("follow-request");

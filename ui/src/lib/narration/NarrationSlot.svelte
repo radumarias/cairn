@@ -19,6 +19,8 @@
     level,
     generate = true,
     oncite,
+    onclose,
+    heading,
   }: {
     kind: Schemas["SlotKind"];
     id: string;
@@ -30,7 +32,11 @@
     /** Ask the agent for a narration when none is cached. Default true. */
     generate?: boolean;
     /** Called when a citation is opened, so the host can also move the map. */
-    oncite?: (c: Schemas["Citation"]) => void;
+    oncite?: (c: Schemas["Citation"]) => boolean | void;
+    /** Called when a citation the host showed itself (`oncite` returned true) is closed. */
+    onclose?: () => void;
+    /** Shown above the agent's sentences, to keep the host's own headings when the fallback is replaced. */
+    heading?: Snippet;
   } = $props();
 
   const lvl = $derived(level ?? readerLevel.value);
@@ -118,7 +124,8 @@
         <button type="button" class="write" disabled={writing} onclick={write}>{writing ? "Writing..." : "Write it again"}</button>
       </p>
     {/if}
-    <CitedSentences {narration} {oncite} />
+    {@render heading?.()}
+    <CitedSentences {narration} {oncite} {onclose} />
   {:else}
     <!-- The code's own words show at once, also while the agent writes. -->
     {#if vs.status === "loading"}

@@ -53,6 +53,12 @@
     const n = nodeById.get(id);
     return n?.file ? `${n.file}${n.span ? `:${n.span.start}` : ""}` : id;
   };
+  /** What a step's citation shows: the file and line, or the file and that the node has no line. */
+  const citedAt = (id: string) => {
+    const n = nodeById.get(id);
+    if (!n?.file) return id;
+    return n.span ? `${n.file}:${n.span.start}` : `${n.file} (no line)`;
+  };
 </script>
 
 <section class="domain-view" aria-labelledby="domain-title">
@@ -184,7 +190,10 @@
                 <div class="cites">
                   {#if i === 0}<span class="in">{nameOf.get(s.within) ?? s.within}</span>{/if}
                   {#each s.cites as id (id)}
-                    <a href={nodeHash(id)} title={where(id)} aria-current={selected === id || undefined}>{label(id)}</a>
+                    <a class="cite" href={nodeHash(id)} title={where(id)} aria-current={selected === id || undefined}>
+                      <span class="lbl">{label(id)}</span>
+                      <span class="at">{citedAt(id)}</span>
+                    </a>
                   {/each}
                 </div>
               </li>
@@ -374,6 +383,8 @@
   }
   .cross::before { content: "→ "; }
   .cites { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  .cites a.cite { display: inline-flex; flex-direction: column; max-width: 100%; }
+  .cites .at { font-size: 0.6875rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .in { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); font-family: var(--font); }
   code { font-family: var(--mono); }
 </style>

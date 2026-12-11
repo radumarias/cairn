@@ -53,6 +53,24 @@ describe("Domain view", () => {
     expect(screen.queryByRole("list", { name: /Steps of/ })).toBeNull();
   });
 
+  it("shows each step's citation as its file and line, without a hover", async () => {
+    render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    const steps = within(screen.getByRole("list", { name: "Steps of Answer a read" })).getAllByRole("listitem");
+    const at = [...document.querySelectorAll(".steps .cites .at")].map((e) => e.textContent);
+    expect(at).toEqual(["src/server.rs:8", "src/server.rs:18", "src/router.rs:13", "src/store.rs:17"]);
+    expect(steps[0]).toHaveTextContent("src/server.rs:8");
+  });
+
+  it("says so when a cited node has a file but no line", async () => {
+    const view = JSON.parse(ready);
+    for (const n of view.nodes) if (n.id === "server_run") delete n.span;
+    body = JSON.stringify(view);
+    render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    expect(document.querySelector(".steps .cites .at")?.textContent).toBe("src/server.rs (no line)");
+  });
+
   it("marks the node the workspace has selected wherever it is cited", async () => {
     const ws = new Workspace({ view: "domain" });
     ws.select("router_router_route");
