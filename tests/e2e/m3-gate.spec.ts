@@ -401,13 +401,16 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
         expect(listed, `${id}: a node the prompt listed`).toContain(id);
         // The file and line are on the chip, not only in a tooltip.
         const at = (await c.locator(".at").innerText()).trim();
-        const m = at.match(/^(.+):(\d+)$/);
-        expect(m, `citation "${at}" is file:line`).toBeTruthy();
+        // A node with a file and no span says so instead of showing a line.
+        const m = at.match(/^(.+?)(?::(\d+)| \(no line\))$/);
+        expect(m, `citation "${at}" is file:line or file (no line)`).toBeTruthy();
         const path = join(repo, m![1]!);
         expect(existsSync(path), `${at}: the file is in the repository`).toBe(true);
         const lines = readFileSync(path, "utf8").replace(/\n$/, "").split("\n").length;
-        expect(Number(m![2])).toBeGreaterThanOrEqual(1);
-        expect(Number(m![2])).toBeLessThanOrEqual(lines);
+        if (m![2]) {
+          expect(Number(m![2])).toBeGreaterThanOrEqual(1);
+          expect(Number(m![2])).toBeLessThanOrEqual(lines);
+        }
       }
     }
   });

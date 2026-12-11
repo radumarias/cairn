@@ -18,6 +18,10 @@
 
   /** A citation of the lesson that the code view below moved to, for the step it was opened in. */
   let cited = $state<{ step: string; line: number } | null>(null);
+  $effect(() => {
+    void step?.id;
+    cited = null;
+  });
   const at = $derived(step ? player.place(step) : null);
   const mark = $derived(cited && step && cited.step === step.id ? { start: cited.line, end: cited.line } : at ? { start: at.start, end: at.end } : null);
   /** A citation in the lesson moves this step's code view to its line when the line is in view, rather than opening a second one. */
@@ -98,7 +102,7 @@
           <p>{step.note}</p>
         </section>
       {/if}
-      {#if !bare}<LessonSlot pathId={path.id} {step} nodes={player.nodes} oncite={onCite} />{/if}
+      {#if !bare}<LessonSlot pathId={path.id} {step} nodes={player.nodes} oncite={onCite} onclose={() => (cited = null)} />{/if}
       {#if player.source}
         <div class="code">
           <CodeView

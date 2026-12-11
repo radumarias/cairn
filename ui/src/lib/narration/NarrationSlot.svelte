@@ -19,6 +19,7 @@
     level,
     generate = true,
     oncite,
+    onclose,
     heading,
   }: {
     kind: Schemas["SlotKind"];
@@ -32,6 +33,8 @@
     generate?: boolean;
     /** Called when a citation is opened, so the host can also move the map. */
     oncite?: (c: Schemas["Citation"]) => boolean | void;
+    /** Called when a citation the host showed itself (`oncite` returned true) is closed. */
+    onclose?: () => void;
     /** Shown above the agent's sentences, to keep the host's own headings when the fallback is replaced. */
     heading?: Snippet;
   } = $props();
@@ -122,7 +125,7 @@
       </p>
     {/if}
     {@render heading?.()}
-    <CitedSentences {narration} {oncite} />
+    <CitedSentences {narration} {oncite} {onclose} />
   {:else}
     <!-- The code's own words show at once, also while the agent writes. -->
     {#if vs.status === "loading"}

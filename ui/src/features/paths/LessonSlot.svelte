@@ -10,19 +10,21 @@
     step,
     nodes = {},
     oncite,
+    onclose,
   }: {
     pathId: string;
     step: Step;
     nodes?: Record<string, Node>;
     /** Return true when the player's own code view shows the cited line. */
     oncite?: (c: { file: string; line: number }) => boolean | void;
+    onclose?: () => void;
   } = $props();
   const shown = $derived(step.focus.map((id) => nodes[id]).filter((n): n is Node => !!n));
 </script>
 
 <div class="lesson" data-path={pathId} data-step={step.id}>
   <!-- The step names its slot (required by the contract), so two steps about the same node share one narration. -->
-  <NarrationSlot kind={step.slot.kind} id={step.slot.id} {oncite}>
+  <NarrationSlot kind={step.slot.kind} id={step.slot.id} {oncite} {onclose}>
     {#snippet heading()}
       {#if shown.length}<h4 class="about" data-testid="lesson-about">{shown.map((n) => n.label).join(", ")}</h4>{/if}
     {/snippet}

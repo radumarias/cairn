@@ -384,7 +384,7 @@
   .cross::before { content: "→ "; }
   .cites { display: flex; flex-wrap: wrap; gap: var(--space-1); }
   .cites a.cite { display: inline-flex; flex-direction: column; max-width: 100%; }
-  .cites .at { font-size: 0.6875rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+  .cites .at { font-size: 0.6875rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .in { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); font-family: var(--font); }
   code { font-family: var(--mono); }
 </style>

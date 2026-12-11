@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { get, type Schemas } from "../../api/client";
   import { CodeView } from "../code-view";
   import { PEEK_CONTEXT } from "./citations";
@@ -6,6 +7,7 @@
   let {
     narration,
     oncite,
+    onclose,
   }: {
     narration: Schemas["Narration"];
     /**
@@ -13,6 +15,8 @@
      * the cited code itself (its own code view), so no second peek opens here.
      */
     oncite?: (c: Schemas["Citation"]) => boolean | void;
+    /** Called when the open citation is closed, so a host that showed its code can stop. */
+    onclose?: () => void;
   } = $props();
 
   let open = $state<Schemas["Citation"] | null>(null);
@@ -21,10 +25,22 @@
   let hosted = $state(false);
   let seq = 0;
 
+  function close() {
+    if (hosted) onclose?.();
+    open = null;
+    peek = null;
+    hosted = false;
+  }
+
+  // A new narration starts with no citation open.
+  $effect(() => {
+    void narration;
+    untrack(close);
+  });
+
   async function show(c: Schemas["Citation"]) {
     if (open && open.file === c.file && open.line === c.line) {
-      open = null;
-      peek = null;
+      close();
       return;
     }
     open = c;

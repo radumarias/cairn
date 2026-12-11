@@ -104,6 +104,11 @@ describe("player", () => {
     expect(screen.queryByRole("region", { name: /^Code at / })).toBeNull();
     expect(cite).toHaveAttribute("aria-expanded", "true");
     await waitFor(() => expect(document.querySelectorAll(".code .cm-hl-line")).toHaveLength(1));
+    // Closing the citation takes the line mark off the code view.
+    const own = document.querySelectorAll(".code .cm-hl-line").length;
+    await fireEvent.click(cite);
+    await waitFor(() => expect(document.querySelectorAll(".code .cm-hl-line").length).toBeGreaterThan(own));
+    await fireEvent.click(cite);
     // A line the code view does not hold still opens the citation's own peek.
     await fireEvent.click(screen.getByRole("button", { name: "src/router.rs:18" }));
     expect(screen.getByRole("button", { name: "src/router.rs:18" })).toHaveAttribute("aria-expanded", "true");
