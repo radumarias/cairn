@@ -901,7 +901,8 @@ fn a_bad_file_name_is_never_repeated() {
         "Onboarding.toml",
         "on boarding.toml",
         "on\u{1b}boarding.toml",
-        "onboarding.TOML",
+        // Distinct from the others on a file system that ignores case.
+        "upper.TOML",
     ];
     let files: Vec<(&str, &str)> = names.iter().map(|n| (*n, text.as_str())).collect();
     let (_dir, fx) = repo_with_plans(&files);
@@ -911,7 +912,7 @@ fn a_bad_file_name_is_never_repeated() {
     for plan in &plans {
         let message = unreadable(plan);
         assert!(message.contains("lower-case letters"), "{message}");
-        for part in ["Onboarding", "on boarding", "boarding"] {
+        for part in ["Onboarding", "on boarding", "boarding", "upper"] {
             assert!(!message.contains(part) && !plan.path.id.as_str().contains(part));
         }
         assert!(plan.path.id.as_str().starts_with("plan:_"));
