@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { get, post, type Schemas } from "../../api/client";
+  import { ApiError, get, post, type Schemas } from "../../api/client";
   import CitedSentences from "./CitedSentences.svelte";
   import { readerLevel, type ReaderLevel } from "./level.svelte";
 
@@ -38,7 +38,7 @@
   type State =
     | { status: "loading" }
     | { status: "ready"; view: Schemas["NarrationView"] }
-    | { status: "failed"; message: string };
+    | { status: "failed"; message: string; notFound: boolean };
   let vs = $state<State>({ status: "loading" });
   /** A write the reader asked for (Explain, Write again) is running. */
   let writing = $state(false);
@@ -66,7 +66,11 @@
         vs = { status: "ready", view };
       } catch (e) {
         if (ctl.signal.aborted) return;
-        vs = { status: "failed", message: e instanceof Error ? e.message : "could not load the narration" };
+        vs = {
+          status: "failed",
+          message: e instanceof Error ? e.message : "could not load the narration",
+          notFound: e instanceof ApiError && e.status === 404,
+        };
       }
     })();
     return () => {
@@ -107,9 +111,6 @@
 </script>
 
 <div class="slot" data-slot-kind={kind} data-slot-id={id}>
-  {#if vs.status === "loading"}
-    <p class="muted" role="status">{generate ? "Writing the explanation..." : "Looking for an explanation..."}</p>
-  {/if}
   {#if narration}
     {#if stale}
       <p class="stale">
@@ -118,8 +119,11 @@
       </p>
     {/if}
     <CitedSentences {narration} {oncite} />
-  {:else if vs.status !== "loading"}
-    {#if vs.status === "failed"}
+  {:else}
+    <!-- The code's own words show at once, also while the agent writes. -->
+    {#if vs.status === "loading"}
+      <p class="muted" role="status">{generate ? "Writing the explanation..." : "Looking for an explanation..."}</p>
+    {:else if vs.status === "failed"}
       <!-- A host that only reads the cache stays quiet: a slot with no source, for one, has none. -->
       {#if generate}<p class="muted" role="status">No explanation available: {vs.message}</p>{/if}
     {:else if generate}
@@ -133,7 +137,7 @@
       {:else if fallback.summary}<p class="doc">{fallback.summary}</p>{/if}
       {#if !hasFallback}<p class="muted">Nothing to show for this yet.</p>{/if}
     {/if}
-    {#if !generate && vs.status === "ready"}
+    {#if vs.status === "ready" || (vs.status === "failed" && !vs.notFound)}
       <p><button type="button" class="write" disabled={writing} onclick={write}>{writing ? "Writing..." : "Explain with the agent"}</button></p>
     {/if}
   {/if}

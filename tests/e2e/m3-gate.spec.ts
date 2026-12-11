@@ -135,7 +135,8 @@ async function expectCited(page: Page, scope: Locator, repo: string, shown?: Blo
       const line = Number(n);
       const path = join(repo, file!);
       expect(existsSync(path), `${c}: the file is in the repository`).toBe(true);
-      const lines = readFileSync(path, "utf8").split("\n").length;
+      // A final newline ends the last line; it does not start another.
+      const lines = readFileSync(path, "utf8").replace(/\n$/, "").split("\n").length;
       expect(line, `${c}: the line is in the file`).toBeGreaterThanOrEqual(1);
       expect(line, `${c}: the line is in the file`).toBeLessThanOrEqual(lines);
       if (shown) {
@@ -205,6 +206,10 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
     });
     server = await serve(repo, { env, log: join(here, "test-results", "m3-gate.log") });
     base = server.url;
+    // Here, not in a test, so each test also runs on its own.
+    const r = await fetch(base + "api/paths");
+    expect(r.ok).toBe(true);
+    first = ((await r.json()) as { paths: Path[] }).paths[0]!;
   });
 
   test.afterAll(async () => {
@@ -242,8 +247,6 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
       expect(a.installed, `${a.id} installed`).toBe(a.id === "claude-code");
       expect(a.signed_in, `${a.id} signed in`).toBe(a.id === "claude-code");
     }
-    const { paths } = await api<{ paths: Path[] }>(page, "api/paths");
-    first = paths[0]!;
     expect(first.steps.length).toBeGreaterThan(1);
 
     await openFromMore(page, "Settings");
@@ -256,14 +259,17 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
   });
 
   test("the served UI never asks for a key", async ({ page }) => {
-    const bodies: { url: string; text: string }[] = [];
-    page.on("response", async (r) => {
+    const reads: Promise<{ url: string; type: string; text: string }>[] = [];
+    page.on("response", (r) => {
       const type = r.request().resourceType();
-      if (["document", "script", "stylesheet"].includes(type)) bodies.push({ url: r.url(), text: await r.text().catch(() => "") });
+      if (["document", "script", "stylesheet"].includes(type)) reads.push(r.text().then((text) => ({ url: r.url(), type, text })));
     });
     await page.goto(base + "#/settings");
     await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-    await expect.poll(() => bodies.filter((b) => /\.js(\?|$)/.test(b.url)).length).toBeGreaterThan(0);
+    // Every chunk the page loads, lazy ones included, before reading them.
+    await page.waitForLoadState("networkidle");
+    const bodies = await Promise.all(reads);
+    for (const type of ["document", "script", "stylesheet"]) expect(bodies.some((b) => b.type === type), type).toBe(true);
     for (const b of bodies) {
       expect(b.text.length, b.url).toBeGreaterThan(0);
       expect(b.text, b.url).not.toMatch(KEY_WORDS);

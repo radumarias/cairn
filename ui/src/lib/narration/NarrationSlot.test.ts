@@ -96,6 +96,35 @@ it("says why nothing came of Explain with no agent", async () => {
   expect(await screen.findByText(/no agent is ready/)).toBeInTheDocument();
 });
 
+it("shows the code's own words while the agent writes", async () => {
+  let answer: (r: Response) => void = () => {};
+  vi.stubGlobal("fetch", vi.fn(async (_u: URL, init?: RequestInit) =>
+    init?.method === "POST" ? new Promise<Response>((ok) => (answer = ok)) : new Response(empty)));
+  render(NarrationSlot, { kind: "node", id: "x", fallback: { doc: "Own words." } });
+  expect(await screen.findByText("Own words.")).toBeInTheDocument();
+  expect(screen.getByText("Writing the explanation...")).toBeInTheDocument();
+  // Still there once the agent has been asked and has not answered yet.
+  await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, i]) => (i as RequestInit | undefined)?.method === "POST")).toBe(true));
+  expect(screen.getByText("Own words.")).toBeInTheDocument();
+  answer(new Response(generated));
+  expect(await screen.findByText(/answers a read/)).toBeInTheDocument();
+  expect(screen.queryByText("Own words.")).toBeNull();
+});
+
+it("offers to ask again after a generate-on-open write gave nothing", async () => {
+  serve(empty, empty);
+  render(NarrationSlot, { kind: "node", id: "x" });
+  expect(await screen.findByText(/No agent explanation yet/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Explain with the agent" })).toBeInTheDocument();
+});
+
+it("keeps Explain when a cache-only read fails for a reason other than a missing slot", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+  render(NarrationSlot, { kind: "node", id: "x", generate: false });
+  expect(await screen.findByRole("button", { name: "Explain with the agent" })).toBeInTheDocument();
+  expect(screen.queryByText(/No explanation available/)).toBeNull();
+});
+
 it("stays quiet when a cache-only slot cannot be read", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
   render(NarrationSlot, { kind: "node", id: "x", generate: false, fallback: { doc: "Own words." } });

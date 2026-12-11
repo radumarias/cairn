@@ -170,7 +170,7 @@ const UNSHOWN: &str = "fake-agent: this sentence cites a line it was never shown
 /// `sentences`) made from the `BEGIN SOURCE <file> lines <a>-<b>` blocks of the
 /// prompt, as a model that follows the rules would write it: one sentence for
 /// each of the first three blocks, citing its first line, then [`UNSHOWN`],
-/// citing a line past the first block. An Ask prompt (a schema with `verdict`)
+/// citing a line of the first block's file past every block of that file. An Ask prompt (a schema with `verdict`)
 /// with no source gets `cannot_tell`. Any other schema gets the plain success
 /// envelope.
 fn cite(args: &[String], prompt: &str) -> String {
@@ -194,8 +194,16 @@ fn cite(args: &[String], prompt: &str) -> String {
             })
         })
         .collect();
-    if let Some((file, _, end)) = blocks.first() {
-        sentences.push(json!({"text": UNSHOWN, "citations": [{"file": file, "line": end + 1000}]}));
+    if let Some((file, _, _)) = blocks.first() {
+        // Past every block of that file, so the line was surely not shown.
+        let last = blocks
+            .iter()
+            .filter(|b| &b.0 == file)
+            .map(|b| b.2)
+            .max()
+            .unwrap_or(0);
+        sentences
+            .push(json!({"text": UNSHOWN, "citations": [{"file": file, "line": last + 1000}]}));
     }
     let mut output = json!({ "sentences": sentences });
     if props.get("verdict").is_some() {

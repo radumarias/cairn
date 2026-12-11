@@ -356,7 +356,7 @@ fn sentence_schema(with_verdict: bool) -> Value {
 #[tokio::test]
 async fn cite_answers_from_the_source_it_was_shown() {
     let fake = Fake::new(json!({"call": "cite"}));
-    let prompt = "BEGIN FACTS\n- name: a\nEND FACTS\n\nBEGIN SOURCE src/a b.rs lines 3-5\n    3 | fn a() {\n    4 | }\n    5 | \nEND SOURCE\n\nBEGIN SOURCE src/c.rs lines 10-12\n   10 | fn c() {}\nEND SOURCE\n";
+    let prompt = "BEGIN FACTS\n- name: a\nEND FACTS\n\nBEGIN SOURCE src/a b.rs lines 3-5\n    3 | fn a() {\n    4 | }\n    5 | \nEND SOURCE\n\nBEGIN SOURCE src/c.rs lines 10-12\n   10 | fn c() {}\nEND SOURCE\n\nBEGIN SOURCE src/a b.rs lines 1000-1010\n 1000 | fn z() {}\nEND SOURCE\n";
     let r = fake
         .provider()
         .complete(Request::new(prompt, sentence_schema(false)).timeout(Duration::from_secs(30)))
@@ -370,13 +370,19 @@ async fn cite_answers_from_the_source_it_was_shown() {
             (c["file"].as_str().unwrap(), c["line"].as_u64().unwrap())
         })
         .collect();
-    // One sentence per block at its first line, then one past what was shown.
+    // One sentence per block at its first line, then one past every block
+    // of the first file, so not inside its second block (1000-1010).
     assert_eq!(
         cites,
-        [("src/a b.rs", 3), ("src/c.rs", 10), ("src/a b.rs", 1005)]
+        [
+            ("src/a b.rs", 3),
+            ("src/c.rs", 10),
+            ("src/a b.rs", 1000),
+            ("src/a b.rs", 2010)
+        ]
     );
     assert!(
-        sentences[2]["text"]
+        sentences[3]["text"]
             .as_str()
             .unwrap()
             .contains("never shown")
