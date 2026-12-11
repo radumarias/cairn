@@ -23,7 +23,7 @@ The owner also needs to:
 
 1. Make sure `main` is green and `[workspace.package] version` in `Cargo.toml` is
    the version to release.
-2. `pr-run-mode` in `dist-workspace.toml` must be `"plan"` (see below).
+2. `pr-run-mode` in `dist-workspace.toml` must be `"plan"` (see below). `dist` with `"plan"` omits the Rust cache step from `release.yml`; regenerate in that mode.
 3. Tag `main` and push the tag: `git tag v<version> && git push origin v<version>`.
 4. The `Release` workflow builds the four archives (Linux x64 and arm64 static
    musl, macOS arm64 and Intel) with the UI embedded, then the `Smoke` workflow

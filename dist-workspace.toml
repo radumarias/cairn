@@ -17,9 +17,9 @@ targets = [
 # Release builds first build the UI and set CAIRN_REQUIRE_UI.
 github-build-setup = "../build-setup.yml"
 github-attestations = true
-# Run on pull requests too, so the archives and the smoke job can be
-# dry-run before the first tag. Set back to "plan" before merging.
-pr-run-mode = "upload"
+# Pull requests only run `dist plan`. To dry-run a release on a pull request,
+# set "upload" there and back to "plan" before merging (RELEASING.md).
+pr-run-mode = "plan"
 # The smoke job (.github/workflows/smoke.yml) must pass before publishing.
 host-jobs = ["./smoke"]
 # release.yml carries hand edits so that publishing waits for smoke:
