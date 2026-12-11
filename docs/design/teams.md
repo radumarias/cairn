@@ -444,7 +444,7 @@ hash equals the step's hash now, and a current record that arrives as `stale`
 counts as `read`. Where there is nothing to compare, because the record has no
 hash or the step has none now, the record is current unless it arrived `stale`,
 which is `mark_stale`'s own rule. A local record is current when its state is
-not `stale`; `getProgress` keeps that true. For each record whose step exists in the paths
+not `stale` after `mark_stale` has run, which Import does first. For each record whose step exists in the paths
 being served:
 
 1. No local record: the incoming one is stored, as `stale` when it is not
