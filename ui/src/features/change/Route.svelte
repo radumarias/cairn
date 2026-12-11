@@ -130,7 +130,7 @@
 <style>
   .change { padding: var(--space-4); display: grid; gap: var(--space-2); align-content: start; }
   h2, h3 { margin: 0; }
-  h3 { font-size: var(--text-lg); margin-top: var(--space-3); }
+  h3 { font-size: var(--text-md); margin-top: var(--space-3); }
   form { display: flex; gap: var(--space-2); }
   input { flex: 1; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }

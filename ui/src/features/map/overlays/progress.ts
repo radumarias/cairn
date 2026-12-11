@@ -32,7 +32,7 @@ function resolveColors(): Record<NodeState, string> {
   const pick = ([name, fallback]: [string, string]) => css.getPropertyValue(name).trim() || fallback;
   const colors = { read: pick(TOKENS.read), stale: pick(TOKENS.stale), unread: pick(TOKENS.unread) };
   // Without the stylesheet (a test) the fallbacks are not kept, so a later load is read afresh.
-  if (css.getPropertyValue("--accent").trim()) resolved = { theme, colors };
+  if (Object.values(TOKENS).every(([n]) => css.getPropertyValue(n).trim())) resolved = { theme, colors };
   return colors;
 }
 

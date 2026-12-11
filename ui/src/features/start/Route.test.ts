@@ -19,7 +19,7 @@ function serve(body: string, extra: Record<string, unknown> = {}) {
 beforeEach(() => serve(repo));
 afterEach(() => vi.unstubAllGlobals());
 
-it("renders from one API call", async () => {
+it("renders the repository summary", async () => {
   render(Route);
   expect(await screen.findByRole("heading", { name: "pebble" })).toBeInTheDocument();
   expect(screen.getByText(/tiny key-value service/)).toBeInTheDocument();
@@ -38,8 +38,9 @@ const paths = {
 };
 const progress = (rows: { step: string; state: string }[]) => ({ progress: rows.map((r) => ({ learner: "local", content_hash: null, ...r })), coverage: [] });
 
-it("leads into the Orientation path before anything is read", async () => {
-  serve(repo, { "/api/paths": paths, "/api/progress": progress([]) });
+it("leads into the Orientation path before anything is read, even when it is not listed first", async () => {
+  const other = { id: "follow-request", kind: "follow_request", title: "Follow a request", steps: [{ id: "follow-request/1", title: "x", focus: [], minutes: 1 }] };
+  serve(repo, { "/api/paths": { paths: [other, ...paths.paths] }, "/api/progress": progress([]) });
   render(Route);
   const link = await screen.findByRole("link", { name: "Start the Orientation path" });
   expect(link).toHaveAttribute("href", "#/paths?id=orientation&step=0");
