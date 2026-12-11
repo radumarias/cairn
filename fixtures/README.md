@@ -1,6 +1,6 @@
 # Fixtures
 
-Three tiny source trees written for this repository (all original), and the
+Three tiny source trees (and two small systems, below) written for this repository (all original), and the
 graphify output for each, so crates can be tested without running graphify.
 
 | Tree | Language | Exercises |
@@ -74,3 +74,25 @@ succeeds. Output is idempotent: run it twice and `git diff` shows nothing.
 
 Python tree: `cd fixtures/repos/py-inventory && python -m pytest` (an empty
 `conftest.py` puts the root on the path) or `python -m inventory`.
+
+## Systems: two pairs of repositories
+
+For the multi-repository work ([design note](../docs/design/multi-repo.md)).
+Each system is two members that depend on each other. Members are extracted on
+their own, then merged with `graphify merge-graphs` from copies staged under the
+short names `core`, `cli`, `lib` and `app`, which become the repository tags in
+node ids (`core::src_store_store`).
+
+| System | Members | Exercises |
+| --- | --- | --- |
+| `repos/system-notes` (Rust) | `notes-core`, `notes-cli` (path dependency) | `src/validate.rs` exists in both (same relative path, distinct ids); `notes-cli` imports `notes_core::Store` (a `pub use` re-export of `src/store.rs`), `notes_core::store::MemoryStore` (module path) and `notes_core::create_note` (defined in `lib.rs`), calls the function and `MemoryStore::empty`/`load`. graphify leaves all three as external stubs `store`, `memorystore`, `create_note`, so the merged graph has no edge between the repositories. |
+| `repos/system-shapes` (TypeScript) | `shapes-lib`, `shapes-app` | `shapes-app` calls `c.area()` on a `Circle` and the free function `totalArea`. The merge adds one `calls` edge, `context: "cross_repo"`, from `app::src_main_report` to `lib::src_circle_circle_area`; `totalArea` and the import stay unlinked. |
+
+Each Rust crate has its own `[workspace]` table and builds on its own
+(`cargo test` in `notes-core` and in `notes-cli`).
+
+`graphs/<system>/0.9.128/` holds `<short>/graph.json`, `<short>/manifest.json` and
+`<short>/queries.txt` for each member, and `merged-graph.json`. Members are
+staged from their normalised graphs, in declared order (`core`, `cli`; `lib`,
+`app`), so the merge is reproducible. `crates/cairn-graph/tests/systems.rs`
+asserts the cross-repository facts above.

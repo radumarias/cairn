@@ -1,0 +1,18 @@
+{
+ "Cargo.toml": {
+  "ast_hash": "06a542a12a6a8d65ab93625707cfd5fe",
+  "semantic_hash": "06a542a12a6a8d65ab93625707cfd5fe"
+ },
+ "src/lib.rs": {
+  "ast_hash": "2dc210dd8a98d0bcd3a812448fcc8f75",
+  "semantic_hash": "2dc210dd8a98d0bcd3a812448fcc8f75"
+ },
+ "src/store.rs": {
+  "ast_hash": "37d4d17ae9d434372d07ea8686c8a64f",
+  "semantic_hash": "37d4d17ae9d434372d07ea8686c8a64f"
+ },
+ "src/validate.rs": {
+  "ast_hash": "8806df183192e99fc7e05b73b5e679c5",
+  "semantic_hash": "8806df183192e99fc7e05b73b5e679c5"
+ }
+}

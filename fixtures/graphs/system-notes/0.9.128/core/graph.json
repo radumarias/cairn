@@ -1,0 +1,528 @@
+{
+ "directed": false,
+ "graph": {
+  "graphify_version": "0.9.128",
+  "schema_version": 1
+ },
+ "hyperedges": [],
+ "links": [
+  {
+   "_origin": "ast",
+   "_rust_use_module_path": {
+    "absolute": false,
+    "root": "std",
+    "segments": [
+     "std",
+     "collections",
+     "BTreeMap"
+    ],
+    "written": "std::collections::BTreeMap"
+   },
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_store",
+   "source_file": "src/store.rs",
+   "source_location": "L1",
+   "target": "btreemap",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "_rust_use_module_path": {
+    "absolute": false,
+    "root": "super",
+    "segments": [
+     "super"
+    ],
+    "written": "super::*"
+   },
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_lib",
+   "source_file": "src/lib.rs",
+   "source_location": "L24",
+   "target": "super",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "call",
+   "relation": "calls",
+   "source": "src_lib_create_note",
+   "source_file": "src/lib.rs",
+   "source_location": "L18",
+   "target": "src_validate_check_title",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "call",
+   "relation": "calls",
+   "source": "src_lib_creates_a_note",
+   "source_file": "src/lib.rs",
+   "source_location": "L30",
+   "target": "src_lib_create_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "generic_arg",
+   "relation": "references",
+   "source": "src_lib_create_note",
+   "source_file": "src/lib.rs",
+   "source_location": "L17",
+   "target": "src_lib_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "generic_arg",
+   "relation": "references",
+   "source": "src_store_memorystore",
+   "source_file": "src/store.rs",
+   "source_location": "L14",
+   "target": "src_lib_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "generic_arg",
+   "relation": "references",
+   "source": "src_store_memorystore_load",
+   "source_file": "src/store.rs",
+   "source_location": "L35",
+   "target": "src_lib_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "generic_arg",
+   "relation": "references",
+   "source": "src_store_memorystore_save",
+   "source_file": "src/store.rs",
+   "source_location": "L24",
+   "target": "src_lib_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "generic_arg",
+   "relation": "references",
+   "source": "src_store_store_load",
+   "source_file": "src/store.rs",
+   "source_location": "L8",
+   "target": "src_lib_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "generic_arg",
+   "relation": "references",
+   "source": "src_store_store_save",
+   "source_file": "src/store.rs",
+   "source_location": "L7",
+   "target": "src_lib_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_lib",
+   "source_file": "src/lib.rs",
+   "source_location": "L25",
+   "target": "src_store_memorystore",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_lib",
+   "source_file": "src/lib.rs",
+   "source_location": "L6",
+   "target": "src_store_store",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_store",
+   "source_file": "src/store.rs",
+   "source_location": "L3",
+   "target": "src_lib_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_lib",
+   "source_file": "src/lib.rs",
+   "source_location": "L10",
+   "target": "src_lib_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_lib",
+   "source_file": "src/lib.rs",
+   "source_location": "L17",
+   "target": "src_lib_create_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_lib",
+   "source_file": "src/lib.rs",
+   "source_location": "L28",
+   "target": "src_lib_creates_a_note",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_lib",
+   "source_file": "src/lib.rs",
+   "source_location": "L36",
+   "target": "src_lib_rejects_empty_title",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_store",
+   "source_file": "src/store.rs",
+   "source_location": "L12",
+   "target": "src_store_memorystore",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_store",
+   "source_file": "src/store.rs",
+   "source_location": "L6",
+   "target": "src_store_store",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_validate",
+   "source_file": "src/validate.rs",
+   "source_location": "L2",
+   "target": "src_validate_check_title",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "implements",
+   "source": "src_store_memorystore",
+   "source_file": "src/store.rs",
+   "source_location": "L23",
+   "target": "src_store_store",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "method",
+   "source": "src_store_memorystore",
+   "source_file": "src/store.rs",
+   "source_location": "L18",
+   "target": "src_store_memorystore_empty",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "method",
+   "source": "src_store_memorystore",
+   "source_file": "src/store.rs",
+   "source_location": "L24",
+   "target": "src_store_memorystore_save",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "method",
+   "source": "src_store_memorystore",
+   "source_file": "src/store.rs",
+   "source_location": "L35",
+   "target": "src_store_memorystore_load",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "method",
+   "source": "src_store_store",
+   "source_file": "src/store.rs",
+   "source_location": "L7",
+   "target": "src_store_store_save",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "method",
+   "source": "src_store_store",
+   "source_file": "src/store.rs",
+   "source_location": "L8",
+   "target": "src_store_store_load",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "INFERRED",
+   "confidence_score": 0.85,
+   "context": "macro_argument_call",
+   "relation": "calls",
+   "source": "src_lib_rejects_empty_title",
+   "source_file": "src/lib.rs",
+   "source_location": "L38",
+   "target": "src_lib_create_note",
+   "weight": 1.0
+  }
+ ],
+ "multigraph": false,
+ "nodes": [
+  {
+   "_origin": "ast",
+   "_rust_declaration_count": 1,
+   "community": 1,
+   "file_type": "code",
+   "id": "src_store_store",
+   "label": "Store",
+   "norm_label": "store",
+   "source_file": "src/store.rs",
+   "source_location": "L6"
+  },
+  {
+   "_origin": "ast",
+   "_rust_declaration_count": 1,
+   "community": 2,
+   "file_type": "code",
+   "id": "src_lib_note",
+   "label": "Note",
+   "norm_label": "note",
+   "source_file": "src/lib.rs",
+   "source_location": "L10"
+  },
+  {
+   "_origin": "ast",
+   "_rust_declaration_count": 1,
+   "community": 2,
+   "file_type": "code",
+   "id": "src_store_memorystore",
+   "label": "MemoryStore",
+   "norm_label": "memorystore",
+   "source_file": "src/store.rs",
+   "source_location": "L12"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "src_lib",
+   "label": "lib.rs",
+   "norm_label": "lib.rs",
+   "source_file": "src/lib.rs",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "src_lib_create_note",
+   "label": "create_note()",
+   "norm_label": "create_note()",
+   "source_file": "src/lib.rs",
+   "source_location": "L17"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "src_lib_creates_a_note",
+   "label": "creates_a_note()",
+   "norm_label": "creates_a_note()",
+   "source_file": "src/lib.rs",
+   "source_location": "L28"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "src_lib_rejects_empty_title",
+   "label": "rejects_empty_title()",
+   "norm_label": "rejects_empty_title()",
+   "source_file": "src/lib.rs",
+   "source_location": "L36"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "src_validate",
+   "label": "validate.rs",
+   "norm_label": "validate.rs",
+   "source_file": "src/validate.rs",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "src_validate_check_title",
+   "label": "check_title()",
+   "norm_label": "check_title()",
+   "source_file": "src/validate.rs",
+   "source_location": "L2"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_store",
+   "label": "store.rs",
+   "norm_label": "store.rs",
+   "source_file": "src/store.rs",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_store_store_load",
+   "label": ".load()",
+   "norm_label": ".load()",
+   "source_file": "src/store.rs",
+   "source_location": "L8"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_store_store_save",
+   "label": ".save()",
+   "norm_label": ".save()",
+   "source_file": "src/store.rs",
+   "source_location": "L7"
+  },
+  {
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "src_store_memorystore_empty",
+   "label": ".empty()",
+   "norm_label": ".empty()",
+   "source_file": "src/store.rs",
+   "source_location": "L18"
+  },
+  {
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "src_store_memorystore_load",
+   "label": ".load()",
+   "norm_label": ".load()",
+   "source_file": "src/store.rs",
+   "source_location": "L35"
+  },
+  {
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "src_store_memorystore_save",
+   "label": ".save()",
+   "norm_label": ".save()",
+   "source_file": "src/store.rs",
+   "source_location": "L24"
+  },
+  {
+   "_origin": "ast",
+   "community": 3,
+   "ecosystem": "cargo",
+   "file_type": "code",
+   "id": "pkg_notes_core",
+   "label": "notes-core",
+   "norm_label": "notes-core",
+   "source_file": "Cargo.toml",
+   "source_location": "L1",
+   "type": "package",
+   "version": "0.1.0"
+  },
+  {
+   "community": 0,
+   "external": true,
+   "file_type": "concept",
+   "id": "super",
+   "label": "super",
+   "norm_label": "super",
+   "source_file": "",
+   "type": "external"
+  },
+  {
+   "community": 1,
+   "external": true,
+   "file_type": "concept",
+   "id": "btreemap",
+   "label": "btreemap",
+   "norm_label": "btreemap",
+   "source_file": "",
+   "type": "external"
+  }
+ ]
+}

@@ -1,0 +1,258 @@
+{
+ "directed": false,
+ "graph": {
+  "graphify_version": "0.9.128",
+  "schema_version": 1
+ },
+ "hyperedges": [],
+ "links": [
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L7",
+   "target": "ref_shapes_lib",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_main",
+   "source_file": "src/main.ts",
+   "source_location": "L1",
+   "target": "ref_shapes_lib",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L2",
+   "target": "package_name",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L3",
+   "target": "package_version",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L4",
+   "target": "package_private",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L5",
+   "target": "package_type",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L6",
+   "target": "package_dependencies",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L9",
+   "target": "package_license",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package_dependencies",
+   "source_file": "package.json",
+   "source_location": "L7",
+   "target": "package_dependencies_shapes_lib",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_main",
+   "source_file": "src/main.ts",
+   "source_location": "L3",
+   "target": "src_main_report",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "declares",
+   "source": "package_dependencies_shapes_lib",
+   "source_file": "package.json",
+   "source_location": "L7",
+   "target": "ref_shapes_lib",
+   "weight": 1.0
+  }
+ ],
+ "multigraph": false,
+ "nodes": [
+  {
+   "_callable": true,
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_main_report",
+   "label": "report()",
+   "metadata": {
+    "unresolved_calls": [
+     {
+      "callee": "area",
+      "file": "src/main.ts",
+      "lang": "typescript",
+      "line": "L5",
+      "receiver_type": "Circle"
+     }
+    ]
+   },
+   "norm_label": "report()",
+   "source_file": "src/main.ts",
+   "source_location": "L3"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package",
+   "label": "package.json",
+   "norm_label": "package.json",
+   "source_file": "package.json",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_license",
+   "label": "license",
+   "norm_label": "license",
+   "source_file": "package.json",
+   "source_location": "L9"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_name",
+   "label": "name",
+   "norm_label": "name",
+   "source_file": "package.json",
+   "source_location": "L2"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_private",
+   "label": "private",
+   "norm_label": "private",
+   "source_file": "package.json",
+   "source_location": "L4"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_type",
+   "label": "type",
+   "norm_label": "type",
+   "source_file": "package.json",
+   "source_location": "L5"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_version",
+   "label": "version",
+   "norm_label": "version",
+   "source_file": "package.json",
+   "source_location": "L3"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_main",
+   "label": "main.ts",
+   "norm_label": "main.ts",
+   "source_file": "src/main.ts",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "concept",
+   "id": "ref_shapes_lib",
+   "label": "shapes-lib",
+   "norm_label": "shapes-lib",
+   "source_file": "package.json",
+   "source_location": "L7"
+  },
+  {
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "package_dependencies",
+   "label": "dependencies",
+   "norm_label": "dependencies",
+   "source_file": "package.json",
+   "source_location": "L6"
+  },
+  {
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "package_dependencies_shapes_lib",
+   "label": "shapes-lib@file:../shapes-lib",
+   "norm_label": "shapes-lib@file:../shapes-lib",
+   "source_file": "package.json",
+   "source_location": "L7"
+  }
+ ]
+}

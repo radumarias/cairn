@@ -1,0 +1,18 @@
+{
+ "package.json": {
+  "ast_hash": "00e7cbc450bd6216b152ec84c390dc15",
+  "semantic_hash": "00e7cbc450bd6216b152ec84c390dc15"
+ },
+ "src/circle.ts": {
+  "ast_hash": "aa8966a9f362142ed592af49f81ec02f",
+  "semantic_hash": "aa8966a9f362142ed592af49f81ec02f"
+ },
+ "src/index.ts": {
+  "ast_hash": "ff514cdabd94f47d9f8a6f06d84683b1",
+  "semantic_hash": "ff514cdabd94f47d9f8a6f06d84683b1"
+ },
+ "src/total.ts": {
+  "ast_hash": "ddd853c280453ed40d1e7ebc5fb5f5f1",
+  "semantic_hash": "ddd853c280453ed40d1e7ebc5fb5f5f1"
+ }
+}

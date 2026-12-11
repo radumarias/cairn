@@ -1,0 +1,12 @@
+# $ graphify explain report --all
+# Node: report()
+#   ID:        src_main_report
+#   Source:    src/main.ts L3
+#   Type:      code
+#   Community: 1
+#   Degree:    1
+#
+# Connections (1):
+#   <-- main.ts [contains] [EXTRACTED] src/main.ts:L3
+callers src_main_report -
+

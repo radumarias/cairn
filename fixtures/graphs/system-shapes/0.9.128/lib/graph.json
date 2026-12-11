@@ -1,0 +1,407 @@
+{
+ "directed": false,
+ "graph": {
+  "graphify_version": "0.9.128",
+  "schema_version": 1
+ },
+ "hyperedges": [],
+ "links": [
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "export",
+   "relation": "re_exports",
+   "source": "src_index",
+   "source_file": "src/index.ts",
+   "source_location": "L1",
+   "target": "src_circle",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "export",
+   "relation": "re_exports",
+   "source": "src_index",
+   "source_file": "src/index.ts",
+   "source_location": "L2",
+   "target": "src_total",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports",
+   "source": "src_total",
+   "source_file": "src/total.ts",
+   "source_location": "L1",
+   "target": "src_circle_shape",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "src_total",
+   "source_file": "src/total.ts",
+   "source_location": "L1",
+   "target": "src_circle",
+   "type_only": true,
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "re-export",
+   "relation": "re_exports",
+   "source": "src_index",
+   "source_file": "src/index.ts",
+   "source_location": "L1",
+   "target": "src_circle_circle",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "re-export",
+   "relation": "re_exports",
+   "source": "src_index",
+   "source_file": "src/index.ts",
+   "source_location": "L2",
+   "target": "src_total_totalarea",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "type",
+   "relation": "implements",
+   "source": "src_circle_circle",
+   "source_file": "src/circle.ts",
+   "source_location": "L5",
+   "target": "src_circle_shape",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L2",
+   "target": "package_name",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L3",
+   "target": "package_version",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L4",
+   "target": "package_private",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L5",
+   "target": "package_type",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L6",
+   "target": "package_main",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "package",
+   "source_file": "package.json",
+   "source_location": "L7",
+   "target": "package_license",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_circle",
+   "source_file": "src/circle.ts",
+   "source_location": "L1",
+   "target": "src_circle_shape",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_circle",
+   "source_file": "src/circle.ts",
+   "source_location": "L5",
+   "target": "src_circle_circle",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "src_total",
+   "source_file": "src/total.ts",
+   "source_location": "L3",
+   "target": "src_total_totalarea",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "method",
+   "source": "src_circle_circle",
+   "source_file": "src/circle.ts",
+   "source_location": "L6",
+   "target": "src_circle_circle_constructor",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "method",
+   "source": "src_circle_circle",
+   "source_file": "src/circle.ts",
+   "source_location": "L8",
+   "target": "src_circle_circle_area",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "method",
+   "source": "src_circle_shape",
+   "source_file": "src/circle.ts",
+   "source_location": "L2",
+   "target": "src_circle_shape_area",
+   "weight": 1.0
+  }
+ ],
+ "multigraph": false,
+ "nodes": [
+  {
+   "_callable": true,
+   "_callable_class": true,
+   "_origin": "ast",
+   "_ts_required_direct_methods": [
+    "area"
+   ],
+   "community": 1,
+   "file_type": "code",
+   "id": "src_circle_shape",
+   "label": "Shape",
+   "metadata": {
+    "type_path": "Shape"
+   },
+   "norm_label": "shape",
+   "source_file": "src/circle.ts",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "_callable_class": true,
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "src_circle_circle",
+   "label": "Circle",
+   "metadata": {
+    "type_path": "Circle"
+   },
+   "norm_label": "circle",
+   "source_file": "src/circle.ts",
+   "source_location": "L5"
+  },
+  {
+   "_callable": true,
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_circle_shape_area",
+   "label": ".area()",
+   "norm_label": ".area()",
+   "source_file": "src/circle.ts",
+   "source_location": "L2"
+  },
+  {
+   "_callable": true,
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_total_totalarea",
+   "label": "totalArea()",
+   "norm_label": "totalarea()",
+   "source_file": "src/total.ts",
+   "source_location": "L3"
+  },
+  {
+   "_callable": true,
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "src_circle_circle_area",
+   "label": ".area()",
+   "norm_label": ".area()",
+   "source_file": "src/circle.ts",
+   "source_location": "L8"
+  },
+  {
+   "_callable": true,
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "src_circle_circle_constructor",
+   "label": ".constructor()",
+   "norm_label": ".constructor()",
+   "source_file": "src/circle.ts",
+   "source_location": "L6"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package",
+   "label": "package.json",
+   "norm_label": "package.json",
+   "source_file": "package.json",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_license",
+   "label": "license",
+   "norm_label": "license",
+   "source_file": "package.json",
+   "source_location": "L7"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_main",
+   "label": "main",
+   "norm_label": "main",
+   "source_file": "package.json",
+   "source_location": "L6"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_name",
+   "label": "name",
+   "norm_label": "name",
+   "source_file": "package.json",
+   "source_location": "L2"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_private",
+   "label": "private",
+   "norm_label": "private",
+   "source_file": "package.json",
+   "source_location": "L4"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_type",
+   "label": "type",
+   "norm_label": "type",
+   "source_file": "package.json",
+   "source_location": "L5"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "package_version",
+   "label": "version",
+   "norm_label": "version",
+   "source_file": "package.json",
+   "source_location": "L3"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_circle",
+   "label": "circle.ts",
+   "norm_label": "circle.ts",
+   "source_file": "src/circle.ts",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_index",
+   "label": "index.ts",
+   "norm_label": "index.ts",
+   "source_file": "src/index.ts",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "src_total",
+   "label": "total.ts",
+   "norm_label": "total.ts",
+   "source_file": "src/total.ts",
+   "source_location": "L1"
+  }
+ ]
+}
