@@ -66,7 +66,7 @@ pub fn ensure_graph(engine: &Engine, repo: &Path, timeout: Duration) -> Result<G
 }
 
 /// Where graphify writes: `GRAPHIFY_OUT` (relative to the repo) or `graphify-out`.
-fn out_dir(repo: &Path, out_env: Option<&OsStr>) -> PathBuf {
+pub(super) fn out_dir(repo: &Path, out_env: Option<&OsStr>) -> PathBuf {
     repo.join(
         out_env
             .filter(|o| !o.is_empty())
