@@ -161,7 +161,7 @@ export class Tour {
       this.index = Math.min(this.index, view.path.steps.length - 1);
       this.answers = {};
       this.results = {};
-      if (this.step) focusCanvas(this.step.focus);
+      if (this.step) focusCanvas(noteOnly(this.step) ? null : this.step.focus);
     } catch {
       /* the next change tries again; the open step stays readable */
     }
@@ -206,7 +206,8 @@ export class Tour {
       this.#ws.setTab("tour");
     }
     // A note-only step moves nothing; it only lets go of the rings of the step before.
-    if (!noteOnly(step) || canvasHooks.focus) focusCanvas(noteOnly(step) ? null : step.focus);
+    const bare = noteOnly(step);
+    if (!bare || canvasHooks.focus) focusCanvas(bare ? null : step.focus);
     const token = this.#token;
     const was = this.progress[step.id];
     // A step already passed or failed keeps its record; reading it again adds nothing.

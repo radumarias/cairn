@@ -230,7 +230,7 @@
   .empty { text-align: center; padding: var(--space-5) var(--space-3); }
   .paths { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-2); }
   .path { width: 100%; display: grid; gap: 0.2rem; text-align: left; padding: var(--space-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
-  .path:hover:not(:disabled) { border-color: var(--accent-line); background: var(--accent-soft); }
+  button.path:hover:not(:disabled) { border-color: var(--accent-line); background: var(--accent-soft); }
   .path.idle { border-style: dashed; }
   .notice { color: var(--warn); overflow-wrap: anywhere; }
   .team { border: 1px solid var(--accent-line); background: var(--accent-soft); border-radius: var(--radius); padding: var(--space-2) var(--space-3); margin-bottom: var(--space-2); }
