@@ -67,10 +67,11 @@ fn has_error(plan: &ComposedPlan) -> bool {
 
 /// The text of a problem, as `cairn_paths::plans` words it, escaped.
 fn problem_text(plan: &ComposedPlan, i: usize) -> String {
-    let at = &plan.diagnostics[i];
     // The message of an unreadable plan starts with its line already.
-    let text = at
-        .reason
+    let text = plan
+        .diagnostics
+        .get(i)
+        .and_then(|d| d.reason)
         .map_or_else(|| plan.path.problems[i].message.clone(), |r| r.to_string());
     escape(&text)
 }
@@ -237,11 +238,11 @@ pub fn check(engine: &Engine, repo: &Path, strict: bool) -> Result<()> {
         Snapshot::build(&prepared.repo, prepared.graph).context("cannot build the snapshot")?;
     let (inputs, composed) = compose(&prepared.repo, &snapshot);
     let root = prepared.repo.to_str();
-    let (mut errors, mut warnings) = (0usize, 0usize);
+    let (mut errors, mut warnings, mut private) = (0usize, 0usize, 0usize);
     for (input, plan) in inputs.iter().zip(&composed) {
         let file = escape(&plan.file);
         for (i, problem) in plan.path.problems.iter().enumerate() {
-            let at = &plan.diagnostics[i];
+            let at = plan.diagnostics.get(i).cloned().unwrap_or_default();
             let line = at.line.unwrap_or(1);
             let text = problem_text(plan, i);
             if problem.kind == PlanProblemKind::NoteOutdated {
@@ -270,7 +271,7 @@ pub fn check(engine: &Engine, repo: &Path, strict: bool) -> Result<()> {
                 if let Entry::Own(own) = entry
                     && own.note.as_deref().is_some_and(|n| looks_private(n, root))
                 {
-                    warnings += 1;
+                    private += 1;
                     println!(
                         "{file}:{}: warning: the note holds an absolute path or an email address; it will be committed",
                         own.line
@@ -281,10 +282,11 @@ pub fn check(engine: &Engine, repo: &Path, strict: bool) -> Result<()> {
     }
     let failed = composed.iter().filter(|p| has_error(p)).count();
     println!(
-        "plans: {}, {errors} problem{}, {warnings} warning{}",
+        "plans: {}, {errors} problem{}, {} warning{}",
         composed.len(),
         if errors == 1 { "" } else { "s" },
-        if warnings == 1 { "" } else { "s" },
+        warnings + private,
+        if warnings + private == 1 { "" } else { "s" },
     );
     if failed > 0 || (strict && warnings > 0) {
         bail!("the plans have problems");
@@ -376,6 +378,10 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
             ),
         }
     }
+    if pins.is_empty() {
+        println!("nothing to pin: the plan has no step with a note");
+        return Ok(());
+    }
     if writes.is_empty() {
         if pins.iter().all(|p| p.hash.is_err()) {
             println!("nothing can be pinned: no step with a note has a hash");
@@ -388,7 +394,16 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
     let text = fs::read_to_string(&path).with_context(|| format!("cannot read {rel}"))?;
     let updated = write_hashes(&text, &writes)?;
     // What is written must still be a plan, and the hashes the ones asked for.
-    plans::parse(&updated).map_err(|e| anyhow::anyhow!("pinning would break {rel}: {e}"))?;
+    let reparsed =
+        plans::parse(&updated).map_err(|e| anyhow::anyhow!("pinning would break {rel}: {e}"))?;
+    for (id, hash) in &writes {
+        let ok = reparsed.entries.iter().any(|e| {
+            matches!(e, Entry::Own(o) if o.id == *id && o.content_hash.as_deref() == Some(*hash))
+        });
+        if !ok {
+            bail!("pinning would not write the hash of step `{}`", escape(id));
+        }
+    }
     // A link may have appeared while the graph was loading.
     check_writable_dirs(&prepared.repo)?;
     match fs::symlink_metadata(&path) {
@@ -411,7 +426,7 @@ fn write_hashes(text: &str, writes: &[(&str, &str)]) -> Result<String> {
     let steps = doc
         .get_mut("step")
         .and_then(Item::as_array_of_tables_mut)
-        .context("the plan file has no steps")?;
+        .context("the plan file's steps are not written as `[[step]]` tables, which pin edits")?;
     for (id, hash) in writes {
         let table = steps
             .iter_mut()
