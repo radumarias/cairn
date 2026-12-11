@@ -28,7 +28,7 @@
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use cairn_core::{Error, Result};
@@ -347,18 +347,35 @@ fn run_graphify(
     let results: Mutex<Vec<Option<Result<GraphOutcome>>>> =
         Mutex::new((0..members.len()).map(|_| None).collect());
     let next = AtomicUsize::new(0);
+    // After a failure no new run starts; the error is known.
+    let failed = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        for _ in 0..PARALLEL_RUNS.min(todo.len()) {
-            scope.spawn(|| {
-                while let Some(&i) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let result = ensure_member(engine, &roots[i], out_env, timeout)
-                        .map_err(|e| in_repo(&members[i].name, e));
-                    results.lock().unwrap_or_else(|p| p.into_inner())[i] = Some(result);
-                }
-            });
+        let workers: Vec<_> = (0..PARALLEL_RUNS.min(todo.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    while !failed.load(Ordering::Relaxed) {
+                        let Some(&i) = todo.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                            break;
+                        };
+                        let result = ensure_member(engine, &roots[i], out_env, timeout)
+                            .map_err(|e| in_repo(&members[i].name, e));
+                        if result.is_err() {
+                            failed.store(true, Ordering::Relaxed);
+                        }
+                        results.lock().unwrap_or_else(|p| p.into_inner())[i] = Some(result);
+                    }
+                })
+            })
+            .collect();
+        // Joined here, so a panic is not re-raised: its member's slot stays
+        // empty and is reported below.
+        for worker in workers {
+            let _ = worker.join();
         }
     });
     let results = results.into_inner().unwrap_or_else(|p| p.into_inner());
+    // Indices are handed out in order, so a member skipped after a failure
+    // comes after the failed one and the error is returned first.
     let mut outcomes = Vec::with_capacity(results.len());
     for (i, result) in results.into_iter().enumerate() {
         outcomes.push(match result {
@@ -402,7 +419,9 @@ fn ensure_member(
 /// would run twice on one tree, and a file would belong to two
 /// repositories), and a member that holds `home` or lies in its `.cairn/`.
 fn check_roots(members: &[Member], roots: &[PathBuf], home: &Path) -> Result<()> {
+    // Canonical too, in case `.cairn` is a link.
     let cairn = home.join(".cairn");
+    let cairn = cairn.canonicalize().unwrap_or(cairn);
     for (i, root) in roots.iter().enumerate() {
         // `.cairn/` is Cairn's: stale copies are deleted there.
         if home.starts_with(root) || root.starts_with(&cairn) {
@@ -906,6 +925,21 @@ esac"#,
         let err = fx.refresh("zeta").unwrap_err();
         assert!(err.to_string().contains("repository `alpha`"), "{err}");
         assert!(!fx.take_log().iter().any(|l| l.starts_with("merge-graphs")));
+    }
+
+    #[test]
+    fn a_failed_graphify_run_names_the_member_and_starts_no_new_run() {
+        let names: Vec<String> = (0..12).map(|i| format!("m{i:02}")).collect();
+        let pairs: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+        let fx = Fx::new(&pairs);
+        // `extract` of m00 fails: its directory cannot be written.
+        let root = fx.member("m00").root.clone();
+        std::fs::write(root.join("graphify-out"), "a file, not a directory").unwrap();
+        let err = fx.run().unwrap_err();
+        assert!(err.to_string().contains("repository `m00`"), "{err}");
+        let log = fx.take_log();
+        assert!(log.len() < 12, "{log:?}");
+        assert!(!log.iter().any(|l| l.starts_with("merge-graphs")));
     }
 
     #[test]

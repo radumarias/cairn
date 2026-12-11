@@ -5,7 +5,7 @@
 //! the line and never repeats a value from the file.
 //!
 //! `[system]` declares several repositories learned together; the directory
-//! that holds this file is then not a repository itself:
+//! that holds `.cairn/` is then not a repository itself:
 //!
 //! ```toml
 //! [system]
@@ -13,7 +13,7 @@
 //!
 //! [[system.repos]]
 //! name = "core"         # part of every id: renaming it changes them
-//! path = "notes-core"   # relative to this directory, or absolute
+//! path = "notes-core"   # relative to the directory that holds .cairn/, or absolute
 //!
 //! [[system.repos]]
 //! name = "cli"
@@ -96,10 +96,13 @@ pub struct GraphSection {
 pub struct SystemSection {
     /// A label for the whole; the directory's name when absent. Part of no id.
     #[serde(default)]
-    pub name: Option<String>,
+    pub name: Option<Spanned<String>>,
     /// `[[system.repos]]`: at least two.
     #[serde(default)]
     pub repos: Vec<RepoEntry>,
+    /// The line of `name`, set by [`Config::parse`]; 0 when unknown.
+    #[serde(skip)]
+    name_line: usize,
 }
 
 /// One `[[system.repos]]` entry.
@@ -133,8 +136,14 @@ fn at(line: usize, field: String, what: &str) -> String {
 impl SystemSection {
     /// The checks that need only the text.
     fn check(&self) -> Result<(), String> {
-        if self.name.as_deref().is_some_and(|n| n.trim().is_empty()) {
-            return Err("system.name must not be empty".into());
+        if let Some(name) = &self.name
+            && name.get_ref().trim().is_empty()
+        {
+            return Err(at(
+                self.name_line,
+                "system.name".into(),
+                "must not be empty",
+            ));
         }
         if self.repos.len() < 2 {
             return Err(format!(
@@ -219,6 +228,9 @@ impl Config {
             });
         }
         if let Some(system) = &mut config.system {
+            if let Some(name) = &system.name {
+                system.name_line = line_of(text, name.span().start);
+            }
             for entry in &mut system.repos {
                 entry.lines = (
                     line_of(text, entry.name.span().start),
@@ -275,7 +287,8 @@ impl Config {
                     "is the directory that holds .cairn/config.toml, or contains it",
                 )));
             }
-            if root.starts_with(home.join(".cairn")) {
+            let cairn = home.join(".cairn");
+            if root.starts_with(cairn.canonicalize().unwrap_or(cairn)) {
                 return Err(fail(at(line, field(), "lies inside .cairn/")));
             }
             for (j, other) in roots.iter().enumerate() {
@@ -393,7 +406,7 @@ mod tests {
         );
         let config = Config::load(dir.path()).unwrap();
         let section = config.system.as_ref().unwrap();
-        assert_eq!(section.name.as_deref(), Some("notes"));
+        assert_eq!(section.name.as_ref().unwrap().get_ref(), "notes");
         assert_eq!(section.repos[1].name.get_ref(), "cli");
         let system = config.system(dir.path()).unwrap().unwrap();
         let home = dir.path().canonicalize().unwrap();
@@ -478,7 +491,10 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(err.contains("system.name"), "{err}");
+        assert!(
+            err.contains("line 2: system.name must not be empty"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -601,6 +617,26 @@ mod tests {
             &["a", ".cairn/system/graphs/old"],
             &[("a", "a"), ("b", ".cairn/system/graphs/old")],
         );
+        assert!(
+            err.contains("system.repos[1].path lies inside .cairn/"),
+            "{err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_inside_a_linked_dot_cairn_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir_all(real.join("system/graphs/old")).unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        std::os::unix::fs::symlink(&real, dir.path().join(".cairn")).unwrap();
+        let text = format!(
+            "[system]\n{}",
+            repos(&[("a", "a"), ("b", "real/system/graphs/old")])
+        );
+        std::fs::write(real.join("config.toml"), text).unwrap();
+        let err = Config::load(dir.path()).unwrap_err().to_string();
         assert!(
             err.contains("system.repos[1].path lies inside .cairn/"),
             "{err}"
