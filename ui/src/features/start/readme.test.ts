@@ -57,3 +57,14 @@ it("skips HTML blocks and tables, and keeps code, dunders and escapes as written
   expect(firstParagraph("Text <!-- hidden --> more.")).toBe("Text more.");
   expect(firstParagraph("Escaped \\*not emphasis\\* &amp; more.")).toBe("Escaped *not emphasis* & more.");
 });
+
+it("keeps autolinks, inline tags' text, generics, emphasis words and icons", () => {
+  expect(firstParagraph("<https://cairn.dev> is home.")).toBe("https://cairn.dev is home.");
+  expect(firstParagraph("<b>Cairn</b> is a tool.")).toBe("Cairn is a tool.");
+  expect(firstParagraph("Returns Result<T, E> on failure.")).toBe("Returns Result<T, E> on failure.");
+  expect(firstParagraph("Cairn teaches a codebase.\nName | Value\n--- | ---\na | b\n\nLater.")).toBe("Cairn teaches a codebase.");
+  expect(firstParagraph("This is _really_ fast.")).toBe("This is really fast.");
+  expect(firstParagraph("Icons  here.")).toBe("Icons  here.");
+  expect(firstParagraph("Text with \\`not code\\` here.")).toBe("Text with `not code` here.");
+  expect(firstParagraph("+++\ntitle = 'x'\n+++\n\nIntro.")).toBe("Intro.");
+});

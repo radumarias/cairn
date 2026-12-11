@@ -10,9 +10,11 @@
 export function firstParagraph(markdown: string): string {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   let i = 0;
-  // YAML front matter at the very top: `---`, then `key:` lines, then `---`.
-  if (lines[0]?.trim() === "---" && /^[\w-]+\s*:/.test(lines[1] ?? "")) {
-    const end = lines.findIndex((l, k) => k > 0 && /^(---|\.\.\.)$/.test(l.trim()));
+  // Front matter at the very top: YAML (`---`, `key:` lines, `---`) or
+  // TOML (`+++`, `key =` lines, `+++`).
+  const fm = lines[0]?.trim();
+  if ((fm === "---" && /^[\w-]+\s*:/.test(lines[1] ?? "")) || (fm === "+++" && /^[\w-]+\s*=/.test(lines[1] ?? ""))) {
+    const end = lines.findIndex((l, k) => k > 0 && (fm === "+++" ? /^\+\+\+$/ : /^(---|\.\.\.)$/).test(l.trim()));
     if (end > 0) i = end + 1;
   }
   let fence: string | null = null;
@@ -51,7 +53,8 @@ export function firstParagraph(markdown: string): string {
     if (block) continue;
     // A table's delimiter row: the line above was its header, not prose.
     if (/\|/.test(line) && /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?$/.test(line)) {
-      paragraph.length = 0;
+      paragraph.pop();
+      if (paragraph.length) break;
       block = true;
       continue;
     }
@@ -64,7 +67,7 @@ export function firstParagraph(markdown: string): string {
     // (a row of badges).
     if (!paragraph.length && /^( {4}|\t)/.test(raw)) continue;
     if (!paragraph.length && !/[\p{L}\p{N}]/u.test(line.replace(IMAGE, "").replace(LINK, ""))) continue;
-    if (/^<\/?[A-Za-z]/.test(line)) {
+    if (htmlBlock(line)) {
       if (paragraph.length) break;
       block = true;
       continue;
@@ -79,10 +82,18 @@ export function firstParagraph(markdown: string): string {
   return /[\p{L}\p{N}]/u.test(text) ? text : "";
 }
 
+/** A line that starts an HTML block: a block-level tag, or tags alone on the line. */
+function htmlBlock(line: string): boolean {
+  return (
+    /^<\/?(address|article|aside|blockquote|center|details|div|dl|figure|footer|h[1-6]|header|hr|img|nav|ol|p|picture|pre|script|section|source|style|summary|table|textarea|ul)(\s|\/?>|$)/i.test(line) ||
+    /^(<\/?[a-z][a-z0-9-]*(\s[^<>]*)?\/?>\s*)+$/i.test(line)
+  );
+}
+
 const IMAGE = /!\[[^\]]*\](\([^)]*\)|\[[^\]]*\])/g;
 const LINK = /\[([^\]]*)\](\([^)]*\)|\[[^\]]*\])/g;
 
-/** Lines that are not prose: headings, HTML, lists, quotes, tables, rules, badges. */
+/** Lines that are not prose: headings, lists, quotes, tables, rules, link definitions. */
 function skipped(line: string): boolean {
   return (
     /^#{1,6}(\s|$)/.test(line) ||
@@ -99,15 +110,18 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 
 /** Inline Markdown to plain text. Code spans keep their text as written. */
 function plain(text: string): string {
-  // Escaped characters outside code spans are kept aside, as private-use
-  // characters, so no rule reads them as markup.
+  // Escaped characters are kept aside, as private-use characters, so no rule
+  // reads them as markup; a README that uses such characters itself only
+  // loses the backslashes.
   const kept: string[] = [];
-  const keep = (c: string) => String.fromCharCode(0xe000 + kept.push(c) - 1);
+  const own = /[\ue000-\uf8ff]/.test(text);
+  const keep = (_: string, c: string) => (own ? c : String.fromCharCode(0xe000 + kept.push(c) - 1));
   return text
+    .replace(/\\`/g, (m) => keep(m, "`"))
     .split(/(`[^`]+`)/)
-    .map((part, i) => (i % 2 ? part.slice(1, -1) : prose(part.replace(ESCAPED, (_, c: string) => keep(c)))))
+    .map((part, i) => (i % 2 ? part.slice(1, -1) : prose(part.replace(ESCAPED, keep))))
     .join("")
-    .replace(/[\ue000-\uf8ff]/g, (c) => kept[c.charCodeAt(0) - 0xe000] ?? "")
+    .replace(/[\ue000-\uf8ff]/g, (c) => (own ? c : (kept[c.charCodeAt(0) - 0xe000] ?? c)))
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -118,13 +132,13 @@ function prose(text: string): string {
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(IMAGE, "")
     .replace(LINK, "$1")
-    .replace(/<\/?[A-Za-z][^>]*>/g, "")
+    // Autolinks keep their address; HTML tags go. `Result<T, E>` is no tag.
+    .replace(/<((?:[a-z][a-z0-9+.-]*:|[^\s@<>]+@)[^\s<>]*)>/gi, "$1")
+    .replace(/<\/?[a-z][a-z0-9-]*(\s[^<>]*)?\/?>/g, "")
     // `__init__` is a name, not emphasis: underscores around one word stay.
     .replace(/(^|[^\p{L}\p{N}])(\*\*|__)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}])/gu, (all, pre: string, mark: string, inner: string) =>
       mark === "__" && /^\w+$/.test(inner) ? all : pre + inner,
     )
-    .replace(/(^|[^\p{L}\p{N}*_])([*_])(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}])/gu, (all, pre: string, mark: string, inner: string) =>
-      mark === "_" && /^\w+$/.test(inner) ? all : pre + inner,
-    )
+    .replace(/(^|[^\p{L}\p{N}*_])([*_])(?!\2)(?=\S)(.+?)(?<=[^\s*_])\2(?![\p{L}\p{N}*_])/gu, "$1$3")
     .replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/g, (_, e: string) => ENTITIES[e] ?? "");
 }
