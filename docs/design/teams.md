@@ -38,7 +38,7 @@ with the default this note builds on.
 | Progress import | The same file read back into one's own progress, for a new clone or a new laptop. |
 | Team view | A page that reads the exported files a lead has saved under `.cairn/team/` and shows them side by side. Nothing is merged, stored or sent. |
 | `cairn bake` | Unchanged in what it writes. Plans are sources, not part of the bundle. Lessons baked for a node show on every plan step about that node. |
-| Contract | One `contract` pull request: a path kind, two fields, one small type, three operations. No change to `cairn-store`. |
+| Contract | One `contract` pull request: a path kind, two fields, two small types, three operations. No change to the database. |
 
 How a team uses it, end to end:
 
@@ -199,13 +199,20 @@ id. It holds the names a person would use:
   opens a path because a plan says so (see [Plan files are untrusted input](#plan-files-are-untrusted-input)).
 - **A symbol** is named by its label inside that file. Labels are graphify's own
   and are read through the hierarchy, so this works for every language graphify
-  extracts, enriched by Cairn or not. A label is compared after trimming it,
-  dropping a trailing `()` and a leading `.`, exactly and with case. A name with
+  extracts, enriched by Cairn or not. A label is compared after trimming it and
+  dropping a trailing `()`, a leading `.` and a trailing list of type parameters
+  (`NoteService<S>` reads as `NoteService`), exactly and with case. A name with
   several parts matches a node whose label is the last part and whose enclosing
   symbols, nearest first, carry the parts before it. `save` alone in
   `src/store.rs` matches both `Store.save` and `MemoryStore.save` and is
-  ambiguous; `MemoryStore.save` matches one. When nodes with the very same chain
-  of names remain (two `impl` blocks), the earliest by line is taken.
+  ambiguous; `MemoryStore.save` matches one.
+
+  Nodes that carry the very same chain of names are one symbol to the plan, not
+  an ambiguity. graphify gives a Rust type and a generic `impl` block of it a
+  node each: in `src/service.rs` the struct is `NoteService` and its `impl` is
+  `NoteService<S>`, which holds `.create()`. So `NoteService.create` resolves
+  through the `impl`, and `NoteService` means the struct and the `impl`
+  together.
 
 A rename or a move still breaks a name; nothing short of following git history
 would not. What the design guarantees is that the break is seen, by the reader
@@ -220,12 +227,22 @@ pure apart from one function that lists and reads the plan directory.
 | Entry | Becomes |
 | --- | --- |
 | `include` | The steps of that generated path, unchanged, ids included. |
-| own step with `file` and `symbol` | A step whose `focus` is the resolved node and whose `source` is the symbol with everything nested in it in the same file, as Core abstractions shows a symbol. The narration slot is the node's. |
+| own step with `file` and `symbol` | A step whose `source` runs from the first line to the last of the resolved nodes and everything nested in them in the same file, and whose `focus` is those same nodes: the resolved ones first, then the nested ones, by line. The narration slot is the first resolved node's. |
 | own step with `file` only | A step built as Area deep dive builds a file step: the file node first, then its most depended-on top-level symbols; the whole file as `source`. |
 | own step with no `file` | A step with empty `focus`, no `source`, the slot `{kind: step, id: <step id>}` and a reading time from the length of the note. |
 
-The step builders are the generators' own, made visible inside the crate, not
-copied. A step of the lead's own carries `note`. A step with code gets a
+The focus of a symbol step holds the nested nodes on purpose. `step_hash` digests
+the focus nodes only, and in Rust a type's methods lie in `impl` blocks outside
+the type's own lines; with the type alone in focus, an edit to a method the step
+shows would change no hash. (Core abstractions steps have that gap today: their
+focus is the one node. It is noted for the owner, not changed here.) A file
+step needs no such care: the file node's hash covers the whole file.
+
+The generators build their steps inline today; only `unit_source` in
+`core_abstractions.rs` is a function of its own. TM1 moves the making of a file
+step out of `deep_dive::generate` into a function both callers use, with the
+generators' tests as the guard that their output is unchanged, and shares
+`unit_source`. Nothing is copied. A step of the lead's own carries `note`. A step with code gets a
 checkpoint like any other step, where the graph has a question to ask about it,
 because the server attaches one to every step that has none.
 
@@ -253,7 +270,7 @@ not be resolved becomes a `PlanProblem` on the path:
 
 | What happened | Kind | What the reader gets |
 | --- | --- | --- |
-| The file is not valid TOML, has an unknown key, a repeated or malformed `id`, or breaks a limit | `unreadable` | The plan is listed with no steps and the message, which names the line and never quotes the file's text. |
+| The file is not valid TOML, has an unknown key, a repeated or malformed `id`, or breaks a limit | `unreadable` | The plan is listed with no steps and the message: a line number and one of a fixed list of reasons that Cairn words itself. |
 | `format` is newer than this build reads | `unreadable` | The same, saying a newer Cairn is needed. |
 | `include` names no path Cairn generated (no entry point, so no Follow a request; the file of a deep dive is not in the graph) | `target_missing` | Nothing is included for that entry; the message says which. |
 | `file` is not in the graph | `target_missing` | The step is kept with its title and note and no code. |
@@ -305,8 +322,11 @@ Limits worth knowing:
 
 A plan arrives with a cloned repository, which may be a stranger's. So:
 
-- Parsing is strict and bounded (the limits above). An error names a line and
-  never echoes the file's text, as `Config::parse` does.
+- Parsing is strict and bounded (the limits above). An error is a line number
+  and a reason from a fixed list ("unknown key", "`id` is used twice", ...). It
+  never carries text from the file, neither a key nor a value, so the parser's
+  own message is not passed on. `Config::parse` is not the model here: it names
+  the line but forwards the `toml` crate's message, which can quote a value.
 - `file` is normalised like every file path of the API and must be a file the
   graph or the manifest names, the rule `getSource` already applies. A plan
   cannot make Cairn read or show any other file.
@@ -340,12 +360,14 @@ A plan arrives with a cloned repository, which may be a stranger's. So:
 - **Paths page (`#/paths`).** Two groups: "From your team" with the plans, then
   "Generated" with the rest. A plan's row shows its title, "Plan", the number of
   steps, the time and "k of n read", as a path's row does. A plan with problems
-  adds a line such as "2 steps point at code that was not found". A plan with no
-  steps is listed, not linked, with its message.
+  adds a line such as "2 steps point at code that was not found", and the
+  message of every problem that belongs to no step (an `include` that found
+  nothing). A plan with no steps is listed, not linked, with its message.
 - **Player (`#/paths?id=plan:<name>&step=<n>`).** The URL scheme, `pathHref` and
   the keys are unchanged. A step with a `note` shows it in a block headed "From
   your team", above the lesson slot. A problem for the step shown is a notice
-  under the heading. A step with no code shows the note alone, asks for no
+  under the heading; a problem that belongs to no step is a notice above the
+  step list, on every step. A step with no code shows the note alone, asks for no
   narration and no source, and is drawn in the step list without a number, so a
   lead can use one to open a part of the plan.
 - **Start here.** When there is a plan, a line with its title and a Start (or
@@ -361,7 +383,7 @@ A plan arrives with a cloned repository, which may be a stranger's. So:
 
 | Command | Does |
 | --- | --- |
-| `cairn plan new <name> [path]` | Writes `.cairn/plans/<name>.toml` with the three includes that need no file and a commented example of every other kind of entry. Refuses to overwrite. |
+| `cairn plan new <name> [path]` | Writes `.cairn/plans/<name>.toml` with an `include` for each of Orientation, Core abstractions and Follow a request that this repository's graph generates (a library with no entry point has no Follow a request), and a commented example of every other kind of entry. Refuses to overwrite. |
 | `cairn plan check [path]` | Loads the graph, composes every plan and prints the problems. Exit 0 when none, 1 when a plan is unreadable or a target is missing; `--strict` also fails on an outdated note. |
 | `cairn plan pin [path] [--plan <name>]` | Writes the current hash into `content_hash` of every own step that has a note and a hash, keeping comments and layout (`toml_edit`, MIT or Apache-2.0). |
 
@@ -403,7 +425,7 @@ under `.cairn/` that a person or `bake` writes uses `format`, as the bundle does
 | Wrong answers, unless asked for | By default a `failed` step is written as `read`. A checkbox, off by default, keeps `failed`, for someone moving their own progress to another machine. |
 | When a step was read, how long it took, how often | Cairn does not record any of it. |
 | Source code, lessons, the person's notes, questions asked through Ask, settings, the agent in use | None of it is progress. |
-| Absolute paths, the machine's or the account's name | A record whose step id holds an absolute path is left out and counted, as `bake` does. |
+| Absolute paths, the machine's or the account's name | A record whose step id holds an absolute path is left out, as `bake` leaves out such a narration. |
 
 The export dialog shows the counts and the exact JSON before anything is saved,
 with the sentence "This is everything in the file." The file is made on request
@@ -415,11 +437,18 @@ file and symbol names of the repository, and the dialog says so.
 
 Import reads the same file into the reader's **own** progress. It is for a new
 clone or a new machine, not for a lead reading a newcomer's file (that is the
-team view, which merges nothing). For each record whose step exists in the paths
-being served, where a record is *current* when its hash equals the step's hash
-now and its state is not `stale`:
+team view, which merges nothing). A record in a file may be `stale` because the
+code moved on the machine that wrote it, which says nothing about the code here.
+So a record from a file is judged by its hash alone: it is *current* when its
+hash equals the step's hash now, and a current record that arrives as `stale`
+counts as `read`. Where there is nothing to compare, because the record has no
+hash or the step has none now, the record is current unless it arrived `stale`,
+which is `mark_stale`'s own rule. A local record is current when its state is
+not `stale`; `getProgress` keeps that true. For each record whose step exists in the paths
+being served:
 
-1. No local record: the incoming one is stored.
+1. No local record: the incoming one is stored, as `stale` when it is not
+   current.
 2. One is current and the other is not: the current one stays or is stored.
 3. Both are current: `passed` beats `failed` beats `read`; equal states keep the
    local record.
@@ -440,8 +469,10 @@ answers, for each file that is a progress export:
 
 - the file name, the `learner` typed into it and `exported_on`;
 - a `ProgressReport`, the type the Progress page already reads: the records for
-  steps this checkout has, with `mark_stale` applied in memory against the code
-  being served, and coverage per area;
+  steps this checkout has, each judged against the code being served by its hash
+  alone, as Import judges a record (`stale` when the hash differs, `read` when a
+  record that arrived `stale` matches), and coverage per area. Nothing is
+  written;
 - how many records were for steps this checkout does not have.
 
 A file that is not a progress export is listed with the reason. The page shows
@@ -455,10 +486,17 @@ Properties:
   own progress is untouched. Removing a person is deleting a file.
 - **Nothing leaves the machine.** The view is served by the lead's own
   `cairn serve`, on `127.0.0.1` behind the token, like every other page.
-- **Kept out of git by default.** When the server first reads `.cairn/team/` and
-  finds no `.gitignore` in it, it writes one that ignores everything in the
-  directory. It never overwrites a `.gitignore` that is there, so a team that
-  wants the files in the repository replaces that one file.
+- **Kept out of git by default, before the first file arrives.** The
+  `.gitignore` that `Store::open` writes into `.cairn/` gains the line `team/`,
+  and a `.cairn/.gitignore` that is byte for byte the one Cairn wrote before
+  (`cairn.db*`) is brought up to date. So in any checkout where Cairn has run,
+  the directory is ignored before it exists. As a second guard, for a
+  `.cairn/.gitignore` someone edited, `getTeam` writes a `.gitignore` that
+  ignores everything into `.cairn/team/` when the directory has none. Cairn
+  never overwrites a `.gitignore` it did not write, so a team that wants the
+  files in the repository says so in either file. The page and the README tell a
+  lead who made the directory by hand, in a checkout where Cairn never ran, to
+  open the team view before committing.
 - **"Changed since" means against this checkout.** A newcomer on another branch
   or an older commit shows more steps as changed. The page says what it compared
   with.
@@ -525,16 +563,22 @@ Notes for the pull request:
   it back. The request and answer bodies of the three operations stay where the
   bodies of `getProgress` are today, in the server, with their schemas in the
   spec and a fixture each.
-- The new operations are tagged `team` and are settled, not `x-unstable`, as the
-  workspace operations were before their code: until its task merges, the server
-  answers one with `404`. `Path` and `Step` still carry `x-unstable` on `main`;
-  the new fields take whatever marker their schema has when TM0 opens, and
-  promoting the M2 operations is not this pull request's job.
+- **Everything added is `x-unstable: true` for now.** `Path`, `Step`, `Progress`,
+  `ProgressState`, `StepId` and `ProgressReport` still carry the marker on
+  `main`, and the contract test `unstable_marker_is_consistent` refuses a
+  settled operation that uses a sketched schema, and a settled schema with no
+  type in `cairn-core`. So the three operations, tagged `team`, and every schema
+  added here carry the marker, like the M2 progress operations they extend.
+  Until its task merges, the server answers a new operation with `404`.
+  Promoting them is one step with promoting the M2 operations, which T24 was to
+  do and which is still open; that step also decides whether the bodies move
+  into `cairn-core`. It is not TM0's job, and nothing in this epic waits for it.
 - No new field holds a credential or the address of a service; `learner`, `note`,
   `problems`, `file`, `exported_on`, `wrong_answers`, `members`, `unreadable` and
   `unknown` pass the `no_secrets` guard as it stands.
-- No error code is added, and `cairn-store` does not change: no migration, no new
-  table.
+- No error code is added, and the database does not change: no migration, no new
+  table. The one change in `cairn-store` is the `.gitignore` that `Store::open`
+  writes (section 4), which is TM4's and not part of the contract.
 
 ### Decisions to record in ARCHITECTURE.md
 
@@ -549,11 +593,12 @@ sharing" to name `.cairn/plans/` and `.cairn/team/`.
 | An onboarding plan is `.cairn/plans/<name>.toml`, written by hand, committed, and never rewritten by Cairn except for `content_hash` by `cairn plan pin`. | A plan is a source, reviewed in a pull request like code. |
 | A plan names code by file path and symbol name, never by a graph id, and is resolved against the graph on each load. | Graph ids change when code moves; a plan must outlive that and must be writable by hand. |
 | A plan is a `Path` of kind `plan`, `plan:<name>`. An own step is `plan:<name>/<id>` with `id` given in the file; an included step keeps its generated id. | The player, checkpoints, narration and progress work unchanged, and a step read once is read everywhere. |
+| The focus of a plan's symbol step holds the symbol's nodes and every node nested in them. | `step_hash` digests the focus only, so this is what makes a learner's record and a lead's pin notice an edit to any line the step shows. |
 | What a plan cannot resolve is a `PlanProblem` on the path. The lead's note is always shown; only the code beside it degrades. | A plan that silently lost a step would mislead a newcomer more than one that says what is missing. |
 | A plan file is untrusted: strict and bounded parsing, files only from the graph's own list, text rendered as text. | It arrives with a cloned repository. |
 | The store holds the progress of `local` only. Another person's progress is read from an exported file each time and never stored. | No identity to manage, nothing to leak, and removing a person is deleting a file. |
 | A progress export holds step ids, states and content hashes, a typed name and a date. Wrong answers are left out unless asked for. It is written only on request and never into the repository. | The person can read all of it before handing it over. |
-| `.cairn/team/` is ignored by git through a `.gitignore` Cairn writes inside it once. | Other people's progress does not reach a remote by accident. |
+| `.cairn/team/` is ignored by git: `Store::open` writes `team/` into `.cairn/.gitignore`, and `getTeam` writes a `.gitignore` into the directory when it has none. | Other people's progress does not reach a remote by accident, also when the files are saved before the team view is first opened. |
 | Plans are not part of the bundle, and `bake` never touches progress. | The bundle is replaceable output; a plan is a source; progress is personal. |
 
 ## The hard requirements
@@ -593,7 +638,7 @@ later changes one task, named beside it.
    other choice is to always include them, which tells a lead where the plan is
    hard but makes the file a test result. (TM4, TM6)
 2. **Handed-back files and git.** Default: `.cairn/team/` is ignored by git
-   unless the team changes the `.gitignore` inside it. The other choice is to
+   unless the team changes the `.gitignore` files Cairn wrote. The other choice is to
    leave it to each team's own `.gitignore`, which makes it easy to push
    colleagues' progress to a remote by accident. (TM4)
 3. **Notes as plain text.** Default: plain text with line breaks; no Markdown and
@@ -660,8 +705,8 @@ three new operations take and answer. Nothing serves them yet.
 #### Acceptance criteria
 
 - [ ] `PathKind::Plan`, `Step.note`, `Path.problems`, `PlanProblem` and `ProgressExport` exist in `cairn-core` and in `api/openapi.yaml` with the shapes in the design note's "Contract changes"; `Step.note` and `Path.problems` read as `null` and `[]` from a document without them.
-- [ ] `exportProgress`, `importProgress` and `getTeam` are in the spec, tagged `team`, each with a fixture in `fixtures/api/` (and a request fixture where it has a body); `getPath.json` or a variant of it shows a plan with a note and a problem.
-- [ ] `cargo test -p cairn-core` passes: types, spec and fixtures agree, and the `no_secrets` guard passes unchanged.
+- [ ] `exportProgress`, `importProgress` and `getTeam` are in the spec, tagged `team` and marked `x-unstable: true` with every schema added for them, each with a fixture in `fixtures/api/` (and a request fixture where it has a body); `getPath.json` or a variant of it shows a plan with a note and a problem.
+- [ ] `cargo test -p cairn-core` passes: types, spec and fixtures agree, and `unstable_marker_is_consistent` and the `no_secrets` guard pass unchanged.
 - [ ] Every place that writes a `Path` or a `Step` in full, in Rust and in `ui/`, sets the new fields to their empty values; `cargo test --workspace` and `cd ui && npm run check && npm run lint && npm test` pass.
 - [ ] `ui/src/api/schema.d.ts` is regenerated with `npm run gen:api`.
 - [ ] ARCHITECTURE.md has the "Decisions for teams" table from the design note, the three module-tree additions, the "Storage and sharing" text, and the new types in the core model table.
@@ -686,8 +731,8 @@ three new operations take and answer. Nothing serves them yet.
 
 - docs/design/teams.md, "Contract changes" and "Decisions to record in ARCHITECTURE.md".
 - ARCHITECTURE.md, "Changing the contract", rule 4 in particular.
-- `listPaths` and the other M2 operations still carry `x-unstable` although T24 is closed. Do not promote them here; say so in the pull request so the owner can decide who does.
-- The bodies of `getProgress` (`ProgressReport`, `AreaCoverage`) are defined in `crates/cairn-server/src/routes/progress.rs`, not in `cairn-core`. Keep that split: only `ProgressExport` is a `cairn-core` type.
+- `listPaths` and the other M2 operations still carry `x-unstable` although T24 is closed. Do not promote them here; mark what you add the same way (the test `unstable_marker_is_consistent` in `crates/cairn-core/tests/contract/spec.rs` fails otherwise) and say so in the pull request so the owner can decide who promotes.
+- The bodies of `getProgress` (`ProgressReport`, `AreaCoverage`) are defined in `crates/cairn-server/src/routes/progress.rs`, not in `cairn-core`. Keep that split: of the bodies added for export, import and the team view, only `ProgressExport` is a `cairn-core` type.
 
 ### TM1: Plans: read, resolve and compose
 
@@ -701,10 +746,13 @@ hash to pin for each step.
 
 #### Acceptance criteria
 
-- [ ] The example plan of the design note, with file and symbol names from `fixtures/repos/rust-notes`, composes into a path with the steps the note's table gives: included steps keep their generated ids, own steps are `plan:<name>/<id>`, a symbol step's focus is the resolved node, a note-only step has empty focus.
+- [ ] The example plan of the design note, with file and symbol names from `fixtures/repos/rust-notes`, composes into a path with the steps the note's table gives: included steps keep their generated ids, own steps are `plan:<name>/<id>`, a symbol step's focus is the resolved node and what is nested in it, a note-only step has empty focus.
 - [ ] `symbol = "save"` in `src/store.rs` yields a `target_missing` problem that lists `Store.save` and `MemoryStore.save`; `MemoryStore.save` resolves to `src_store_memorystore_save`.
+- [ ] In `src/service.rs`, `NoteService.create` resolves to `src_service_noteservice_s_create`, and `NoteService` gives one step whose focus starts with `src_service_noteservice` and `src_service_noteservice_s` and holds the three methods, with no problem.
+- [ ] Changing a line inside `MemoryStore::save` changes `step_hash` of the step for `symbol = "MemoryStore"`.
+- [ ] The paths `Curriculum::paths` generates for the three fixtures are equal before and after this change (the existing generator tests pass unmodified).
 - [ ] Each row of the note's problem table has a fixture under `fixtures/plans/` and a test; in every `target_missing` case for an own step the step is still in the path with its note.
-- [ ] A parse error names a line and does not contain the file's text (a test puts a recognisable string in the file and asserts it is absent from the message).
+- [ ] A parse error is a line number and a reason from a fixed list, with no text from the file: tests put a recognisable string in as an unknown key, as a value of the wrong type and in broken TOML, and assert it is absent from each message.
 - [ ] A `file` that is absolute, has `..`, or is not in the graph's file list never reaches a file read (a test with a file outside the repository).
 - [ ] The limits of the note hold: a 65th file, a file over 256 KiB, a 201st entry and an over-long note each give `unreadable` or are skipped with a problem, without reading the whole input.
 - [ ] A property test: for any plan composed over the Rust fixture, every step id is unique within the path, every focus node exists, and composing twice gives equal paths.
@@ -715,7 +763,8 @@ hash to pin for each step.
 
 - [ ] Define the plan file types with `serde` and `toml` (unknown keys refused), the limits, and the directory reader. — model: claude-sonnet-5-5, effort: medium (parsing against a written format)
 - [ ] Resolve `file` and `symbol` against the hierarchy, with the label rule and the ambiguity rule of the design note; add one read-only lookup to `hierarchy` if it needs one. — model: claude-opus-5-5, effort: high (subtle correctness on real labels)
-- [ ] Compose entries into a `Path`, reusing the generators' step builders by widening their visibility, never by copying; collect problems. — model: claude-opus-5-5, effort: high (design latitude)
+- [ ] Move the making of a file step out of `deep_dive::generate` into a function, and make it and `unit_source` visible inside the crate; the generators' tests pass unchanged. — model: claude-opus-5-5, effort: high (a refactor that must not change output)
+- [ ] Compose entries into a `Path` with those functions, never by copying them; a symbol step's focus holds the nested nodes; collect problems. — model: claude-opus-5-5, effort: high (design latitude)
 - [ ] Pin and `note_outdated`, on top of `progress::step_hash`. — model: claude-sonnet-5-5, effort: medium (small, well specified)
 - [ ] For a missing symbol or file, find the same name elsewhere in the graph, for `cairn plan check` to print. — model: claude-sonnet-5-5, effort: medium (a graph query)
 - [ ] Fixtures under `fixtures/plans/` and the tests, the property test included. — model: claude-sonnet-5-5, effort: medium (tests against fixtures)
@@ -726,7 +775,7 @@ hash to pin for each step.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 12 · **Parallel with:** TM4, TM5, TM6
 - **Blocked by:** TM0
-- **Owns:** `crates/cairn-paths/src/plans/`, `crates/cairn-paths/src/lib.rs` (the `pub mod plans;` line), `crates/cairn-paths/Cargo.toml` (the `toml` line), `crates/cairn-paths/src/generators/` (visibility of the step builders only), `crates/cairn-paths/src/hierarchy/mod.rs` (one read-only lookup), `fixtures/plans/`
+- **Owns:** `crates/cairn-paths/src/plans/`, `crates/cairn-paths/src/lib.rs` (the `pub mod plans;` line), `crates/cairn-paths/Cargo.toml` (the `serde` and `toml` lines), `crates/cairn-paths/src/generators/deep_dive.rs` and `core_abstractions.rs` (the file-step function and the visibility of `unit_source` only; their output must not change), `crates/cairn-paths/src/hierarchy/mod.rs` (one read-only lookup), `fixtures/plans/`
 
 #### Context
 
@@ -787,14 +836,14 @@ command line, and `cairn bake` says whether the plans are sound.
 
 #### Acceptance criteria
 
-- [ ] `cairn plan new onboarding` writes `.cairn/plans/onboarding.toml`, which `cairn plan check` then accepts; a second run refuses to overwrite and exits 1.
+- [ ] `cairn plan new onboarding` writes `.cairn/plans/onboarding.toml`, which `cairn plan check` then accepts, both in a repository with an entry point and in one with none (where the file has no `include = "follow-request"`); a second run refuses to overwrite and exits 1.
 - [ ] `cairn plan check` prints `<file>:<line>: <message>` for each problem and exits 0 with none, 1 with an unreadable plan or a missing target; an outdated note is a warning and exits 1 only with `--strict`.
 - [ ] For a missing symbol that exists under the same name in another file, `check` prints that file as a suggestion.
 - [ ] `cairn plan pin` writes `content_hash` for every own step with a note and a hash and changes nothing else in the file: comments, key order and blank lines are byte-for-byte the same (a test compares). In a fixture with no enrichment it says nothing can be pinned and exits 0.
 - [ ] `check` warns about a note that holds an absolute path or an email address.
 - [ ] `cairn bake` prints one line about the plans and still exits 0 when a plan has a problem; `cairn serve` prints one line per plan with a problem when it starts and serves all the same.
 - [ ] Every subcommand exits 3 with the install hint when graphify is missing.
-- [ ] The README has a "Working as a team" section: the four steps of the design note's walk-through, and that a repository which ignores `.cairn/` must un-ignore `.cairn/plans/` and `.cairn/bundle/`.
+- [ ] The README has a "Working as a team" section: the four steps of the design note's walk-through, that a repository which ignores `.cairn/` must un-ignore `.cairn/plans/` and `.cairn/bundle/`, and that `.cairn/team/` is kept out of git.
 - [ ] Tests run over a fake `graphify` script as `crates/cairn-cli/tests/cli.rs` does, with no network and no agent.
 
 #### Subtasks
@@ -816,7 +865,7 @@ command line, and `cairn bake` says whether the plans are sound.
 
 - docs/design/teams.md, section 2 "CLI" and section 5.
 - R1: `plan` goes through `commands::require_engine` like `build`, `serve` and `bake`.
-- `Config::parse` shows how an error names a line without echoing the text.
+- Problems are printed as `cairn_paths::plans` words them. Do not add the `toml` crate's own message to a plan error: it can quote the file.
 
 ### TM4: Progress export, import and the team view over HTTP
 
@@ -834,10 +883,12 @@ their own progress by the merge rule, and reports on the exports saved under
 - [ ] The export of a store with a record whose step id holds an absolute path leaves that record out.
 - [ ] `exported_on` is the current date as `YYYY-MM-DD` and the document holds no time of day.
 - [ ] `POST /api/progress/import` follows the four rules of the design note; a table-driven test covers each rule, and importing the same file twice answers `added: 0, updated: 0` the second time.
+- [ ] A record that arrives `stale` with the hash the step has now is stored, and shown in the team view, as `read`.
 - [ ] A record for a step in no path is not stored and is counted as `unknown`; every stored record has `learner` `local`.
 - [ ] A body with an unknown `schema_version`, an unknown state or more than 100,000 records gets `400` with the code `invalid_request`.
-- [ ] `GET /api/team` with two exports in `.cairn/team/` answers one member per file with a `ProgressReport` whose states are compared with the code being served; a file that is not an export is under `unreadable`; no directory gives two empty lists.
+- [ ] `GET /api/team` with two exports in `.cairn/team/` answers one member per file with a `ProgressReport` whose states are judged by hash against the code being served; a file that is not an export is under `unreadable`; no directory gives two empty lists.
 - [ ] `getTeam` changes neither the store nor the files, and writes `.cairn/team/.gitignore` only when the directory exists and has none (a test with an existing `.gitignore` shows it untouched).
+- [ ] `Store::open` writes `cairn.db*` and `team/` into a new `.cairn/.gitignore`, rewrites one that holds exactly `cairn.db*`, and leaves any other content alone; in a git repository where Cairn has run, a file saved under `.cairn/team/` before the team view was ever opened is not listed by `git status`.
 - [ ] `getTeam` reads at most 200 files of 4 MiB and follows no link out of the directory.
 - [ ] `cargo test --workspace` passes with no network and no agent.
 
@@ -847,6 +898,7 @@ their own progress by the merge rule, and reports on the exports saved under
 - [ ] The date without a time of day, with no new dependency unless its licence is checked. — model: claude-sonnet-5-5, effort: low (a small calculation)
 - [ ] `exportProgress` and `importProgress` in `routes/progress.rs`, under the existing write lock. — model: claude-sonnet-5-5, effort: medium (endpoints over pure functions)
 - [ ] `getTeam` in a new `routes/team.rs`, registered in `routes/mod.rs`; fixtures under `fixtures/team/`. — model: claude-sonnet-5-5, effort: medium (bounded file reading)
+- [ ] The `team/` line in the `.gitignore` of `Store::open`, and the `.gitignore` `getTeam` writes. — model: claude-sonnet-5-5, effort: low (two small writes with tests)
 
 #### Execution
 
@@ -854,7 +906,7 @@ their own progress by the merge rule, and reports on the exports saved under
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 12 · **Parallel with:** TM1, TM5, TM6
 - **Blocked by:** TM0
-- **Owns:** `crates/cairn-paths/src/progress/`, `crates/cairn-server/src/routes/progress.rs`, `crates/cairn-server/src/routes/team.rs`, `crates/cairn-server/src/routes/mod.rs` (one line), `fixtures/team/`
+- **Owns:** `crates/cairn-paths/src/progress/`, `crates/cairn-server/src/routes/progress.rs`, `crates/cairn-server/src/routes/team.rs`, `crates/cairn-server/src/routes/mod.rs` (the `team` module and its router, two lines), `crates/cairn-server/tests/` (export, import and team tests), `crates/cairn-store/src/lib.rs` (the `.gitignore` in `Store::open` and its test only), `fixtures/team/`
 
 #### Context
 
@@ -878,6 +930,7 @@ points at code that moved.
 - [ ] With a mock `listPaths` that holds a plan, `#/paths` shows it under "From your team" above the generated paths, with its steps, time and "k of n read"; a plan with problems shows how many; a plan with no steps is not a link and shows its message.
 - [ ] The player at `#/paths?id=plan:<name>` shows a step's `note` as text under "From your team"; a note with `<b>` in it shows the characters, not bold text.
 - [ ] A step with a `target_missing` or `note_outdated` problem shows the problem's message as a notice.
+- [ ] A problem whose `step` is `null` on a plan that has steps shows its message on the plan's row in the list and above the step list in the player.
 - [ ] A step with empty `focus` shows the note alone, requests no source and no narration (asserted on the fake API), is marked read when shown and is drawn without a number in the step list.
 - [ ] Start here shows a line with the first plan's title and a link to it when `listPaths` holds a plan, and nothing new when it holds none.
 - [ ] `pathHref` and the keys are unchanged; the existing tests of `ui/src/features/paths/` pass.
@@ -1043,12 +1096,14 @@ On 2026-12-11, against `main` at `591215d`:
 - Path and step ids, and the generators' constants: `crates/cairn-paths/src/generators/mod.rs`, `follow_request.rs`, `deep_dive.rs`.
 - `step_hash`, `record_read`, `record_checkpoint`, `mark_stale`, `coverage`: `crates/cairn-paths/src/progress/mod.rs`.
 - Area ids (`area:<largest member>`) and `Areas::area_of`: `crates/cairn-paths/src/areas/mod.rs`. Hierarchy ids (`file:`, `sym:`): `crates/cairn-paths/src/hierarchy/build.rs`.
-- Node ids and labels of the Rust fixture: `fixtures/graphs/rust-notes/0.9.128/graph.json`.
+- Node ids and labels of the Rust fixture, `NoteService<S>` and the `method` edges from it and from `MemoryStore` included: `fixtures/graphs/rust-notes/0.9.128/graph.json`.
+- Core abstractions and Area deep dive build each `Step` inline, a Core abstractions step has one focus node, and `unit_source` is private: `crates/cairn-paths/src/generators/core_abstractions.rs`, `deep_dive.rs`.
+- `unstable_marker_is_consistent`: `crates/cairn-core/tests/contract/spec.rs`.
 - The progress table has no time column, and `Store::open` writes `.cairn/.gitignore` with `cairn.db*`: `crates/cairn-store/src/lib.rs`.
 - The bundle's files, `looks_private` and what `bake` writes: `crates/cairn-store/src/bundle/mod.rs`, `crates/cairn-cli/src/commands/bake.rs`.
 - The server attaches a checkpoint to every step without one and finds steps across all paths: `crates/cairn-server/src/routes/paths.rs`. `getProgress` runs `mark_stale`: `routes/progress.rs`.
 - The watcher ignores `.cairn/`: `crates/cairn-server/src/watch/mod.rs`.
-- `toml` 0.9 is a dependency of `cairn-cli`, and `Config::parse` refuses unknown keys and never echoes the text: `crates/cairn-cli/src/config.rs`.
+- `toml` 0.9 is a dependency of `cairn-cli`, and `Config::parse` refuses unknown keys and reports the line with the `toml` crate's message: `crates/cairn-cli/src/config.rs`.
 - `content_hash` is BLAKE3 over the bytes of the span's lines: `crates/cairn-enrich/src/lib.rs`. No normalisation of line endings was found there; not tested.
 - The player's URL, `pathHref`, and the `KIND` table: `ui/src/features/paths/`. The progress model: `ui/src/features/progress/model.ts`.
 - The forbidden field words: `crates/cairn-core/tests/contract/no_secrets.rs`.
