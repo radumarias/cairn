@@ -81,6 +81,8 @@ export class Player {
   error = $state<string | null>(null);
   loading = $state(false);
   progress = $state<Record<string, ProgressState>>({});
+  /** Steps that were stale when the path opened; they stay marked for this visit, though opening one records it read. */
+  stale = $state<Record<string, boolean>>({});
   answers = $state.raw<Record<string, string[]>>({});
   results = $state.raw<Record<string, CheckpointResult>>({});
   answering = $state(false);
@@ -120,6 +122,7 @@ export class Player {
       const [view, rows] = await Promise.all([this.#load(id), this.#api.progress().catch(() => [])]);
       if (token !== this.#token) return;
       this.progress = Object.fromEntries(rows.map((r) => [r.step, r.state]));
+      this.stale = Object.fromEntries(rows.filter((r) => r.state === "stale").map((r) => [r.step, true]));
       this.answers = {};
       this.results = {};
       this.view = view;

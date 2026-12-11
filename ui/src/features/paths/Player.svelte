@@ -16,6 +16,15 @@
   const bare = $derived(!!step && noteOnly(step));
   const finished = $derived(!!path && player.done === path.steps.length);
 
+  /** The list mark: a step that was stale on opening keeps "!" until it is answered, though opening it records it read. */
+  function markOf(id: string): string {
+    const st = player.progress[id];
+    if (st === "passed") return "✓";
+    if (st === "failed") return "✗";
+    if (player.stale[id]) return "!";
+    return st === "read" ? "•" : "";
+  }
+
   /** Open the card canvas with this step's nodes in focus, as the side-panel Tour does. */
   function showOnCanvas() {
     if (!step?.focus.length) return;
@@ -55,9 +64,9 @@
         {#each path.steps as s, i (s.id)}
           <li>
             <a href={pathHref(path.id, i)} aria-current={i === player.index ? "step" : undefined} class:cur={i === player.index}>
-              <span class="mark" aria-hidden="true">{player.progress[s.id] === "passed" ? "✓" : player.progress[s.id] === "failed" ? "✗" : player.progress[s.id] === "read" ? "•" : ""}</span>
+              <span class="mark" aria-hidden="true">{markOf(s.id)}</span>
               <span>{noteOnly(s) ? "" : `${i + 1}. `}{s.title}</span>
-              <span class="sr">{player.progress[s.id] ?? "not read"}</span>
+              <span class="sr">{player.stale[s.id] ? "changed since you last read it" : (player.progress[s.id] ?? "not read")}</span>
             </a>
           </li>
         {/each}
@@ -67,6 +76,9 @@
     <section class="lesson" aria-labelledby="step-h">
       <h3 id="step-h">{step.title}</h3>
       {#if player.error}<p class="error" role="alert">{player.error}</p>{/if}
+      {#if player.stale[step.id]}
+        <p class="notice" role="status" data-testid="stale-note"><strong>Changed since you last read this.</strong> The code behind this step was edited, so the lesson may be out of date.</p>
+      {/if}
       {#each notes as pr, i (i)}<p class="notice" role="note" data-testid="step-problem">{pr.message}</p>{/each}
       {#if step.note}
         <section class="note" aria-label="From your team">

@@ -82,9 +82,17 @@ const plan = (name: string, steps: string[]) => ({ id: `plan:${name}`, kind: "pl
 it("links the first plan that has steps, after an unreadable one", async () => {
   serve(repo, { "/api/paths": { paths: [plan("broken", []), plan("onboarding", ["a"]), ...paths.paths] } });
   render(Route);
-  const link = await screen.findByRole("link", { name: "onboarding" });
+  const link = await screen.findByRole("link", { name: "Start" });
   expect(link).toHaveAttribute("href", "#/paths?id=plan%3Aonboarding");
-  expect(screen.queryByRole("link", { name: "broken" })).toBeNull();
+  expect(screen.getByText(/Your team has a plan for this repository: onboarding/)).toBeInTheDocument();
+  expect(screen.queryByText(/broken/)).toBeNull();
+});
+
+it("offers Continue once a step of the plan has a record", async () => {
+  serve(repo, { "/api/paths": { paths: [plan("onboarding", ["a", "b"])] }, "/api/progress": progress([{ step: "plan:onboarding/a", state: "read" }]) });
+  render(Route);
+  const link = await screen.findByRole("link", { name: "Continue" });
+  expect(link).toHaveAttribute("href", "#/paths?id=plan%3Aonboarding");
 });
 
 it("adds no plan line when no plan has steps", async () => {

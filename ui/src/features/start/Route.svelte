@@ -9,7 +9,10 @@
 
   const repo = api.getRepo();
   // The way into the paths; with no paths or no progress service, the card is left out.
-  const card = loadProgress().then(startCard).catch(() => null);
+  const data = loadProgress();
+  const card = data.then(startCard).catch(() => null);
+  // Without a progress service nothing is known to be read, so the plan is offered as a start.
+  const recorded = data.then((d) => new Set(d.report.progress.map((r) => r.step))).catch(() => new Set<string>());
 
   // The team's plan, when a lead committed one with steps; an unreadable plan has none and is skipped.
   const plan = get("/api/paths")
@@ -37,9 +40,12 @@
       Press Ctrl+K (Cmd+K on Mac) to search any symbol.
     </p>
 
-    {#await plan then p}
+    {#await Promise.all([plan, recorded]) then [p, seen]}
       {#if p}
-        <p class="plan">Your team has a plan for this repository: <a href={pathHref(p.id)}>{p.title}</a></p>
+        <p class="plan">
+          Your team has a plan for this repository: {p.title}
+          <a href={pathHref(p.id)}>{p.steps.some((s) => seen.has(s.id)) ? "Continue" : "Start"}</a>
+        </p>
       {/if}
     {/await}
 
