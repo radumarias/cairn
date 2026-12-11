@@ -18,10 +18,16 @@ trap cleanup EXIT
 case $mode in
 nograph)
   if command -v graphify >/dev/null; then echo "graphify is on PATH"; exit 1; fi
+  # No `timeout` command: it is not on the macOS runners.
+  "$cairn" serve "$repo" --no-open --port 0 >"$work/out" 2>"$work/err" &
+  serve_pid=$!
+  for _ in $(seq 1 60); do kill -0 "$serve_pid" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$serve_pid" 2>/dev/null; then echo "cairn serve did not exit"; exit 1; fi
   set +e
-  timeout 60 "$cairn" serve "$repo" --no-open --port 0 >"$work/out" 2>"$work/err"
+  wait "$serve_pid"
   code=$?
   set -e
+  serve_pid=
   cat "$work/out" "$work/err"
   test "$code" -eq 3 || { echo "expected exit 3, got $code"; exit 1; }
   grep -F 'uv tool install' "$work/err"

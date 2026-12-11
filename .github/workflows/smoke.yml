@@ -39,6 +39,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           TAG: ${{ fromJson(inputs.plan).announcement_tag }}
         run: |
+          test -n "$TAG" || { echo "the plan has no announcement_tag"; exit 1; }
           mkdir unpacked
           tar -xJf "archives/cairn-cli-$TARGET.tar.xz" -C unpacked --strip-components=1
           test -x unpacked/cairn

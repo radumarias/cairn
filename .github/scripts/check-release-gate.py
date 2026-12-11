@@ -35,11 +35,16 @@ for name in creators:
     needs = job.get("needs", [])
     needs = [needs] if isinstance(needs, str) else needs
     check(SMOKE in needs, f"{name} creates the release but does not list {SMOKE} in needs")
-    cond = str(job.get("if", ""))
-    check(re.search(rf"needs\.{SMOKE}\.result\s*==\s*'success'", cond) is not None,
-          f"{name}: `if` must require needs.{SMOKE}.result == 'success'")
-    check(f"{SMOKE}.result != " not in cond and f"{SMOKE}.result == 'skipped'" not in cond,
-          f"{name}: `if` must not accept a skipped or failed smoke job")
+    cond = str(job.get("if", "")).strip()
+    cond = re.sub(r"^\$\{\{\s*|\s*\}\}$", "", cond)
+    # The smoke clause must be one operand of a top-level `&&` chain, with no
+    # `||` anywhere that could let the job run without it.
+    operands = [o.strip() for o in cond.split("&&")]
+    check(f"needs.{SMOKE}.result == 'success'" in operands,
+          f"{name}: `if` must require needs.{SMOKE}.result == 'success' as one `&&` operand")
+    check("||" not in cond.replace("(needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success')", "")
+          .replace("(needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success')", ""),
+          f"{name}: `if` has an `||` outside the two dist build-result groups")
 
 # Jobs that publish after the release must run only once host succeeded.
 check("host" in creators, "the job that creates the release is expected to be `host`")
