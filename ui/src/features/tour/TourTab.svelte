@@ -4,7 +4,7 @@
   import { live } from "../../lib/live";
   import { useWorkspace } from "../../lib/workspace";
   import type { TourApi } from "./api";
-  import { confidenceLabel } from "./tour.svelte";
+  import { confidenceLabel, noteOnly } from "./tour.svelte";
   import Checkpoint from "./Checkpoint.svelte";
   import { pathHref } from "../paths/url";
 
@@ -31,7 +31,8 @@
   });
   onDestroy(() => tour.suspend());
 
-  const KIND: Record<string, string> = { orientation: "Orientation", follow_request: "Follow a request", core_abstractions: "Core ideas", area_deep_dive: "Deep dive" };
+  const KIND: Record<string, string> = { orientation: "Orientation", follow_request: "Follow a request", core_abstractions: "Core ideas", area_deep_dive: "Deep dive", plan: "Plan" };
+  const problemsLabel = (n: number) => `${n} ${n === 1 ? "problem" : "problems"}`;
   const minutes = (steps: readonly { minutes: number }[]) => steps.reduce((n, s) => n + s.minutes, 0);
 
   /** The text of a step with no agent: what the graph knows about each node it is about. */
@@ -57,6 +58,9 @@
 {#if tour.view && tour.path}
   {@const path = tour.path}
   {@const step = tour.step}
+  {@const wide = (path.problems ?? []).filter((p) => p.step == null || !path.steps.some((x) => x.id === p.step))}
+  {@const notices = step ? (path.problems ?? []).filter((p) => p.step === step.id) : []}
+  {@const bare = !!step && noteOnly(step)}
   <section class="player" aria-label="Tour: {path.title}">
     <header>
       <button type="button" class="ghost back" onclick={() => tour.close()}>All tours</button>
@@ -80,6 +84,7 @@
     </header>
 
     {#if tour.error}<p class="alert" role="alert">{tour.error}</p>{/if}
+    {#each wide as pr, i (i)}<p class="problem" role="note" data-testid="plan-problem">{pr.message}</p>{/each}
 
     {#if step}
       <article class="step" aria-labelledby="step-title">
@@ -90,6 +95,18 @@
           <p class="stale-note" role="status"><strong>Changed since you last read this.</strong> The code behind this step was edited, so the lesson may be out of date.</p>
         {/if}
 
+        {#each notices as pr, i (i)}<p class="problem" role="note" data-testid="step-problem">{pr.message}</p>{/each}
+
+        {#if step.note}
+          <section class="team" aria-label="From your team">
+            <h4>From your team</h4>
+            <p>{step.note}</p>
+          </section>
+        {/if}
+
+        {#if bare}
+          <!-- The lead's note stands alone: no narration, no components. -->
+        {:else}
         {#if tour.hops[tour.index]}
           {@const e = tour.hops[tour.index]!}
           <p class="hop" class:weak={e.confidence !== "EXTRACTED"} data-testid="hop">
@@ -135,6 +152,7 @@
             </li>
           {/each}
         </ul>
+        {/if}
 
         {#if step.checkpoint}
           {#key step.id}
@@ -178,13 +196,23 @@
         {#each tour.list.paths as p (p.id)}
           {@const read = p.steps.filter((s) => tour.progress[s.id] && tour.progress[s.id] !== "stale").length}
           {@const stale = p.steps.filter((s) => tour.progress[s.id] === "stale").length}
+          {@const problems = p.problems ?? []}
           <li>
-            <button type="button" class="path" onclick={() => tour.start(p.id)}>
-              <span class="kind">{KIND[p.kind] ?? p.kind.replaceAll("_", " ")}</span>
-              <span class="title">{p.title}</span>
-              <span class="muted small">{plural(p.steps.length, "step")} · {minutes(p.steps)} min · {read} read</span>
-              {#if stale}<span class="chip inferred">{stale} changed since read</span>{/if}
-            </button>
+            {#if p.kind === "plan" && p.steps.length === 0}
+              <div class="path idle">
+                <span class="kind">{KIND.plan}</span>
+                <span class="title">{p.title}</span>
+                <span class="muted small">No steps{#if problems.length} · {problemsLabel(problems.length)}{/if}</span>
+                {#each problems as pr, i (i)}<span class="small notice">{pr.message}</span>{/each}
+              </div>
+            {:else}
+              <button type="button" class="path" onclick={() => tour.start(p.id)}>
+                <span class="kind">{KIND[p.kind] ?? p.kind.replaceAll("_", " ")}</span>
+                <span class="title">{p.title}</span>
+                <span class="muted small">{plural(p.steps.length, "step")} · {minutes(p.steps)} min · {read} read{#if p.kind === "plan" && problems.length} · {problemsLabel(problems.length)}{/if}</span>
+                {#if stale}<span class="chip inferred">{stale} changed since read</span>{/if}
+              </button>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -202,7 +230,12 @@
   .empty { text-align: center; padding: var(--space-5) var(--space-3); }
   .paths { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-2); }
   .path { width: 100%; display: grid; gap: 0.2rem; text-align: left; padding: var(--space-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
-  .path:hover:not(:disabled) { border-color: var(--accent-line); background: var(--accent-soft); }
+  button.path:hover:not(:disabled) { border-color: var(--accent-line); background: var(--accent-soft); }
+  .path.idle { border-style: dashed; }
+  .notice { color: var(--warn); overflow-wrap: anywhere; }
+  .team { border: 1px solid var(--accent-line); background: var(--accent-soft); border-radius: var(--radius); padding: var(--space-2) var(--space-3); margin-bottom: var(--space-2); }
+  .team h4 { margin-top: 0; }
+  .team p { white-space: pre-line; overflow-wrap: anywhere; margin: 0; }
   .path .kind { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.07em; color: var(--accent); }
   .path .title { font-weight: 600; color: var(--text); }
   .back { padding-left: 0; color: var(--accent); }
@@ -218,6 +251,7 @@
   .text p { color: var(--text); line-height: 1.55; }
   .cite { font-size: var(--text-xs); color: var(--muted); margin-left: 0.25rem; }
   .stale-note { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
+  .problem { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .hop { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--muted); }
   .hop.weak { color: var(--text); }
   .chip { font-family: var(--mono); font-size: 0.6875rem; padding: 0 0.4rem; border-radius: 4px; border: 1px solid var(--border-strong); color: var(--muted); white-space: nowrap; }
