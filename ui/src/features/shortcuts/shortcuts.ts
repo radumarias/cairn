@@ -73,12 +73,12 @@ function ignored(e: KeyboardEvent): boolean {
 
 /**
  * Whether a view's own single-key shortcuts (the path player's `n`, `p`, `1`-`9`)
- * must leave this key press alone: as for `commandFor`, and also while a modal
- * dialog (the search palette, this list, the welcome) is open, wherever focus is.
+ * must leave this key press alone: whenever `commandFor` would (a field, a
+ * modifier, a dialog, a modal dialog open wherever focus is), and also on a
+ * slider or colour picker, which take arrows and digits themselves.
  */
 export function viewKeyBlocked(e: KeyboardEvent): boolean {
   if (ignored(e) || modalOpen()) return true;
-  // A slider or colour picker takes arrows and digits itself.
   return e.target instanceof HTMLInputElement && (e.target.type === "range" || e.target.type === "color");
 }
 
