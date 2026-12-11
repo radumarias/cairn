@@ -1,12 +1,31 @@
 //! `.cairn/config.toml`: optional settings with defaults.
 //!
 //! There are no key or secret fields. Unknown fields are refused, so a pasted
-//! `api_key` is an error and not silently kept.
+//! `api_key` is an error and not silently kept. An error names the field and
+//! the line and never repeats a value from the file.
+//!
+//! `[system]` declares several repositories learned together; the directory
+//! that holds `.cairn/` is then not a repository itself:
+//!
+//! ```toml
+//! [system]
+//! name = "notes"        # optional label
+//!
+//! [[system.repos]]
+//! name = "core"         # part of every id: renaming it changes them
+//! path = "notes-core"   # relative to the directory that holds .cairn/, or absolute
+//!
+//! [[system.repos]]
+//! name = "cli"
+//! path = "../elsewhere/notes-cli"
+//! ```
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use cairn_graph::engine::{Member, System, is_member_name, merge::MAX_NAME_LEN};
 use serde::Deserialize;
+use toml::Spanned;
 
 /// Where the config file lives, relative to the repository root.
 pub const CONFIG_PATH: &str = ".cairn/config.toml";
@@ -40,6 +59,8 @@ pub struct Config {
     pub serve: ServeSection,
     /// `[graph]`.
     pub graph: GraphSection,
+    /// `[system]`: present when this directory declares several repositories.
+    pub system: Option<SystemSection>,
 }
 
 /// `[serve]`: how `cairn serve` starts.
@@ -69,13 +90,113 @@ pub struct GraphSection {
     pub timeout_secs: Option<u64>,
 }
 
+/// `[system]`: several repositories learned together.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSection {
+    /// A label for the whole; the directory's name when absent. Part of no id.
+    #[serde(default)]
+    pub name: Option<Spanned<String>>,
+    /// `[[system.repos]]`: at least two.
+    #[serde(default)]
+    pub repos: Vec<RepoEntry>,
+    /// The line of `name`, set by [`Config::parse`]; 0 when unknown.
+    #[serde(skip)]
+    name_line: usize,
+}
+
+/// One `[[system.repos]]` entry.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepoEntry {
+    /// The declared name: the tag of its node ids and the first segment of
+    /// its files. See [`is_member_name`].
+    pub name: Spanned<String>,
+    /// Its directory, relative to the directory that holds `.cairn/`, or absolute.
+    pub path: Spanned<String>,
+    /// The lines of `name` and `path`, set by [`Config::parse`]; 0 when unknown.
+    #[serde(skip)]
+    lines: (usize, usize),
+}
+
+/// The 1-based line of byte `offset` in `text`.
+fn line_of(text: &str, offset: usize) -> usize {
+    text[..offset.min(text.len())].matches('\n').count() + 1
+}
+
+/// `line N: <field> <what>`, or without the line when it is not known.
+fn at(line: usize, field: String, what: &str) -> String {
+    if line == 0 {
+        format!("{field} {what}")
+    } else {
+        format!("line {line}: {field} {what}")
+    }
+}
+
+impl SystemSection {
+    /// The checks that need only the text.
+    fn check(&self) -> Result<(), String> {
+        if let Some(name) = &self.name
+            && name.get_ref().trim().is_empty()
+        {
+            return Err(at(
+                self.name_line,
+                "system.name".into(),
+                "must not be empty",
+            ));
+        }
+        if self.repos.len() < 2 {
+            return Err(format!(
+                "system.repos lists {} repositories; at least two are needed",
+                self.repos.len()
+            ));
+        }
+        for (i, entry) in self.repos.iter().enumerate() {
+            let (name_line, path_line) = entry.lines;
+            let field = |f: &str| format!("system.repos[{i}].{f}");
+            if !is_member_name(entry.name.get_ref()) {
+                return Err(at(
+                    name_line,
+                    field("name"),
+                    &format!(
+                        "must be 1 to {MAX_NAME_LEN} characters of a-z, 0-9, '-', '_' and '.', \
+                         start with a letter or a digit, not end with '.', and not be a \
+                         device name Windows reserves (con, prn, aux, nul, com1 to com9, \
+                         lpt1 to lpt9) before its first '.'"
+                    ),
+                ));
+            }
+            if let Some(j) = self.repos[..i]
+                .iter()
+                .position(|e| e.name.get_ref() == entry.name.get_ref())
+            {
+                let first = self.repos[j].lines.0;
+                return Err(at(
+                    name_line,
+                    field("name"),
+                    &format!("repeats system.repos[{j}].name (line {first})"),
+                ));
+            }
+            if entry.path.get_ref().is_empty() {
+                return Err(at(path_line, field("path"), "is empty"));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Config {
     /// Loads `<repo>/.cairn/config.toml`; a missing file gives the defaults.
+    /// With `[system]`, each repository's path is checked too (see [`Config::system`]).
     pub fn load(repo: &Path) -> Result<Self, ConfigError> {
         let path = repo.join(CONFIG_PATH);
         let shown = path.display().to_string();
         match std::fs::read_to_string(&path) {
-            Ok(text) => Self::parse(&text, &shown),
+            Ok(text) => {
+                let config = Self::parse(&text, &shown)?;
+                config.system(repo)?;
+                Ok(config)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(source) => Err(ConfigError::Read {
                 path: shown,
@@ -84,10 +205,11 @@ impl Config {
         }
     }
 
-    /// Parses config text; `path` is only used in the error.
+    /// Parses config text; `path` is only used in the error. The paths of
+    /// `[system]` are checked by [`Config::system`], which needs the directory.
     pub fn parse(text: &str, path: &str) -> Result<Self, ConfigError> {
         // Never echo the source text: a pasted key would reach the terminal.
-        let config: Self = toml::from_str(text).map_err(|e| {
+        let mut config: Self = toml::from_str(text).map_err(|e| {
             let line = e
                 .span()
                 .map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
@@ -105,7 +227,103 @@ impl Config {
                 message: "graph.timeout_secs must be at least 1".into(),
             });
         }
+        if let Some(system) = &mut config.system {
+            if let Some(name) = &system.name {
+                system.name_line = line_of(text, name.span().start);
+            }
+            for entry in &mut system.repos {
+                entry.lines = (
+                    line_of(text, entry.name.span().start),
+                    line_of(text, entry.path.span().start),
+                );
+            }
+            system.check().map_err(|message| ConfigError::Parse {
+                path: path.to_string(),
+                message,
+            })?;
+        }
         Ok(config)
+    }
+
+    /// The repositories `[system]` declares, with `dir` (the directory that
+    /// holds `.cairn/`) as home; `None` without `[system]`.
+    ///
+    /// Refuses a path that is not a directory, two paths that resolve to one
+    /// directory, a path inside another, and a path that is `dir` or
+    /// contains it. Every path is canonical in the result.
+    pub fn system(&self, dir: &Path) -> Result<Option<System>, ConfigError> {
+        let Some(section) = &self.system else {
+            return Ok(None);
+        };
+        let shown = dir.join(CONFIG_PATH).display().to_string();
+        let fail = |message: String| ConfigError::Parse {
+            path: shown.clone(),
+            message,
+        };
+        let home = dir
+            .canonicalize()
+            .map_err(|e| fail(format!("cannot resolve its directory: {e}")))?;
+        let mut roots: Vec<PathBuf> = Vec::with_capacity(section.repos.len());
+        for (i, entry) in section.repos.iter().enumerate() {
+            let line = entry.lines.1;
+            let field = || format!("system.repos[{i}].path");
+            let path = Path::new(entry.path.get_ref());
+            let root = match home.join(path).canonicalize() {
+                Ok(root) if root.is_dir() => root,
+                Ok(_) => return Err(fail(at(line, field(), "is not a directory"))),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(fail(at(line, field(), "is not a directory")));
+                }
+                // The kind only: the io error's text could carry the path.
+                Err(e) => {
+                    let what = format!("cannot be resolved: {}", e.kind());
+                    return Err(fail(at(line, field(), &what)));
+                }
+            };
+            if home.starts_with(&root) {
+                return Err(fail(at(
+                    line,
+                    field(),
+                    "is the directory that holds .cairn/config.toml, or contains it",
+                )));
+            }
+            let cairn = home.join(".cairn");
+            let cairn = cairn.canonicalize().unwrap_or(cairn);
+            if root.starts_with(&cairn) {
+                return Err(fail(at(line, field(), "lies inside .cairn/")));
+            }
+            if cairn.starts_with(&root) {
+                return Err(fail(at(line, field(), "contains .cairn/ through a link")));
+            }
+            for (j, other) in roots.iter().enumerate() {
+                let relation = if *other == root {
+                    "is the same directory as"
+                } else if root.starts_with(other) {
+                    "lies inside"
+                } else if other.starts_with(&root) {
+                    "contains"
+                } else {
+                    continue;
+                };
+                let other_line = section.repos[j].lines.1;
+                return Err(fail(at(
+                    line,
+                    field(),
+                    &format!("{relation} system.repos[{j}].path (line {other_line})"),
+                )));
+            }
+            roots.push(root);
+        }
+        let members = section
+            .repos
+            .iter()
+            .zip(roots)
+            .map(|(entry, root)| Member {
+                name: entry.name.get_ref().clone(),
+                root,
+            })
+            .collect();
+        Ok(Some(System { home, members }))
     }
 
     /// The graphify run limit.
@@ -155,5 +373,295 @@ mod tests {
         let err = Config::parse("\napi_key = \"sk-SECRET\"", "x").unwrap_err();
         assert!(!err.to_string().contains("SECRET"), "{err}");
         assert!(err.to_string().contains("line 2"), "{err}");
+    }
+
+    /// A directory with `repos` subdirectories and the given config text.
+    fn system_dir(dirs: &[&str], config: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for d in dirs {
+            std::fs::create_dir_all(dir.path().join(d)).unwrap();
+        }
+        std::fs::create_dir_all(dir.path().join(".cairn")).unwrap();
+        std::fs::write(dir.path().join(CONFIG_PATH), config).unwrap();
+        dir
+    }
+
+    fn repos(entries: &[(&str, &str)]) -> String {
+        entries
+            .iter()
+            .map(|(n, p)| format!("[[system.repos]]\nname = \"{n}\"\npath = \"{p}\"\n"))
+            .collect()
+    }
+
+    /// The error of loading a system with these entries.
+    fn load_err(dirs: &[&str], entries: &[(&str, &str)]) -> String {
+        let dir = system_dir(dirs, &format!("[system]\n{}", repos(entries)));
+        Config::load(dir.path()).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn reads_a_system_and_resolves_its_members() {
+        let dir = system_dir(
+            &["notes-core", "nested/notes-cli"],
+            &format!(
+                "[serve]\nopen = false\n[system]\nname = \"notes\"\n{}",
+                repos(&[("core", "notes-core"), ("cli", "./nested/notes-cli/")])
+            ),
+        );
+        let config = Config::load(dir.path()).unwrap();
+        let section = config.system.as_ref().unwrap();
+        assert_eq!(section.name.as_ref().unwrap().get_ref(), "notes");
+        assert_eq!(section.repos[1].name.get_ref(), "cli");
+        let system = config.system(dir.path()).unwrap().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        assert_eq!(system.home, home);
+        let members: Vec<_> = system
+            .members
+            .iter()
+            .map(|m| (m.name.as_str(), m.root.clone()))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                ("core", home.join("notes-core")),
+                ("cli", home.join("nested/notes-cli")),
+            ]
+        );
+        assert!(!config.serve.open);
+    }
+
+    #[test]
+    fn a_path_may_be_absolute_or_lead_out_of_the_directory() {
+        let outside = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(home.join(".cairn")).unwrap();
+        std::fs::create_dir(dir.path().join("sibling")).unwrap();
+        let text = format!(
+            "[system]\n{}",
+            repos(&[("a", outside.path().to_str().unwrap()), ("b", "../sibling"),])
+        );
+        std::fs::write(home.join(CONFIG_PATH), text).unwrap();
+        let system = Config::load(&home).unwrap().system(&home).unwrap().unwrap();
+        assert_eq!(
+            system.members[0].root,
+            outside.path().canonicalize().unwrap()
+        );
+        assert_eq!(
+            system.members[1].root,
+            dir.path().join("sibling").canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn no_system_table_is_one_repository() {
+        let c = Config::parse("[serve]\nport = 1", "x").unwrap();
+        assert_eq!(c.system, None);
+        assert_eq!(c.system(Path::new("/nowhere")).unwrap(), None);
+    }
+
+    #[test]
+    fn unknown_fields_in_a_system_are_refused() {
+        let two = repos(&[("a", "a"), ("b", "b")]);
+        for text in [
+            format!("[system]\nlabel = \"x\"\n{two}"),
+            format!("[system]\n{two}api_key = \"x\"\n"),
+        ] {
+            let err = Config::parse(&text, "p").unwrap_err().to_string();
+            assert!(err.contains("unknown field"), "{err}");
+        }
+        let err = Config::parse("[system]\n[[system.repos]]\nname = \"a\"\n", "p")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("missing field `path`"), "{err}");
+    }
+
+    #[test]
+    fn fewer_than_two_repositories_are_refused() {
+        for text in [
+            "[system]\n".to_string(),
+            format!("[system]\n{}", repos(&[("a", "a")])),
+        ] {
+            let err = Config::parse(&text, "p").unwrap_err().to_string();
+            assert!(err.contains("system.repos"), "{err}");
+            assert!(err.contains("at least two"), "{err}");
+        }
+        let err = Config::parse(
+            &format!(
+                "[system]\nname = \" \"\n{}",
+                repos(&[("a", "a"), ("b", "b")])
+            ),
+            "p",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("line 2: system.name must not be empty"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_name_outside_the_rule_is_refused_without_echoing_it() {
+        for bad in [
+            "Core",
+            "-x",
+            "x.",
+            "a/b",
+            "con",
+            "lpt3.d",
+            "sk-SECRET VALUE",
+            &"a".repeat(65),
+        ] {
+            let text = format!("[system]\n{}", repos(&[("ok", "a"), (bad, "b")]));
+            let err = Config::parse(&text, "p").unwrap_err().to_string();
+            assert!(
+                err.contains("line 6: system.repos[1].name must be"),
+                "{bad}: {err}"
+            );
+            // Short values such as `con` are words of the rule itself.
+            if bad.len() > 5 {
+                assert!(!err.contains(bad), "{bad}: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_repeated_name_is_refused() {
+        let text = format!(
+            "[system]\n{}",
+            repos(&[("core", "a"), ("cli", "b"), ("core", "c")])
+        );
+        let err = Config::parse(&text, "p").unwrap_err().to_string();
+        assert!(
+            err.contains("line 9: system.repos[2].name repeats system.repos[0].name (line 3)"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_path_that_is_not_a_directory_is_refused() {
+        let err = load_err(&["a"], &[("a", "a"), ("b", "SECRET-missing")]);
+        assert!(
+            err.contains("line 7: system.repos[1].path is not a directory"),
+            "{err}"
+        );
+        assert!(!err.contains("SECRET"), "{err}");
+        let dir = system_dir(
+            &["a"],
+            &format!("[system]\n{}", repos(&[("a", "a"), ("b", "file")])),
+        );
+        std::fs::write(dir.path().join("file"), "").unwrap();
+        let err = Config::load(dir.path()).unwrap_err().to_string();
+        assert!(
+            err.contains("system.repos[1].path is not a directory"),
+            "{err}"
+        );
+        let err = Config::parse(
+            &format!("[system]\n{}", repos(&[("a", "a"), ("b", "")])),
+            "p",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("line 7: system.repos[1].path is empty"),
+            "{err}"
+        );
+        #[cfg(unix)]
+        {
+            let dir = system_dir(
+                &["a"],
+                &format!("[system]\n{}", repos(&[("a", "a"), ("b", "loop")])),
+            );
+            std::os::unix::fs::symlink("loop", dir.path().join("loop")).unwrap();
+            let err = Config::load(dir.path()).unwrap_err().to_string();
+            assert!(
+                err.contains("system.repos[1].path cannot be resolved: "),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_paths_to_one_directory_are_refused() {
+        let err = load_err(&["a"], &[("a", "a"), ("b", "./a/../a/")]);
+        assert!(
+            err.contains("line 7: system.repos[1].path is the same directory as system.repos[0].path (line 4)"),
+            "{err}"
+        );
+        #[cfg(unix)]
+        {
+            let dir = system_dir(
+                &["a"],
+                &format!("[system]\n{}", repos(&[("a", "a"), ("b", "link")])),
+            );
+            std::os::unix::fs::symlink(dir.path().join("a"), dir.path().join("link")).unwrap();
+            let err = Config::load(dir.path()).unwrap_err().to_string();
+            assert!(err.contains("is the same directory as"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_path_inside_another_member_is_refused_either_way() {
+        let err = load_err(&["a/b"], &[("a", "a"), ("b", "a/b")]);
+        assert!(
+            err.contains("system.repos[1].path lies inside system.repos[0].path"),
+            "{err}"
+        );
+        let err = load_err(&["a/b"], &[("b", "a/b"), ("a", "a")]);
+        assert!(
+            err.contains("system.repos[1].path contains system.repos[0].path"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_path_inside_dot_cairn_is_refused() {
+        let err = load_err(
+            &["a", ".cairn/system/graphs/old"],
+            &[("a", "a"), ("b", ".cairn/system/graphs/old")],
+        );
+        assert!(
+            err.contains("system.repos[1].path lies inside .cairn/"),
+            "{err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_inside_a_linked_dot_cairn_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("outer/real");
+        std::fs::create_dir_all(real.join("system/graphs/old")).unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        std::os::unix::fs::symlink(&real, dir.path().join(".cairn")).unwrap();
+        let text = format!(
+            "[system]\n{}",
+            repos(&[("a", "a"), ("b", "outer/real/system/graphs/old")])
+        );
+        std::fs::write(real.join("config.toml"), text).unwrap();
+        let err = Config::load(dir.path()).unwrap_err().to_string();
+        assert!(
+            err.contains("system.repos[1].path lies inside .cairn/"),
+            "{err}"
+        );
+        let text = format!("[system]\n{}", repos(&[("a", "a"), ("b", "outer")]));
+        std::fs::write(real.join("config.toml"), text).unwrap();
+        let err = Config::load(dir.path()).unwrap_err().to_string();
+        assert!(
+            err.contains("system.repos[1].path contains .cairn/ through a link"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn the_directory_itself_or_one_above_it_is_refused() {
+        for path in [".", "..", "./"] {
+            let err = load_err(&["a"], &[("a", "a"), ("b", path)]);
+            assert!(
+                err.contains("system.repos[1].path is the directory that holds .cairn/config.toml, or contains it"),
+                "{path}: {err}"
+            );
+        }
     }
 }

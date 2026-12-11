@@ -5,6 +5,7 @@
 //! variables (and `GRAPHIFY_OUT`, the output directory) is passed, so no
 //! `*_API_KEY` and no other `GRAPHIFY_*` setting reaches it.
 
+pub mod merge;
 mod proc;
 mod run;
 
@@ -16,6 +17,9 @@ use std::time::Duration;
 use cairn_core::{Error, Result};
 use proc::RunError;
 
+pub use merge::{
+    Member, MemberGraph, Merged, System, is_member_name, merge_system, refresh_member,
+};
 pub use run::{DEFAULT_TIMEOUT, GraphOutcome, ensure_graph, extract, update};
 
 /// Environment variable that overrides where the graphify binary is.
