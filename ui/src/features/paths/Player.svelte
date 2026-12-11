@@ -102,7 +102,8 @@
           <p>{step.note}</p>
         </section>
       {/if}
-      {#if !bare}<LessonSlot pathId={path.id} {step} nodes={player.nodes} oncite={onCite} onclose={() => (cited = null)} />{/if}
+      <!-- Keyed by step: two steps about one node share a narration, but an open citation belongs to one step. -->
+      {#if !bare}{#key step.id}<LessonSlot pathId={path.id} {step} nodes={player.nodes} oncite={onCite} onclose={() => (cited = null)} />{/key}{/if}
       {#if player.source}
         <div class="code">
           <CodeView
