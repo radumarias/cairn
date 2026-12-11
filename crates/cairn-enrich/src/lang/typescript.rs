@@ -208,11 +208,11 @@ fn declarators(
         }
         let name = text(name, src).to_owned();
         let value = d.child_by_field_name("value");
-        let top_level = decl.parent().is_some_and(|p| {
-            p.kind() == "program"
-                || (p.kind() == "export_statement"
-                    && p.parent().is_some_and(|g| g.kind() == "program"))
-        });
+        let mut top = decl.parent();
+        while top.is_some_and(|p| matches!(p.kind(), "export_statement" | "ambient_declaration")) {
+            top = top.and_then(|p| p.parent());
+        }
+        let top_level = top.is_some_and(|p| p.kind() == "program");
         let kind = if is_function(value) {
             if is_test_name(&name) {
                 NodeKind::Test
@@ -353,7 +353,11 @@ fn clean_jsdoc(raw: &str) -> String {
         .lines()
         .map(|l| {
             let l = l.trim();
-            let l = l.strip_prefix('*').unwrap_or(l);
+            let l = if l.starts_with("**") {
+                l
+            } else {
+                l.strip_prefix('*').unwrap_or(l)
+            };
             l.strip_prefix(' ').unwrap_or(l).trim_end()
         })
         .collect();
@@ -384,10 +388,6 @@ fn signature(inner: SyntaxNode<'_>, from: SyntaxNode<'_>, src: &[u8]) -> Option<
             }
             _ => v.start_byte(),
         }
-    } else if inner.kind() == "internal_module" || inner.kind() == "module" {
-        inner
-            .child_by_field_name("body")
-            .map_or(inner.end_byte(), |b| b.start_byte())
     } else {
         inner.end_byte()
     };
@@ -552,7 +552,7 @@ export default class {}
     #[test]
     fn ambient_declarations_and_local_names() {
         let o = outline(
-            "/** Parses. */\nexport declare function parse(x: string): number;\ndeclare class K { m(): void }\n/**/\nfunction p() {}\n/** The limit. */\nexport const A = 1, B = 2;\nfunction outer(cb: { done(): void }) {\n  const local = () => 1;\n}\n",
+            "/** Parses. */\nexport declare function parse(x: string): number;\nexport declare const VERSION: string;\ndeclare class K { m(): void }\n/**/\nfunction p() {}\n/** The limit. */\nexport const A = 1, B = 2;\nfunction outer(cb: { done(): void }) {\n  const local = () => 1;\n}\n",
         );
         let parse = find(&o, "parse");
         assert_eq!(parse.doc.as_deref(), Some("Parses."));
@@ -562,6 +562,7 @@ export default class {}
         );
         assert_eq!(parse.head.start, 1);
         assert_eq!(find(&o, "K").signature.as_deref(), Some("declare class K"));
+        assert_eq!(find(&o, "VERSION").kind, NodeKind::Const);
         assert_eq!(find(&o, "p").doc, None);
         assert_eq!(find(&o, "A").doc.as_deref(), Some("The limit."));
         assert_eq!(find(&o, "B").doc, None);
