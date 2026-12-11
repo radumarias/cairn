@@ -4,13 +4,16 @@
   import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import CheckpointCard from "./CheckpointCard.svelte";
   import LessonSlot from "./LessonSlot.svelte";
-  import { minutesLabel, type Player } from "./player.svelte";
+  import { minutesLabel, noteOnly, planWide, stepProblems, type Player } from "./player.svelte";
   import { pathHref } from "./url";
 
   let { player }: { player: Player } = $props();
   const path = $derived(player.path);
   const step = $derived(player.step);
   const last = $derived(!!path && player.index === path.steps.length - 1);
+  const wide = $derived(path ? planWide(path) : []);
+  const notes = $derived(path && step ? stepProblems(path, step.id) : []);
+  const bare = $derived(!!step && noteOnly(step));
   const finished = $derived(!!path && player.done === path.steps.length);
 
   /** Open the card canvas with this step's nodes in focus, as the side-panel Tour does. */
@@ -47,12 +50,13 @@
     <nav class="steps" aria-label="Steps of {path.title}">
       <p class="back"><a href="#/paths">All paths</a></p>
       <h2>{path.title}</h2>
+      {#each wide as pr, i (i)}<p class="notice" role="note" data-testid="plan-problem">{pr.message}</p>{/each}
       <ol>
         {#each path.steps as s, i (s.id)}
           <li>
             <a href={pathHref(path.id, i)} aria-current={i === player.index ? "step" : undefined} class:cur={i === player.index}>
               <span class="mark" aria-hidden="true">{player.progress[s.id] === "passed" ? "✓" : player.progress[s.id] === "failed" ? "✗" : player.progress[s.id] === "read" ? "•" : ""}</span>
-              <span>{i + 1}. {s.title}</span>
+              <span>{noteOnly(s) ? "" : `${i + 1}. `}{s.title}</span>
               <span class="sr">{player.progress[s.id] ?? "not read"}</span>
             </a>
           </li>
@@ -63,7 +67,14 @@
     <section class="lesson" aria-labelledby="step-h">
       <h3 id="step-h">{step.title}</h3>
       {#if player.error}<p class="error" role="alert">{player.error}</p>{/if}
-      <LessonSlot pathId={path.id} {step} nodes={player.nodes} />
+      {#each notes as pr, i (i)}<p class="notice" role="note" data-testid="step-problem">{pr.message}</p>{/each}
+      {#if step.note}
+        <section class="note" aria-label="From your team">
+          <h4>From your team</h4>
+          <p>{step.note}</p>
+        </section>
+      {/if}
+      {#if !bare}<LessonSlot pathId={path.id} {step} nodes={player.nodes} />{/if}
       {#if player.source}
         {@const at = player.place(step)}
         <div class="code">
@@ -92,7 +103,7 @@
       <h3>Position</h3>
       <p data-testid="position">Step {player.index + 1} of {path.steps.length}</p>
       <p class="muted">{minutesLabel(step.minutes)} here, {minutesLabel(player.minutesLeft)} left. {player.done} of {path.steps.length} read.</p>
-      <h3>In the graph</h3>
+      {#if !bare}<h3>In the graph</h3>{/if}
       {#each step.focus as id (id)}
         {@const n = player.nodes[id]}
         <dl>
@@ -133,6 +144,10 @@
   dt { font-family: var(--mono); font-size: var(--text-sm); }
   dd { margin: 0; color: var(--muted); font-size: var(--text-xs); }
   .at { font-family: var(--mono); }
+  .notice { margin: 0 0 var(--space-2); padding: var(--space-2); border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .note { padding: var(--space-3); border: 1px solid var(--accent-line); background: var(--accent-soft); border-radius: var(--radius); }
+  .note h4 { margin: 0 0 var(--space-1); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
+  .note p { white-space: pre-line; overflow-wrap: anywhere; }
   .keys { font-size: var(--text-xs); margin-top: var(--space-3); }
   .error { color: var(--danger); }
   .done { color: var(--accent); }

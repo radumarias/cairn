@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import list from "../../../../fixtures/api/listPaths.json";
+import plan from "../../../../fixtures/api/listPaths.plan.json";
+import planView from "../../../../fixtures/api/getPath.plan.json";
 import view from "../../../../fixtures/api/getPath.json";
 import right from "../../../../fixtures/api/answerCheckpoint.json";
 import wrong from "../../../../fixtures/api/answerCheckpoint.wrong.json";
@@ -228,5 +230,85 @@ describe("player", () => {
     location.hash = pathHref("nope");
     render(Route, { api: fakeApi({ path: async () => { throw new Error("path nope not found"); } }) });
     expect(await screen.findByRole("alert")).toHaveTextContent("path nope not found");
+  });
+});
+
+describe("plans", () => {
+  const planApi = (over: Partial<PathsApi> = {}, rows: Progress[] = []) =>
+    fakeApi({ paths: async () => plan as never, path: async () => planView as never, ...over }, rows);
+
+  it("lists plans under From your team, above the generated paths, with problems counted", async () => {
+    location.hash = "#/paths";
+    render(Route, { api: planApi({}, [row("plan:onboarding/welcome", "read")]) });
+    const link = await screen.findByRole("link", { name: /Backend onboarding/ });
+    expect(link).toHaveTextContent("6 steps");
+    expect(link).toHaveTextContent("1 of 6 read");
+    expect(link).toHaveTextContent("3 problems");
+    // A problem about the plan as a whole shows on its row.
+    expect(screen.getByText(/No area deep dive was found for src\/cache.rs/).closest("li")).toBe(link.closest("li"));
+    const heading = screen.getByRole("heading", { name: "From your team" });
+    const generated = screen.getByRole("link", { name: /Orientation/ });
+    expect(heading.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(link.compareDocumentPosition(generated) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows a plan with no steps as a message, not a link", async () => {
+    location.hash = "#/paths";
+    render(Route, { api: planApi() });
+    expect(await screen.findByText("Line 7: unknown key.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /release/ })).toBeNull();
+  });
+
+  it("names core abstractions by its kind", async () => {
+    location.hash = "#/paths";
+    const l = { paths: [{ ...list.paths[0]!, kind: "core_abstractions" }] };
+    render(Route, { api: fakeApi({ paths: async () => l as never }) });
+    expect(await screen.findByText(/Core abstractions ·/)).toBeInTheDocument();
+  });
+
+  it("shows a note as text, and a problem as a notice", async () => {
+    location.hash = pathHref("plan:onboarding", 4);
+    const html = structuredClone(planView) as { path: { steps: { note: string | null }[] } };
+    html.path.steps[4]!.note = "Read <b>this</b> first";
+    const { container } = render(Route, { api: planApi({ path: async () => html as never }) });
+    await screen.findByText("Step 5 of 6");
+    expect(screen.getByRole("region", { name: "From your team" })).toHaveTextContent("Read <b>this</b> first");
+    expect(container.querySelector("b")).toBeNull();
+    expect(screen.getByTestId("step-problem")).toHaveTextContent("written for an earlier version");
+    // The problem about the whole plan stands above the step list.
+    expect(screen.getByTestId("plan-problem")).toHaveTextContent("src/cache.rs");
+  });
+
+  it("shows a missing target as a notice on its step", async () => {
+    location.hash = pathHref("plan:onboarding", 5);
+    render(Route, { api: planApi() });
+    await screen.findByText("Step 6 of 6");
+    expect(screen.getByTestId("step-problem")).toHaveTextContent("Router.dispatch");
+  });
+
+  it("shows a note-only step alone: no source, no narration, read, no number", async () => {
+    const fetch = narration(notNarrated);
+    const api = planApi();
+    location.hash = pathHref("plan:onboarding", 0);
+    render(Route, { api });
+    await screen.findByText("Step 1 of 6");
+    expect(screen.getByRole("region", { name: "From your team" })).toHaveTextContent("about half an hour");
+    await waitFor(() => expect(api.markRead).toHaveBeenCalledWith("plan:onboarding/welcome"));
+    expect(api.source).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.some((c) => String((c as unknown as [URL])[0]).includes("narration"))).toBe(false);
+    const steps = screen.getByRole("navigation", { name: /Steps of/ });
+    expect(steps).toHaveTextContent("Welcome");
+    expect(steps).not.toHaveTextContent("1. Welcome");
+    expect(steps).toHaveTextContent("2. Execution starts in main");
+  });
+
+  it("keeps the number and the code of a generated step with no source of its own", async () => {
+    location.hash = pathHref("orientation", 0);
+    const orientation = plan.paths.find((p) => p.id === "orientation")!;
+    const api = planApi({ path: async () => ({ path: orientation, nodes: planView.nodes }) as never });
+    render(Route, { api });
+    await screen.findByText("Step 1 of 2");
+    expect(screen.getByRole("navigation", { name: /Steps of/ })).toHaveTextContent("1. server and router");
+    expect(await screen.findByText("Picks the store call that answers a request.")).toBeInTheDocument();
   });
 });

@@ -75,3 +75,21 @@ it("shows only the README's first paragraph, as text, before the areas (#73)", a
   const areas = screen.getByRole("heading", { name: "Areas" });
   expect(intro.compareDocumentPosition(areas) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+const step = (id: string) => ({ id, title: id, focus: [], minutes: 1, note: null });
+const plan = (name: string, steps: string[]) => ({ id: `plan:${name}`, kind: "plan", title: name, steps: steps.map((s) => step(`plan:${name}/${s}`)), problems: [] });
+
+it("links the first plan that has steps, after an unreadable one", async () => {
+  serve(repo, { "/api/paths": { paths: [plan("broken", []), plan("onboarding", ["a"]), ...paths.paths] } });
+  render(Route);
+  const link = await screen.findByRole("link", { name: "onboarding" });
+  expect(link).toHaveAttribute("href", "#/paths?id=plan%3Aonboarding");
+  expect(screen.queryByRole("link", { name: "broken" })).toBeNull();
+});
+
+it("adds no plan line when no plan has steps", async () => {
+  serve(repo, { "/api/paths": { paths: [plan("broken", []), ...paths.paths] }, "/api/progress": progress([]) });
+  render(Route);
+  await screen.findByRole("link", { name: "Start the Orientation path" });
+  expect(screen.queryByText(/Your team has a plan/)).toBeNull();
+});

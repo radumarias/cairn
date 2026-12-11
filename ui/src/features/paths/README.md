@@ -36,3 +36,7 @@ to `pathHref("task:<node id>")`, either
 (`{path, nodes}`). Given a bare `Path`, the player reads each focus node with
 `GET /api/node`. For `task:` ids the handed path is used first; for any other
 id it is used only when the server fails.
+
+## Plans
+
+A path of kind `plan` (`plan:<name>`, committed by a lead) is listed first under "From your team". A step's `note` is shown as text, never as HTML. A step with no `source` and no focus nodes shows its note alone: no code, no narration, no number in the step list. `Path.problems` show on the plan's row (those with `step: null`, and a count) and as notices in the player.
