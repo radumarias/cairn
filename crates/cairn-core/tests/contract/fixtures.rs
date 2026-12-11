@@ -821,7 +821,6 @@ fn sketch_fixtures_keep_the_promises_of_the_spec() {
     let operations = operations(&spec);
     let mut checked = BTreeSet::new();
     let mut plans_show = BTreeSet::new();
-    let mut steps_seen: std::collections::BTreeMap<StepId, (Step, String)> = Default::default();
     for fixture in fixtures() {
         let FixtureKind::Response { operation } = &fixture.kind else {
             continue;
@@ -888,6 +887,10 @@ fn sketch_fixtures_keep_the_promises_of_the_spec() {
             }
             _ => continue,
         };
+        // An id names one step. Two paths of one response share a step
+        // only when a plan holds it, and it is then written the same in both.
+        let mut generated: BTreeSet<&StepId> = BTreeSet::new();
+        let mut steps_seen: std::collections::BTreeMap<&StepId, &Step> = Default::default();
         for path in &paths {
             assert_plan_promises(path, &mut plans_show, &what);
             let mut steps: BTreeSet<&StepId> = BTreeSet::new();
@@ -898,14 +901,15 @@ fn sketch_fixtures_keep_the_promises_of_the_spec() {
                     step.id,
                     path.id
                 );
-                // A step can stand in a generated path and in a plan. It is
-                // then one step, written the same in both.
-                let (first, at) = steps_seen
-                    .entry(step.id.clone())
-                    .or_insert_with(|| (step.clone(), fixture.name.clone()));
+                assert!(
+                    path.kind == PathKind::Plan || generated.insert(&step.id),
+                    "{what}: the step id `{}` is used by two generated paths",
+                    step.id
+                );
+                let first = steps_seen.entry(&step.id).or_insert(step);
                 assert_eq!(
-                    step, first,
-                    "{what}: the step `{}` is written differently in fixtures/api/{at}",
+                    &step, first,
+                    "{what}: the step `{}` is written differently in two paths",
                     step.id
                 );
             }
@@ -984,48 +988,133 @@ fn assert_is_an_export(export: &ProgressExport, what: &str) {
     );
 }
 
-/// The promises the spec makes in prose about the team operations, checked on
-/// their mocks. Of their bodies only `ProgressExport` is a type of this
-/// crate; the others are read as the JSON they are.
-#[test]
-fn team_fixtures_keep_the_promises_of_the_spec() {
-    // exportProgress: what getProgress reports, with wrong answers left out.
-    let options = fixture("exportProgress.request.json").json();
-    let export: ProgressExport = read(&fixture("exportProgress.json").json());
-    assert_is_an_export(&export, "fixtures/api/exportProgress.json");
-    assert_eq!(
-        json!(export.learner),
-        options["learner"],
-        "the export carries the name of exportProgress.request.json"
-    );
-    assert_eq!(options["wrong_answers"], false);
-    let mut own: Vec<Progress> = read(&fixture("getProgress.json").json()["progress"]);
+/// The step ids of a `listPaths` mock.
+fn steps_of(paths_mock: &str) -> BTreeSet<StepId> {
+    let paths: Vec<Path> = read(&fixture(paths_mock).json()["paths"]);
+    paths
+        .into_iter()
+        .flat_map(|path| path.steps)
+        .map(|step| step.id)
+        .collect()
+}
+
+/// The records of a `getProgress` mock as an export holds them: sorted by
+/// step, a wrong answer written as read unless it is asked for.
+fn exported(progress_mock: &str, wrong_answers: bool) -> Vec<Progress> {
+    let mut own: Vec<Progress> = read(&fixture(progress_mock).json()["progress"]);
     own.sort_by(|a, b| a.step.cmp(&b.step));
     for record in &mut own {
-        if record.state == ProgressState::Failed {
+        if record.state == ProgressState::Failed && !wrong_answers {
             record.state = ProgressState::Read;
         }
     }
-    assert_eq!(
-        export.progress, own,
-        "exportProgress.json holds the records of getProgress.json, sorted by step"
-    );
+    own
+}
 
-    // importProgress: every record of the file is counted once.
+/// The promises the spec makes in prose about the team operations, checked on
+/// their mocks. Of their bodies only `ProgressExport` is a type of this
+/// crate; the others are read as the JSON they are. Mocks that a mock server
+/// serves together agree: a variant goes with the same variant of the mock
+/// it rests on.
+#[test]
+fn team_fixtures_keep_the_promises_of_the_spec() {
+    // exportProgress: what getProgress reports. The request mock leaves
+    // wrong answers out; one variant shows the export that keeps them.
+    let options = fixture("exportProgress.request.json").json();
+    assert_eq!(options["wrong_answers"], false);
+    let failed = |records: &[Progress]| {
+        records
+            .iter()
+            .filter(|record| record.state == ProgressState::Failed)
+            .count()
+    };
+    assert_eq!(
+        failed(&exported("getProgress.failed.json", true)),
+        1,
+        "getProgress.failed.json shows one wrong answer"
+    );
+    for (mock, progress_mock, wrong_answers) in [
+        ("exportProgress.json", "getProgress.json", false),
+        (
+            "exportProgress.failed.json",
+            "getProgress.failed.json",
+            false,
+        ),
+        (
+            "exportProgress.wrong-answers.json",
+            "getProgress.failed.json",
+            true,
+        ),
+    ] {
+        let what = format!("fixtures/api/{mock}");
+        let export: ProgressExport = read(&fixture(mock).json());
+        assert_is_an_export(&export, &what);
+        assert_eq!(
+            json!(export.learner),
+            options["learner"],
+            "{what}: the export carries the name of exportProgress.request.json"
+        );
+        assert_eq!(
+            export.progress,
+            exported(progress_mock, wrong_answers),
+            "{what}: the records of {progress_mock}, sorted by step, wrong answers kept: \
+             {wrong_answers}"
+        );
+        assert_eq!(
+            failed(&export.progress),
+            usize::from(wrong_answers),
+            "{what}: a wrong answer is in the file only when it was asked for"
+        );
+    }
+    let exports = fixtures()
+        .into_iter()
+        .filter(|mock| {
+            matches!(&mock.kind, FixtureKind::Response { operation } if operation == "exportProgress")
+        })
+        .count();
+    assert_eq!(exports, 3, "each mock of exportProgress is checked above");
+
+    // importProgress: every record of the file is counted once, and the
+    // counts are the ones the paths and the progress of the main mocks give.
     let file: ProgressExport = read(&fixture("importProgress.request.json").json());
     assert_is_an_export(&file, "fixtures/api/importProgress.request.json");
     let result = fixture("importProgress.json").json();
-    let counted: u64 = ["added", "updated", "kept", "unknown"]
-        .iter()
-        .map(|count| result[*count].as_u64().expect("a count is a number"))
-        .sum();
+    let count = |name: &str| result[name].as_u64().expect("a count is a number");
+    let known = steps_of("listPaths.json");
+    let own: BTreeSet<StepId> = exported("getProgress.json", true)
+        .into_iter()
+        .map(|record| record.step)
+        .collect();
+    let number = |keep: &dyn Fn(&StepId) -> bool| {
+        file.progress
+            .iter()
+            .filter(|record| keep(&record.step))
+            .count() as u64
+    };
     assert_eq!(
-        counted,
-        file.progress.len() as u64,
-        "importProgress.json counts each record of importProgress.request.json once"
+        count("unknown"),
+        number(&|step| !known.contains(step)),
+        "importProgress.json: `unknown` counts the records for no step of listPaths.json"
+    );
+    assert_eq!(
+        count("added"),
+        number(&|step| known.contains(step) && !own.contains(step)),
+        "importProgress.json: `added` counts the records getProgress.json has no record for"
+    );
+    assert_eq!(
+        count("updated") + count("kept"),
+        number(&|step| known.contains(step) && own.contains(step)),
+        "importProgress.json: the other records were stored or left out"
+    );
+    assert!(
+        ["added", "updated", "kept", "unknown"]
+            .iter()
+            .all(|name| count(name) > 0),
+        "importProgress.json shows each of the four counts"
     );
 
     // getTeam: one mock for each state of the view.
+    let without_plans = steps_of("listPaths.json");
     let mut checked = BTreeSet::new();
     for mock in fixtures() {
         if !matches!(&mock.kind, FixtureKind::Response { operation } if operation == "getTeam") {
@@ -1054,6 +1143,17 @@ fn team_fixtures_keep_the_promises_of_the_spec() {
                 );
             }
         }
+        // The steps this checkout has: those of the paths mock served with
+        // this one.
+        let paths_mock = mock.name.replace("getTeam", "listPaths");
+        let with_plan = paths_mock != "listPaths.json"
+            && fixtures().iter().any(|other| other.name == paths_mock);
+        let known = steps_of(if with_plan {
+            &paths_mock
+        } else {
+            "listPaths.json"
+        });
+        let mut plan_steps = false;
         for member in members {
             let records: Vec<Progress> = read(&member["report"]["progress"]);
             let steps: BTreeSet<&StepId> = records.iter().map(|record| &record.step).collect();
@@ -1064,6 +1164,13 @@ fn team_fixtures_keep_the_promises_of_the_spec() {
                     member["learner"],
                     "{what}: a record of a member has the member's name as its learner"
                 );
+                assert!(
+                    known.contains(&record.step),
+                    "{what}: `{}` is no step of the paths served with it, so it belongs in \
+                     `unknown`",
+                    record.step
+                );
+                plan_steps |= !without_plans.contains(&record.step);
             }
         }
         let state = if !view["message"].is_null() {
@@ -1089,13 +1196,21 @@ fn team_fixtures_keep_the_promises_of_the_spec() {
                 "{what}: the mock shows two members, a file that is no export, records for \
                  unknown steps and a step changed since"
             );
-            "files"
+            assert_eq!(
+                plan_steps, with_plan,
+                "{what}: records for the steps of a plan are shown where a plan is served"
+            );
+            if with_plan {
+                "files, with a plan"
+            } else {
+                "files"
+            }
         };
         checked.insert(state);
     }
     assert_eq!(
         checked,
-        BTreeSet::from(["empty", "files", "unusable"]),
+        BTreeSet::from(["empty", "files", "files, with a plan", "unusable"]),
         "the team view has a mock for each of its states"
     );
 }

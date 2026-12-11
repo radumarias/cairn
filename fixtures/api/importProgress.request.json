@@ -12,18 +12,18 @@
     {
       "learner": "local",
       "step": "follow-request/2",
+      "state": "read",
+      "content_hash": "c7e2a1905b3d8f46"
+    },
+    {
+      "learner": "local",
+      "step": "follow-request/3",
       "state": "passed",
-      "content_hash": "a49d4ac770e3e274"
+      "content_hash": "168a30ae90b12880"
     },
     {
       "learner": "local",
       "step": "orientation/2",
-      "state": "read",
-      "content_hash": null
-    },
-    {
-      "learner": "local",
-      "step": "plan:onboarding/welcome",
       "state": "read",
       "content_hash": null
     },

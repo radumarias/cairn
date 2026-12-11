@@ -391,7 +391,9 @@ export interface paths {
          *     the step's hash now, and a current record that arrived `stale` is
          *     taken as `read`. Where there is nothing to compare, because the
          *     record or the step has no hash, it is current unless it arrived
-         *     `stale`.
+         *     `stale`. The learner's own record is current when it is not `stale`
+         *     after the check for changed code that `getProgress` makes, which
+         *     runs first.
          *
          *     Between a record of the file and the learner's own record for the
          *     same step, a current one wins over one that is not; of two current
@@ -402,9 +404,10 @@ export interface paths {
          *     has the learner `local`, and importing the same file a second time
          *     changes nothing.
          *
-         *     A body that is not an export, or whose `schema_version` the server
-         *     does not know, gets `400`, and so does a body over 4 MiB. No agent is
-         *     involved.
+         *     A body that lacks a property of an export or of a record, or whose
+         *     `schema_version` the server does not know, gets `400`, and so does a
+         *     body over 4 MiB. A property the server does not know is passed over.
+         *     No agent is involved.
          */
         post: operations["importProgress"];
         delete?: never;
@@ -430,6 +433,12 @@ export interface paths {
          *     are read: the first 200 by name, and nothing through a symbolic link.
          *     A file over 4 MiB is not read and is listed as unreadable. No agent
          *     is involved.
+         *
+         *     The one thing this operation writes keeps those files out of git:
+         *     before it reads, it makes `.cairn/team/` when it is missing and
+         *     writes a `.gitignore` into it that ignores everything there, unless
+         *     one exists. `cairn serve` does the same when it starts. Neither
+         *     happens when `.cairn` or `.cairn/team` is a symbolic link.
          */
         get: operations["getTeam"];
         put?: never;
@@ -1871,7 +1880,8 @@ export interface components {
             state: components["schemas"]["ProgressState"];
             /**
              * @description The hash of the step's source when the learner last saw it. `null`
-             *     for a step with no source.
+             *     for a step with no source. It is always written: a record without
+             *     it is refused, not read as a record with no hash.
              */
             content_hash: string | null;
         };
@@ -1882,6 +1892,11 @@ export interface components {
          *     and a date. It holds no source, no lesson, no note, no time of day
          *     and nothing about the machine it was written on. A step id is built
          *     from names of the repository, such as a file path or a symbol.
+         *
+         *     This schema is what a build writes. A reader refuses a document that
+         *     lacks a property, of the export or of a record, and passes over a
+         *     property it does not know, so that a property a later build adds
+         *     does not lock an earlier one out.
          * @example {
          *       "schema_version": 1,
          *       "learner": "Ana",
@@ -2055,7 +2070,7 @@ export interface components {
             /**
              * @description Why the directory as a whole cannot be used, for the reader, as
              *     plain text; both lists are then empty. `null` when it can be
-             *     used, also when it does not exist or holds no file.
+             *     used, also when it holds no file.
              */
             message: string | null;
         };
@@ -2747,9 +2762,9 @@ export interface operations {
         requestBody?: never;
         responses: {
             /**
-             * @description The view. With no such directory, or no file in it, both lists
-             *     are empty, `not_read` is `0` and `message` is `null`; that is an
-             *     answer, not an error.
+             * @description The view. With no file in the directory, both lists are empty,
+             *     `not_read` is `0` and `message` is `null`; that is an answer, not
+             *     an error.
              */
             200: {
                 headers: {

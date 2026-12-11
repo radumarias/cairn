@@ -5,7 +5,7 @@
 //! build on. Their HTTP operations are still marked `x-unstable` in
 //! `api/openapi.yaml`.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::graph::{Edge, Span};
 use crate::id::{NodeId, PathId, StepId};
@@ -225,8 +225,22 @@ pub struct Progress {
     /// Where the learner stands on the step.
     pub state: ProgressState,
     /// The hash of the step's source when the learner last saw it. `None` for
-    /// a step with no source.
+    /// a step with no source. It must be written, as `null` when there is
+    /// none: a record without it is not read as a record with no hash.
+    #[serde(deserialize_with = "written")]
     pub content_hash: Option<String>,
+}
+
+/// Reads a value that can be `null` but must be written. Left to itself,
+/// serde reads an `Option` that is missing as `None`, and a record cut short
+/// in a file from someone else would pass for a record with no hash, which
+/// never goes stale.
+fn written<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer)
 }
 
 /// The value of [`ProgressExport::schema_version`] this build writes and
@@ -239,6 +253,10 @@ pub const PROGRESS_EXPORT_SCHEMA_VERSION: u32 = 1;
 /// It holds step ids, states and content hashes, a name the person typed and
 /// a date. It holds no source, no lesson, no note, no time of day and nothing
 /// about the machine it was written on.
+///
+/// Reading refuses a document that lacks a property, of the export or of a
+/// record, and passes over a property it does not know, so a field a later
+/// build adds does not lock this one out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgressExport {
     /// The version of this format, [`PROGRESS_EXPORT_SCHEMA_VERSION`]. It

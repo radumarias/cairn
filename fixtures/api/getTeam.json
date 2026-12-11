@@ -26,7 +26,7 @@
           },
           {
             "learner": "Ana",
-            "step": "plan:onboarding/welcome",
+            "step": "orientation/1",
             "state": "read",
             "content_hash": null
           }
@@ -62,15 +62,9 @@
           },
           {
             "learner": "Bo",
-            "step": "plan:onboarding/store-trait",
+            "step": "follow-request/3",
             "state": "stale",
-            "content_hash": "5d1f0a6c3e9b7742"
-          },
-          {
-            "learner": "Bo",
-            "step": "plan:onboarding/welcome",
-            "state": "read",
-            "content_hash": null
+            "content_hash": "3b1e7c9a0d2f4e68"
           }
         ],
         "coverage": [
@@ -78,13 +72,13 @@
             "area": "area:serving",
             "size": 9,
             "read": 1,
-            "stale": 0
+            "stale": 1
           },
           {
             "area": "area:storage",
             "size": 7,
             "read": 0,
-            "stale": 1
+            "stale": 0
           }
         ]
       },

@@ -247,13 +247,13 @@ contract:
 | A step has no code only when its `source` is none and its `focus` is empty. | A generated step can have focus nodes and no span of its own, and still shows their code; a note-only step of a plan has neither. |
 | `listPaths` puts the plans first, in the order of their file names. | The lead's plan is the first suggestion, and Continue and Start here follow the order of the list. |
 | `ProgressExport` is a `cairn-core` type at the crate root, with `PROGRESS_EXPORT_SCHEMA_VERSION`. The other bodies of the team operations (`ProgressExportOptions`, `ProgressImportResult`, `TeamView`, `TeamMember`, `UnreadableFile`) are schemas in the spec and types in the server, like `ProgressReport`. | The server writes an export and reads it back, in two routes. The split of the M2 progress bodies is kept until those are promoted. |
-| An export that lacks a property is refused; a property this build does not know is passed over. | A file cut short is not an export. A team runs builds of different ages, and a field added later must not lock an older build out of the rest. |
+| An export that lacks a property is refused, also when a record in it lacks one: `Progress.content_hash` must be written, as `null` when there is none. A property this build does not know is passed over, and the spec says so beside the schema, which describes what is written. | A file cut short is not an export, and a record read without its hash would count as one that never goes stale. A team runs builds of different ages, and a field added later must not lock an older build out of the rest. |
 | `exported_on` is text of the form `YYYY-MM-DD` and no type checks it. A reader shows it as text. | `cairn-core` depends on `serde` and `thiserror` alone, and the value is shown, not computed with. A file from someone else can hold anything there. |
 | `Progress.learner` is `local` in the store and in the records of an export. In a `TeamMember`'s report it is the name typed into that file. | One record type serves the store, the file and the team view, and a report says whose it is. |
 | `getTeam` lists members and unreadable files in the order of their file names, and reads the first 200 by name. The four counts of `importProgress` add up to the number of records in the file. | A view read on each request must not reorder its rows, and a count a client can check against the file shows that nothing was dropped unseen. |
 | The team operations, the kind `plan`, `Step.note`, `Path.problems` and every schema added for them carry `x-unstable: true`. The M2 path and progress operations were not promoted here. | They extend `Path`, `Step`, `Progress` and `ProgressReport`, which still carry the marker although T24 is closed, and the contract test refuses a settled operation that uses a sketched schema. Promoting the M2 operations, and deciding whether their bodies move into `cairn-core`, is one step with promoting these; it waits for the owner to say who takes it. |
 | No error code is added and `cairn-store` does not change. A team operation that is not served yet answers `404`. | A body that is not an export is an `invalid_request`; the store already keeps `(learner, step, state, content_hash)`. |
-| Plans have mock variants, not a changed main mock: `listPaths.plan.json` and `getPath.plan.json`. `getTeam` has `getTeam.empty.json` and `getTeam.unusable.json` beside its main mock. | The UI tests of M2 read `listPaths.json` and `getPath.json` as they are; TM5, TM6 and TM9 need each state of a plan and of the team view to build against. |
+| Plans have mock variants, not a changed main mock: `listPaths.plan.json`, `getPath.plan.json` and `getTeam.plan.json`. The main mocks of the team operations name only steps of `listPaths.json`. `getTeam` also has `getTeam.empty.json` and `getTeam.unusable.json`; a learner with a wrong answer is `getProgress.failed.json`, exported without it (`exportProgress.failed.json`) and with it (`exportProgress.wrong-answers.json`). | The UI tests of M2 read `listPaths.json`, `getPath.json` and `getProgress.json` as they are; TM5, TM6 and TM9 need each state of a plan, of an export and of the team view to build against, and mocks that are served together must agree. |
 
 ### HTTP contract (`api/openapi.yaml`)
 
@@ -458,7 +458,9 @@ account and no sync (see "Decisions for teams" and
   saved under `.cairn/team/` on each request and stores nothing.
 - **`.cairn/team/` stays out of git.** `cairn serve` makes the directory at
   start and writes a `.gitignore` into it that ignores everything there, unless
-  one exists. Cairn changes no other `.gitignore`.
+  one exists. `getTeam` does the same before it reads, in case the directory
+  was made anew while the server ran; it is the only thing that operation
+  writes. Cairn changes no other `.gitignore`.
 - **No links.** `.cairn/plans`, `.cairn/team` and the files in them are read
   and written only when they are real directories and files inside the
   repository; a symbolic link is not followed.

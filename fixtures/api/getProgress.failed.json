@@ -1,0 +1,42 @@
+{
+  "progress": [
+    {
+      "learner": "local",
+      "step": "orientation/1",
+      "state": "read",
+      "content_hash": null
+    },
+    {
+      "learner": "local",
+      "step": "follow-request/1",
+      "state": "read",
+      "content_hash": "f910ce1acb41936c"
+    },
+    {
+      "learner": "local",
+      "step": "follow-request/2",
+      "state": "stale",
+      "content_hash": "9f2039fc242f0814"
+    },
+    {
+      "learner": "local",
+      "step": "follow-request/3",
+      "state": "failed",
+      "content_hash": "168a30ae90b12880"
+    }
+  ],
+  "coverage": [
+    {
+      "area": "area:serving",
+      "size": 9,
+      "read": 2,
+      "stale": 2
+    },
+    {
+      "area": "area:storage",
+      "size": 7,
+      "read": 0,
+      "stale": 0
+    }
+  ]
+}

@@ -468,36 +468,53 @@ fn the_progress_export_version_is_the_one_in_the_spec() {
 }
 
 /// An export is a file that goes from one build to another. A document cut
-/// short is not an export, so nothing in it is defaulted; a property a later
-/// build adds does not stop this one from reading the rest.
+/// short is not an export, so nothing in it is defaulted, neither in the
+/// export nor in a record; a property a later build adds does not stop this
+/// one from reading the rest.
 #[test]
 fn a_progress_export_needs_every_property_and_tolerates_a_new_one() {
     let spec = spec();
     let whole = schemas(&spec)["ProgressExport"]["examples"][0].clone();
     assert!(serde_json::from_value::<ProgressExport>(whole.clone()).is_ok());
-    let fields: Vec<String> = whole
-        .as_object()
-        .expect("an export is an object")
-        .keys()
-        .cloned()
-        .collect();
-    for field in fields {
+    let fields = |object: &Value| -> Vec<String> {
+        let object = object.as_object().expect("an object");
+        object.keys().cloned().collect()
+    };
+    let record = &whole["progress"][0];
+    assert!(
+        !record["content_hash"].is_null(),
+        "the first record of the example shows a hash"
+    );
+    // Each property of the export, then each property of a record, removed.
+    let mut cut = Vec::new();
+    for field in fields(&whole) {
         let mut short = whole.clone();
-        short
-            .as_object_mut()
-            .expect("an export is an object")
-            .remove(&field);
+        short.as_object_mut().expect("an object").remove(&field);
+        cut.push((format!("`{field}`"), short));
+    }
+    for field in fields(record) {
+        let mut short = whole.clone();
+        let record = short["progress"][0].as_object_mut().expect("an object");
+        record.remove(&field);
+        cut.push((format!("`{field}` in a record"), short));
+    }
+    assert_eq!(cut.len(), 8, "four properties, and four in a record");
+    for (what, short) in cut {
         assert!(
-            !violations(&spec, &schema_ref("ProgressExport"), &short, &field).is_empty(),
-            "the schema refuses an export without `{field}`"
+            !violations(&spec, &schema_ref("ProgressExport"), &short, &what).is_empty(),
+            "the schema refuses an export without {what}"
         );
         assert!(
             serde_json::from_value::<ProgressExport>(short).is_err(),
-            "the Rust type refuses an export without `{field}`"
+            "the Rust type refuses an export without {what}"
         );
     }
+
+    // The schema describes what a build writes, so it has no place for a
+    // property it does not know. A reader passes one over.
     let mut later = whole.clone();
     later["added_later"] = json!(true);
+    later["progress"][0]["added_later"] = json!(true);
     let read: ProgressExport =
         serde_json::from_value(later).expect("an unknown property is passed over");
     assert_eq!(json!(read), whole);
