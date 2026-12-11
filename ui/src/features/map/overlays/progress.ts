@@ -13,10 +13,33 @@ import {
 import type { MapItem } from "../model";
 import { defineOverlay, type NodeStyle } from "../style";
 
+// The colours are the theme's tokens (the card canvas uses the same ones), read
+// from the page when asked, so the light theme and the card view agree. Sigma
+// needs a concrete colour, not `var(--x)`; the fallbacks are the dark values.
+const TOKENS: Record<NodeState, [name: string, fallback: string]> = {
+  read: ["--accent", "#3cc8b4"],
+  stale: ["--warn", "#f0b44c"],
+  unread: ["--faint", "#848f9c"],
+};
+
+let resolved: { theme: string; colors: Record<NodeState, string> } | null = null;
+
+function resolveColors(): Record<NodeState, string> {
+  const root = document.documentElement;
+  const theme = root.dataset.theme ?? "";
+  if (resolved?.theme === theme) return resolved.colors;
+  const css = getComputedStyle(root);
+  const pick = ([name, fallback]: [string, string]) => css.getPropertyValue(name).trim() || fallback;
+  const colors = { read: pick(TOKENS.read), stale: pick(TOKENS.stale), unread: pick(TOKENS.unread) };
+  // Without the stylesheet (a test) the fallbacks are not kept, so a later load is read afresh.
+  if (Object.values(TOKENS).every(([n]) => css.getPropertyValue(n).trim())) resolved = { theme, colors };
+  return colors;
+}
+
 export const PROGRESS_COLORS: Record<NodeState, string> = {
-  read: "#16a34a",
-  stale: "#d97706",
-  unread: "#a8a29e",
+  get read() { return resolveColors().read; },
+  get stale() { return resolveColors().stale; },
+  get unread() { return resolveColors().unread; },
 };
 
 let data: ProgressData | null = null;
@@ -41,9 +64,9 @@ export default defineOverlay({
   description:
     "Colours what you have read, not yet read, or read before the code changed.",
   legend: [
-    { label: "Read", color: PROGRESS_COLORS.read },
-    { label: "Unread", color: PROGRESS_COLORS.unread },
-    { label: "Stale", color: PROGRESS_COLORS.stale },
+    { label: "Read", get color() { return PROGRESS_COLORS.read; } },
+    { label: "Unread", get color() { return PROGRESS_COLORS.unread; } },
+    { label: "Stale", get color() { return PROGRESS_COLORS.stale; } },
   ],
   async prepare() {
     const mine = ++loads;

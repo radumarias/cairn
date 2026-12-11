@@ -9,7 +9,7 @@ import { routes } from "../lib/routes";
 import type { CanvasView } from "../lib/workspace";
 
 /** Views shown as toolbar tabs; the rest go in the "More" menu. */
-const PRIMARY = new Set(["explore", "start", "map", "trace"]);
+const PRIMARY = new Set(["explore", "start", "paths", "map", "trace"]);
 
 const extra: Record<string, Partial<CanvasView>> = {
   map: {

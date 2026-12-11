@@ -5,6 +5,7 @@ import view from "../../../../fixtures/api/getPath.json";
 import right from "../../../../fixtures/api/answerCheckpoint.json";
 import wrong from "../../../../fixtures/api/answerCheckpoint.wrong.json";
 import type { PathsApi, Progress } from "./api";
+import { canvasHooks } from "../canvas/hooks.svelte";
 import Route from "./Route.svelte";
 import { pathHref } from "./url";
 
@@ -31,6 +32,18 @@ beforeEach(() => {
 });
 afterEach(() => history.replaceState(null, "", location.pathname));
 
+describe("show on canvas", () => {
+  it("focuses the step's nodes on the card canvas (#132)", async () => {
+    location.hash = pathHref("follow-request");
+    render(Route, { api: fakeApi() });
+    await screen.findByText("Step 1 of 3");
+    await fireEvent.click(screen.getByRole("button", { name: "Show on canvas" }));
+    expect(canvasHooks.focus?.ids).toEqual(view.path.steps[0]!.focus);
+    expect(location.hash).toBe("#/explore");
+    canvasHooks.setFocus(null);
+  });
+});
+
 describe("path list", () => {
   it("shows each path with its time estimate and steps read", async () => {
     location.hash = "#/paths";
@@ -40,6 +53,13 @@ describe("path list", () => {
     expect(link).toHaveTextContent("about 5 min");
     expect(link).toHaveTextContent("1 of 3 read");
     expect(link.getAttribute("href")).toBe(pathHref("follow-request"));
+  });
+
+  it("separates a path's title from its kind for a screen reader (#133)", async () => {
+    location.hash = "#/paths";
+    render(Route, { api: fakeApi() });
+    const link = await screen.findByRole("link", { name: /Follow a request/ });
+    expect(link).toHaveTextContent(/Follow a request\. /);
   });
 });
 
@@ -147,6 +167,27 @@ describe("player", () => {
     await screen.findByText("Step 1 of 1");
     expect(screen.getByText("fn main()")).toBeInTheDocument();
     expect(api.node).toHaveBeenCalledWith("main_main");
+  });
+
+  it("opens a change/ reading list without asking the server, and records no progress for it (#131)", async () => {
+    const reading = { id: "change/store_memorystore_get", kind: "task", title: "Before changing .get()", steps: [{ ...view.path.steps[0]!, id: "change/store_memorystore_get/0", title: "The contract" }, { ...view.path.steps[0]!, id: "change/store_memorystore_get/1", title: "Callers" }] };
+    sessionStorage.setItem(`cairn.path.${reading.id}`, JSON.stringify(reading));
+    const api = fakeApi({ path: vi.fn(async () => { throw new Error("not found"); }), node: vi.fn(async () => view.nodes[0] as never) });
+    location.hash = pathHref(reading.id);
+    render(Route, { api });
+    await screen.findByText("Step 1 of 2");
+    await key("n");
+    await screen.findByText("Step 2 of 2");
+    expect(api.path).not.toHaveBeenCalled();
+    expect(api.markRead).not.toHaveBeenCalled();
+  });
+
+  it("still records progress for a path the server serves", async () => {
+    const api = fakeApi();
+    location.hash = pathHref("follow-request");
+    render(Route, { api });
+    await screen.findByText("Step 1 of 3");
+    expect(api.markRead).toHaveBeenCalled();
   });
 
   it("opens a handed path from history.state", async () => {

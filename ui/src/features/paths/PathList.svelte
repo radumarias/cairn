@@ -43,7 +43,7 @@
         {@const read = p.steps.filter((s) => progress[s.id] && progress[s.id] !== "stale").length}
         <li>
           <a href={pathHref(p.id)}>
-            <span class="t">{p.title}</span>
+            <span class="t">{p.title}</span><span class="sr">. </span>
             <span class="meta">
               {KIND[p.kind] ?? p.kind} · {p.steps.length} {p.steps.length === 1 ? "step" : "steps"} · {minutesLabel(totalMinutes(p))}
               {#if read}· {read} of {p.steps.length} read{/if}
@@ -58,10 +58,11 @@
 <style>
   .list { padding: var(--space-4); max-width: 48rem; }
   ul { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-2); }
-  a { display: grid; gap: 2px; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: inherit; text-decoration: none; }
+  a { position: relative; display: grid; gap: 2px; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: inherit; text-decoration: none; }
   a:hover { border-color: var(--border-strong); }
   a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
   .t { font-weight: 600; }
   .meta { color: var(--muted); font-size: var(--text-sm); }
+  .sr { position: absolute; white-space: nowrap; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .error { color: var(--danger); }
 </style>

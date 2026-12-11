@@ -2,9 +2,13 @@
   import { api, type Schemas } from "../../api/client";
   import { mapHash } from "../map/url";
   import { nodeHref } from "../search/nav";
+  import { loadProgress } from "../progress/model";
   import { firstParagraph } from "./readme";
+  import { startCard } from "./continue";
 
   const repo = api.getRepo();
+  // The way into the paths; with no paths or no progress service, the card is left out.
+  const card = loadProgress().then(startCard).catch(() => null);
 
   // Text from the repository is rendered as text only, never as HTML.
   function pick(r: Schemas["RepoSummary"], ids: string[]): Schemas["Node"][] {
@@ -26,6 +30,15 @@
       {r.stats.nodes} nodes, {r.stats.edges} edges, {r.stats.files} files. graphify {r.graphify_version}.
       Press Ctrl+K (Cmd+K on Mac) to search any symbol.
     </p>
+
+    {#await card then c}
+      {#if c}
+        <div class="go">
+          <a class="primary" href={c.href}>{c.label}</a>
+          <span class="muted">{c.note}</span>
+        </div>
+      {/if}
+    {/await}
 
     <h4>Areas</h4>
     {#if r.areas.length}
@@ -73,4 +86,7 @@
   .cards { display: flex; gap: 0.75rem; flex-wrap: wrap; }
   .card { border: 1px dashed var(--border); border-radius: 0.5rem; padding: 0.5rem 0.75rem; min-width: 12rem; }
   .readme { max-width: 70ch; }
+  .go { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--accent-line); background: var(--accent-soft); border-radius: var(--radius); }
+  .primary { padding: var(--space-2) var(--space-4); border-radius: var(--radius); background: var(--accent); color: var(--accent-text); text-decoration: none; font-weight: 600; }
+  .primary:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 </style>

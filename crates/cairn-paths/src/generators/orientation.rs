@@ -60,7 +60,7 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
         let source = focus.iter().filter_map(|n| c.node(n)).find_map(source_of);
         steps.push(Step {
             id: StepId::new(step_id(ORIENTATION_ID, area.id.as_str())),
-            title: area.name.clone(),
+            title: format!("The {} area", area.name),
             focus: focus.clone(),
             source,
             slot: NarrationSlot {

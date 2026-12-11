@@ -32,9 +32,17 @@ function isPath(v: unknown): v is Path {
 }
 
 /**
- * A path the server cannot build (a change-prep reading list, `task:<node id>`)
- * handed over by the page that links to it: in `history.state.cairnPath`, or in
- * sessionStorage under `cairn.path.<id>`. Either holds a `Path` or a `PathView`.
+ * Paths the server does not serve by id or record progress for: the change-prep
+ * reading list (`change/<node id>`, built by `GET /api/change`) and `task:<node id>`.
+ * The page that links to one hands it over, so the player neither asks
+ * `GET /api/path` for it first nor posts progress for its steps.
+ */
+export const isHandedId = (id: string): boolean => id.startsWith("change/") || id.startsWith("task:");
+
+/**
+ * A path the server cannot build, handed over by the page that links to it: in
+ * `history.state.cairnPath`, or in sessionStorage under `cairn.path.<id>`.
+ * Either holds a `Path` or a `PathView`.
  */
 export function handedPath(id: string): PathView | Path | null {
   const candidates: unknown[] = [(history.state as { cairnPath?: unknown } | null)?.cairnPath];
@@ -116,7 +124,7 @@ export class Player {
   }
 
   async #load(id: string): Promise<PathView> {
-    const handed = id.startsWith("task:") ? handedPath(id) : null;
+    const handed = isHandedId(id) ? handedPath(id) : null;
     let found = handed;
     if (!found) {
       try {
@@ -148,6 +156,8 @@ export class Player {
     const was = this.progress[step.id];
     // A step already passed or failed keeps its record; reading it again adds nothing.
     if (was === "passed" || was === "failed") return;
+    // The server does not know the steps of a handed path: nothing to record.
+    if (isHandedId(this.path!.id)) return;
     try {
       const p = await this.#api.markRead(step.id);
       // An answer that came back first is not overwritten by the read.

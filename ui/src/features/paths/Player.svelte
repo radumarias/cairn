@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CodeView } from "../../lib/code-view";
+  import { focusCanvas } from "../canvas/hooks.svelte";
   import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import CheckpointCard from "./CheckpointCard.svelte";
   import LessonSlot from "./LessonSlot.svelte";
@@ -11,6 +12,13 @@
   const step = $derived(player.step);
   const last = $derived(!!path && player.index === path.steps.length - 1);
   const finished = $derived(!!path && player.done === path.steps.length);
+
+  /** Open the card canvas with this step's nodes in focus, as the side-panel Tour does. */
+  function showOnCanvas() {
+    if (!step?.focus.length) return;
+    focusCanvas(step.focus);
+    location.hash = "#/explore";
+  }
 
   // The keys are listed in the shortcuts overlay (features/shortcuts), which also decides when they are off.
   function onKey(e: KeyboardEvent) {
@@ -71,6 +79,7 @@
       {/if}
       {#if player.checkpoint}<CheckpointCard {player} cp={player.checkpoint} />{/if}
       <div class="nav">
+        {#if step.focus.length}<button type="button" onclick={showOnCanvas}>Show on canvas</button>{/if}
         <button type="button" onclick={() => player.prev()} disabled={player.index === 0}><kbd>p</kbd> Previous</button>
         <button type="button" class="primary" onclick={() => player.next()} disabled={last}>Next <kbd>n</kbd></button>
       </div>

@@ -57,6 +57,14 @@ describe("tour tab", () => {
     expect(dive).not.toHaveTextContent("1 steps");
   });
 
+  it("links the open tour to the full-screen player at the step shown (#132)", async () => {
+    mount(fakeApi());
+    const tours = screen.getByRole("region", { name: "Tours" });
+    await fireEvent.click(await within(tours).findByRole("button", { name: /Follow a request/ }));
+    const link = await screen.findByRole("link", { name: "Open full screen" });
+    expect(link.getAttribute("href")).toMatch(/^#\/paths\?id=follow-request&step=\d+$/);
+  });
+
   it("walks a path: graph-only text, focus on the canvas, first node in Info, progress saved", async () => {
     const api = fakeApi();
     mount(api);
