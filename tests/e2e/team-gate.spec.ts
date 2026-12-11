@@ -68,6 +68,8 @@ const EDIT = {
   find: "fn load(&self, id: u64) -> Result<&Note, NotesError>;",
   replace: "fn load(&self, note_id: u64) -> Result<&Note, NotesError>;",
 };
+/** The graph nodes whose code the edit changes: the file and the trait. */
+const EDITED_NODES = ["src_store", "src_store_store"];
 /** The name typed into the export dialog, and the file the browser saves. */
 const LEARNER = "Ana";
 const EXPORT_FILE = "cairn-progress-ana.json";
@@ -296,10 +298,14 @@ test.describe("Teams gate on rust-notes: a plan from commit to team view, with n
     writeFileSync(file, text.replace(EDIT.find, EDIT.replace));
     expect(git(lead, "status", "--porcelain")).toContain(EDIT.file);
 
-    // After the live refresh the step is stale, and nothing unread is.
+    // After the live refresh the step is stale: exactly the steps that show the
+    // trait or the whole file, and no other.
     await expect.poll(async () => (await progress(page)).find((p) => p.step === EDITED_STEP)?.state, { timeout: 90_000 }).toBe("stale");
-    const read = new Set(served.steps.map((s) => s.id));
-    for (const p of await progress(page)) if (p.state === "stale") expect(read.has(p.step), `${p.step} stale`).toBe(true);
+    const rows = await progress(page);
+    expect(rows.map((p) => p.step).sort()).toEqual(served.steps.map((s) => s.id).sort());
+    const touched = served.steps.filter((s) => s.focus.some((id) => EDITED_NODES.includes(id))).map((s) => s.id);
+    expect(touched.length).toBeLessThan(served.steps.length);
+    expect(rows.filter((p) => p.state === "stale").map((p) => p.step).sort()).toEqual(touched.sort());
     // The plan now says the lead's note was written for other code.
     const now = await plan(page);
     expect(now.problems?.map((p) => [p.kind, p.step])).toEqual([["note_outdated", EDITED_STEP]]);

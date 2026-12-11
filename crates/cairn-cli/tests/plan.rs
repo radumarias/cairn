@@ -317,6 +317,23 @@ fn pin_writes_only_what_it_should_and_keeps_the_file() {
 }
 
 #[test]
+fn pin_refuses_a_read_only_plan() {
+    let fx = Fx::new("rust-notes");
+    fx.put("a", GOOD);
+    std::fs::set_permissions(fx.plan_path("a"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    let o = fx.cairn(&["plan", "pin", "a"]);
+    assert_eq!(o.status.code(), Some(1), "{}", out(&o));
+    assert!(out(&o).contains("read-only"), "{}", out(&o));
+    assert_eq!(std::fs::read_to_string(fx.plan_path("a")).unwrap(), GOOD);
+    // Nothing is left beside it.
+    let names: Vec<_> = std::fs::read_dir(fx.repo.path().join(".cairn/plans"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["a.toml"]);
+}
+
+#[test]
 fn pin_with_no_hash_says_so() {
     // A fixture whose code is not enriched.
     {

@@ -410,7 +410,10 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
         Ok(m) if m.file_type().is_file() => m,
         _ => bail!("{rel} is not a regular file"),
     };
-    replace_file(&path, updated.as_bytes(), meta.permissions())
+    if meta.permissions().readonly() {
+        bail!("{rel} is read-only; not pinning");
+    }
+    replace_file(&path, updated.as_bytes(), &meta)
         .with_context(|| format!("cannot write {rel}"))?;
     for (id, hash) in &writes {
         println!("pinned: step `{}` to {}", escape(id), escape(hash));
@@ -421,21 +424,22 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
 /// Replaces `path` with `bytes` so that a crash or a full disk never leaves a
 /// half-written plan: the bytes go to a new file in the same directory, are
 /// flushed, and that file is renamed over `path`. The rename replaces a link
-/// at `path` rather than writing through it. The new file gets `permissions`,
-/// those of the file it replaces.
-fn replace_file(path: &Path, bytes: &[u8], permissions: fs::Permissions) -> std::io::Result<()> {
+/// at `path` rather than writing through it. The new file gets the mode of
+/// `old`, the metadata of the file it replaces, and on Unix its owner where
+/// the user may set it.
+fn replace_file(path: &Path, bytes: &[u8], old: &fs::Metadata) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    // Not `*.toml`, so a file left behind by a crash is never read as a plan.
-    let tmp = dir.join(format!(".{name}.pin-{}.tmp", std::process::id()));
-    // `create_new` never opens a file or a link that is already there.
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)?;
+    let (tmp, mut f) = new_beside(dir, &name)?;
     let written = (|| {
         f.write_all(bytes)?;
-        f.set_permissions(permissions)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            // Best effort: only root may give a file away.
+            let _ = std::os::unix::fs::fchown(&f, Some(old.uid()), Some(old.gid()));
+        }
+        f.set_permissions(old.permissions())?;
         f.sync_all()?;
         fs::rename(&tmp, path)
     })();
@@ -447,14 +451,43 @@ fn replace_file(path: &Path, bytes: &[u8], permissions: fs::Permissions) -> std:
     written
 }
 
+/// A new, empty file in `dir` named after `name`, and its path. The name is
+/// hidden, ends in `.tmp` (never `*.toml`, so a file a crash leaves behind is
+/// never read as a plan) and differs from run to run, so such a leftover never
+/// blocks a later pin. `create_new` never opens a file or a link that is
+/// already there.
+fn new_beside(dir: &Path, name: &str) -> std::io::Result<(std::path::PathBuf, fs::File)> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let mut last = None;
+    for attempt in 0u32..16 {
+        let tmp = dir.join(format!(
+            ".{name}.pin-{}-{nanos:08x}-{attempt}.tmp",
+            std::process::id()
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(f) => return Ok((tmp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no free temporary name")))
+}
+
 /// Sets `content_hash` on the `[[step]]` entries with these ids, changing
 /// nothing else in the text. A file written with CRLF line endings keeps them.
 fn write_hashes(text: &str, writes: &[(&str, &str)]) -> Result<String> {
     let out = set_hashes(text, writes)?;
     // `toml_edit` writes the lines it formats itself with `\n` and keeps the
     // rest as they were, so a CRLF file would come back with mixed endings.
-    // The first line's ending says which the file uses.
-    let crlf = text.find('\n').is_some_and(|i| text[..i].ends_with('\r'));
+    // Only a file whose every line ends in CRLF is written back so; a file
+    // with mixed endings is left as `toml_edit` writes it.
+    let crlf = text.contains('\n') && text.matches('\n').count() == text.matches("\r\n").count();
     if crlf {
         Ok(out.replace("\r\n", "\n").replace('\n', "\r\n"))
     } else {
@@ -551,40 +584,61 @@ mod tests {
         // replaced, not written over in place.
         let other = dir.path().join("hard");
         fs::hard_link(&path, &other).unwrap();
-        let perms = fs::metadata(&path).unwrap().permissions();
-        replace_file(&path, b"new", perms).unwrap();
+        // A leftover of an earlier, interrupted pin does not block this one.
+        let leftover = dir
+            .path()
+            .join(format!(".a.toml.pin-{}.tmp", std::process::id()));
+        fs::write(&leftover, "half").unwrap();
+        let meta = fs::metadata(&path).unwrap();
+        replace_file(&path, b"new", &meta).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         assert_eq!(fs::read_to_string(&other).unwrap(), "old");
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o640
         );
-        // Nothing is left beside it.
+        // Nothing new is left beside it.
         let mut names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        let mut want = vec![
+            "a.toml".to_owned(),
+            "hard".to_owned(),
+            leftover.file_name().unwrap().to_string_lossy().into_owned(),
+        ];
+        want.sort();
+        assert_eq!(names, want);
+    }
+
+    #[test]
+    fn replace_file_leaves_the_target_alone_and_cleans_up_when_it_cannot() {
+        let dir = tempfile::tempdir().unwrap();
+        // A non-empty directory where the file should go: the rename fails.
+        let path = dir.path().join("a.toml");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("inside"), "kept").unwrap();
+        let meta = fs::metadata(dir.path()).unwrap();
+        assert!(replace_file(&path, b"new", &meta).is_err());
+        assert_eq!(fs::read_to_string(path.join("inside")).unwrap(), "kept");
+        let names: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        names.sort();
-        assert_eq!(names, ["a.toml", "hard"]);
+        assert_eq!(names, ["a.toml"]);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn replace_file_leaves_the_plan_alone_when_it_cannot_write() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.toml");
-        fs::write(&path, "old").unwrap();
-        // The temporary name is taken by a link: it is not followed.
-        let target = dir.path().join("elsewhere");
-        let tmp = dir
-            .path()
-            .join(format!(".a.toml.pin-{}.tmp", std::process::id()));
-        std::os::unix::fs::symlink(&target, &tmp).unwrap();
-        let perms = fs::metadata(&path).unwrap().permissions();
-        assert!(replace_file(&path, b"new", perms).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
-        assert!(!target.exists());
-        // The link was not made here, so it is not removed either.
-        assert!(fs::symlink_metadata(&tmp).unwrap().file_type().is_symlink());
+    fn write_hashes_does_not_turn_mixed_endings_into_crlf() {
+        let text =
+            "format = 1\r\ntitle = \"t\"\n\n[[step]]\nid = \"a\"\ntitle = \"A\"\nnote = \"n\"\n";
+        let out = write_hashes(text, &[("a", "h1")]).unwrap();
+        // Not turned into CRLF throughout: what `toml_edit` gives, as before.
+        assert_eq!(out, set_hashes(text, &[("a", "h1")]).unwrap());
+        assert!(
+            out.contains("title = \"A\"\nnote = \"n\"\ncontent_hash = \"h1\"\n"),
+            "{out:?}"
+        );
     }
 }

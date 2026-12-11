@@ -708,7 +708,7 @@ follow-up is open.
 | A plan from commit | yes | `tests/e2e/team-gate.spec.ts`, before any server starts: the design note's example plan (`fixtures/plans/onboarding.toml`: a note alone, Orientation and Follow a request included, three steps of the lead's own, a deep dive) is saved as `.cairn/plans/onboarding.toml` in a scratch git copy of rust-notes; `cairn plan check` exits 0 ("plans: 1, 0 problems, 0 warnings"), `cairn plan pin onboarding` pins `store-trait` and `errors`, `cairn plan check --strict` exits 0, and the commit holds the plan file and nothing else. A second checkout is a `git clone` of that commit. |
 | First in the Tour tab and on `#/paths` | yes | `listPaths` returns the plan first, with no problem. The Tour tab lists it first, labelled Plan, and opens on its note; `#/paths` lists it first under "From your team", with "Plan · 22 steps"; Start here links it. |
 | Walking it shows the notes and a checkpoint | yes | The player walks all 22 steps with keys: the note-only step is drawn without a number and shows its note with no code and no lesson; each of the three notes shows in its "From your team" block; every checkpoint (19, on included steps and on the lead's own) is answered right and its verdict cites the graph. The server records every step `passed` or `read`; the list reads "22 of 22 read". |
-| A source edit makes a read step stale | yes | One line inside the `Store` trait is changed in place. After the live refresh `getProgress` marks the plan's `store-trait` step (and Orientation's store area, which shows `Store` too) `stale` and nothing unread; the plan gains exactly one `note_outdated` problem, on that step; the Progress page lists it, linked to the player at that step, where the notice shows above the lead's note; reading it again clears the mark. |
+| A source edit makes a read step stale | yes | One line inside the `Store` trait is changed in place. After the live refresh `getProgress` marks exactly the steps whose focus holds the trait or the file node `stale` (the plan's `store-trait` and Orientation's store area; `save`, in the same file, stays read); the plan gains exactly one `note_outdated` problem, on that step; the Progress page lists it, linked to the player at that step, where the notice shows above the lead's note; reading it again clears the mark. |
 | Export downloads a file | yes | The Progress page's Export, with a name typed, shows the JSON and "This is everything in the file."; Save gives the download `cairn-progress-ana.json`, nothing is written into the repository, and the file holds `schema_version`, `learner`, `exported_on` (a date, no time) and one record per step walked, each with `learner` `local`, and no absolute path. |
 | A second checkout imports it | yes | A second `cairn serve` on the clone: the dialog shows the name, the date and "cannot be undone" before anything is merged; the answer is "Added 22, updated 0, kept 0, unknown 0". The records that arrived `stale` match the unedited code there and are stored `read`, the rest as they came, hashes kept; a second import adds nothing and keeps 22. |
 | The team view shows the member | yes | With the file copied to `.cairn/team/` of the first checkout, the Progress page's "Team view" link opens `#/progress?view=team`: one row, "Ana", with the file name and date; the plan is the first column, with "1 problem", and reads "20 of 22, 2 changed since" (judged against the edited code); choosing it shows its steps against the member, the edited step "changed since" and none unread, and the problem listed. The lead's own progress is unchanged. |
@@ -733,14 +733,17 @@ The spec passes with the real graphify 0.9.128 and with the stand-in
 
 - `cairn plan pin` wrote the hand-written plan file with a plain `fs::write`, so a
   crash or a full disk could leave it truncated. It now writes a new file beside
-  it (`create_new`, never through an existing file or link, and not named
-  `*.toml`, so a leftover is never read as a plan), flushes it, gives it the old
-  file's permissions and renames it over the plan; a link at the plan's path is
-  replaced, not written through. Unit tests: `replace_file_renames_a_new_file_into_place`,
-  `replace_file_leaves_the_plan_alone_when_it_cannot_write`.
+  it (`create_new` under a hidden name that changes from run to run and is not
+  `*.toml`, so it never writes through an existing file or link, and a leftover
+  is neither read as a plan nor blocks a later pin), flushes it, gives it the old
+  file's mode (and owner, where allowed) and renames it over the plan; a link at
+  the plan's path is replaced, not written through. A read-only plan is refused,
+  as `fs::write` refused it before. Tests: `replace_file_renames_a_new_file_into_place`,
+  `replace_file_leaves_the_target_alone_and_cleans_up_when_it_cannot`,
+  `pin_refuses_a_read_only_plan`.
 - Found by the line-ending experiment: pinning a plan with CRLF endings gave it
-  mixed endings (`toml_edit` writes the lines it formats with `\n`). The file's
-  own ending is kept now (`write_hashes_keeps_crlf_line_endings`).
+  mixed endings (`toml_edit` writes the lines it formats with `\n`). A file whose
+  every line ends in CRLF keeps CRLF now (`write_hashes_keeps_crlf_line_endings`).
 - The Tour tab's plan row read "20 read· 1 problem": Svelte dropped the space at
   the start of the `{#if}` block. Fixed, and the component test checks the text.
 
