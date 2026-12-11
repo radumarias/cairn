@@ -406,20 +406,63 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
     }
     // A link may have appeared while the graph was loading.
     check_writable_dirs(&prepared.repo)?;
-    match fs::symlink_metadata(&path) {
-        Ok(m) if m.file_type().is_file() => {}
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_file() => m,
         _ => bail!("{rel} is not a regular file"),
-    }
-    fs::write(&path, updated).with_context(|| format!("cannot write {rel}"))?;
+    };
+    replace_file(&path, updated.as_bytes(), meta.permissions())
+        .with_context(|| format!("cannot write {rel}"))?;
     for (id, hash) in &writes {
         println!("pinned: step `{}` to {}", escape(id), escape(hash));
     }
     Ok(())
 }
 
+/// Replaces `path` with `bytes` so that a crash or a full disk never leaves a
+/// half-written plan: the bytes go to a new file in the same directory, are
+/// flushed, and that file is renamed over `path`. The rename replaces a link
+/// at `path` rather than writing through it. The new file gets `permissions`,
+/// those of the file it replaces.
+fn replace_file(path: &Path, bytes: &[u8], permissions: fs::Permissions) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // Not `*.toml`, so a file left behind by a crash is never read as a plan.
+    let tmp = dir.join(format!(".{name}.pin-{}.tmp", std::process::id()));
+    // `create_new` never opens a file or a link that is already there.
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    let written = (|| {
+        f.write_all(bytes)?;
+        f.set_permissions(permissions)?;
+        f.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    drop(f);
+    if written.is_err() {
+        // Only the file made above; the plan itself is untouched.
+        let _ = fs::remove_file(&tmp);
+    }
+    written
+}
+
 /// Sets `content_hash` on the `[[step]]` entries with these ids, changing
-/// nothing else in the text.
+/// nothing else in the text. A file written with CRLF line endings keeps them.
 fn write_hashes(text: &str, writes: &[(&str, &str)]) -> Result<String> {
+    let out = set_hashes(text, writes)?;
+    // `toml_edit` writes the lines it formats itself with `\n` and keeps the
+    // rest as they were, so a CRLF file would come back with mixed endings.
+    // The first line's ending says which the file uses.
+    let crlf = text.find('\n').is_some_and(|i| text[..i].ends_with('\r'));
+    if crlf {
+        Ok(out.replace("\r\n", "\n").replace('\n', "\r\n"))
+    } else {
+        Ok(out)
+    }
+}
+
+fn set_hashes(text: &str, writes: &[(&str, &str)]) -> Result<String> {
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|_| anyhow::anyhow!("the plan file cannot be edited"))?;
@@ -473,5 +516,75 @@ mod tests {
             out,
             "title = \"t\"\n\n# c\n[[step]]\nid = \"a\" # x\nnote = \"n\"\ncontent_hash = \"h1\"\n\n[[step]]\nid = \"b\"\nnote = \"n\"\ncontent_hash = \"h2\" # keep\n"
         );
+    }
+
+    #[test]
+    fn write_hashes_keeps_crlf_line_endings() {
+        let lf = "format = 1\ntitle = \"t\"\n\n# c\n[[step]]\nid = \"a\" # x\ntitle = \"A\"\nnote = \"\"\"\none\ntwo\n\"\"\"\n";
+        let crlf = lf.replace('\n', "\r\n");
+        let out = write_hashes(&crlf, &[("a", "h1")]).unwrap();
+        assert_eq!(
+            out,
+            write_hashes(lf, &[("a", "h1")])
+                .unwrap()
+                .replace('\n', "\r\n")
+        );
+        assert!(!out.replace("\r\n", "").contains('\n'), "{out:?}");
+        assert!(out.contains("content_hash = \"h1\"\r\n"), "{out:?}");
+        // The note reads as it did before the pin.
+        let note = |t: &str| match &plans::parse(t).unwrap().entries[0] {
+            Entry::Own(o) => o.note.clone(),
+            Entry::Include(_) => None,
+        };
+        assert_eq!(note(&out), note(&crlf));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_renames_a_new_file_into_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.toml");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        // A hard link to the old file still sees the old bytes: the file was
+        // replaced, not written over in place.
+        let other = dir.path().join("hard");
+        fs::hard_link(&path, &other).unwrap();
+        let perms = fs::metadata(&path).unwrap().permissions();
+        replace_file(&path, b"new", perms).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "old");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        // Nothing is left beside it.
+        let mut names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["a.toml", "hard"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_leaves_the_plan_alone_when_it_cannot_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.toml");
+        fs::write(&path, "old").unwrap();
+        // The temporary name is taken by a link: it is not followed.
+        let target = dir.path().join("elsewhere");
+        let tmp = dir
+            .path()
+            .join(format!(".a.toml.pin-{}.tmp", std::process::id()));
+        std::os::unix::fs::symlink(&target, &tmp).unwrap();
+        let perms = fs::metadata(&path).unwrap().permissions();
+        assert!(replace_file(&path, b"new", perms).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        assert!(!target.exists());
+        // The link was not made here, so it is not removed either.
+        assert!(fs::symlink_metadata(&tmp).unwrap().file_type().is_symlink());
     }
 }
