@@ -381,8 +381,8 @@ for (const t of TARGETS) {
       await page.goto(base + "#/domain");
       await expect(page.getByRole("heading", { name: "The domain view needs a local agent" })).toBeVisible();
       await expect(page.getByText(/cairn bake/)).toBeVisible();
-      const areas = page.getByRole("list", { name: "Areas" }).getByRole("listitem");
-      expect(await areas.count()).toBeGreaterThan(0);
+      // Wait for the list: a bare count() does not, and raced the page's load.
+      await expect(page.getByRole("list", { name: "Areas" }).getByRole("listitem").first()).toBeVisible();
     });
   });
 }

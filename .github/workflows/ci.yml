@@ -85,11 +85,13 @@ jobs:
           npm ci
           npm run build
       - name: Build cairn
-        run: cargo build -p cairn-cli --bin cairn
+        # fake-agent stands in for Claude Code in the M3 gate; it is copied to
+        # a scratch directory there, never put on PATH.
+        run: cargo build -p cairn-cli --bin cairn -p cairn-agent --bin fake-agent
       - name: No agent CLI is installed
         run: |
           for a in claude codex gemini ollama; do
-            if command -v "$a"; then echo "::error::$a is on PATH; the M1 gate runs with no agent"; exit 1; fi
+            if command -v "$a"; then echo "::error::$a is on PATH; the gates run with no agent but the M3 gate's fake-agent"; exit 1; fi
           done
       - name: "R1: cairn serve refuses to start without graphify"
         run: |

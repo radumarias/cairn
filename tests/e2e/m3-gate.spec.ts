@@ -1,0 +1,522 @@
+// The M3 gate (#40): "Every generated sentence cites a file and line, through a
+// local agent CLI and with no API key." The real `cairn serve` on a scratch git
+// copy of rust-notes with the real graphify, in two runs:
+//
+// - With an agent: `fake-agent` (crates/cairn-agent) copied to a scratch
+//   directory as `claude`, reached through CAIRN_CLAUDE_BIN, in its `cite`
+//   scenario: it answers each narration and Ask prompt from the source blocks
+//   the prompt shows, and adds one sentence citing a line it was never shown,
+//   which Cairn must drop. Narration in the path player, the node panel's
+//   Explain, Ask, change prep's reading list, and a stale lesson written again
+//   after an edit on disk. After each, every generated sentence on screen is
+//   checked for a valid `file:line` citation.
+// - With no agent: every screen opens and shows its fallback, and no
+//   generated sentence appears.
+//
+// In both, nothing asks for or sends an API key: not the served UI, not a
+// request, not the agent's command line or environment (whose variable names
+// fake-agent records).
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
+import { cairnBin, cleanup, commitAll, copyFixture, git, here, noAgentEnv, scratchDir, serve, type Running } from "./serve";
+
+interface Step {
+  id: string;
+  title: string;
+  focus: string[];
+  slot: { kind: string; id: string };
+}
+interface Path {
+  id: string;
+  kind: string;
+  title: string;
+  steps: Step[];
+}
+interface Citation {
+  file: string;
+  line: number;
+}
+interface NarrationView {
+  narration: { sentences: { text: string; citations: Citation[] }[] } | null;
+  stale: boolean;
+}
+/** One `-p` call as fake-agent records it. */
+interface Call {
+  args: string[];
+  env: string[];
+  stdin: string;
+}
+
+/** fake-agent's sentence with a citation outside what it was shown (`UNSHOWN` in fake-agent.rs). */
+const UNSHOWN = "fake-agent: this sentence cites a line it was never shown.";
+/** What every sentence fake-agent writes starts with. */
+const GENERATED = "fake-agent:";
+/** The edit that turns a lesson stale: the body of `check_title`, as in the M2 gate. */
+const EDIT = { file: "src/validate.rs", find: "n == 0", replace: "n < 1" };
+/**
+ * Key-like variables set in the server's environment. Cairn must pass none of
+ * them to the agent; their values must never reach a request or a call.
+ */
+const CANARY = "cairn-gate-canary-not-a-key";
+const CANARY_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
+/** Wording or fields that would ask for a key, in the UI or in a request. */
+const KEY_WORDS = /api[\s_-]?key|apikey|x-api-key|secret[\s_-]?key|access[\s_-]?key|bearer\s/i;
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const pathHref = (id: string, step: number) => `#/paths?${new URLSearchParams({ id, step: String(step) })}`;
+
+async function api<T>(page: Page, path: string): Promise<T> {
+  return page.evaluate(async (p) => {
+    const r = await fetch(p);
+    if (!r.ok) throw new Error(`${p}: ${r.status}`);
+    return r.json();
+  }, path);
+}
+
+/** Open a view from the toolbar's "More" menu, as a reader would. */
+async function openFromMore(page: Page, label: string) {
+  const views = page.getByRole("navigation", { name: "Views" });
+  await views.locator("details.more > summary").click();
+  await views.getByRole("link", { name: label, exact: true }).click();
+}
+
+/** Every request the page makes, and those that tried to leave 127.0.0.1. */
+function watch(page: Page) {
+  const seen: Request[] = [];
+  const offHost: string[] = [];
+  page.on("request", (r) => seen.push(r));
+  return { seen, offHost };
+}
+
+/** No request carries a key, asks for one, or holds a canary value. */
+async function expectNoKeyInRequests(seen: Request[]) {
+  for (const r of seen) {
+    const headers = await r.allHeaders();
+    for (const [name, value] of Object.entries(headers)) {
+      expect(name, `${r.url()}: header ${name}`).not.toMatch(/authorization|api[-_]?key|x-goog|openai|anthropic/i);
+      expect(value, `${r.url()}: header ${name}`).not.toContain(CANARY);
+    }
+    expect(r.url()).not.toMatch(KEY_WORDS);
+    expect(r.url()).not.toContain(CANARY);
+    const body = r.postData() ?? "";
+    expect(body, `${r.url()}: body`).not.toMatch(KEY_WORDS);
+    expect(body, `${r.url()}: body`).not.toContain(CANARY);
+  }
+}
+
+/** A screen asks for no key: no password field, no key wording. */
+async function expectNoKeyOnScreen(page: Page) {
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+  expect(await page.locator("body").innerText()).not.toMatch(KEY_WORDS);
+}
+
+/**
+ * The citation-coverage check. Every generated sentence the page shows is in a
+ * `.sentence` with at least one `file:line` citation; each cited file is in
+ * the repository and the line inside it; and, where `shown` is given, the line
+ * is inside a source block the agent was shown (the validator's own rule).
+ * The planted out-of-source sentence never appears, and no generated text
+ * shows outside a cited sentence. Returns how many sentences `scope` holds.
+ */
+async function expectCited(page: Page, scope: Locator, repo: string, shown?: Block[]): Promise<number> {
+  const sentences = await scope.locator(".sentence").evaluateAll((els) =>
+    els.map((e) => ({
+      text: (e.firstChild?.textContent ?? "").trim(),
+      cites: [...e.querySelectorAll("button.cite")].map((b) => b.textContent ?? ""),
+    })),
+  );
+  for (const s of sentences) {
+    expect(s.cites.length, `"${s.text}" has a citation`).toBeGreaterThan(0);
+    for (const c of s.cites) {
+      const m = c.match(/^(.+):(\d+)$/);
+      expect(m, `citation "${c}" is file:line`).toBeTruthy();
+      const [, file, n] = m!;
+      const line = Number(n);
+      const path = join(repo, file!);
+      expect(existsSync(path), `${c}: the file is in the repository`).toBe(true);
+      const lines = readFileSync(path, "utf8").split("\n").length;
+      expect(line, `${c}: the line is in the file`).toBeGreaterThanOrEqual(1);
+      expect(line, `${c}: the line is in the file`).toBeLessThanOrEqual(lines);
+      if (shown) {
+        expect(
+          shown.some((b) => b.file === file && b.start <= line && line <= b.end),
+          `${c}: the agent was shown that line`,
+        ).toBe(true);
+      }
+    }
+  }
+  // Nothing generated outside a cited sentence, anywhere on the page.
+  const all = await page.locator("body").innerText();
+  expect(all).not.toContain(UNSHOWN);
+  const onPage = all.split(GENERATED).length - 1;
+  const cited = await page.locator(".sentence", { hasText: GENERATED }).count();
+  expect(onPage, "generated sentences outside a cited sentence").toBe(cited);
+  return sentences.length;
+}
+
+interface Block {
+  file: string;
+  start: number;
+  end: number;
+}
+
+test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
+  test.describe.configure({ mode: "serial" });
+  let scratch: string | undefined;
+  let repo = "";
+  let agentDir = "";
+  let server: Running | undefined;
+  let base = "";
+  let watched: ReturnType<typeof watch>;
+  /** The first path the curriculum lists. */
+  let first: Path;
+
+  const calls = (): Call[] => {
+    const file = join(agentDir, "calls.jsonl");
+    if (!existsSync(file)) return [];
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Call);
+  };
+  /** Every source block any call showed the agent. */
+  const shown = (): Block[] =>
+    calls().flatMap((c) =>
+      [...c.stdin.matchAll(/^BEGIN SOURCE (.+) lines (\d+)-(\d+)$/gm)].map((m) => ({ file: m[1]!, start: Number(m[2]), end: Number(m[3]) })),
+    );
+
+  test.beforeAll(async () => {
+    test.setTimeout(6 * 60_000);
+    scratch = scratchDir("m3-gate");
+    repo = copyFixture("rust-notes", scratch);
+    commitAll(repo);
+    // fake-agent reads its scenario from a file beside it, because Cairn
+    // gives the agent no variable of its own.
+    agentDir = join(scratch, "agent");
+    mkdirSync(agentDir);
+    const fake = process.env.CAIRN_FAKE_AGENT ?? join(cairnBin(), "..", "fake-agent");
+    expect(existsSync(fake), `${fake} (cargo build -p cairn-agent --bin fake-agent)`).toBe(true);
+    copyFileSync(fake, join(agentDir, "claude"));
+    writeFileSync(join(agentDir, "fake-agent.json"), JSON.stringify({ call: "cite", record: join(agentDir, "calls.jsonl") }));
+    const env = noAgentEnv({
+      CAIRN_CLAUDE_BIN: join(agentDir, "claude"),
+      ...Object.fromEntries(CANARY_VARS.map((k) => [k, CANARY])),
+    });
+    server = await serve(repo, { env, log: join(here, "test-results", "m3-gate.log") });
+    base = server.url;
+  });
+
+  test.afterAll(async () => {
+    await server?.stop();
+    cleanup(scratch);
+  });
+
+  test.beforeEach(async ({ page }) => {
+    watched = watch(page);
+    await page.addInitScript(() => {
+      localStorage.setItem("cairn.welcome", "seen");
+      localStorage.setItem("cairn.theme", "dark");
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Nothing leaves the machine.
+    await page.route(
+      (u) => u.hostname !== "127.0.0.1",
+      (route) => {
+        watched.offHost.push(route.request().url());
+        return route.abort();
+      },
+    );
+  });
+
+  test.afterEach(async () => {
+    expect(watched.offHost, "requests that left 127.0.0.1").toEqual([]);
+    await expectNoKeyInRequests(watched.seen);
+  });
+
+  test("the agent is fake-agent, found through CAIRN_CLAUDE_BIN, and Settings is in the toolbar", async ({ page }) => {
+    await page.goto(base + "#/explore");
+    const agents = await api<{ agents: { id: string; installed: boolean; signed_in: boolean }[]; selected: string | null }>(page, "api/agents");
+    expect(agents.selected).toBe("claude-code");
+    for (const a of agents.agents) {
+      expect(a.installed, `${a.id} installed`).toBe(a.id === "claude-code");
+      expect(a.signed_in, `${a.id} signed in`).toBe(a.id === "claude-code");
+    }
+    const { paths } = await api<{ paths: Path[] }>(page, "api/paths");
+    first = paths[0]!;
+    expect(first.steps.length).toBeGreaterThan(1);
+
+    await openFromMore(page, "Settings");
+    await expect(page).toHaveURL(/#\/settings$/);
+    const settings = page.getByRole("region", { name: "Settings" });
+    await expect(settings.getByRole("radio", { name: "claude-code" })).toBeChecked();
+    await expect(settings).toContainText("signed in");
+    await expect(settings.getByRole("radiogroup", { name: "Reader level" })).toBeVisible();
+    await expectNoKeyOnScreen(page);
+  });
+
+  test("the served UI never asks for a key", async ({ page }) => {
+    const bodies: { url: string; text: string }[] = [];
+    page.on("response", async (r) => {
+      const type = r.request().resourceType();
+      if (["document", "script", "stylesheet"].includes(type)) bodies.push({ url: r.url(), text: await r.text().catch(() => "") });
+    });
+    await page.goto(base + "#/settings");
+    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+    await expect.poll(() => bodies.filter((b) => /\.js(\?|$)/.test(b.url)).length).toBeGreaterThan(0);
+    for (const b of bodies) {
+      expect(b.text.length, b.url).toBeGreaterThan(0);
+      expect(b.text, b.url).not.toMatch(KEY_WORDS);
+      expect(b.text, b.url).not.toMatch(/type\s*[=:]\s*["']password["']/);
+    }
+  });
+
+  test("narration in the path player: every lesson of the first path, each sentence cited", async ({ page }) => {
+    test.setTimeout(3 * 60_000);
+    await page.goto(base + "#/explore");
+    await page.getByRole("navigation", { name: "Views" }).getByRole("link", { name: "Paths", exact: true }).click();
+    await page.getByRole("link", { name: new RegExp(`^${escape(first.title)}`) }).click();
+    await expect(page.getByTestId("player")).toBeVisible();
+    for (const [i, step] of first.steps.entries()) {
+      await expect(page.getByTestId("position")).toHaveText(`Step ${i + 1} of ${first.steps.length}`);
+      const lesson = page.getByRole("region", { name: step.title });
+      const slot = lesson.locator(`.slot[data-slot-kind="${step.slot.kind}"][data-slot-id="${step.slot.id}"]`);
+      await expect(slot.locator(".sentence").first()).toBeVisible({ timeout: 30_000 });
+      await expect(slot.locator(".fallback-note")).toHaveCount(0);
+      const n = await expectCited(page, lesson, repo, shown());
+      expect(n, `${step.id}: sentences`).toBeGreaterThan(0);
+      // The server cached what the player shows, under the step's slot.
+      const view = await api<NarrationView>(page, `api/narration?${new URLSearchParams({ kind: step.slot.kind, id: step.slot.id })}`);
+      expect(view.stale).toBe(false);
+      expect(view.narration?.sentences.length).toBe(n);
+      if (i < first.steps.length - 1) await page.keyboard.press("n");
+    }
+    // The lessons were written by POST /api/narration, which named only the slot.
+    const posts = watched.seen.filter((r) => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/api/narration"));
+    expect(posts.length).toBeGreaterThan(0);
+    for (const r of posts) expect(Object.keys(r.postDataJSON()).sort()).toEqual(["id", "kind", "level"]);
+    // A citation opens the code at its line.
+    const cite = page.locator(".lesson .sentence button.cite").first();
+    const at = (await cite.textContent())!;
+    await cite.click();
+    const peek = page.getByRole("region", { name: `Code at ${at}` });
+    await expect(peek).toBeVisible();
+    await expect(peek.locator(".cm-hl-line")).toHaveCount(1);
+    await expectNoKeyOnScreen(page);
+  });
+
+  test("the node panel reads the cache, and explains on request", async ({ page }) => {
+    await page.goto(base + "#/node?id=src_store_memorystore_save");
+    const panel = page.getByRole("complementary", { name: "Side panel" });
+    await expect(panel.getByRole("heading", { level: 2, name: /save/ })).toBeVisible();
+    const before = calls().length;
+    const explain = panel.getByRole("button", { name: "Explain with the agent" });
+    await expect(explain).toBeVisible();
+    // Opening the node did not call the agent.
+    expect(calls().length).toBe(before);
+    await explain.click();
+    await expect(panel.locator(".sentence").first()).toBeVisible({ timeout: 30_000 });
+    expect(calls().length).toBe(before + 1);
+    expect(await expectCited(page, panel, repo, shown())).toBeGreaterThan(0);
+  });
+
+  test("Ask answers with cited sentences, and a citation opens the code", async ({ page }) => {
+    await page.goto(base + "#/explore");
+    await openFromMore(page, "Ask");
+    await page.getByLabel("Ask about this repository").fill("How does a note get saved?");
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    const answer = page.locator(".answer");
+    await expect(answer.locator(".sentence").first()).toBeVisible({ timeout: 30_000 });
+    expect(await expectCited(page, answer, repo, shown())).toBeGreaterThan(0);
+    const cite = answer.locator("button.cite").first();
+    const at = (await cite.textContent())!;
+    await cite.click();
+    await expect(page.getByRole("region", { name: `Code at ${at}` })).toBeVisible();
+    await expectNoKeyOnScreen(page);
+  });
+
+  test("change prep's reading list opens in the player with cited lessons", async ({ page }) => {
+    await page.goto(base + "#/explore");
+    await openFromMore(page, "Change prep");
+    await page.getByRole("searchbox", { name: "Symbol to change" }).fill("save");
+    await page.getByRole("button", { name: "Find" }).click();
+    await page.getByRole("list", { name: "Matches" }).getByRole("button", { name: /save/ }).filter({ hasText: "src/store.rs" }).first().click();
+    const reading = page.locator("a.reading");
+    await expect(reading).toBeVisible();
+    await reading.click();
+    await expect(page.getByTestId("player")).toBeVisible();
+    const lesson = page.locator("section.lesson");
+    await expect(lesson.locator(".sentence").first()).toBeVisible({ timeout: 30_000 });
+    expect(await expectCited(page, lesson, repo, shown())).toBeGreaterThan(0);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("an edit turns a lesson stale, and Write it again asks the agent for a fresh one", async ({ page }) => {
+    test.setTimeout(3 * 60_000);
+    // The first path's step whose slot holds check_title.
+    const index = first.steps.findIndex((s) => s.focus.includes("src_validate_check_title"));
+    expect(index, "the first path shows check_title").toBeGreaterThanOrEqual(0);
+    const step = first.steps[index]!;
+    const slotQuery = `api/narration?${new URLSearchParams({ kind: step.slot.kind, id: step.slot.id })}`;
+    await page.goto(base + "#/explore");
+    expect((await api<NarrationView>(page, slotQuery)).stale).toBe(false);
+
+    const file = join(repo, EDIT.file);
+    const text = readFileSync(file, "utf8");
+    expect(text).toContain(EDIT.find);
+    writeFileSync(file, text.replace(EDIT.find, EDIT.replace));
+    expect(git(repo, "status", "--porcelain")).toContain(EDIT.file);
+    // After the live refresh the cached narration no longer matches the code.
+    await expect.poll(async () => (await api<NarrationView>(page, slotQuery)).stale, { timeout: 90_000 }).toBe(true);
+
+    const before = calls().length;
+    await page.goto(base + pathHref(first.id, index));
+    const lesson = page.getByRole("region", { name: step.title });
+    const badge = lesson.locator(".stale .badge");
+    await expect(badge).toHaveText("stale");
+    // The old narration still shows, cited; reading it did not call the agent.
+    expect(await expectCited(page, lesson, repo)).toBeGreaterThan(0);
+    expect(calls().length).toBe(before);
+    await lesson.getByRole("button", { name: "Write it again" }).click();
+    await expect(badge).toHaveCount(0, { timeout: 30_000 });
+    expect(calls().length).toBe(before + 1);
+    // The fresh narration was written from the edited code, and cites it.
+    expect(calls().at(-1)!.stdin).toContain(EDIT.replace);
+    expect(await expectCited(page, lesson, repo, shown())).toBeGreaterThan(0);
+    expect((await api<NarrationView>(page, slotQuery)).stale).toBe(false);
+  });
+
+  test("every agent call ran without --bare, without a key, and with the scrubbed environment", async () => {
+    const all = calls();
+    expect(all.length, "agent calls").toBeGreaterThan(first.steps.length);
+    for (const c of all) {
+      expect(c.args[0]).toBe("-p");
+      expect(c.args.some((a) => a === "--bare" || a.startsWith("--bare="))).toBe(false);
+      for (const k of CANARY_VARS) expect(c.env, `${k} reached the agent`).not.toContain(k);
+      for (const name of c.env) expect(name, "a key-like variable reached the agent").not.toMatch(/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/i);
+      expect(JSON.stringify(c)).not.toContain(CANARY);
+    }
+  });
+});
+
+test.describe("M3 gate on rust-notes, with no agent: every screen works on its fallback", () => {
+  test.describe.configure({ mode: "serial" });
+  let scratch: string | undefined;
+  let server: Running | undefined;
+  let base = "";
+  let watched: ReturnType<typeof watch>;
+
+  test.beforeAll(async () => {
+    test.setTimeout(6 * 60_000);
+    scratch = scratchDir("m3-gate-no-agent");
+    const repo = copyFixture("rust-notes", scratch);
+    commitAll(repo);
+    server = await serve(repo, { env: noAgentEnv(), log: join(here, "test-results", "m3-gate-no-agent.log") });
+    base = server.url;
+  });
+
+  test.afterAll(async () => {
+    await server?.stop();
+    cleanup(scratch);
+  });
+
+  test.beforeEach(async ({ page }) => {
+    watched = watch(page);
+    await page.addInitScript(() => {
+      localStorage.setItem("cairn.welcome", "seen");
+      localStorage.setItem("cairn.theme", "dark");
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route(
+      (u) => u.hostname !== "127.0.0.1",
+      (route) => {
+        watched.offHost.push(route.request().url());
+        return route.abort();
+      },
+    );
+  });
+
+  test.afterEach(async ({ page }) => {
+    expect(watched.offHost, "requests that left 127.0.0.1").toEqual([]);
+    await expectNoKeyInRequests(watched.seen);
+    // No agent, so nothing generated anywhere.
+    await expect(page.locator(".sentence")).toHaveCount(0);
+  });
+
+  /** A screen that opened: its marker is visible and no error is shown. */
+  async function opened(page: Page, marker: Locator) {
+    await expect(marker).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expectNoKeyOnScreen(page);
+  }
+
+  test("no agent is found", async ({ page }) => {
+    await page.goto(base + "#/explore");
+    const agents = await api<{ agents: { id: string; installed: boolean }[]; selected: string | null }>(page, "api/agents");
+    expect(agents.selected).toBeNull();
+    for (const a of agents.agents) expect(a.installed, `${a.id} installed`).toBe(false);
+  });
+
+  test("Explore, Start here, the Overview graph, Trace and Progress", async ({ page }) => {
+    await page.goto(base + "#/explore");
+    await opened(page, page.getByTestId("canvas-level"));
+    await page.goto(base + "#/start");
+    await opened(page, page.getByRole("heading", { name: "Start here" }));
+    await page.goto(base + "#/map");
+    await opened(page, page.locator(".map"));
+    await page.goto(base + "#/trace");
+    await opened(page, page.getByRole("heading", { name: "Trace" }));
+    await page.goto(base + "#/progress");
+    await opened(page, page.getByRole("heading", { name: "Progress" }).first());
+  });
+
+  test("the path player shows the graph's own words in every lesson", async ({ page }) => {
+    await page.goto(base + "#/explore");
+    const { paths } = await api<{ paths: Path[] }>(page, "api/paths");
+    const path = paths[0]!;
+    await page.goto(base + "#/paths");
+    await opened(page, page.getByRole("link", { name: new RegExp(`^${escape(path.title)}`) }));
+    for (const [i, step] of path.steps.entries()) {
+      await page.goto(base + pathHref(path.id, i));
+      const lesson = page.getByRole("region", { name: step.title });
+      await expect(lesson.locator(".fallback-note")).toBeVisible();
+      await opened(page, lesson.locator(".lesson article").first());
+      await expect(lesson.locator(".code")).toBeVisible();
+    }
+  });
+
+  test("the node panel shows the code and its relationships; Explain says no agent is ready", async ({ page }) => {
+    await page.goto(base + "#/node?id=src_validate_check_title");
+    const panel = page.getByRole("complementary", { name: "Side panel" });
+    await opened(page, panel.getByRole("heading", { level: 2, name: /check_title/ }));
+    await expect(panel.locator(".cm-content")).toContainText("pub fn check_title");
+    await expect(panel.getByRole("heading", { name: "Relationships" })).toBeVisible();
+    await panel.getByRole("button", { name: "Explain with the agent" }).click();
+    await expect(panel.getByText(/no agent is ready/)).toBeVisible();
+  });
+
+  test("Ask shows the matching part of the graph", async ({ page }) => {
+    await page.goto(base + "#/ask");
+    await page.getByLabel("Ask about this repository").fill("How does a note get saved?");
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(page.getByText(/No local agent is ready/)).toBeVisible({ timeout: 30_000 });
+    await opened(page, page.getByRole("heading", { name: /Matching code/ }));
+  });
+
+  test("change prep and its reading list", async ({ page }) => {
+    await page.goto(base + "#/change");
+    await page.getByRole("searchbox", { name: "Symbol to change" }).fill("save");
+    await page.getByRole("button", { name: "Find" }).click();
+    await page.getByRole("list", { name: "Matches" }).getByRole("button", { name: /save/ }).filter({ hasText: "src/store.rs" }).first().click();
+    await opened(page, page.locator("a.reading"));
+    await page.locator("a.reading").click();
+    await opened(page, page.locator("section.lesson .lesson article").first());
+  });
+
+  test("Settings says no agent is ready, and the Domain view needs one", async ({ page }) => {
+    await page.goto(base + "#/settings");
+    await opened(page, page.getByText(/No agent is ready\. Everything else works/));
+    await page.goto(base + "#/domain");
+    await opened(page, page.getByRole("heading", { name: "The domain view needs a local agent" }));
+  });
+});
