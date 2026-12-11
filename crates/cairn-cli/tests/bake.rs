@@ -28,6 +28,12 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// `fake-agent`, built next to `cairn` when `cargo test` has not built it.
 fn fake_agent() -> PathBuf {
+    // Once, so tests running together do not build it at the same time.
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT.get_or_init(build_fake_agent).clone()
+}
+
+fn build_fake_agent() -> PathBuf {
     let cairn = assert_cmd::cargo::cargo_bin("cairn");
     let fake = cairn.with_file_name("fake-agent");
     if !fake.exists() {
