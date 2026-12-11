@@ -15,7 +15,7 @@
 //! - `call`: `success` (default), `not-signed-in`, `schema-failure`, `limit`,
 //!   `malformed`, `hang` (starts a grandchild, then sleeps) or
 //!   `leave-behind` (answers, leaving a grandchild that holds stdout open),
-//!   or `cite` (answers a narration or Ask prompt from the source it shows:
+//!   or `cite` (answers a narration, Ask or domain-view prompt from what it shows:
 //!   see [`cite`]).
 //! - `record`: a file to which each `-p` call appends one JSON line with its
 //!   arguments, working directory, number of entries in it, environment
@@ -180,6 +180,9 @@ fn cite(args: &[String], prompt: &str) -> String {
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or(Value::Null);
     let props = &schema["properties"];
+    if props.get("domains").is_some() && props.get("flows").is_some() {
+        return domain_answer(prompt);
+    }
     if props.get("sentences").is_none() {
         return SUCCESS.to_owned();
     }
@@ -216,6 +219,67 @@ fn cite(args: &[String], prompt: &str) -> String {
     let mut envelope: Value = serde_json::from_str(SUCCESS).unwrap_or_else(|_| json!({}));
     envelope["structured_output"] = output;
     envelope.to_string()
+}
+
+/// The step the `cite` scenario adds with a node id the prompt's NODES block
+/// does not list. Cairn's validator must drop the step; the end-to-end gate
+/// checks that it never reaches the screen.
+const UNLISTED_STEP: &str = "fake-agent: this step cites a node it was never shown.";
+/// The node id [`UNLISTED_STEP`] cites.
+const UNLISTED_NODE: &str = "fake-agent-unlisted-node";
+
+/// The `cite` scenario's answer to a domain-view prompt (a schema with
+/// `domains` and `flows`): one domain whose entities are the first three ids of
+/// the NODES block (and the unlisted one, which the validator drops), and one
+/// flow with a step for each of those three, citing it, then
+/// [`UNLISTED_STEP`]. A prompt with no node gets no domain.
+fn domain_answer(prompt: &str) -> String {
+    let ids = listed_nodes(prompt);
+    let first: Vec<&String> = ids.iter().take(3).collect();
+    let mut output = json!({ "domains": [], "flows": [] });
+    if !first.is_empty() {
+        let mut entities: Vec<&str> = first.iter().map(|s| s.as_str()).collect();
+        entities.push(UNLISTED_NODE);
+        let mut steps: Vec<Value> = first
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                json!({
+                    "text": format!("fake-agent: step {} of the flow happens in {id}.", i + 1),
+                    "domain": "fake-domain",
+                    "cites": [id],
+                })
+            })
+            .collect();
+        steps.push(
+            json!({"text": UNLISTED_STEP, "domain": "fake-domain", "cites": [UNLISTED_NODE]}),
+        );
+        output = json!({
+            "domains": [{
+                "key": "fake-domain",
+                "name": "Fake domain",
+                "summary": "fake-agent: the code it was shown.",
+                "entities": entities,
+            }],
+            "flows": [{"name": "Fake flow", "steps": steps}],
+        });
+    }
+    let mut envelope: Value = serde_json::from_str(SUCCESS).unwrap_or_else(|_| json!({}));
+    envelope["structured_output"] = output;
+    envelope.to_string()
+}
+
+/// The node ids of the prompt's NODES block, in order: each line is
+/// `- <id> | <kind> | <name> | <file> | <summary>`.
+fn listed_nodes(prompt: &str) -> Vec<String> {
+    prompt
+        .lines()
+        .skip_while(|l| *l != "BEGIN NODES")
+        .skip(1)
+        .take_while(|l| *l != "END NODES")
+        .filter_map(|l| Some(l.strip_prefix("- ")?.split(" | ").next()?.trim().to_owned()))
+        .filter(|id| !id.is_empty())
+        .collect()
 }
 
 /// `(file, first line, last line)` of each source block of a prompt.

@@ -391,6 +391,63 @@ async fn cite_answers_from_the_source_it_was_shown() {
 }
 
 #[tokio::test]
+async fn cite_answers_a_domain_prompt_from_the_nodes_it_was_shown() {
+    let fake = Fake::new(json!({"call": "cite"}));
+    let schema = json!({"type": "object", "properties": {"domains": {"type": "array"}, "flows": {"type": "array"}}, "required": ["domains", "flows"]});
+    let prompt = "BEGIN REPOSITORY
+- r
+END REPOSITORY
+BEGIN NODES
+- a_one | function | one | src/a.rs | x
+- b_two | struct | two | src/b.rs | y
+END NODES
+BEGIN EDGES
+- a_one -> b_two | calls
+END EDGES
+";
+    let r = fake
+        .provider()
+        .complete(Request::new(prompt, schema.clone()).timeout(Duration::from_secs(30)))
+        .await
+        .unwrap();
+    let domain = &r.output["domains"][0];
+    assert_eq!(domain["key"], "fake-domain");
+    assert_eq!(
+        domain["entities"],
+        json!(["a_one", "b_two", "fake-agent-unlisted-node"])
+    );
+    let cites: Vec<&Value> = r.output["flows"][0]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["cites"][0])
+        .collect();
+    // One step per listed node, then one that cites a node no block lists.
+    assert_eq!(
+        cites,
+        [
+            &json!("a_one"),
+            &json!("b_two"),
+            &json!("fake-agent-unlisted-node")
+        ]
+    );
+    let none = fake
+        .provider()
+        .complete(
+            Request::new(
+                "BEGIN NODES
+END NODES
+",
+                schema,
+            )
+            .timeout(Duration::from_secs(30)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(none.output, json!({"domains": [], "flows": []}));
+}
+
+#[tokio::test]
 async fn cite_gives_ask_a_verdict_and_other_schemas_the_plain_answer() {
     let fake = Fake::new(json!({"call": "cite"}));
     let ask =

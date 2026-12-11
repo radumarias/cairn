@@ -10,12 +10,16 @@
 //   Explain, Ask, change prep's reading list, and a stale lesson written again
 //   after an edit on disk. After each, every generated sentence on screen is
 //   checked for a valid `file:line` citation.
+//   The domain view is built by `cairn bake` from fake-agent's domain-shaped
+//   answer, and every step of its flow shows a `file:line` for each node it
+//   cites; a step that cites a node the prompt did not list is dropped.
 // - With no agent: every screen opens and shows its fallback, and no
 //   generated sentence appears.
 //
 // In both, nothing asks for or sends an API key: not the served UI, not a
 // request, not the agent's command line or environment (whose variable names
 // fake-agent records).
+import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
@@ -50,6 +54,9 @@ interface Call {
 
 /** fake-agent's sentence with a citation outside what it was shown (`UNSHOWN` in fake-agent.rs). */
 const UNSHOWN = "fake-agent: this sentence cites a line it was never shown.";
+/** fake-agent's domain-view step that cites a node the prompt did not list, and that node (`UNLISTED_*` in fake-agent.rs). */
+const UNLISTED_STEP = "fake-agent: this step cites a node it was never shown.";
+const UNLISTED_NODE = "fake-agent-unlisted-node";
 /** What every sentence fake-agent writes starts with. */
 const GENERATED = "fake-agent:";
 /** The edit that turns a lesson stale: the body of `check_title`, as in the M2 gate. */
@@ -170,6 +177,7 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
   let scratch: string | undefined;
   let repo = "";
   let agentDir = "";
+  let agentEnv: NodeJS.ProcessEnv = {};
   let server: Running | undefined;
   let base = "";
   let watched: ReturnType<typeof watch>;
@@ -207,6 +215,7 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
       CAIRN_CLAUDE_BIN: join(agentDir, "claude"),
       ...Object.fromEntries(CANARY_VARS.map((k) => [k, CANARY])),
     });
+    agentEnv = env;
     server = await serve(repo, { env, log: join(here, "test-results", "m3-gate.log") });
     base = server.url;
     // Here, not in a test, so a test run on its own still has it.
@@ -304,13 +313,16 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
     const posts = watched.seen.filter((r) => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/api/narration"));
     expect(posts.length).toBeGreaterThan(0);
     for (const r of posts) expect(Object.keys(r.postDataJSON()).sort()).toEqual(["id", "kind", "level"]);
-    // A citation opens the code at its line.
+    // A citation shows the code at its line: in the player's own code view when
+    // that holds the line (no second view), else in the citation's peek.
     const cite = page.locator(".lesson .sentence button.cite").first();
     const at = (await cite.textContent())!;
     await cite.click();
     const peek = page.getByRole("region", { name: `Code at ${at}` });
-    await expect(peek).toBeVisible();
-    await expect(peek.locator(".cm-hl-line")).toHaveCount(1);
+    const own = page.locator(".lesson .code .cm-hl-line");
+    await expect(peek.or(own.first())).toBeVisible();
+    if (await peek.count()) await expect(peek.locator(".cm-hl-line")).toHaveCount(1);
+    else await expect(page.getByRole("region", { name: /^Code at / })).toHaveCount(0);
     await expectNoKeyOnScreen(page);
   });
 
@@ -358,6 +370,46 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
     await expect(lesson.locator(".sentence").first()).toBeVisible({ timeout: 30_000 });
     expect(await expectCited(page, lesson, repo, shown())).toBeGreaterThan(0);
     await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("the domain view the agent built cites a node in a file at every step, and drops the node it was not shown", async ({ page }) => {
+    test.setTimeout(3 * 60_000);
+    // `cairn bake` builds the view with the agent when none is kept.
+    const before = calls().length;
+    execFileSync(cairnBin(), ["bake", repo], { env: agentEnv, encoding: "utf8", timeout: 120_000 });
+    const asked = calls().slice(before).filter((c) => c.stdin.includes("BEGIN NODES"));
+    expect(asked.length, "the domain prompt was sent").toBe(1);
+    const listed = [...asked[0]!.stdin.matchAll(/^- (\S+) \| /gm)].map((m) => m[1]!);
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed).not.toContain(UNLISTED_NODE);
+
+    await page.goto(base + "#/domain");
+    await expect(page.locator(".card .name", { hasText: "Fake domain" })).toBeVisible();
+    await page.getByRole("button", { name: /Fake flow/ }).click();
+    const steps = page.getByRole("list", { name: "Steps of Fake flow" }).getByRole("listitem");
+    // One step per listed node the agent cited; the step that cited an unlisted node is gone.
+    await expect(steps).toHaveCount(Math.min(3, listed.length));
+    const body = await page.locator("body").innerText();
+    expect(body).not.toContain(UNLISTED_STEP);
+    expect(await page.locator('a[href*="' + UNLISTED_NODE + '"]').count()).toBe(0);
+    for (const step of await steps.all()) {
+      expect(await step.locator("p").innerText()).toContain(GENERATED);
+      const cites = step.locator(".cites a.cite");
+      expect(await cites.count(), "the step cites a node").toBeGreaterThan(0);
+      for (const c of await cites.all()) {
+        const id = new URL((await c.getAttribute("href"))!.slice(1), "http://x").searchParams.get("id")!;
+        expect(listed, `${id}: a node the prompt listed`).toContain(id);
+        // The file and line are on the chip, not only in a tooltip.
+        const at = (await c.locator(".at").innerText()).trim();
+        const m = at.match(/^(.+):(\d+)$/);
+        expect(m, `citation "${at}" is file:line`).toBeTruthy();
+        const path = join(repo, m![1]!);
+        expect(existsSync(path), `${at}: the file is in the repository`).toBe(true);
+        const lines = readFileSync(path, "utf8").replace(/\n$/, "").split("\n").length;
+        expect(Number(m![2])).toBeGreaterThanOrEqual(1);
+        expect(Number(m![2])).toBeLessThanOrEqual(lines);
+      }
+    }
   });
 
   test("an edit turns a lesson stale, and Write it again asks the agent for a fresh one", async ({ page }) => {

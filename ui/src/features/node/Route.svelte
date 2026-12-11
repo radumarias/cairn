@@ -90,7 +90,7 @@
     {#if node.signature}<pre class="signature">{node.signature}</pre>{/if}
     {#if node.doc}<p class="doc">{node.doc}</p>{/if}
     <!-- A cached explanation shows here. Selecting a node never starts the agent: the reader asks with Explain. -->
-    <NarrationSlot kind="node" id={node.id} generate={false} oncite={(c) => (cited = `${c.file}:${c.line}`)}>
+    <NarrationSlot kind="node" id={node.id} generate={false} oncite={(c) => { cited = `${c.file}:${c.line}`; }}>
       {#snippet fallbackView()}{/snippet}
     </NarrationSlot>
     {#if node.file && node.span}
@@ -101,7 +101,7 @@
           file={node.file}
           firstLine={vs.source.span.start}
           highlight={node.span}
-          oncite={(c) => (cited = `${c.file}:${c.line}`)}
+          oncite={(c) => { cited = `${c.file}:${c.line}`; }}
         />
         {#if vs.source.span.end < node.span.end}
           <p class="muted">The code is cut short: showing lines {vs.source.span.start} to {vs.source.span.end}.</p>

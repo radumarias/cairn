@@ -16,6 +16,18 @@
   const bare = $derived(!!step && noteOnly(step));
   const finished = $derived(!!path && player.done === path.steps.length);
 
+  /** A citation of the lesson that the code view below moved to, for the step it was opened in. */
+  let cited = $state<{ step: string; line: number } | null>(null);
+  const at = $derived(step ? player.place(step) : null);
+  const mark = $derived(cited && step && cited.step === step.id ? { start: cited.line, end: cited.line } : at ? { start: at.start, end: at.end } : null);
+  /** A citation in the lesson moves this step's code view to its line when the line is in view, rather than opening a second one. */
+  function onCite(c: { file: string; line: number }): boolean {
+    const s = player.source;
+    if (!step || !s || s.file !== c.file || c.line < s.span.start || c.line > s.span.end) return false;
+    cited = { step: step.id, line: c.line };
+    return true;
+  }
+
   /** The list mark: a step that was stale on opening keeps "!" until it is answered, though opening it records it read. */
   function markOf(id: string): string {
     const st = player.progress[id];
@@ -86,15 +98,14 @@
           <p>{step.note}</p>
         </section>
       {/if}
-      {#if !bare}<LessonSlot pathId={path.id} {step} nodes={player.nodes} />{/if}
+      {#if !bare}<LessonSlot pathId={path.id} {step} nodes={player.nodes} oncite={onCite} />{/if}
       {#if player.source}
-        {@const at = player.place(step)}
         <div class="code">
           <CodeView
             text={player.source.text}
             file={player.source.file}
             firstLine={player.source.span.start}
-            highlight={at ? { start: at.start, end: at.end } : null}
+            highlight={mark}
           />
         </div>
       {:else if player.sourceError}

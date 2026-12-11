@@ -8,12 +8,17 @@
     oncite,
   }: {
     narration: Schemas["Narration"];
-    /** Called when the reader opens a citation, after the code is shown. */
-    oncite?: (c: Schemas["Citation"]) => void;
+    /**
+     * Called when the reader opens a citation. Return true when the host shows
+     * the cited code itself (its own code view), so no second peek opens here.
+     */
+    oncite?: (c: Schemas["Citation"]) => boolean | void;
   } = $props();
 
   let open = $state<Schemas["Citation"] | null>(null);
   let peek = $state<{ text: string; first: number } | { error: string } | null>(null);
+  /** The host shows the open citation's code itself, so no peek opens here. */
+  let hosted = $state(false);
   let seq = 0;
 
   async function show(c: Schemas["Citation"]) {
@@ -24,8 +29,9 @@
     }
     open = c;
     peek = null;
-    oncite?.(c);
     const mine = ++seq;
+    hosted = oncite?.(c) === true;
+    if (hosted) return;
     try {
       const start = Math.max(1, c.line - PEEK_CONTEXT);
       const s = await get("/api/source", { file: c.file, start, end: c.line + PEEK_CONTEXT });
@@ -51,7 +57,7 @@
     </span>
   {/each}
 </p>
-{#if open}
+{#if open && !hosted}
   <div class="peek" role="region" aria-label="Code at {open.file}:{open.line}">
     <p class="where"><code>{open.file}</code>, line {open.line}</p>
     {#if peek === null}
