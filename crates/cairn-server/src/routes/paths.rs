@@ -98,23 +98,28 @@ fn attach_checkpoints(snap: &Snapshot, paths: &mut [Path]) {
 
 /// The plans of the repository composed over `base`, then `base`'s paths:
 /// plans come first, in the order of their file names.
-fn with_plans(snap: &Snapshot, root: &std::path::Path, base: &Built) -> Built {
+fn with_plans(snap: &Snapshot, root: &std::path::Path, base: &Arc<Built>) -> Arc<Built> {
+    let inputs = read_plans(root);
+    if inputs.is_empty() {
+        // No plans: serve the generated paths as they are, with no second copy.
+        return Arc::clone(base);
+    }
     COMPOSED.fetch_add(1, Ordering::Relaxed);
     let lookup = |id: &NodeId| snap.node(id);
     let curriculum = curriculum(snap, root, &lookup);
     // `Composer` is not `Sync`: one is built here, on this thread.
     let composer = Composer::new(&curriculum, &base.paths);
     let mut paths: Vec<Path> = composer
-        .compose_all(&read_plans(root))
+        .compose_all(&inputs)
         .into_iter()
         .map(|p| p.path)
         .collect();
     attach_checkpoints(snap, &mut paths);
     paths.extend(base.paths.iter().cloned());
-    Built {
+    Arc::new(Built {
         paths,
         nodes: base.nodes.clone(),
-    }
+    })
 }
 
 /// How many times plans were composed since the process began. Read by the
@@ -234,9 +239,9 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
     let built = tokio::task::spawn_blocking(move || {
         // The lock is held across the build, so requests that arrive together
         // build once.
+        let fingerprint = plan_fingerprint(&root, &mut Reads::default());
         let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
         seen.retain(|c| c.snap.strong_count() > 0);
-        let fingerprint = plan_fingerprint(&root, &mut Reads::default());
         let at = match seen.iter().position(|c| c.snap.as_ptr() == Arc::as_ptr(&s)) {
             Some(at) => at,
             None => {
@@ -252,7 +257,7 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
         match &c.full {
             Some((f, full)) if *f == fingerprint => Arc::clone(full),
             _ => {
-                let full = Arc::new(with_plans(&s, &root, &c.base));
+                let full = with_plans(&s, &root, &c.base);
                 c.full = Some((fingerprint, Arc::clone(&full)));
                 full
             }
