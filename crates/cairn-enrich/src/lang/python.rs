@@ -2,7 +2,9 @@
 //!
 //! Classes become [`NodeKind::Struct`], functions inside a class
 //! [`NodeKind::Method`], other functions [`NodeKind::Function`], and a function
-//! or method named `test_*` [`NodeKind::Test`]. A signature keeps the
+//! or method named `test`, `test_*` or `testX` [`NodeKind::Test`] when it is a
+//! module-level function (the file is not known here) or a method of a test
+//! class (`TestX`, `XTests`, or a subclass of a `TestCase`). A signature keeps the
 //! decorators; a doc is the definition's docstring.
 
 use cairn_core::{NodeKind, Span};
@@ -60,10 +62,7 @@ impl Language for Python {
                     _ => (child, child),
                 };
                 let inner_scope = match def.kind() {
-                    "class_definition" => Scope::Class(
-                        def.child_by_field_name("name")
-                            .is_some_and(|n| text(n, src).starts_with("Test")),
-                    ),
+                    "class_definition" => Scope::Class(is_test_class(def, src)),
                     "function_definition" => Scope::Function,
                     _ => scope,
                 };
@@ -144,6 +143,22 @@ fn symbol(def: SyntaxNode<'_>, outer: SyntaxNode<'_>, scope: Scope, src: &[u8]) 
         signature: signature(def, outer, src),
         doc: docstring.map(|d| d.0),
     })
+}
+
+/// A class pytest or unittest collects: `TestX`, `XTest`, `XTests`, or one that
+/// inherits from something named `TestCase`.
+fn is_test_class(class: SyntaxNode<'_>, src: &[u8]) -> bool {
+    let name = class
+        .child_by_field_name("name")
+        .map_or("", |n| text(n, src));
+    let by_name = name.strip_prefix("Test").is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(|c: char| c.is_uppercase() || c == '_')
+    }) || name.ends_with("Test")
+        || name.ends_with("Tests");
+    by_name
+        || class
+            .child_by_field_name("superclasses")
+            .is_some_and(|b| text(b, src).contains("TestCase"))
 }
 
 /// `test_x`, `test`, `testX`: what pytest and unittest collect.
@@ -228,14 +243,16 @@ fn clean_doc(raw: &str) -> String {
     let indent = rest
         .iter()
         .filter(|l| !l.trim().is_empty())
-        .map(|l| l.len() - l.trim_start().len())
+        .map(|l| l.chars().take_while(|c| c.is_whitespace()).count())
         .min()
         .unwrap_or(0);
     let mut out = vec![first];
-    out.extend(
-        rest.iter()
-            .map(|l| l.get(indent..).unwrap_or("").trim_end()),
-    );
+    out.extend(rest.iter().map(|l| {
+        l.char_indices()
+            .nth(indent)
+            .map_or("", |(i, _)| &l[i..])
+            .trim_end()
+    }));
     out.join("\n").trim_matches('\n').trim().to_owned()
 }
 
@@ -372,6 +389,12 @@ if True:
         assert_eq!(find(&o, "inner").kind, NodeKind::Function);
         // Not a test: a method of a class that is not a test class.
         assert_eq!(find(&o, "test_connection").kind, NodeKind::Method);
+        let o = outline(
+            "class FooTests:\n    def test_a(self): ...\nclass P(unittest.TestCase):\n    def test_b(self): ...\nclass Testimonial:\n    def test_c(self): ...\n",
+        );
+        assert_eq!(find(&o, "test_a").kind, NodeKind::Test);
+        assert_eq!(find(&o, "test_b").kind, NodeKind::Test);
+        assert_eq!(find(&o, "test_c").kind, NodeKind::Method);
     }
 
     #[test]
