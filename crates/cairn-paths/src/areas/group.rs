@@ -21,7 +21,7 @@ const IMPURE_SHARE: u64 = 5;
 const STRONG_SHARE: u64 = 2;
 
 /// A group is small when it holds less than this share (as 1 / N) of the
-/// code: half of what each area would hold if there were [`MAX_AREAS`] equal ones.
+/// nodes: half of what each area would hold if there were [`MAX_AREAS`] equal ones.
 const SMALL_SHARE: u64 = 2 * MAX_AREAS as u64;
 
 /// Community counts of the code nodes in each item's subtree, keyed by item.
@@ -66,9 +66,18 @@ fn openable(tree: &Hierarchy, unit: &Unit) -> Option<usize> {
     }
 }
 
-/// Whether any item of the unit holds code or test code.
-fn unit_has_code(tree: &Hierarchy, unit: &Unit) -> bool {
+/// Whether a unit stands on its own rather than folding into the code beside
+/// it: it holds code or test code, it is no small part of the repository (a
+/// large docs tree), or the repository has no code at all.
+fn unit_is_major(tree: &Hierarchy, unit: &[usize]) -> bool {
     unit.iter().any(|&i| has_code(tree.item_at(i)))
+        || unit
+            .iter()
+            .map(|&i| u64::from(tree.size_at(i)))
+            .sum::<u64>()
+            * SMALL_SHARE
+            >= u64::from(tree.size_at(0))
+        || !has_code(tree.item_at(0))
 }
 
 fn unit_size(tree: &Hierarchy, unit: &Unit) -> u64 {
@@ -122,22 +131,22 @@ fn open(graph: &Graph, tree: &Hierarchy, units: &mut Vec<Unit>, at: usize) {
 /// Cuts the tree into units that together hold every code node, at most
 /// [`MAX_UNITS`] of them.
 ///
-/// The largest openable unit with code is opened until there are
-/// [`MAX_AREAS`] units with code;
-/// then the most impure one (by graphify's communities) while it is impure
-/// enough and its children fit. Files are never opened.
+/// The largest openable unit that stands on its own (see [`unit_is_major`])
+/// is opened until there are [`MAX_AREAS`] such units; then the most impure
+/// one (by graphify's communities) while it is impure enough and its children
+/// fit. Files are never opened.
 pub(crate) fn cut(graph: &Graph, tree: &Hierarchy) -> Vec<Unit> {
     let mut units: Vec<Unit> = vec![vec![0]];
-    // Units with no code (manifests, CI files) fold into code later, so they
-    // do not count towards the areas the first openings aim for, and only
-    // code is opened here: opening `docs/` adds no area. A repository with
-    // no code at all (docs only) counts and opens every unit.
-    let code_only = unit_has_code(tree, &units[0]);
-    let counts = |unit: &Unit| !code_only || unit_has_code(tree, unit);
-    while units.iter().filter(|u| counts(u)).count() < MAX_AREAS && units.len() < MAX_UNITS {
+    // Small units with no code (manifests, CI files) fold into code later, so
+    // they do not count towards the areas the first openings aim for, and are
+    // not opened here.
+    let major = |unit: &[usize]| unit_is_major(tree, unit);
+    while units.iter().filter(|u| major(u)).count() < MAX_AREAS && units.len() < MAX_UNITS {
         let best = (0..units.len())
-            .filter(|&k| counts(&units[k]))
+            .filter(|&k| major(&units[k]))
             .filter_map(|k| openable(tree, &units[k]).map(|i| (k, i)))
+            // Opening a docs section into its small files adds no area.
+            .filter(|&(_, i)| tree.child_indices(i).into_iter().any(|c| major(&[c])))
             .max_by(|&(_, a), &(_, b)| tree.size_at(a).cmp(&tree.size_at(b)).then(b.cmp(&a)));
         let Some((at, _)) = best else { break };
         open(graph, tree, &mut units, at);
@@ -160,9 +169,9 @@ struct Group {
     units: Vec<usize>,
     size: u64,
     hist: BTreeMap<u32, u64>,
-    /// Whether any of its files is code or test code, not only config,
-    /// docs, infra or data.
-    code: bool,
+    /// Whether it stands on its own (see [`unit_is_major`]); a minor group
+    /// folds into the nearest major one before any other merge.
+    major: bool,
 }
 
 /// Merges units into groups, returned as lists of unit positions (indices into
@@ -170,10 +179,10 @@ struct Group {
 ///
 /// Affinity of two groups: the community mass they share (per community, the
 /// smaller count) plus the graph edges between them, `contains` and `method`
-/// left out. A group is small below 1 / [`SMALL_SHARE`] of the code, and a
+/// left out. A group is small below 1 / [`SMALL_SHARE`] of the nodes, and a
 /// stray when it is small and has no affinity to any other group.
 ///
-/// 1. A unit with no code (a manifest, a CI file) joins the code nearest to
+/// 1. A small unit with no code (a manifest, a CI file) joins the code nearest to
 ///    it in the module tree, so it never names or makes an area.
 /// 2. Down to [`MAX_AREAS`] groups, the merging rolls up the module tree: a
 ///    pair inside the deepest directory or package goes first; at that depth
@@ -183,7 +192,7 @@ struct Group {
 ///    tree; then the best-coupled pair merges while its affinity covers at
 ///    least half of its smaller group.
 ///
-/// No merge makes a group of more than half the code while another pair
+/// No merge makes a group of more than half the nodes while another pair
 /// could merge instead. Crates of a workspace call each other everywhere and
 /// would otherwise fold into one area, while small files tied to nothing
 /// (a `tsconfig.json`) would keep areas of their own (#73).
@@ -216,7 +225,7 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<
             units: vec![k],
             size: unit_size(tree, u),
             hist: unit_histogram(graph, tree, u),
-            code: unit_has_code(tree, u),
+            major: unit_is_major(tree, u),
         })
         .collect();
 
@@ -234,9 +243,10 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<
     let too_big = |size: u64| size * 2 > total;
     let small = |size: u64| size * SMALL_SHARE < total;
 
-    // Manifests, CI files and other code-free units go with the code beside them.
-    if groups.iter().any(|g| g.code) {
-        while let Some(f) = (0..groups.len()).find(|&g| !groups[g].code) {
+    // Manifests, CI files and other small code-free units go with the code
+    // beside them.
+    if groups.iter().any(|g| g.major) {
+        while let Some(f) = (0..groups.len()).find(|&g| !groups[g].major) {
             let pair = nearest_to(tree, &chains, &groups, f, true, too_big);
             join(&mut groups, &mut edges, pair);
         }
@@ -261,7 +271,7 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<
         let stray: Vec<bool> = (0..n)
             .map(|g| small(groups[g].size) && (0..n).all(|o| aff[g][o] == 0))
             .collect();
-        // Pairs that stay within half the code, when there are any.
+        // Pairs that stay within half the nodes, when there are any.
         let capped = (0..n).any(|a| (a + 1..n).any(|b| !too_big(groups[a].size + groups[b].size)));
         let allowed = |a: usize, b: usize| !capped || !too_big(groups[a].size + groups[b].size);
         let tiny = |a: usize, b: usize| small(groups[a].size) || small(groups[b].size);
@@ -376,9 +386,9 @@ fn anchor<'a>(chains: &'a [Vec<usize>], group: &Group) -> &'a [usize] {
 }
 
 /// Group `small` and the group nearest to it in the module tree, the lower
-/// index first. Without `code` (a stray), joins that keep the group within
-/// half the code (`too_big`) come first while there are any. With `code` (a
-/// code-free unit, tiny), groups with code come first, so it never makes an
+/// index first. Without `fold` (a stray), joins that keep the group within
+/// half the nodes (`too_big`) come first while there are any. With `fold` (a
+/// small code-free unit), major groups come first, so it never makes an
 /// area on its own and stays beside its own code. Then the deepest
 /// common ancestor of any two of their units, and a group that sits inside it
 /// before one spread above it, the nearest first. Among the rest, the largest
@@ -390,7 +400,7 @@ fn nearest_to(
     chains: &[Vec<usize>],
     groups: &[Group],
     small: usize,
-    code: bool,
+    fold: bool,
     too_big: impl Fn(u64) -> bool,
 ) -> (usize, usize) {
     // The deepest item shared by a unit of `g` and a unit of `small`, as its
@@ -407,7 +417,7 @@ fn nearest_to(
         }
         best
     };
-    // A group the join keeps within half the code, when there is one; groups
+    // A group the join keeps within half the nodes, when there is one; groups
     // with code when asked; the deepest shared item; then a group that sits
     // inside that item before one spread above it, the nearest first.
     let any_fits =
@@ -418,8 +428,8 @@ fn nearest_to(
         (
             // A code-free unit is tiny and belongs beside its code: for it
             // the tree comes before the cap.
-            code || !any_fits || !too_big(groups[g].size + groups[small].size),
-            code && groups[g].code,
+            fold || !any_fits || !too_big(groups[g].size + groups[small].size),
+            fold && groups[g].major,
             depth,
             at >= depth,
             // Inside: the shallowest anchor sits nearest; above: the deepest.
@@ -455,7 +465,7 @@ fn join(groups: &mut Vec<Group>, edges: &mut Vec<Vec<u64>>, (a, b): (usize, usiz
     ga.units.extend(gb.units);
     ga.units.sort_unstable();
     ga.size += gb.size;
-    ga.code |= gb.code;
+    ga.major |= gb.major;
     for (c, x) in gb.hist {
         *ga.hist.entry(c).or_insert(0) += x;
     }

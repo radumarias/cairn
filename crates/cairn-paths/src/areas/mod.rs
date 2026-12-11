@@ -18,9 +18,9 @@
 //!    opened.
 //! 2. Units merge into at most [`MAX_AREAS`] areas, rolled up along the
 //!    module tree: inside the deepest directory or package first, and there
-//!    by shared community mass and the edges between them. A unit with no code
-//!    (a manifest) goes with the code beside it, a small unit tied to nothing
-//!    takes no area of its own, and no area grows past half the code while
+//!    by shared community mass and the edges between them. A small unit with
+//!    no code (a manifest) goes with the code beside it, a small unit tied to nothing
+//!    takes no area of its own, and no area grows past half the nodes while
 //!    another merge is possible. Then, while pairs are strongly coupled, on
 //!    towards [`MIN_AREAS`]. Fewer than five areas happen only when the
 //!    repository has fewer than five files with code or nothing else can be

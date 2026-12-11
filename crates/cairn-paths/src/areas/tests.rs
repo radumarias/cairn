@@ -639,7 +639,7 @@ fn real_workspace() -> (GraphJson, BTreeSet<String>) {
     (j, packages)
 }
 
-/// On a workspace like the real one, no area holds more than half the code,
+/// On a workspace like the real one, no area holds more than half the nodes,
 /// none is named after a config file, and the areas roll up along the crate
 /// tree: no crate is split between areas (#73).
 #[test]
@@ -743,7 +743,7 @@ fn code_free_files_do_not_stop_the_cut() {
     }
 }
 
-/// A stray never pushes the group it joins past half the code while another
+/// A stray never pushes the group it joins past half the nodes while another
 /// group could take it.
 #[test]
 fn a_stray_does_not_push_an_area_past_half() {
@@ -809,6 +809,16 @@ fn a_large_docs_tree_does_not_use_up_the_cut() {
         "{n} areas: {}",
         dump(&areas)
     );
+    // The docs are too large to fold into the little code there is.
+    let total: u32 = areas.areas.iter().map(|a| a.size).sum();
+    for a in &areas.areas {
+        assert!(
+            a.size * 2 <= total,
+            "{} holds {} of {total}",
+            a.name,
+            a.size
+        );
+    }
 }
 
 /// A repository with no code at all (docs only) is still cut into areas.
@@ -828,7 +838,7 @@ fn a_docs_only_repository_still_has_areas() {
 }
 
 /// A crate's manifest stays with its crate even when that crate is near
-/// half the code.
+/// half the nodes.
 #[test]
 fn a_manifest_stays_with_its_crate_near_half() {
     let mut j = GraphJson::new();

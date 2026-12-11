@@ -76,3 +76,9 @@ it("strips only real HTML tags and decodes entities and strikethrough", () => {
   expect(firstParagraph("Fast &mdash; &copy; 2024 &#x27;q&#39; &bogus;.")).toBe("Fast \u2014 \u00a9 2024 'q' &bogus;.");
   expect(firstParagraph("This is ~~old~~ new.")).toBe("This is old new.");
 });
+
+it("keeps a leading link's text, prose after a comment and parentheses in links", () => {
+  expect(firstParagraph("[Cairn](https://cairn.dev)\nteaches a codebase.")).toBe("Cairn teaches a codebase.");
+  expect(firstParagraph("<!-- badges -->Cairn teaches a codebase.\n\nMore.")).toBe("Cairn teaches a codebase.");
+  expect(firstParagraph("Uses [Leiden](https://en.wikipedia.org/wiki/Leiden_(algorithm)) clustering.")).toBe("Uses Leiden clustering.");
+});

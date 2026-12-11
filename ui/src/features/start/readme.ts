@@ -41,8 +41,20 @@ export function firstParagraph(markdown: string): string {
       continue;
     }
     if (line.startsWith("<!--")) {
-      if (paragraph.length) break;
-      comment = !line.includes("-->", 4);
+      const end = line.indexOf("-->", 4);
+      if (end < 0) {
+        if (paragraph.length) break;
+        comment = true;
+        continue;
+      }
+      // A comment closed on its line: what follows it is read as the line.
+      const rest = line.slice(end + 3).trim();
+      if (!rest) {
+        if (paragraph.length) break;
+        continue;
+      }
+      lines[i] = rest;
+      i--;
       continue;
     }
     if (line === "") {
@@ -63,10 +75,10 @@ export function firstParagraph(markdown: string): string {
       paragraph.length = 0;
       continue;
     }
-    // Before a paragraph: indented code, and lines of only images and links
-    // (a row of badges).
+    // Before a paragraph: indented code, and lines of only images (a row of
+    // badges, linked or not).
     if (!paragraph.length && /^( {4}|\t)/.test(raw)) continue;
-    if (!paragraph.length && !/[\p{L}\p{N}]/u.test(line.replace(IMAGE, "").replace(LINK, ""))) continue;
+    if (!paragraph.length && !/[\p{L}\p{N}]/u.test(line.replace(IMAGE, "").replace(LINK, "$1"))) continue;
     if (htmlBlock(line)) {
       if (paragraph.length) break;
       block = true;
@@ -90,8 +102,9 @@ function htmlBlock(line: string): boolean {
   );
 }
 
-const IMAGE = /!\[[^\]]*\](\([^)]*\)|\[[^\]]*\])/g;
-const LINK = /\[([^\]]*)\](\([^)]*\)|\[[^\]]*\])/g;
+// A link target may hold one level of parentheses (`wiki/Leiden_(algorithm)`).
+const IMAGE = /!\[[^\]]*\](\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])/g;
+const LINK = /\[([^\]]*)\](\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])/g;
 
 /** Lines that are not prose: headings, lists, quotes, tables, rules, link definitions. */
 function skipped(line: string): boolean {
@@ -128,8 +141,8 @@ const TAG = new RegExp(`(?<!\\w)<${NAMES}(?:\\s[^<>]*)?/?>|</${NAMES}\\s*>`, "gi
 /** Inline Markdown to plain text. Code spans keep their text as written. */
 function plain(text: string): string {
   // Escaped characters are kept aside, as private-use characters, so no rule
-  // reads them as markup; a README that uses such characters itself only
-  // loses the backslashes.
+  // reads them as markup. In a README that uses such characters itself the
+  // escapes are only unescaped, and may then be read as markup.
   const kept: string[] = [];
   const own = /[\ue000-\uf8ff]/.test(text);
   const keep = (_: string, c: string) => (own ? c : String.fromCharCode(0xe000 + kept.push(c) - 1));
