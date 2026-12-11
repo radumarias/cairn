@@ -738,7 +738,7 @@ The spec passes with the real graphify 0.9.128 and with the stand-in
   is neither read as a plan nor blocks a later pin), flushes it, gives it the old
   file's mode (and owner, where allowed), renames it over the plan and flushes the
   directory; a link at the plan's path is replaced, not written through, and
-  leftovers of an interrupted pin are removed first. A plan its user cannot
+  leftovers of an interrupted pin (older than ten minutes) are removed first. A plan its user cannot
   write, or marked read-only, is refused, as `fs::write` refused it before. Tests: `replace_file_renames_a_new_file_into_place`,
   `replace_file_leaves_the_target_alone_and_cleans_up_when_it_cannot`,
   `pin_refuses_a_read_only_plan`.

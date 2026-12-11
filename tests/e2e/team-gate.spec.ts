@@ -203,6 +203,8 @@ test.describe("Teams gate on rust-notes: a plan from commit to team view, with n
     const tour = page.getByRole("region", { name: `Tour: ${PLAN.title}` });
     await expect(tour.getByText(/^Step 1 of \d+/)).toBeVisible();
     await expect(tour.getByRole("region", { name: "From your team" })).toContainText("This plan takes about an hour.");
+    // Showing the step recorded it; the player below carries on after it.
+    await expect.poll(async () => (await progress(page)).map((p) => p.step)).toEqual([served.steps[0]!.id]);
   });
 
   test("the plan is first on #/paths, under From your team, and Start here links it", async ({ page }) => {

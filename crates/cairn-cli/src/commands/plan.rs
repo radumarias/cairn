@@ -413,8 +413,12 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
     // The file is replaced, which needs the directory's permission, not the
     // file's: refuse a plan its user could not have written, as `fs::write`
     // did, and one marked read-only.
-    let writable = fs::OpenOptions::new().write(true).open(&path).is_ok();
-    if meta.permissions().readonly() || !writable {
+    let denied = match fs::OpenOptions::new().write(true).open(&path) {
+        Ok(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => true,
+        Err(e) => return Err(e).with_context(|| format!("cannot open {rel} for writing")),
+    };
+    if meta.permissions().readonly() || denied {
         bail!("{rel} is read-only; not pinning");
     }
     replace_file(&path, updated.as_bytes(), &meta).with_context(|| {
@@ -441,13 +445,16 @@ fn replace_file(path: &Path, bytes: &[u8], old: &fs::Metadata) -> std::io::Resul
     remove_leftovers(dir, &name);
     let (tmp, mut f) = new_beside(dir, &name)?;
     let written = (|| {
-        f.write_all(bytes)?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt;
-            // Best effort: only root may give a file away.
-            let _ = std::os::unix::fs::fchown(&f, Some(old.uid()), Some(old.gid()));
+            use std::os::unix::fs::{MetadataExt, fchown};
+            // Best effort: only root may give a file away, but a member of
+            // the plan's group may still give it that group.
+            if fchown(&f, Some(old.uid()), Some(old.gid())).is_err() {
+                let _ = fchown(&f, None, Some(old.gid()));
+            }
         }
+        f.write_all(bytes)?;
         f.set_permissions(old.permissions())?;
         f.sync_all()?;
         fs::rename(&tmp, path)?;
@@ -471,8 +478,13 @@ fn tmp_prefix(name: &str) -> String {
     format!(".{name}.pin-")
 }
 
+/// How old a temporary file must be before it counts as left behind, so a pin
+/// running at the same time keeps its own.
+const LEFTOVER_AGE: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// Removes the temporary files an interrupted pin of `name` left in `dir`:
-/// regular files only, never a link, and only names `new_beside` makes.
+/// regular files only, never a link, only names `new_beside` makes, and only
+/// those older than [`LEFTOVER_AGE`].
 fn remove_leftovers(dir: &Path, name: &str) {
     let prefix = tmp_prefix(name);
     let Ok(entries) = fs::read_dir(dir) else {
@@ -481,9 +493,16 @@ fn remove_leftovers(dir: &Path, name: &str) {
     for e in entries.flatten() {
         let file = e.file_name();
         let file = file.to_string_lossy();
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= LEFTOVER_AGE);
         if file.starts_with(&prefix)
             && file.ends_with(".tmp")
             && e.file_type().is_ok_and(|t| t.is_file())
+            && old
         {
             let _ = fs::remove_file(e.path());
         }
@@ -506,11 +525,12 @@ fn new_beside(dir: &Path, name: &str) -> std::io::Result<(std::path::PathBuf, fs
             tmp_prefix(name),
             std::process::id()
         ));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-        {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // Readable by its owner only until it gets the plan's own mode.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&tmp) {
             Ok(f) => return Ok((tmp, f)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
             Err(e) => return Err(e),
@@ -628,6 +648,16 @@ mod tests {
         // name, another plan's leftover and other files stay.
         let leftover = dir.path().join(".a.toml.pin-1-0000beef-0.tmp");
         fs::write(&leftover, "half").unwrap();
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(&leftover)
+            .unwrap()
+            .set_modified(hour_ago)
+            .unwrap();
+        // A pin running now keeps its file.
+        let running = dir.path().join(".a.toml.pin-3-0000beef-0.tmp");
+        fs::write(&running, "busy").unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
         let target = elsewhere.path().join("t");
         fs::write(&target, "keep").unwrap();
@@ -655,6 +685,7 @@ mod tests {
             "a.toml".to_owned(),
             "hard".to_owned(),
             ".a.toml.pin-2-0000beef-0.tmp".to_owned(),
+            ".a.toml.pin-3-0000beef-0.tmp".to_owned(),
             ".b.toml.pin-1-0000beef-0.tmp".to_owned(),
         ];
         want.sort();
