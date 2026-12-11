@@ -1,7 +1,9 @@
 //! `cairn doctor`: diagnose the setup. Needs no graphify to run.
 
-use std::path::Path;
-use std::time::SystemTime;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, SystemTime};
 
 use cairn_agent::{Detection, Status};
 use cairn_graph::engine;
@@ -17,9 +19,36 @@ pub struct Report {
     pub ok: bool,
 }
 
-/// Diagnoses graphify and the graph of `repo`.
-pub fn diagnose(repo: &Path) -> Report {
+/// Where to get uv.
+const UV_INSTALL_URL: &str = "https://docs.astral.sh/uv/";
+/// How long `uv tool dir --bin` may take.
+const UV_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Diagnoses the machine (graphify, uv, agents) and then a repository.
+///
+/// `repo` is the explicit path, always checked. With `None`, `.` is checked
+/// only when it looks like a repository Cairn has seen: it holds graphify's
+/// output directory or `.cairn/`.
+pub fn diagnose(repo: Option<&Path>) -> Report {
     let mut text = String::new();
+    let mut ok = machine(&mut text);
+    let repo = match repo {
+        Some(p) => Some(p),
+        None => Some(Path::new(".")).filter(|p| looks_like_repo(p)),
+    };
+    if let Some(repo) = repo {
+        ok &= repository(repo, &mut text);
+    }
+    Report { text, ok }
+}
+
+/// True when `dir` holds graphify's output directory or `.cairn/`.
+fn looks_like_repo(dir: &Path) -> bool {
+    out_dir(dir).is_dir() || dir.join(".cairn").is_dir()
+}
+
+/// The graphify, uv and agents sections. False when graphify is unusable.
+fn machine(text: &mut String) -> bool {
     let mut ok = true;
     let mut line = |s: String| {
         text.push_str(&s);
@@ -27,7 +56,27 @@ pub fn diagnose(repo: &Path) -> Report {
     };
 
     line("graphify".into());
+    let uv = probe_uv();
     match engine::locate() {
+        Err(cairn_core::Error::EngineMissing) => {
+            ok = false;
+            match installed_in_uv(&uv) {
+                Some((dir, exe)) => {
+                    line(format!(
+                        "  [fail] graphify is installed in {} but that directory is not on PATH",
+                        dir.display()
+                    ));
+                    line("         run `uv tool update-shell` and open a new terminal, or".into());
+                    line(format!("         set CAIRN_GRAPHIFY_BIN={}", exe.display()));
+                }
+                None => {
+                    line(format!("  [fail] {}", cairn_core::Error::EngineMissing));
+                    if matches!(uv, Uv::Missing) {
+                        line(format!("         uv is not installed: {UV_INSTALL_URL}"));
+                    }
+                }
+            }
+        }
         Err(e) => {
             ok = false;
             line(format!("  [fail] {e}"));
@@ -53,13 +102,98 @@ pub fn diagnose(repo: &Path) -> Report {
         }
     }
 
+    line("uv".into());
+    match &uv {
+        Uv::Missing => line(format!(
+            "  [info] not found; it installs graphify ({UV_INSTALL_URL})"
+        )),
+        Uv::Failed(why) => line(format!("  [warn] {why}")),
+        Uv::BinDir(dir) => line(format!("  [ok]   tool executables go to {}", dir.display())),
+    }
+
+    line("agents".into());
+    for l in agent_lines(&detect_agents()) {
+        line(l);
+    }
+    // No agent is not a failure: everything but the prose works without one.
+    ok
+}
+
+/// What `uv tool dir --bin` said.
+#[derive(Debug)]
+enum Uv {
+    /// No `uv` could be started.
+    Missing,
+    /// uv ran but gave no directory.
+    Failed(String),
+    /// The directory uv puts tool executables in.
+    BinDir(PathBuf),
+}
+
+/// Runs `uv tool dir --bin` with the user's own environment, since the answer
+/// depends on `UV_TOOL_BIN_DIR`, `UV_TOOL_DIR`, `XDG_BIN_HOME` and
+/// `XDG_DATA_HOME`. A read-only query; doctor never installs anything.
+fn probe_uv() -> Uv {
+    let spawned = Command::new("uv")
+        .args(["tool", "dir", "--bin"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Uv::Missing,
+        Err(e) => return Uv::Failed(format!("could not run uv: {e}")),
+    };
+    let deadline = Instant::now() + UV_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Uv::Failed("`uv tool dir --bin` did not answer in time".into());
+            }
+            Err(e) => return Uv::Failed(format!("could not run uv: {e}")),
+        }
+    };
+    let mut out = String::new();
+    if let Some(mut pipe) = child.stdout.take() {
+        let _ = pipe.read_to_string(&mut out);
+    }
+    let dir = out.trim();
+    if status.success() && !dir.is_empty() {
+        Uv::BinDir(PathBuf::from(dir))
+    } else {
+        Uv::Failed("`uv tool dir --bin` failed; is this uv too old?".into())
+    }
+}
+
+/// The uv tool directory and the graphify executable in it, when there is one.
+fn installed_in_uv(uv: &Uv) -> Option<(&Path, PathBuf)> {
+    let Uv::BinDir(dir) = uv else { return None };
+    ["graphify", "graphify.exe"]
+        .iter()
+        .map(|n| dir.join(n))
+        .find(|p| p.is_file())
+        .map(|exe| (dir.as_path(), exe))
+}
+
+/// The config and graph sections for `repo`. False when `repo` is not a
+/// directory or its config does not load.
+fn repository(repo: &Path, text: &mut String) -> bool {
+    let mut ok = true;
+    let mut line = |s: String| {
+        text.push_str(&s);
+        text.push('\n');
+    };
     if !repo.is_dir() {
-        ok = false;
         line(format!(
             "repository {}\n  [fail] not a directory",
             repo.display()
         ));
-        return Report { text, ok };
+        return false;
     }
     if let Err(e) = crate::config::Config::load(repo) {
         ok = false;
@@ -80,13 +214,7 @@ pub fn diagnose(repo: &Path) -> Report {
             _ => line("  [ok]   up to date".into()),
         },
     }
-
-    line("agents".into());
-    for l in agent_lines(&detect_agents()) {
-        line(l);
-    }
-    // No agent is not a failure: everything but the prose works without one.
-    Report { text, ok }
+    ok
 }
 
 /// Asks every known agent CLI where it stands. Never fails: a runtime that

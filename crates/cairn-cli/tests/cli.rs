@@ -341,3 +341,176 @@ fn serve_rejects_a_bad_dev_url() {
         assert!(!repo.path().join("graphify-calls.log").exists(), "{dev}");
     }
 }
+
+// ---- `cairn doctor` checks the machine ----
+
+/// A fake `uv` in `dir` whose `uv tool dir --bin` prints `$UV_TOOL_BIN_DIR`, or `default`.
+fn fake_uv(dir: &Path, default: &Path) {
+    let script = format!(
+        "#!/bin/sh\n[ \"$1 $2 $3\" = \"tool dir --bin\" ] || exit 2\necho \"${{UV_TOOL_BIN_DIR:-{}}}\"\n",
+        default.display()
+    );
+    let uv = dir.join("uv");
+    std::fs::write(&uv, script).unwrap();
+    std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `cairn` with no `CAIRN_GRAPHIFY_BIN` and exactly `path_dirs` on `PATH`.
+fn cairn_on_path(path_dirs: &[&Path]) -> Command {
+    let mut cmd = Command::cargo_bin("cairn").unwrap();
+    cmd.env_remove("GRAPHIFY_OUT")
+        .env_remove("CAIRN_GRAPHIFY_BIN")
+        .env_remove("UV_TOOL_BIN_DIR")
+        .env("PATH", std::env::join_paths(path_dirs).unwrap());
+    cmd
+}
+
+#[test]
+fn doctor_without_path_checks_only_the_machine_outside_a_repository() {
+    let bins = tempfile::tempdir().unwrap();
+    fake(bins.path(), "0.9.128");
+    let empty = tempfile::tempdir().unwrap();
+    let out = cairn_on_path(&[bins.path()])
+        .arg("doctor")
+        .current_dir(empty.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains("graphify") && text.contains("agents"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("graph for") && !text.contains("config"),
+        "{text}"
+    );
+}
+
+#[test]
+fn doctor_without_path_checks_a_repository_it_has_seen() {
+    let bins = tempfile::tempdir().unwrap();
+    fake(bins.path(), "0.9.128");
+    for marker in ["graphify-out", "renamed-out", ".cairn"] {
+        let repo = repo();
+        let _ = std::fs::remove_dir_all(repo.path().join("graphify-out"));
+        let mut cmd = cairn_on_path(&[bins.path()]);
+        cmd.arg("doctor").current_dir(repo.path());
+        if marker == "renamed-out" {
+            cmd.env("GRAPHIFY_OUT", marker);
+        }
+        std::fs::create_dir(repo.path().join(marker)).unwrap();
+        if marker != ".cairn" {
+            std::fs::write(repo.path().join(marker).join("graph.json"), GRAPH).unwrap();
+        }
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        let new = repo.path().join("src/new.rs");
+        std::fs::write(&new, "fn x() {}").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&new)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let out = cmd.output().unwrap();
+        let text = stdout(&out);
+        assert!(text.contains("graph for"), "{marker}: {text}");
+        if marker == ".cairn" {
+            assert!(
+                text.contains("no ") && text.contains("graph.json"),
+                "{text}"
+            );
+        } else {
+            assert!(text.contains("stale"), "{marker}: {text}");
+        }
+    }
+}
+
+#[test]
+fn doctor_finds_graphify_that_uv_installed_off_path() {
+    let uv_dir = tempfile::tempdir().unwrap();
+    let uv_bin = tempfile::tempdir().unwrap();
+    let graphify = fake(uv_bin.path(), "0.9.128");
+    fake_uv(uv_dir.path(), uv_bin.path());
+    let empty = tempfile::tempdir().unwrap();
+    let out = cairn_on_path(&[uv_dir.path()])
+        .arg("doctor")
+        .current_dir(empty.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stdout(&out));
+    let text = stdout(&out);
+    assert!(text.contains("uv tool update-shell"), "{text}");
+    assert!(
+        text.contains(&format!("CAIRN_GRAPHIFY_BIN={}", graphify.display())),
+        "{text}"
+    );
+    // Only a message: a command still refuses to use that graphify.
+    let repo = repo();
+    let out = cairn_on_path(&[uv_dir.path()])
+        .arg("build")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(!repo.path().join("graphify-calls.log").exists());
+}
+
+#[test]
+fn doctor_runs_uv_with_the_users_environment() {
+    let uv_dir = tempfile::tempdir().unwrap();
+    let custom = tempfile::tempdir().unwrap();
+    let graphify = fake(custom.path(), "0.9.128");
+    fake_uv(uv_dir.path(), Path::new("/nonexistent"));
+    let out = cairn_on_path(&[uv_dir.path()])
+        .env("UV_TOOL_BIN_DIR", custom.path())
+        .arg("doctor")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(
+        stdout(&out).contains(&format!("CAIRN_GRAPHIFY_BIN={}", graphify.display())),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn doctor_without_graphify_or_uv_says_how_to_install_both() {
+    let empty = tempfile::tempdir().unwrap();
+    let out = cairn_on_path(&[empty.path()])
+        .arg("doctor")
+        .current_dir(empty.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    let text = stdout(&out);
+    assert!(text.contains("https://docs.astral.sh/uv/"), "{text}");
+    assert!(text.contains(GRAPHIFY_INSTALL_COMMAND), "{text}");
+    assert!(!text.contains("update-shell"), "{text}");
+}
+
+#[test]
+fn doctor_keeps_exit_3_for_bad_paths_and_configs() {
+    let bins = tempfile::tempdir().unwrap();
+    fake(bins.path(), "0.9.128");
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let out = cairn_on_path(&[bins.path()])
+        .arg("doctor")
+        .arg(file.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stdout(&out).contains("not a directory"));
+
+    let repo = repo();
+    std::fs::create_dir(repo.path().join(".cairn")).unwrap();
+    std::fs::write(repo.path().join(".cairn/config.toml"), "bad = 1").unwrap();
+    let out = cairn_on_path(&[bins.path()])
+        .arg("doctor")
+        .current_dir(repo.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stdout(&out).contains("config.toml"), "{}", stdout(&out));
+}
