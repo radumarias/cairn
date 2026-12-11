@@ -53,8 +53,11 @@ export function steps({ report, paths }: ProgressData): StepRef[] {
   );
 }
 
-export const staleSteps = (d: ProgressData): StepRef[] =>
-  steps(d).filter((s) => s.state === "stale");
+/** Stale steps, each once: a step can stand in a plan and in a generated path, and the first path lists it. */
+export const staleSteps = (d: ProgressData): StepRef[] => {
+  const seen = new Set<string>();
+  return steps(d).filter((s) => s.state === "stale" && !seen.has(s.stepId) && seen.add(s.stepId));
+};
 
 /** Where Continue goes: the first stale step, else the first step not yet read or failed; null when all are done. */
 export function continueStep(d: ProgressData): StepRef | null {

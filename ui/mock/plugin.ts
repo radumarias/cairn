@@ -84,6 +84,11 @@ function respond(res: ServerResponse, status: number, type: string, body: string
   res.end(body);
 }
 
+/** The contract path of a request path: `/api/x` and `/{token}/api/x`, with any number of segments after `/api/`. */
+export function apiPath(pathname: string): string | undefined {
+  return /^(?:\/[^/]+)?(\/api\/.+)$/.exec(pathname)?.[1];
+}
+
 /** Vite dev middleware that answers the API from `fixtures/api/`. */
 export function mockApi(): Plugin {
   const ids = operationIds();
@@ -92,9 +97,8 @@ export function mockApi(): Plugin {
     configureServer(server) {
       server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
         const url = new URL(req.url ?? "/", "http://mock.local");
-        // Accept `/api/x` and `/{token}/api/x`.
-        const match = /^(?:\/[^/]+)?(\/api\/[^/]+)$/.exec(url.pathname);
-        const operationId = match?.[1] ? ids.get(`${req.method === "HEAD" ? "GET" : req.method} ${match[1]}`) : undefined;
+        const path = apiPath(url.pathname);
+        const operationId = path ? ids.get(`${req.method === "HEAD" ? "GET" : req.method} ${path}`) : undefined;
         if (!operationId) return next();
         const mock = resolveMock(operationId, url.searchParams.get("mock"));
         if (!mock) {

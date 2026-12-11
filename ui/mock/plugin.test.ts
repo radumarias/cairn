@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { operationIds, resolveMock } from "./plugin.ts";
+import { apiPath, operationIds, resolveMock } from "./plugin.ts";
 
 describe("mock plugin", () => {
   const ids = operationIds();
@@ -15,6 +15,15 @@ describe("mock plugin", () => {
   it("tells a GET from a POST on one path", () => {
     expect(ids.get("GET /api/progress")).toBe("getProgress");
     expect(ids.get("POST /api/progress")).toBe("markProgress");
+  });
+
+  it("matches paths of more than one segment after /api/, with or without a token", () => {
+    expect(apiPath("/api/progress/export")).toBe("/api/progress/export");
+    expect(apiPath("/tok123/api/progress/import")).toBe("/api/progress/import");
+    expect(apiPath("/api/repo")).toBe("/api/repo");
+    expect(apiPath("/assets/app.js")).toBeUndefined();
+    expect(ids.get(`POST ${apiPath("/api/progress/export")}`)).toBe("exportProgress");
+    expect(ids.get(`GET ${apiPath("/tok/api/team")}`)).toBe("getTeam");
   });
 
   it("serves the default fixture of every operation", () => {
