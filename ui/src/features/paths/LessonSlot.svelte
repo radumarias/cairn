@@ -7,13 +7,11 @@
   // cited the code) it shows what the graph knows of the step's nodes.
   let { pathId, step, nodes = {} }: { pathId: string; step: Step; nodes?: Record<string, Node> } = $props();
   const shown = $derived(step.focus.map((id) => nodes[id]).filter((n): n is Node => !!n));
-  // The step names its slot, so two steps about the same node share one
-  // narration; a hand-built path without one falls back to the step itself.
-  const slot = $derived(step.slot ?? { kind: "step" as const, id: step.id });
 </script>
 
 <div class="lesson" data-path={pathId} data-step={step.id}>
-  <NarrationSlot kind={slot.kind} id={slot.id}>
+  <!-- The step names its slot (required by the contract), so two steps about the same node share one narration. -->
+  <NarrationSlot kind={step.slot.kind} id={step.slot.id}>
     {#snippet fallbackView()}
       {#each shown as n (n.id)}
         <article>
