@@ -25,7 +25,6 @@
 //! Two calls must not run at once on the same home directory; the caller
 //! serialises them.
 
-use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -220,8 +219,14 @@ fn build(
         })
         .collect::<Result<Vec<_>>>()?;
 
+    check_roots(&members, &roots)?;
+    // Before graphify writes through a link, and again for what it created.
+    checked_out_dirs(&members, &roots, out_env, false)?;
     let ran = run_graphify(engine, &members, &roots, only, out_env, timeout)?;
-    let out_dirs = checked_out_dirs(&members, &roots, out_env)?;
+    let out_dirs: Vec<PathBuf> = checked_out_dirs(&members, &roots, out_env, true)?
+        .into_iter()
+        .flatten()
+        .collect();
 
     // Read and check every graph before anything is staged.
     let mut graphs = Vec::with_capacity(members.len());
@@ -260,7 +265,7 @@ fn build(
     });
     let merged_path = derived.join(MERGED_GRAPH);
     let current =
-        merged_path.is_file() && read_json(&derived.join(INPUTS)) == Some(expected.clone());
+        merged_path.is_file() && read_json(&derived.join(INPUTS)).as_ref() == Some(&expected);
     if !current {
         run_merge(engine, &derived, &members, timeout)?;
         commit(&derived, &expected)?;
@@ -398,33 +403,65 @@ fn ensure_member(
     Ok(outcome)
 }
 
+/// Refuses two members whose directories are the same or nested: graphify
+/// would run twice on one tree, and a file would belong to two repositories.
+fn check_roots(members: &[Member], roots: &[PathBuf]) -> Result<()> {
+    for (i, root) in roots.iter().enumerate() {
+        for (j, other) in roots[..i].iter().enumerate() {
+            if root.starts_with(other) || other.starts_with(root) {
+                return Err(Error::Internal(format!(
+                    "repositories `{}` and `{}` share a directory or one lies inside the other",
+                    members[j].name, members[i].name
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Each member's output directory, canonical, checked to lie inside the
-/// member and to be distinct (a link could lead it elsewhere).
+/// member and to be its own (a link could lead it elsewhere). With
+/// `must_exist` false, a directory not created yet is skipped (`None`), so
+/// the check can run before graphify writes anything.
 fn checked_out_dirs(
     members: &[Member],
     roots: &[PathBuf],
     out_env: Option<&OsStr>,
-) -> Result<Vec<PathBuf>> {
-    let mut seen = HashSet::new();
-    members
-        .iter()
-        .zip(roots)
-        .map(|(m, root)| {
-            let out = out_dir(root, out_env).canonicalize().map_err(|e| {
-                Error::Internal(format!(
-                    "repository `{}`: it has no graph yet ({e}); build it first",
-                    m.name
-                ))
-            })?;
-            if !out.starts_with(root) || !seen.insert(out.clone()) {
+    must_exist: bool,
+) -> Result<Vec<Option<PathBuf>>> {
+    let mut seen: Vec<(PathBuf, &str)> = Vec::new();
+    let mut dirs = Vec::with_capacity(members.len());
+    for (m, root) in members.iter().zip(roots) {
+        let out = match out_dir(root, out_env).canonicalize() {
+            Ok(out) => out,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !must_exist => {
+                dirs.push(None);
+                continue;
+            }
+            Err(e) => {
                 return Err(Error::Internal(format!(
-                    "repository `{}`: its graphify output directory leads outside it",
+                    "repository `{}`: cannot open its graphify output directory ({e}); \
+                     build it first",
                     m.name
                 )));
             }
-            Ok(out)
-        })
-        .collect()
+        };
+        if !out.starts_with(root) {
+            return Err(Error::Internal(format!(
+                "repository `{}`: its graphify output directory leads outside it",
+                m.name
+            )));
+        }
+        if let Some((_, other)) = seen.iter().find(|(o, _)| *o == out) {
+            return Err(Error::Internal(format!(
+                "repositories `{other}` and `{}` share one graphify output directory",
+                m.name
+            )));
+        }
+        seen.push((out.clone(), &m.name));
+        dirs.push(Some(out));
+    }
+    Ok(dirs)
 }
 
 /// Checks `graph.schema_version` and returns `graph.graphify_version`
@@ -612,6 +649,7 @@ fn content_hash(bytes: &[u8]) -> String {
 mod tests {
     use super::super::{DEFAULT_TIMEOUT, Version, detect_at, testutil::fake_graphify};
     use super::*;
+    use std::collections::HashSet;
     use std::os::unix::fs::MetadataExt;
 
     /// A fake graphify that logs every command but `--version` to `log`.
@@ -928,7 +966,23 @@ esac"#,
         let err = fx.run().unwrap_err();
         assert!(err.to_string().contains("repository `zeta`"), "{err}");
         assert!(err.to_string().contains("outside"), "{err}");
-        assert!(!fx.take_log().iter().any(|l| l.starts_with("merge-graphs")));
+        // Refused before graphify could write through the link.
+        assert!(fx.take_log().is_empty());
+    }
+
+    #[test]
+    fn nested_or_equal_member_directories_are_refused_before_graphify_runs() {
+        let mut fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
+        let inner = fx.member("alpha").root.join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        fx.system.members[0].root = inner;
+        let err = fx.run().unwrap_err();
+        assert!(err.to_string().contains("`alpha` and `zeta`"), "{err}");
+        assert!(fx.take_log().is_empty());
+        fx.system.members[0].root = fx.member("alpha").root.clone();
+        let err = fx.run().unwrap_err();
+        assert!(err.to_string().contains("share a directory"), "{err}");
+        assert!(fx.take_log().is_empty());
     }
 
     #[test]

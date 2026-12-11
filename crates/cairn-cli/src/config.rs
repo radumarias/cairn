@@ -256,12 +256,18 @@ impl Config {
             let line = entry.lines.1;
             let field = || format!("system.repos[{i}].path");
             let path = Path::new(entry.path.get_ref());
-            let root = home
-                .join(path)
-                .canonicalize()
-                .ok()
-                .filter(|r| r.is_dir())
-                .ok_or_else(|| fail(at(line, field(), "is not a directory")))?;
+            let root = match home.join(path).canonicalize() {
+                Ok(root) if root.is_dir() => root,
+                Ok(_) => return Err(fail(at(line, field(), "is not a directory"))),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(fail(at(line, field(), "is not a directory")));
+                }
+                // The kind only: the io error's text could carry the path.
+                Err(e) => {
+                    let what = format!("cannot be resolved: {}", e.kind());
+                    return Err(fail(at(line, field(), &what)));
+                }
+            };
             if home.starts_with(&root) {
                 return Err(fail(at(
                     line,
@@ -538,6 +544,19 @@ mod tests {
             err.contains("line 7: system.repos[1].path is empty"),
             "{err}"
         );
+        #[cfg(unix)]
+        {
+            let dir = system_dir(
+                &["a"],
+                &format!("[system]\n{}", repos(&[("a", "a"), ("b", "loop")])),
+            );
+            std::os::unix::fs::symlink("loop", dir.path().join("loop")).unwrap();
+            let err = Config::load(dir.path()).unwrap_err().to_string();
+            assert!(
+                err.contains("system.repos[1].path cannot be resolved: "),
+                "{err}"
+            );
+        }
     }
 
     #[test]
