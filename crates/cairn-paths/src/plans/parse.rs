@@ -442,7 +442,14 @@ impl Reader<'_> {
             match n {
                 Some(n) if n == FORMAT => {}
                 Some(n) if n > FORMAT => return Err(self.err(v.span(), Reason::NewerFormat)),
-                // Too large for an `i64` is newer still.
+                // Too large for an `i64`: newer still, or far below 1.
+                None if v
+                    .get_ref()
+                    .as_integer()
+                    .is_some_and(|i| i.as_str().starts_with('-')) =>
+                {
+                    return Err(self.err(v.span(), Reason::BadFormat));
+                }
                 None => return Err(self.err(v.span(), Reason::NewerFormat)),
                 Some(_) => return Err(self.err(v.span(), Reason::BadFormat)),
             }

@@ -8,7 +8,8 @@
 //! file is opened only when it is a regular file of at most
 //! [`MAX_PLAN_BYTES`], and never read past that. On Unix the file opened must
 //! be the one that was checked (same device and inode), so a file swapped for
-//! a link between the check and the open is refused. The window that remains
+//! a link between the check and the open is refused; elsewhere that check is
+//! not made. The window that remains
 //! is a directory swapped for a link during the read, or a file swapped for a
 //! FIFO between the check and the open, which blocks the open; both need
 //! someone who can already write to the repository at that moment.
@@ -118,7 +119,7 @@ pub fn read_plans(repo_root: &Path) -> Vec<PlanInput> {
     out
 }
 
-/// The names in `dir` that end in `.toml`. Refused when the directory holds
+/// The names in `dir` that end in `.toml`, in any case. Refused when the directory holds
 /// more than [`MAX_DIR_ENTRIES`] entries of any kind.
 fn list(dir: &Path) -> Result<Vec<std::ffi::OsString>, Reason> {
     let entries = fs::read_dir(dir).map_err(|_| Reason::DirUnreadable)?;
@@ -128,7 +129,9 @@ fn list(dir: &Path) -> Result<Vec<std::ffi::OsString>, Reason> {
             return Err(Reason::DirTooLarge);
         }
         let name = entry.map_err(|_| Reason::DirUnreadable)?.file_name();
-        if name.as_encoded_bytes().ends_with(b".toml") {
+        // `.TOML` too, so that it is reported as a bad name, not ignored.
+        let bytes = name.as_encoded_bytes();
+        if bytes.len() >= 5 && bytes[bytes.len() - 5..].eq_ignore_ascii_case(b".toml") {
             names.push(name);
         }
     }

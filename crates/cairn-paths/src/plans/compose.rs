@@ -31,6 +31,12 @@ const NOTE_WORDS_PER_MINUTE: usize = 200;
 /// The title of a plan that has no name to go by.
 const PLACEHOLDER_TITLE: &str = "A plan that could not be read";
 
+/// The title of the notice about the plan directory as a whole.
+const DIRECTORY_TITLE: &str = "Plans that could not be read";
+
+/// The title of the notice about the plan files left unread.
+const UNREAD_TITLE: &str = "Plan files that were not read";
+
 /// Composes plans over one curriculum and the paths it generated.
 pub struct Composer<'c, 'a> {
     c: &'c Curriculum<'a>,
@@ -216,7 +222,7 @@ impl<'c, 'a> Composer<'c, 'a> {
                         title: input
                             .name
                             .clone()
-                            .unwrap_or_else(|| PLACEHOLDER_TITLE.to_owned()),
+                            .unwrap_or_else(|| placeholder_title(error.reason).to_owned()),
                         steps: Vec::new(),
                         problems: vec![PlanProblem {
                             kind: PlanProblemKind::Unreadable,
@@ -252,6 +258,7 @@ impl<'c, 'a> Composer<'c, 'a> {
             })
             .zip(outcomes)
             .filter(|(own, _)| own.note.is_some())
+            .filter_map(|(own, outcome)| Some((own, outcome?)))
             .map(|(own, outcome)| {
                 let step = &composed.path.steps[outcome.index];
                 let hash = if outcome.target_missing {
@@ -270,7 +277,12 @@ impl<'c, 'a> Composer<'c, 'a> {
             .collect()
     }
 
-    fn build(&self, file: &str, name: &str, plan: &PlanFile) -> (ComposedPlan, Vec<OwnOutcome>) {
+    fn build(
+        &self,
+        file: &str,
+        name: &str,
+        plan: &PlanFile,
+    ) -> (ComposedPlan, Vec<Option<OwnOutcome>>) {
         let mut b = Builder::default();
         let mut outcomes = Vec::new();
         for entry in &plan.entries {
@@ -399,18 +411,27 @@ impl<'c, 'a> Composer<'c, 'a> {
         resolve::normalise(&file.text).and_then(|p| resolve::file_item(self.c, &p))
     }
 
-    fn own(&self, name: &str, own: &OwnStep, b: &mut Builder) -> OwnOutcome {
+    fn own(&self, name: &str, own: &OwnStep, b: &mut Builder) -> Option<OwnOutcome> {
         let id = plan_step_id(name, &own.id);
+        if b.ids.contains(&id) {
+            // `parse` refuses a repeated `id`; in a plan built by hand the
+            // first step stays, as for any step two entries yield.
+            return None;
+        }
         let mut target_missing = false;
         let mut step = match &own.file {
             None => note_step(&id, own),
             Some(file) => match self.file_item(file) {
                 None => {
                     target_missing = true;
-                    let mut elsewhere = self.files_named_like(&file.text);
-                    if let Some(symbol) = &own.symbol {
-                        elsewhere.extend(self.symbols_named(&symbol.text, None));
-                    }
+                    // The symbol, where the plan names one, says more than a
+                    // file of the same name.
+                    let mut elsewhere = own
+                        .symbol
+                        .as_ref()
+                        .map(|s| self.symbols_named(&s.text, None))
+                        .unwrap_or_default();
+                    elsewhere.extend(self.files_named_like(&file.text));
                     elsewhere.truncate(MAX_ELSEWHERE);
                     b.missing(
                         Some(&id),
@@ -452,12 +473,15 @@ impl<'c, 'a> Composer<'c, 'a> {
                 at(own.line),
             );
         }
+        if !step.focus.is_empty() || step.source.is_some() {
+            step.minutes = (step.minutes + note_minutes(own)).min(MAX_STEP_MINUTES);
+        }
         b.ids.insert(id);
         b.steps.push(step);
-        OwnOutcome {
+        Some(OwnOutcome {
             index: b.steps.len() - 1,
             target_missing,
-        }
+        })
     }
 
     /// A step that shows a whole file: the file node alone as focus, or, for
@@ -673,12 +697,28 @@ fn describe(c: &Candidate<'_>) -> String {
     }
 }
 
-/// A step with no code: the note alone.
-fn note_step(id: &StepId, own: &OwnStep) -> Step {
+/// The title of a plan that has no name to go by: what the notice is about.
+fn placeholder_title(reason: Reason) -> &'static str {
+    match reason {
+        Reason::TooManyFiles(_) => UNREAD_TITLE,
+        Reason::LinkedDir | Reason::NotADir | Reason::DirUnreadable | Reason::DirTooLarge => {
+            DIRECTORY_TITLE
+        }
+        _ => PLACEHOLDER_TITLE,
+    }
+}
+
+/// The whole minutes it takes to read a step's note.
+fn note_minutes(own: &OwnStep) -> u32 {
     let words = own
         .note
         .as_deref()
         .map_or(0, |n| n.split_whitespace().count());
+    u32::try_from(words / NOTE_WORDS_PER_MINUTE).unwrap_or(MAX_STEP_MINUTES)
+}
+
+/// A step with no code: the note alone.
+fn note_step(id: &StepId, own: &OwnStep) -> Step {
     Step {
         id: id.clone(),
         title: own.title.clone().unwrap_or_else(|| own.id.clone()),
@@ -689,7 +729,7 @@ fn note_step(id: &StepId, own: &OwnStep) -> Step {
             id: id.to_string(),
         },
         checkpoint: None,
-        minutes: (1 + words / NOTE_WORDS_PER_MINUTE).min(MAX_STEP_MINUTES as usize) as u32,
+        minutes: (1 + note_minutes(own)).min(MAX_STEP_MINUTES),
         note: None,
     }
 }

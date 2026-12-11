@@ -837,6 +837,12 @@ fn the_rules_of_an_entry_are_kept() {
         Reason::NewerFormat
     );
     assert_eq!(
+        parse("format = -99999999999999999999\n")
+            .unwrap_err()
+            .reason,
+        Reason::BadFormat
+    );
+    assert_eq!(
         parse("format = 1\ntitle = \"T\"\n[step]\nid = \"a\"\n")
             .unwrap_err()
             .reason,
@@ -895,11 +901,12 @@ fn a_bad_file_name_is_never_repeated() {
         "Onboarding.toml",
         "on boarding.toml",
         "on\u{1b}boarding.toml",
+        "onboarding.TOML",
     ];
     let files: Vec<(&str, &str)> = names.iter().map(|n| (*n, text.as_str())).collect();
     let (_dir, fx) = repo_with_plans(&files);
     let plans = fx.read();
-    assert_eq!(plans.len(), 3);
+    assert_eq!(plans.len(), 4);
     let mut seen = HashSet::new();
     for plan in &plans {
         let message = unreadable(plan);
@@ -937,6 +944,7 @@ fn the_limits_hold() {
         assert_eq!(plan.path.steps.len(), 1);
     }
     assert_eq!(plans[64].path.id.as_str(), "plan:_1");
+    assert_eq!(plans[64].path.title, "Plan files that were not read");
     assert!(unreadable(&plans[64]).starts_with("6 plan files were not read"));
 
     // More than 1,000 entries: nothing is read.
@@ -1234,4 +1242,45 @@ fn a_plan_built_by_hand_loses_no_entry_silently() {
             Reason::DeepDiveNeedsFile.to_string().as_str()
         )]
     );
+}
+
+#[test]
+fn a_repeated_id_in_a_plan_built_by_hand_keeps_the_first() {
+    let fx = Fx::load("rust-notes");
+    let own = |file: &str| {
+        Entry::Own(OwnStep {
+            line: 1,
+            id: "a".into(),
+            title: None,
+            file: Some(Text {
+                text: file.into(),
+                line: 1,
+            }),
+            symbol: None,
+            note: Some("N".into()),
+            content_hash: None,
+        })
+    };
+    let plan = PlanFile {
+        title: "Hand".into(),
+        entries: vec![own("src/store.rs"), own("src/error.rs")],
+    };
+    let (composed, pins) = fx.with(|c, _| (c.compose("h.toml", "h", &plan), c.pin("h", &plan)));
+    assert_eq!(ids(&composed.path.steps), ["plan:h/a"]);
+    assert_eq!(composed.path.steps[0].focus, node_ids(&["src_store"]));
+    assert_eq!(pins.len(), 1);
+}
+
+#[test]
+fn a_note_adds_to_the_reading_time() {
+    let fx = Fx::load("rust-notes");
+    let words = "word ".repeat(600);
+    let text = format!(
+        "format = 1\ntitle = \"T\"\n[[step]]\nid = \"a\"\nfile = \"src/store.rs\"\n\
+         symbol = \"MemoryStore.save\"\n[[step]]\nid = \"b\"\nfile = \"src/store.rs\"\n\
+         symbol = \"MemoryStore.save\"\nnote = \"{words}\"\n"
+    );
+    let plan = fx.compose("t", &text);
+    let (a, b) = (step(&plan, "plan:t/a"), step(&plan, "plan:t/b"));
+    assert_eq!(b.minutes, a.minutes + 3);
 }
