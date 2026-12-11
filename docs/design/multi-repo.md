@@ -175,7 +175,7 @@ path = "../elsewhere/notes-cli"
 | `cairn serve`, `build`, `doctor` and `bake` take the directory as they take a repository today. With no `[system]` table the directory is one repository, as today. | One way in. The directory that holds `.cairn/` is where the system's database, bundle and derived files live. |
 | `path` is relative to the system directory, or absolute. | A folder of checkouts with one config names them by their folder names. |
 | The system directory is not a member and does not lie inside one. Members may lie inside it. | The system's `.cairn/` holds the system's database and bundle, keyed by system ids. A member's own `.cairn/` holds its own, keyed by its own ids. Kept apart, a member is still served alone from its own directory exactly as today, and nothing it stored or committed is orphaned or overwritten. |
-| `name` is required and unique: 1 to 64 characters of `a-z`, `0-9`, `-`, `_`, `.`, starting with a letter or a digit, not ending with `.`, and not a device name Windows reserves (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`). | The name is part of every id and the first segment of every file path, and it is a directory name on disk. Lower case only, so two names never differ by case alone on a file system that ignores case. Required, so that renaming a directory never changes an id. |
+| `name` is required and unique: 1 to 64 characters of `a-z`, `0-9`, `-`, `_`, `.`, starting with a letter or a digit, not ending with `.`, and with no device name Windows reserves (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) as the whole name or as the part before its first `.`. | The name is part of every id and the first segment of every file path, and it is a directory name on disk. Lower case only, so two names never differ by case alone on a file system that ignores case. Required, so that renaming a directory never changes an id. |
 | At least two repositories. Each `path` is an existing directory; no two resolve to the same directory, and none lies inside another. | `merge-graphs` needs two inputs. A file must belong to one repository. |
 | `[system] name` is a label only. It is in no id. | Renaming the system loses nothing. |
 | A member's own `.cairn/config.toml` is not read. `[graph]` and `[serve]` of the system directory apply. A `[system]` table inside a member is ignored. | One place for settings; no nesting. |
@@ -252,6 +252,9 @@ the `repo` extra graphify wrote on each node:
 
 A small type in `cairn-graph` maps a file to its place on disk: `SourceRoots`,
 either one root (a repository, as today) or a list of name and root (a system).
+`cairn-enrich` takes `cairn-graph` as a dependency to use it (today it is only a
+dev-dependency there); the other home for the type, `cairn-core`, would put
+machine paths into the contract crate.
 `locate("core/src/lib.rs")` gives the root of `core` and `src/lib.rs`. Every
 function that opens a source file takes it in place of `repo: &Path`
 (`cairn_enrich::enrich`, `calls::infer`, `complexity::grade_nodes`,
@@ -270,7 +273,7 @@ node's repository. The rules found on `main`: the category of a file
 server's `summarise`), what is a test (`is_test` behind `query::tests_for`, and
 the check in `generators/step.rs`), and where a package manifest is. Otherwise a
 member named `tests`, `docs` or `fixtures` would turn every file in it into a
-test, a document or a fixture. `Generators::with_repo` and `count_lines` in
+test, a document or a fixture. `Curriculum::with_repo` and `count_lines` in
 `cairn-paths` open files under one root and move to `SourceRoots` too.
 
 Rejected: a directory of symbolic links (`system/root/<name>` pointing at each
@@ -352,7 +355,7 @@ branch). So no edge between repositories is ever `EXTRACTED`, whoever wrote it.
 | `calls`, member call | graphify | The receiver's type resolves to one declaration in another repository | `INFERRED` 0.85, kept verbatim |
 | `same_type_as` | graphify | Same namespace and name in two repositories | `INFERRED` 0.85, kept verbatim |
 | Package depends on package (`crate_depends_on` between graphify's `type: "package"` nodes; graphify's own word for Cargo) | Cairn | A member's manifest declares a dependency whose name is a package another member declares | `INFERRED` 0.8 |
-| `imports_from`, moved from an external stub to the node it names | Cairn | The import path's root names a package of another member, the importer's package declares that dependency, and the rest of the path resolves to exactly one node | `INFERRED` 0.8; the stub's id is recorded under `cairn_resolved_from`, as today |
+| `imports_from`, moved from an external stub to the node it names | Cairn | The import path's root names a package of another member, the importer's package declares that dependency, and the rest of the path resolves to exactly one node, directly or through that crate's own re-exports | `INFERRED` 0.8; the stub's id is recorded under `cairn_resolved_from`, as today |
 | The same, with no declared dependency | Cairn | Path match alone | `INFERRED` 0.5 |
 | `calls` Cairn infers (#69) whose target is in another repository | Cairn | The existing table in `cairn_enrich::calls`, applied through the imports resolved above | 0.8 through a known type or module path, 0.5 otherwise, as today |
 
@@ -368,6 +371,14 @@ The graph does not say what a package depends on outside its own scan: graphify'
 package node carries a name and a version. The declared dependencies are read
 from each member's manifests on disk, through `SourceRoots`.
 
+Most public names of a real crate are re-exported from its root
+(`pub use store::Store;` in `lib.rs`, imported elsewhere as `notes_core::Store`).
+Today's path match only finds a symbol defined in the module file the path
+names, so on its own it would leave most imports between repositories on their
+stubs and the map would show the repositories almost unlinked. graphify writes
+the re-export as an `imports_from` edge from the root file to the symbol; MR6
+follows those edges, to exactly one symbol of the name.
+
 Rules:
 
 - **Resolution is per edge, never per stub.** A stub is shared by every repository
@@ -375,8 +386,10 @@ Rules:
   own recorded path. A stub with no edge left is removed, as today.
 - **No match by name alone across repositories.** The existing rule keeps
   name-only matching inside the caller's Cargo package. It stays.
-- **Ambiguity writes nothing.** Two members that declare the same package name, or
-  two nodes that fit, leave the stub as it is.
+- **Ambiguity writes nothing.** An import whose root names a package of the
+  importer's own repository resolves there first, as today. For an import that
+  would cross, two other members that declare the package name, or two nodes
+  that fit, leave the stub as it is.
 - **Marked as Cairn's.** `context` starts with `cairn:` and says which repository
   the edge was resolved in; the extras carry `_origin: "cairn"`. graphify's edges
   are recognised by `context: "cross_repo"`.
@@ -490,6 +503,7 @@ the owner's answer.
 | In a system no walk passes through an external node. | graphify shares one stub among all members, so it would join unrelated repositories with `EXTRACTED` hops. |
 | An import is resolved across repositories per edge, on the path recorded on that edge. | graphify shares one external stub among all repositories that use the same last name. |
 | `same_type_as` is shown and is never followed as a dependency. | It has no direction. |
+| Whether a checkpoint may rest on an edge between repositories: the owner's answer to question 3. | The rule of #71 was decided for one repository. |
 | A member's directory path is never in a response, a bundle or a prompt. | Nothing machine-specific leaves the server. |
 
 ## The hard requirements
@@ -651,7 +665,7 @@ note. Nothing serves a system yet.
 - **Model:** claude-fable-5-2 · **Effort:** high — the contract every later task compiles against.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 9 · **Parallel with:** MR1
-- **Blocked by:** #43, and the owner's answer to question 4 of the design note (the word)
+- **Blocked by:** #43, and the owner's answers to questions 3 (checkpoints) and 4 (the word) of the design note
 - **Owns:** `crates/cairn-core/`, `api/openapi.yaml`, `fixtures/api/`, `docs/plan/ARCHITECTURE.md`, and the lines elsewhere that rule 4 of "Changing the contract" allows
 
 #### Context
@@ -672,7 +686,7 @@ member's graph and the merged graph, so later tasks test without running graphif
 
 #### Acceptance criteria
 
-- [ ] `fixtures/repos/system-notes/notes-core` and `notes-cli` are original Rust crates; `notes-cli` depends on `notes-core` by path, imports a type, a trait and a free function from it, calls the function and a method on the type, and has a file with the same relative path as one in `notes-core` (`src/validate.rs`).
+- [ ] `fixtures/repos/system-notes/notes-core` and `notes-cli` are original Rust crates; `notes-cli` depends on `notes-core` by path, imports a type, a trait and a free function from it, calls the function and a method on the type, and has a file with the same relative path as one in `notes-core` (`src/validate.rs`). One import goes through a `pub use` re-export at the crate root of `notes-core` (`notes_core::Store`, defined in `src/store.rs`), one through the module path (`notes_core::store::MemoryStore`), and one names an item defined in `lib.rs`.
 - [ ] `fixtures/repos/system-shapes/shapes-lib` and `shapes-app` are original TypeScript packages; `shapes-app` calls a method on a class of `shapes-lib` and a free function of it.
 - [ ] `fixtures/graphs/system-notes/0.9.128/` and `system-shapes/0.9.128/` hold each member's `graph.json` and `manifest.json` and a `merged-graph.json` made with the members staged as `core`, `cli`, `lib` and `app`.
 - [ ] The merged TypeScript graph has one `calls` edge with `context: "cross_repo"`; the merged Rust graph has none between the repositories and has the stubs `store`, `memorystore` and `create_note`. A test asserts both.
@@ -788,7 +802,7 @@ type that maps such a file to its place on disk.
 
 ### MR4: Readers take source roots
 
-Labels: `area:enrich`, `wave:11`, `model:sonnet`, `effort:medium`, `parallel-ok`
+Labels: `area:enrich`, `wave:11`, `model:opus`, `effort:high`, `parallel-ok`
 
 #### Outcome
 
@@ -801,6 +815,8 @@ one repository is unchanged.
 - [ ] `cairn_enrich::enrich`, `calls::infer`, `complexity::grade_nodes` and `concepts::tag_nodes` take `&SourceRoots`; every caller in `cairn-server`, `cairn-cli`, `cairn-narrate` and `cairn-paths`, tests included, passes `SourceRoots::single(..)`.
 - [ ] `cairn_narrate::narration::RepoFiles` is built from `SourceRoots` and reads `core/src/lib.rs` from the root of `core`, with its canonical-path check inside that root; with two roots a file of one member is not readable under the other's name.
 - [ ] The agent runner refuses a scratch directory inside any root it is given, not only one.
+- [ ] `Curriculum::with_repo` and `count_lines` in `cairn-paths` read through `SourceRoots`, and `routes/paths.rs` passes it: a whole-file step of `core/src/lib.rs` covers the whole file when the member's directory is not called `core`.
+- [ ] `cairn-enrich` depends on `cairn-graph` (a dev-dependency today) and on nothing else new.
 - [ ] `read_inside` checks the canonical path against the root of the file's own repository; a test with two roots shows that `core/../cli/src/main.rs` and a link from one member into the other are refused.
 - [ ] Enriching the nodes of `fixtures/graphs/system-notes` (loaded by MR3) with two roots matches both `validate.rs` files to their own text.
 - [ ] `classify` and every other rule in `cairn-enrich` that reads a path sees the path inside the repository: with a member staged as `tests`, its source files are still `code`.
@@ -810,17 +826,18 @@ one repository is unchanged.
 
 #### Subtasks
 
-- [ ] Change the signatures and `read_inside`. — model: claude-sonnet-5-5, effort: medium (mechanical, with one security rule)
-- [ ] Update every caller. — model: claude-haiku-5-5, effort: low (mechanical)
-- [ ] The two-root tests. — model: claude-sonnet-5-5, effort: medium (path security cases)
+- [ ] Change the signatures; move the canonical-path checks of `read_inside`, `RepoFiles`, `count_lines` and the agent scratch guard to the root of each file's own repository. — model: claude-opus-5-5, effort: high (path security)
+- [ ] Update every caller, tests and examples included. — model: claude-haiku-5-5, effort: low (mechanical)
+- [ ] The path rules that must see the path inside the repository (`classify` callers, `is_test` behind `tests_for`). — model: claude-sonnet-5-5, effort: medium (rule against a written list)
+- [ ] The two-root tests: `..`, a link from one member into the other, a name that is not a member. — model: claude-opus-5-5, effort: high (path security)
 
 #### Execution
 
-- **Model:** claude-sonnet-5-5 · **Effort:** medium — a refactor against a written rule, with a path check that must not weaken.
+- **Model:** claude-opus-5-5 · **Effort:** high — mostly mechanical, but it rewrites every check that keeps a read inside its repository.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 11 · **Parallel with:** MR5 (it owns `cairn-paths/src/hierarchy/` and changes `detect_packages` itself), MR11
 - **Blocked by:** MR3
-- **Owns:** `crates/cairn-enrich/src/` (signatures and `read_inside`), `crates/cairn-enrich/tests/`, `crates/cairn-enrich/examples/`, `crates/cairn-graph/src/query/neighbours.rs` (the `is_test` rule only), `crates/cairn-narrate/src/narration/input.rs` (`RepoFiles`), `crates/cairn-narrate/tests/`, `crates/cairn-agent/src/runner.rs` (the scratch guard only) with its callers in `crates/cairn-agent/src/provider.rs` and `providers/`, and the call sites in `crates/cairn-server/src/state.rs`, `crates/cairn-server/src/routes/` (where `RepoFiles` and the agent request are built), `crates/cairn-cli/src/commands/build.rs`, `crates/cairn-narrate/src/` and `crates/cairn-paths/src/{change,entry,generators,progress}/`
+- **Owns:** `crates/cairn-enrich/Cargo.toml` (the one dependency line), `crates/cairn-enrich/src/` (signatures and `read_inside`), `crates/cairn-enrich/tests/`, `crates/cairn-enrich/examples/`, `crates/cairn-graph/src/query/neighbours.rs` (the `is_test` rule only), `crates/cairn-narrate/src/narration/input.rs` (`RepoFiles`), `crates/cairn-narrate/tests/`, `crates/cairn-agent/src/runner.rs` (the scratch guard only) with its callers in `crates/cairn-agent/src/provider.rs` and `providers/`, and the call sites in `crates/cairn-server/src/state.rs`, `crates/cairn-server/src/routes/` (where `RepoFiles` and the agent request are built), `crates/cairn-cli/src/commands/build.rs`, `crates/cairn-narrate/src/` and `crates/cairn-paths/src/{change,entry,generators,progress}/`
 
 #### Context
 
@@ -882,11 +899,11 @@ design note gives.
 
 #### Acceptance criteria
 
-- [ ] On `fixtures/graphs/system-notes`: the three imports of `cli/src/main.rs` point at `Store`, `MemoryStore` and `create_note` of `core`, `INFERRED` 0.8, with `cairn_resolved_from` naming the stub and a `context` that starts with `cairn:`; the three stubs are gone.
+- [ ] On `fixtures/graphs/system-notes`: the three imports of `cli/src/main.rs` point at `Store` (re-exported from the crate root with `pub use`), `MemoryStore` (imported by its module path) and `create_note` (defined in `lib.rs`) of `core`, `INFERRED` 0.8, with `cairn_resolved_from` naming the stub and a `context` that starts with `cairn:`; the three stubs are gone.
 - [ ] A `crate_depends_on` edge joins the package node of `cli` to that of `core`, `INFERRED` 0.8, marked as Cairn's.
 - [ ] `calls::infer` adds `main` to `create_note` and `main` to `MemoryStore::empty` at 0.8.
 - [ ] With the dependency line removed from `notes-cli/Cargo.toml` (a test copy), the imports resolve at 0.5 and no call is inferred above 0.5.
-- [ ] With two members that declare the same package name, nothing is resolved.
+- [ ] With two members that declare the same package name, an import from a third member is left on its stub, and an import inside either of the two through its own crate name still resolves inside it, as when it is served alone.
 - [ ] A stub that another repository also uses for a different path keeps that other edge.
 - [ ] No edge between repositories is `EXTRACTED`; no name-only match crosses a repository.
 - [ ] In a system an undirected `getTrace` between a node of `cli` and a node of `core` never passes through an external node, and neither does Ask's retrieval; a test uses a stub both members import. With one repository both behave as today.
@@ -913,6 +930,7 @@ design note gives.
 - graphify records the `use` path on the edge (`_rust_use_module_path`) and a `type: "package"` node per `Cargo.toml`; `Cargo.toml` can rename a dependency with `package = ".."`.
 - ARCHITECTURE.md, "Curriculum", item 6, describes what #69 does inside one repository.
 - graphify's own cross-repository edges (`context: "cross_repo"`) are left exactly as written.
+- `resolve_path` in `augment.rs` never follows a `pub use`. graphify writes a re-export as an `imports_from` edge from the crate root file to the symbol (`core::src_lib` to `core::src_store_store`); follow it when exactly one symbol of the name is re-exported.
 - `Graph::packages` is keyed by crate name over the whole graph today, and a moved edge keeps `EXTRACTED`. On a merged graph that already crosses repositories; this task is what stops it. The graph's package node has no dependency list, so the importer's `Cargo.toml` is read from disk.
 
 ### MR7: Serve a system
@@ -1016,13 +1034,12 @@ checkpoints can cross into another repository over edges that are sure enough.
 
 #### Acceptance criteria
 
-- [ ] `listPaths` on the fixture system returns one system orientation path with one step per repository, a repository others depend on before the ones that depend on it, and then each repository's own paths with its name in their title.
+- [ ] `Curriculum::paths()` on the fixture system returns one system orientation path with one step per repository, a repository others depend on before the ones that depend on it, and then each repository's own paths with its name in their title. (`listPaths` serves them unchanged; the route is not edited here.)
 - [ ] Path and step ids are unique across the system and do not change when a repository is added or the list is reordered.
 - [ ] Learning order runs over the merged graph and never follows `same_type_as`.
 - [ ] "Follow a request" from `cli`'s `main` continues into `core` over a `calls` edge of score 0.8 or more and stops at one below it.
 - [ ] A checkpoint whose justifying edge joins two repositories shows the edge's confidence; whether such a checkpoint is generated at all follows the owner's answer to question 3 of the design note, as one setting.
 - [ ] Every step cites existing nodes and every checkpoint has exactly one graph-true answer set (the existing property tests, run on the fixture system).
-- [ ] `Generators::with_repo` and `count_lines` read through `SourceRoots`: a whole-file step of `core/src/lib.rs` covers the whole file when the member's directory is not called `core`.
 - [ ] Paths of a single repository are unchanged.
 - [ ] The checks in AGENTS.md pass.
 
@@ -1045,7 +1062,9 @@ checkpoints can cross into another repository over edges that are sure enough.
 - `docs/design/multi-repo.md`, "Ids", "Edges between repositories" and question 3.
 - ARCHITECTURE.md, "Curriculum", items 3 to 6.
 - No contract change is expected: a path has no field for a repository; its title and id carry the name. If one turns out to be needed, stop and open a `contract` pull request.
-- Path rules (`entry::is_beside_the_program`, the test check in `generators/step.rs`) must see the path inside the repository, through `SourceRoots::locate`. `generators/deep_dive.rs` reads a file path out of a hierarchy id (`file_path`); take it from the item's node instead, since nothing may parse an id.
+- The order of the repositories comes from the links between the repository items, `crate_depends_on` included. `order::DEPENDENCY_RELATIONS` does not list `crate_depends_on` today; decide whether the symbol order needs it too, and say so in the pull request.
+- The owner's answer to question 3 is in ARCHITECTURE.md by the time this starts (MR0 records it).
+- Path rules (`entry::is_beside_the_program`, the test check in `generators/step.rs`) must see the path inside the repository, through `Graph::file_in_repo`. `Curriculum::with_repo` already takes `SourceRoots` (MR4). `generators/deep_dive.rs` reads a file path out of a hierarchy id (`file_path`); take it from the item's node instead, since nothing may parse an id.
 
 ### MR10: UI: the system level on the breadcrumb, the canvas and Start here
 
@@ -1160,7 +1179,7 @@ the hard requirements hold, and the cost at the agreed size is measured.
 - **Model:** claude-opus-5-5 · **Effort:** high — a gate review across every crate the epic touched.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 15 · **Parallel with:** none
-- **Blocked by:** MR8, MR9, MR10, MR11
+- **Blocked by:** MR8, MR9, MR10, MR11, and the owner's answer to question 5 of the design note (the size to prove)
 - **Owns:** `tests/e2e/` (system specs), `.github/workflows/ci.yml` (the e2e job only), `docs/plan/PLAN.md` (status and gate results only)
 
 #### Context
@@ -1214,15 +1233,14 @@ Labels: `area:store`, `wave:16`, `model:opus`, `effort:high`, `parallel-ok`
 #### Outcome
 
 A lesson a team baked and committed in one repository is shown for the same code
-when that repository is a member of a system, with no agent, wherever the lesson
-rests on that repository's code alone.
+when that repository is a member of a system, with no agent.
 
 #### Acceptance criteria
 
 - [ ] The content hash of a narration is computed over each slice's path inside its repository, so a slot whose sources all lie in one member has the same hash in a system as when that member is served alone. A test computes both for a node of `notes-core`.
 - [ ] On `serve`, each member's `.cairn/bundle/narrations.json` is imported into the system's database: a node-slot entry with id `X` is stored for the node whose repository is that member and whose `local_id` is `X`, and every citation's file gains the member's name, so it opens through `getSource`.
 - [ ] An entry whose node does not exist in the member, or whose slot is not a node slot, is skipped and counted.
-- [ ] A lesson is shown for unchanged code and marked stale for changed code, as with the system's own bundle. A lesson whose slot now also rests on another repository's code is stale; a test shows one.
+- [ ] A lesson is shown for unchanged code and marked stale for changed code, as with the system's own bundle.
 - [ ] The system's own bundle wins over a member's for the same key.
 - [ ] A member bundle over the existing size limit, or of a newer format, is skipped with a warning and does not stop `serve`.
 - [ ] The narration cache of a single repository still hits after the change (hashes of one repository are unchanged).
@@ -1245,7 +1263,7 @@ rests on that repository's code alone.
 #### Context
 
 - `docs/design/multi-repo.md`, "Ids" (one repository and a system are different id spaces) and question 6.
-- `SlotInput::content_hash` hashes each slice's file, lines and text and the slot's `about`. In a system the file is `<name>/<path>`, so without the first criterion no member entry would ever match.
+- `SlotInput::content_hash` hashes each slice's file, lines and text and the slot's `about`. In a system the file is `<name>/<path>`, so without the first criterion no member entry would ever match. For a node slot the hash covers the node's own slice, label, kind, signature and doc comment; callers are facts and are not hashed, so new callers in another repository do not make a lesson stale.
 - Only node slots: their ids are graphify's and `local_id` maps them. Area, step and path ids are minted by Cairn and are not mapped.
 - If the first subtask finds that too few lessons survive to be worth it, say so and stop; the task can be dropped without touching the rest of the epic.
 - If the owner answers question 6 with "yes", progress and notes get their own task; they are not part of this one.
