@@ -13,6 +13,9 @@ on:
       - ".github/build-setup.yml"
       - "crates/cairn-server/build.rs"
       - "dist-workspace.toml"
+      - "Cargo.toml"
+      - "crates/cairn-agent/Cargo.toml"
+      - "ui/package-lock.json"
   push:
     branches: [main]
     paths:
@@ -24,6 +27,9 @@ on:
       - ".github/build-setup.yml"
       - "crates/cairn-server/build.rs"
       - "dist-workspace.toml"
+      - "Cargo.toml"
+      - "crates/cairn-agent/Cargo.toml"
+      - "ui/package-lock.json"
 
 permissions:
   contents: read

@@ -4,7 +4,8 @@
 //! nothing and serves a placeholder page that says to run `npm run build`.
 //!
 //! Release builds set `CAIRN_REQUIRE_UI`; then a missing `ui/dist/index.html`
-//! is a build error, so a release can never ship the placeholder.
+//! is a build error, so a release can never ship the placeholder. `0`, `false`
+//! and the empty string count as unset.
 
 use std::fs;
 use std::path::Path;
@@ -15,7 +16,7 @@ fn main() {
     // variable unset.
     println!("cargo:rerun-if-env-changed=CAIRN_REQUIRE_UI");
     require_ui(
-        std::env::var_os("CAIRN_REQUIRE_UI").is_some_and(|v| !v.is_empty()),
+        std::env::var("CAIRN_REQUIRE_UI").is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "false")),
         Path::new("../../ui/dist/index.html"),
     );
     let dist = Path::new("../../ui/dist");
