@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { PathList as Paths, PathsApi, ProgressState } from "./api";
-  import { message, minutesLabel, planWide, problemsOf, totalMinutes } from "./player.svelte";
+  import { message, minutesLabel, planWide, problemsOf, totalMinutes } from "./playerState.svelte";
   import { pathHref } from "./url";
 
   let { api }: { api: PathsApi } = $props();

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { confidenceLabel, question } from "./checkpoint";
   import type { Checkpoint } from "./api";
-  import type { Player } from "./player.svelte";
+  import type { Player } from "./playerState.svelte";
 
   let { player, cp }: { player: Player; cp: Checkpoint } = $props();
   const result = $derived(player.result);

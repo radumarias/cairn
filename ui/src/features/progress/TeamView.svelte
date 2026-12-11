@@ -1,6 +1,6 @@
 <script lang="ts">
   // The files saved under `.cairn/team/`, side by side. Everything from a file is shown as text.
-  import { noteOnly } from "../paths/player.svelte";
+  import { noteOnly } from "../paths/playerState.svelte";
   import {
     columns,
     memberStates,
