@@ -30,9 +30,9 @@ export interface CanvasOverlay {
   /** Unique; a second overlay with the same id replaces the first. */
   id: string;
   /**
-   * `under`: a background layer (learning progress) whose marks every other
-   * overlay's go over, whatever the order they were added in; a card another
-   * overlay gives a tone or badge is not faded by it either.
+   * `under`: a background layer (learning progress) below every other overlay,
+   * whatever the order they were added in: a card another overlay gives a tone
+   * or badge shows that mark alone; one it only fades keeps the background mark, faded.
    */
   layer?: "under";
   card?(card: Card): CardMark | null | undefined;
@@ -90,10 +90,10 @@ class CanvasHooks {
       else top = { ...(top ?? {}), ...m };
     }
     if (!under || !top) return top ?? under;
-    const out = { ...under, ...top };
-    // A card another overlay points at is not faded by the background layer.
-    if (top.dim === undefined && (top.tone !== undefined || ("badge" in top && top.badge !== undefined))) delete out.dim;
-    return out;
+    // A card another overlay points at (a tone or a badge) shows that overlay's
+    // mark alone: no background badge, colour or fade mixed into it.
+    if (top.tone !== undefined || ("badge" in top && top.badge !== undefined)) return top;
+    return { ...under, ...top };
   }
 }
 

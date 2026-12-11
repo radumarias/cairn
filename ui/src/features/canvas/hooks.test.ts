@@ -29,6 +29,10 @@ describe("canvas overlays", () => {
     expect(canvasHooks.cardMark(card)).toEqual({ tone: "accent", badge: "step 1" });
     top();
     expect(canvasHooks.cardMark(card)).toEqual({ tone: "muted", badge: "unread", dim: true });
+    // A route that only colours its cards: its colour alone, no background word.
+    const route = addCanvasOverlay({ id: "path", card: () => ({ tone: "accent" }) });
+    expect(canvasHooks.cardMark(card)).toEqual({ tone: "accent" });
+    route();
     // A filter that only fades keeps the progress badge, faded.
     const filter = addCanvasOverlay({ id: "filter", card: () => ({ dim: true }) });
     expect(canvasHooks.cardMark(card)).toEqual({ tone: "muted", badge: "unread", dim: true });
