@@ -36,7 +36,7 @@ with the default this note builds on.
 | When the code moves | A name that no longer resolves is a problem on the plan, shown to the reader and reported by `cairn plan check`; the lead's note is never dropped. A learner's progress goes stale by the rule that already exists. A lead can pin a note to the code it was written for. |
 | Progress export | A small JSON file the person saves from the Progress page: steps, states and content hashes. No source, no notes, no questions asked, no times. |
 | Progress import | The same file read back into one's own progress, for a new clone or a new laptop. |
-| Team view | A page that reads the exported files a lead has saved under `.cairn/team/` and shows them side by side. Nothing is merged, stored or sent. |
+| Team view | A part of the Progress page that reads the exported files a lead has saved under `.cairn/team/` and shows them side by side. Nothing is merged, stored or sent. |
 | `cairn bake` | Unchanged in what it writes. Plans are sources, not part of the bundle. Lessons baked for a node show on every plan step about that node. |
 | Contract | One `contract` pull request: a path kind, two fields, two small types, three operations. No change to `cairn-store`. |
 
@@ -708,8 +708,8 @@ Notes for the pull request:
   do and which is still open; that step also decides whether the bodies move
   into `cairn-core`. It is not TM0's job, and nothing in this epic waits for it.
 - No new field holds a credential or the address of a service; `learner`, `note`,
-  `problems`, `file`, `exported_on`, `wrong_answers`, `members`, `unreadable` and
-  `unknown` pass the `no_secrets` guard as it stands.
+  `problems`, `file`, `exported_on`, `wrong_answers`, `members`, `unreadable`,
+  `not_read`, `message` and `unknown` pass the `no_secrets` guard as it stands.
 - No error code is added, and `cairn-store` does not change: no migration, no new
   table.
 
