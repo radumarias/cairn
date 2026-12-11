@@ -30,7 +30,11 @@ const MIN_CORE_STEPS: usize = 3;
 
 /// The code of a unit: the top-level node's span widened to every node
 /// nested in it in the same file, so a type is shown with its methods.
-fn unit_source(c: &Curriculum<'_>, unit: &HierarchyId, node: &Node) -> Option<SourceSpan> {
+pub(crate) fn unit_source(
+    c: &Curriculum<'_>,
+    unit: &HierarchyId,
+    node: &Node,
+) -> Option<SourceSpan> {
     let mut source = source_of(node)?;
     for n in c
         .tree

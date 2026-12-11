@@ -1,0 +1,16 @@
+format = 1
+title = "Includes that find nothing"
+
+[[step]]
+id = "welcome"
+title = "Welcome"
+note = "The plan is still shown when what it includes is not there."
+
+# A library with no entry point has no Follow a request.
+[[step]]
+include = "follow-request"
+
+# No node of the graph names this file.
+[[step]]
+include = "area-deep-dive"
+file = "src/gone.rs"

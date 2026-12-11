@@ -1,0 +1,45 @@
+# The example plan of docs/design/teams.md, section 1, over
+# fixtures/repos/rust-notes.
+format = 1
+title = "Backend onboarding"
+
+# A step with only a note. Shown without code.
+[[step]]
+id = "welcome"
+title = "Welcome"
+note = """
+This plan takes about an hour. Start with the map, then follow one request
+from main to the store.
+"""
+
+# A whole generated path, in place.
+[[step]]
+include = "orientation"
+
+[[step]]
+include = "follow-request"
+
+# A symbol in a file, with the lead's note.
+[[step]]
+id = "store-trait"
+file = "src/store.rs"
+symbol = "Store"
+note = "Everything that persists goes through this trait. MemoryStore is the only implementation today."
+
+# A method, named through its type.
+[[step]]
+id = "save"
+title = "Where a note is saved"
+file = "src/store.rs"
+symbol = "MemoryStore.save"
+
+# A whole file.
+[[step]]
+id = "errors"
+file = "src/error.rs"
+note = "Every error a handler returns is one of these."
+
+# The deep dive of whichever area holds this file.
+[[step]]
+include = "area-deep-dive"
+file = "src/service.rs"

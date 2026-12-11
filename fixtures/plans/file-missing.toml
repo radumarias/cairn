@@ -1,0 +1,24 @@
+format = 1
+title = "Files that are not in the graph"
+
+[[step]]
+id = "gone"
+file = "src/gone.rs"
+note = "This file was removed; the note is still shown."
+
+[[step]]
+id = "outside"
+file = "../outside.txt"
+note = "A path out of the repository is never opened."
+
+[[step]]
+id = "absolute"
+file = "/etc/passwd"
+note = "Nor is an absolute path."
+
+[[step]]
+id = "moved"
+title = "The store"
+file = "lib/store.rs"
+symbol = "MemoryStore"
+note = "The store moved to src/store.rs."

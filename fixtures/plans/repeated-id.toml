@@ -1,0 +1,11 @@
+format = 1
+title = "A repeated id"
+
+[[step]]
+id = "store"
+file = "src/store.rs"
+
+[[step]]
+id = "store"
+file = "src/store.rs"
+symbol = "Store"

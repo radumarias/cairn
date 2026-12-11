@@ -1,0 +1,7 @@
+format = 1
+title = "A malformed id"
+
+[[step]]
+id = "Store_Trait"
+file = "src/store.rs"
+symbol = "Store"

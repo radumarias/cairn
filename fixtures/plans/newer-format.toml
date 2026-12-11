@@ -1,0 +1,4 @@
+# A plan in a format this build does not read. Its keys are not checked.
+format = 2
+title = "From the future"
+summary = "A key format 1 does not have."

@@ -51,6 +51,7 @@ use crate::hierarchy::Hierarchy;
 use crate::order::{Granularity, LearningOrder, Order, area_order};
 
 pub use core_abstractions::MAX_CORE_STEPS;
+pub(crate) use core_abstractions::unit_source;
 pub use deep_dive::MAX_DEEP_DIVE_STEPS;
 pub use orientation::ORIENTATION_MINUTES;
 pub use step::{MAX_STEP_MINUTES, minutes_for_lines};
@@ -254,14 +255,24 @@ impl<'a> Curriculum<'a> {
     }
 
     /// How many lines a file has, when [`Curriculum::with_repo`] counted it.
-    fn file_lines(&self, file: &str) -> Option<u32> {
+    pub(crate) fn file_lines(&self, file: &str) -> Option<u32> {
         self.file_lines.get(file).copied()
     }
 
     /// The node with this id: the enriched one when there is a lookup.
-    fn node(&self, id: &NodeId) -> Option<&'a Node> {
+    pub(crate) fn node(&self, id: &NodeId) -> Option<&'a Node> {
         self.lookup
             .and_then(|f| f(id))
             .or_else(|| self.graph.node(id))
+    }
+
+    /// The hierarchy the paths are built over.
+    pub(crate) fn tree(&self) -> &'a Hierarchy {
+        self.tree
+    }
+
+    /// The areas the paths are built over.
+    pub(crate) fn areas(&self) -> &'a Areas {
+        self.areas
     }
 }
