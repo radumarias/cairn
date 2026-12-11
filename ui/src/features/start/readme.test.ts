@@ -20,8 +20,8 @@ it("takes the first paragraph of prose as plain text", () => {
 });
 
 it("skips lists, quotes, tables, rules and code blocks", () => {
-  const md = "## Status\n\n- one\n- two\n\n> note\n\n| a | b |\n\n---\n\n```bash\nrm -rf /\n```\n\nPlain _words_ here.";
-  expect(firstParagraph(md)).toBe("Plain words here.");
+  const md = "## Status\n\n- one\n- two\n\n> note\n\n| a | b |\n\n---\n\n```bash\nrm -rf /\n```\n\nPlain _two words_ here.";
+  expect(firstParagraph(md)).toBe("Plain two words here.");
 });
 
 it("keeps markup as text and is empty without prose", () => {
@@ -45,4 +45,15 @@ it("keeps prose that uses <, > and spaced asterisks", () => {
   expect(firstParagraph("Works when n < 10 and m > 2.")).toBe("Works when n < 10 and m > 2.");
   expect(firstParagraph("cost is a * b * c, *really*.")).toBe("cost is a * b * c, really.");
   expect(firstParagraph("See ![logo](l.png) [the docs](d) now.")).toBe("See the docs now.");
+});
+
+it("skips HTML blocks and tables, and keeps code, dunders and escapes as written", () => {
+  expect(firstParagraph('<p align="center">\n<img src="logo.png"\n  alt="Logo" width="200">\n</p>\n\nReal intro.')).toBe("Real intro.");
+  expect(firstParagraph('<h1 align="center">\n  <img src="x"/>\n  <br>\n  MyTool\n</h1>\n\nReal intro.')).toBe("Real intro.");
+  expect(firstParagraph("---\n\nIntro here.\n\n---\n\nMore.")).toBe("Intro here.");
+  expect(firstParagraph("Name | Value\n--- | ---\na | b\n\nIntro.")).toBe("Intro.");
+  expect(firstParagraph("Use `Option<T>` and `Vec<u8>` here.")).toBe("Use Option<T> and Vec<u8> here.");
+  expect(firstParagraph("Call the __init__ method and __main__.")).toBe("Call the __init__ method and __main__.");
+  expect(firstParagraph("Text <!-- hidden --> more.")).toBe("Text more.");
+  expect(firstParagraph("Escaped \\*not emphasis\\* &amp; more.")).toBe("Escaped *not emphasis* & more.");
 });

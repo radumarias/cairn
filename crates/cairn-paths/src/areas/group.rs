@@ -122,8 +122,8 @@ fn open(graph: &Graph, tree: &Hierarchy, units: &mut Vec<Unit>, at: usize) {
 /// Cuts the tree into units that together hold every code node, at most
 /// [`MAX_UNITS`] of them.
 ///
-/// The largest openable unit is opened until there are [`MAX_AREAS`] units
-/// with code;
+/// The largest openable unit with code is opened until there are
+/// [`MAX_AREAS`] units with code;
 /// then the most impure one (by graphify's communities) while it is impure
 /// enough and its children fit. Files are never opened.
 pub(crate) fn cut(graph: &Graph, tree: &Hierarchy) -> Vec<Unit> {
@@ -132,7 +132,9 @@ pub(crate) fn cut(graph: &Graph, tree: &Hierarchy) -> Vec<Unit> {
     // do not count towards the areas the first openings aim for.
     let with_code = |units: &[Unit]| units.iter().filter(|u| unit_has_code(tree, u)).count();
     while with_code(&units) < MAX_AREAS && units.len() < MAX_UNITS {
+        // Only code is opened here: opening `docs/` adds no area.
         let best = (0..units.len())
+            .filter(|&k| unit_has_code(tree, &units[k]))
             .filter_map(|k| openable(tree, &units[k]).map(|i| (k, i)))
             .max_by(|&(_, a), &(_, b)| tree.size_at(a).cmp(&tree.size_at(b)).then(b.cmp(&a)));
         let Some((at, _)) = best else { break };
@@ -415,7 +417,8 @@ fn nearest_to(
             code && groups[g].code,
             depth,
             at >= depth,
-            std::cmp::Reverse(at),
+            // Inside: the shallowest anchor sits nearest; above: the deepest.
+            if at >= depth { usize::MAX - at } else { at },
         )
     };
     let others = (0..groups.len()).filter(|&g| g != small);

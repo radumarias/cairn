@@ -782,3 +782,31 @@ fn a_stray_does_not_push_an_area_past_half() {
         );
     }
 }
+
+/// A large tree of docs is never opened in place of the code.
+#[test]
+fn a_large_docs_tree_does_not_use_up_the_cut() {
+    let mut j = GraphJson::new();
+    for d in 0..6u32 {
+        for f in 0..20u32 {
+            let path = format!("docs/s{d}/p{f}.md");
+            let file = j.file(&path, Some(90));
+            let s = j.sym(&format!("doc{d}_{f}"), "Section", &path, 2, Some(90));
+            j.edge(&file, &s, "contains", "EXTRACTED");
+        }
+    }
+    for d in 0..10u32 {
+        for f in 0..2u32 {
+            j.file(&format!("src/m{d}/f{f}.rs"), Some(0));
+        }
+    }
+    let g = j.graph();
+    let (tree, areas) = build(&g, &BTreeSet::new());
+    assert_sound(&g, &tree, &areas);
+    let n = areas.areas.len();
+    assert!(
+        (MIN_AREAS..=MAX_AREAS).contains(&n),
+        "{n} areas: {}",
+        dump(&areas)
+    );
+}

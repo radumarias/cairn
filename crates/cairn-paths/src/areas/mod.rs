@@ -182,11 +182,12 @@ impl Draft {
             .iter()
             .map(|m| tree.size(m))
             .fold(0u32, u32::saturating_add);
-        // The largest member names the area; the earliest wins a tie.
+        // The largest member with code names the area, before any without;
+        // the earliest wins a tie.
         let largest = members
             .iter()
             .rev()
-            .max_by_key(|m| tree.size(m))
+            .max_by_key(|m| (tree.get(m).is_some_and(has_code), tree.size(m)))
             .expect("an area has a member");
         Self {
             id: AreaId::new(format!("area:{largest}")),
