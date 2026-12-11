@@ -25,3 +25,7 @@ doc = false
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
+
+[package.metadata.dist]
+# fake-agent is a test helper; only cairn-cli is released.
+dist = false

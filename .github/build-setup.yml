@@ -1,0 +1,19 @@
+# Steps that dist inserts into every build job after checkout.
+# The UI is built here so that cairn-server embeds it (docs/design/packaging.md).
+# dist drops `working-directory` from these steps, hence the `cd ui`.
+- name: Install Node
+  uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+  with:
+    node-version: 22
+- name: Build the UI
+  shell: bash
+  run: |
+    cd ui
+    npm ci
+    npm run build
+- name: Require the UI in the build
+  # A variable exported inside one step does not reach dist's build step, so
+  # it goes through GITHUB_ENV. crates/cairn-server/build.rs then fails the
+  # build when ui/dist is missing.
+  shell: bash
+  run: echo "CAIRN_REQUIRE_UI=1" >> "$GITHUB_ENV"

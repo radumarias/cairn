@@ -1,0 +1,62 @@
+# Fails if the hand-edited release.yml could publish before smoke succeeds.
+# See RELEASING.md, "Hand edits to release.yml".
+name: Release gate
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/workflows/smoke.yml"
+      - ".github/workflows/release-gate.yml"
+      - ".github/scripts/check-release-gate.py"
+      - ".github/smoke.sh"
+      - ".github/build-setup.yml"
+      - "crates/cairn-server/build.rs"
+      - "dist-workspace.toml"
+      - "Cargo.toml"
+      - "crates/cairn-agent/Cargo.toml"
+      - "ui/package-lock.json"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/workflows/smoke.yml"
+      - ".github/workflows/release-gate.yml"
+      - ".github/scripts/check-release-gate.py"
+      - ".github/smoke.sh"
+      - ".github/build-setup.yml"
+      - "crates/cairn-server/build.rs"
+      - "dist-workspace.toml"
+      - "Cargo.toml"
+      - "crates/cairn-agent/Cargo.toml"
+      - "ui/package-lock.json"
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/check-release-gate.py
+
+  ui-guard:
+    # With CAIRN_REQUIRE_UI set and no ui/dist, building cairn-server must fail
+    # with a message naming `npm run build`; without it, the build works.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Builds without the variable
+        run: cargo build -p cairn-server
+      - name: Fails with the variable, right after the cached build
+        run: |
+          if CAIRN_REQUIRE_UI=1 cargo build -p cairn-server 2> guard.err; then
+            echo "::error::build passed with CAIRN_REQUIRE_UI=1 and no ui/dist"; exit 1
+          fi
+          cat guard.err
+          grep -F 'npm run build' guard.err

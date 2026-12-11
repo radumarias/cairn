@@ -1,0 +1,41 @@
+[workspace]
+members = ["cargo:."]
+
+# Config for 'dist' (https://github.com/axodotdev/cargo-dist). Design:
+# docs/design/packaging.md. Hand edits to the generated release.yml are
+# listed in RELEASING.md.
+[dist]
+cargo-dist-version = "0.34.0"
+ci = "github"
+installers = ["shell"]
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "aarch64-unknown-linux-musl",
+  "x86_64-unknown-linux-musl",
+]
+# Release builds first build the UI and set CAIRN_REQUIRE_UI.
+github-build-setup = "../build-setup.yml"
+github-attestations = true
+# Pull requests only run `dist plan`. To dry-run a release on a pull request,
+# set "upload" there and back to "plan" before merging (RELEASING.md).
+pr-run-mode = "plan"
+# The smoke job (.github/workflows/smoke.yml) must pass before publishing.
+host-jobs = ["./smoke"]
+# release.yml carries hand edits so that publishing waits for smoke:
+# see RELEASING.md, "Hand edits to release.yml".
+allow-dirty = ["ci"]
+# The text lands inside a double-quoted shell string in the installer, so the
+# quotes around the requirement are escaped for sh (the literal string keeps
+# the backslashes).
+install-success-msg = '''
+cairn is installed. It needs the graphify CLI (Python 3.11.5 to 3.14):
+  1. install uv if you do not have it: https://docs.astral.sh/uv/
+  2. uv tool install \"graphifyy>=0.9.128,<0.10\"
+  3. cairn doctor'''
+
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
+x86_64-apple-darwin = "macos-15-intel"
+aarch64-unknown-linux-musl = "ubuntu-24.04-arm"
+x86_64-unknown-linux-musl = "ubuntu-24.04"

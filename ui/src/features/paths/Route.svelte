@@ -3,7 +3,7 @@
   import { httpPathsApi, type PathsApi } from "./api";
   import PathList from "./PathList.svelte";
   import Player from "./Player.svelte";
-  import { Player as PlayerState } from "./player.svelte";
+  import { Player as PlayerState } from "./playerState.svelte";
   import { parsePathsHash, pathHref } from "./url";
 
   let { api = httpPathsApi }: { api?: PathsApi } = $props();

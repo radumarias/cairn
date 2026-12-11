@@ -4,7 +4,7 @@
   import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import CheckpointCard from "./CheckpointCard.svelte";
   import LessonSlot from "./LessonSlot.svelte";
-  import { minutesLabel, noteOnly, planWide, stepProblems, type Player } from "./player.svelte";
+  import { minutesLabel, noteOnly, planWide, stepProblems, type Player } from "./playerState.svelte";
   import { pathHref } from "./url";
 
   let { player }: { player: Player } = $props();
