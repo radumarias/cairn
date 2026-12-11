@@ -82,6 +82,7 @@ require its `success`, or if the `uses:` path is wrong.
 
 ## Other things to know
 
+- A new target in `dist-workspace.toml` must also be added to the matrix in `.github/workflows/smoke.yml`; nothing cross-checks them.
 - Only `cairn-cli` is released. `cairn-agent` ships a test helper, `fake-agent`,
   so its `Cargo.toml` has `[package.metadata.dist] dist = false`.
 - Archives and the installer take the package name: `cairn-cli-<target>.tar.xz`
