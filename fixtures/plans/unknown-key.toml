@@ -1,0 +1,7 @@
+format = 1
+title = "A misspelt key"
+
+[[step]]
+id = "errors"
+file = "src/error.rs"
+nte = "A misspelt `note` is refused, not ignored."

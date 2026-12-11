@@ -1,0 +1,14 @@
+format = 1
+title = "Symbols that do not resolve"
+
+[[step]]
+id = "missing"
+file = "src/store.rs"
+symbol = "DiskStore"
+note = "There is no DiskStore yet; the whole file is shown."
+
+[[step]]
+id = "ambiguous"
+file = "src/store.rs"
+symbol = "save"
+note = "Both the trait and the type have a save."

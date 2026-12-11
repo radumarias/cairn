@@ -1,0 +1,6 @@
+format = 1
+title = "Not TOML"
+
+[[step]]
+id = "welcome"
+note = "The closing quote of the next title is missing.
