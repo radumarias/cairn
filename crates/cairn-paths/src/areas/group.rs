@@ -129,12 +129,14 @@ fn open(graph: &Graph, tree: &Hierarchy, units: &mut Vec<Unit>, at: usize) {
 pub(crate) fn cut(graph: &Graph, tree: &Hierarchy) -> Vec<Unit> {
     let mut units: Vec<Unit> = vec![vec![0]];
     // Units with no code (manifests, CI files) fold into code later, so they
-    // do not count towards the areas the first openings aim for.
-    let with_code = |units: &[Unit]| units.iter().filter(|u| unit_has_code(tree, u)).count();
-    while with_code(&units) < MAX_AREAS && units.len() < MAX_UNITS {
-        // Only code is opened here: opening `docs/` adds no area.
+    // do not count towards the areas the first openings aim for, and only
+    // code is opened here: opening `docs/` adds no area. A repository with
+    // no code at all (docs only) counts and opens every unit.
+    let code_only = unit_has_code(tree, &units[0]);
+    let counts = |unit: &Unit| !code_only || unit_has_code(tree, unit);
+    while units.iter().filter(|u| counts(u)).count() < MAX_AREAS && units.len() < MAX_UNITS {
         let best = (0..units.len())
-            .filter(|&k| unit_has_code(tree, &units[k]))
+            .filter(|&k| counts(&units[k]))
             .filter_map(|k| openable(tree, &units[k]).map(|i| (k, i)))
             .max_by(|&(_, a), &(_, b)| tree.size_at(a).cmp(&tree.size_at(b)).then(b.cmp(&a)));
         let Some((at, _)) = best else { break };
@@ -374,9 +376,10 @@ fn anchor<'a>(chains: &'a [Vec<usize>], group: &Group) -> &'a [usize] {
 }
 
 /// Group `small` and the group nearest to it in the module tree, the lower
-/// index first. Joins that keep the group within half the code (`too_big`)
-/// come first while there are any; with `code`, groups with code come next,
-/// so a code-free unit never makes an area on its own. Then the deepest
+/// index first. Without `code` (a stray), joins that keep the group within
+/// half the code (`too_big`) come first while there are any. With `code` (a
+/// code-free unit, tiny), groups with code come first, so it never makes an
+/// area on its own and stays beside its own code. Then the deepest
 /// common ancestor of any two of their units, and a group that sits inside it
 /// before one spread above it, the nearest first. Among the rest, the largest
 /// when that ancestor is a directory or package, so that the strays of one
@@ -413,7 +416,9 @@ fn nearest_to(
         let (depth, _) = near(g);
         let at = anchor(chains, &groups[g]).len();
         (
-            !any_fits || !too_big(groups[g].size + groups[small].size),
+            // A code-free unit is tiny and belongs beside its code: for it
+            // the tree comes before the cap.
+            code || !any_fits || !too_big(groups[g].size + groups[small].size),
             code && groups[g].code,
             depth,
             at >= depth,

@@ -810,3 +810,61 @@ fn a_large_docs_tree_does_not_use_up_the_cut() {
         dump(&areas)
     );
 }
+
+/// A repository with no code at all (docs only) is still cut into areas.
+#[test]
+fn a_docs_only_repository_still_has_areas() {
+    let mut j = GraphJson::new();
+    for d in 0..6u32 {
+        for f in 0..20u32 {
+            j.file(&format!("docs/s{d}/p{f}.md"), Some(90));
+        }
+    }
+    let g = j.graph();
+    let (tree, areas) = build(&g, &BTreeSet::new());
+    assert_sound(&g, &tree, &areas);
+    let n = areas.areas.len();
+    assert!((MIN_AREAS..=MAX_AREAS).contains(&n), "{n} areas");
+}
+
+/// A crate's manifest stays with its crate even when that crate is near
+/// half the code.
+#[test]
+fn a_manifest_stays_with_its_crate_near_half() {
+    let mut j = GraphJson::new();
+    let mut add = |path: &str, syms: u32, community: u32| {
+        let file = j.file(path, Some(community));
+        for k in 0..syms {
+            let s = j.sym(
+                &format!("{}{k}", path.replace(['/', '.'], "_")),
+                "s()",
+                path,
+                2 + k,
+                Some(community),
+            );
+            j.edge(&file, &s, "contains", "EXTRACTED");
+        }
+    };
+    add("crates/big/Cargo.toml", 3, 80);
+    add("crates/big/src/lib.rs", 109, 0);
+    for (c, name) in ["a", "b", "c", "d", "e"].iter().enumerate() {
+        add(&format!("crates/{name}/Cargo.toml"), 1, 81);
+        for f in 0..4 {
+            add(&format!("crates/{name}/src/f{f}.rs"), 4, c as u32 + 1);
+        }
+    }
+    let g = j.graph();
+    let packages: BTreeSet<String> = ["big", "a", "b", "c", "d", "e"]
+        .iter()
+        .map(|c| format!("crates/{c}"))
+        .collect();
+    let (tree, areas) = build(&g, &packages);
+    assert_sound(&g, &tree, &areas);
+    let lib = areas
+        .area_of(&NodeId::new("crates_big_src_lib_rs0"))
+        .unwrap();
+    let manifest = areas
+        .area_of(&NodeId::new("crates_big_Cargo_toml0"))
+        .unwrap();
+    assert_eq!(manifest.id, lib.id);
+}

@@ -106,7 +106,24 @@ function skipped(line: string): boolean {
 }
 
 const ESCAPED = /\\([\\`*_{}[\]()#+\-.!<>|~])/g;
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
+const ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
+  mdash: "\u2014", ndash: "\u2013", hellip: "\u2026", copy: "\u00a9", reg: "\u00ae", trade: "\u2122",
+};
+
+/** The character an HTML entity names: numeric, or one of the common names. */
+function entity(e: string): string | undefined {
+  const code = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : e.startsWith("#") ? parseInt(e.slice(1), 10) : NaN;
+  if (!Number.isNaN(code)) return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
+  return ENTITIES[e.toLowerCase()];
+}
+
+const INLINE_TAGS = "a|abbr|b|big|br|cite|code|del|dfn|em|font|i|img|ins|kbd|mark|picture|q|s|samp|small|source|span|strike|strong|sub|sup|tt|u|var|wbr";
+const BLOCK_TAGS =
+  "address|article|aside|blockquote|center|details|div|dl|dd|dt|figure|figcaption|footer|h[1-6]|header|hr|li|nav|ol|p|pre|script|section|style|summary|table|tbody|td|textarea|th|thead|tr|ul";
+/** An HTML tag of a known element, any case; an opening one is not glued to a word (`a<b`). */
+const NAMES = `(?:${INLINE_TAGS}|${BLOCK_TAGS})`;
+const TAG = new RegExp(`(?<!\\w)<${NAMES}(?:\\s[^<>]*)?/?>|</${NAMES}\\s*>`, "gi");
 
 /** Inline Markdown to plain text. Code spans keep their text as written. */
 function plain(text: string): string {
@@ -132,13 +149,15 @@ function prose(text: string): string {
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(IMAGE, "")
     .replace(LINK, "$1")
-    // Autolinks keep their address; HTML tags go. `Result<T, E>` is no tag.
+    // Autolinks keep their address; HTML tags go, by name, so `Vec<u8>` and
+    // `Result<T, E>` are no tags.
     .replace(/<((?:[a-z][a-z0-9+.-]*:|[^\s@<>]+@)[^\s<>]*)>/gi, "$1")
-    .replace(/<\/?[a-z][a-z0-9-]*(\s[^<>]*)?\/?>/g, "")
+    .replace(TAG, "")
+    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "$1")
     // `__init__` is a name, not emphasis: underscores around one word stay.
     .replace(/(^|[^\p{L}\p{N}])(\*\*|__)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}])/gu, (all, pre: string, mark: string, inner: string) =>
       mark === "__" && /^\w+$/.test(inner) ? all : pre + inner,
     )
     .replace(/(^|[^\p{L}\p{N}*_])([*_])(?!\2)(?=\S)(.+?)(?<=[^\s*_])\2(?![\p{L}\p{N}*_])/gu, "$1$3")
-    .replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/g, (_, e: string) => ENTITIES[e] ?? "");
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e: string) => entity(e) ?? all);
 }

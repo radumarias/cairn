@@ -26,9 +26,9 @@
 //!    repository has fewer than five files with code or nothing else can be
 //!    opened.
 //! 3. An area's members are the topmost items wholly inside it; its name comes
-//!    from their paths (never from a config file while it holds code), and
-//!    its id from its largest member, so both stay the same while the code
-//!    is unchanged.
+//!    from their paths and its id from its largest member, members with code
+//!    before any without (never a config file while it holds code), so both
+//!    stay the same while the code is unchanged.
 //!
 //! Every code node of the hierarchy lies in exactly one area; external names
 //! lie in none. The output never depends on the order of `graph.json`.

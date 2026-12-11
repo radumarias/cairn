@@ -68,3 +68,11 @@ it("keeps autolinks, inline tags' text, generics, emphasis words and icons", () 
   expect(firstParagraph("Text with \\`not code\\` here.")).toBe("Text with `not code` here.");
   expect(firstParagraph("+++\ntitle = 'x'\n+++\n\nIntro.")).toBe("Intro.");
 });
+
+it("strips only real HTML tags and decodes entities and strikethrough", () => {
+  expect(firstParagraph("Stores bytes as Vec<u8> in memory.")).toBe("Stores bytes as Vec<u8> in memory.");
+  expect(firstParagraph("Use a<b and c>d here.")).toBe("Use a<b and c>d here.");
+  expect(firstParagraph("Returns <B>bold</B> text and <IMG SRC=x>.")).toBe("Returns bold text and .");
+  expect(firstParagraph("Fast &mdash; &copy; 2024 &#x27;q&#39; &bogus;.")).toBe("Fast \u2014 \u00a9 2024 'q' &bogus;.");
+  expect(firstParagraph("This is ~~old~~ new.")).toBe("This is old new.");
+});
