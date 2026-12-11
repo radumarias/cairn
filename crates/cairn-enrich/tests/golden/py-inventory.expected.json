@@ -1,0 +1,507 @@
+{
+  "nodes": [
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "31112d0da622872643e0efc3b435b6ee",
+      "doc": "Inherits from Stock; discounted when near expiry.",
+      "file": "inventory/models.py",
+      "id": "inventory_models_perishablestock",
+      "kind": "struct",
+      "label": "PerishableStock",
+      "signature": "class PerishableStock(Stock)",
+      "span": {
+        "end": 31,
+        "start": 22
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "7d38fd96612e8a46d33f7a942dd0e57b",
+      "doc": "Base class: a quantity of an item.",
+      "file": "inventory/models.py",
+      "id": "inventory_models_stock",
+      "kind": "struct",
+      "label": "Stock",
+      "signature": "class Stock",
+      "span": {
+        "end": 19,
+        "start": 11
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "fe598000d7537028498ea9d60d716202",
+      "doc": null,
+      "file": "inventory/warehouse.py",
+      "id": "inventory_warehouse_warehouse",
+      "kind": "struct",
+      "label": "Warehouse",
+      "signature": "class Warehouse",
+      "span": {
+        "end": 16,
+        "start": 5
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 4,
+      "complexity": null,
+      "content_hash": "95e8f42ee6fc5c11560e29d4ff81d6c8",
+      "doc": null,
+      "file": "inventory/models.py",
+      "id": "inventory_models_item",
+      "kind": "struct",
+      "label": "Item",
+      "signature": "@dataclass\nclass Item",
+      "span": {
+        "end": 8,
+        "start": 5
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "cf61320fce2e496a3725ae86d5146f8c",
+      "doc": null,
+      "file": "inventory/cli.py",
+      "id": "inventory_cli_build_demo",
+      "kind": "function",
+      "label": "build_demo()",
+      "signature": "def build_demo() -> Warehouse",
+      "span": {
+        "end": 9,
+        "start": 5
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "48457bea749d1e6876454e3442d27710",
+      "doc": null,
+      "file": "inventory/models.py",
+      "id": "inventory_models_perishablestock_value",
+      "kind": "method",
+      "label": ".value()",
+      "signature": "def value(self) -> float",
+      "span": {
+        "end": 31,
+        "start": 29
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "684119cacc442cf182f93433fdff2165",
+      "doc": null,
+      "file": "inventory/models.py",
+      "id": "inventory_models_stock_value",
+      "kind": "method",
+      "label": ".value()",
+      "signature": "def value(self) -> float",
+      "span": {
+        "end": 19,
+        "start": 18
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "d40942932554c5433ee9f22f1e19cb15",
+      "doc": null,
+      "file": "inventory/warehouse.py",
+      "id": "inventory_warehouse_warehouse_add",
+      "kind": "method",
+      "label": ".add()",
+      "signature": "def add(self, stock: Stock) -> None",
+      "span": {
+        "end": 10,
+        "start": 9
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "270c4a122199741e2fa8a2b1f834a0c2",
+      "doc": null,
+      "file": "inventory/warehouse.py",
+      "id": "inventory_warehouse_warehouse_init",
+      "kind": "method",
+      "label": ".__init__()",
+      "signature": "def __init__(self) -> None",
+      "span": {
+        "end": 7,
+        "start": 6
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "bc35abad3672f17bdad535ab68280039",
+      "doc": null,
+      "file": "inventory/warehouse.py",
+      "id": "inventory_warehouse_warehouse_total_value",
+      "kind": "method",
+      "label": ".total_value()",
+      "signature": "def total_value(self) -> float",
+      "span": {
+        "end": 13,
+        "start": 12
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "5956b19b2b78b3c7c32eb101bef2a00d",
+      "doc": null,
+      "file": "inventory/warehouse.py",
+      "id": "inventory_warehouse_warehouse_total_with_tax",
+      "kind": "method",
+      "label": ".total_with_tax()",
+      "signature": "def total_with_tax(self) -> float",
+      "span": {
+        "end": 16,
+        "start": 15
+      },
+      "summary": null
+    },
+    {
+      "category": "test",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "496cb33b0c36c8151097a5b1faf29ed5",
+      "doc": null,
+      "file": "tests/test_warehouse.py",
+      "id": "tests_test_warehouse_test_total_with_tax_uses_build_demo",
+      "kind": "test",
+      "label": "test_total_with_tax_uses_build_demo()",
+      "signature": "def test_total_with_tax_uses_build_demo()",
+      "span": {
+        "end": 6,
+        "start": 5
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 2,
+      "complexity": null,
+      "content_hash": "f10aa28f9e8c75253d3c29299e2417c5",
+      "doc": null,
+      "file": "inventory/pricing.py",
+      "id": "inventory_pricing_apply_tax",
+      "kind": "function",
+      "label": "apply_tax()",
+      "signature": "def apply_tax(amount: float, rate: float = 0.2) -> float",
+      "span": {
+        "end": 2,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "test",
+      "community": 2,
+      "complexity": null,
+      "content_hash": "c622e462fd9605b8ceb4cfc7d4122d2a",
+      "doc": null,
+      "file": "tests/test_warehouse.py",
+      "id": "tests_test_warehouse_test_apply_tax_default_rate",
+      "kind": "test",
+      "label": "test_apply_tax_default_rate()",
+      "signature": "def test_apply_tax_default_rate()",
+      "span": {
+        "end": 10,
+        "start": 9
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 3,
+      "complexity": null,
+      "content_hash": "059d6fb28944f4b56222791ccdd3d595",
+      "doc": null,
+      "file": "inventory/cli.py",
+      "id": "inventory_cli_main",
+      "kind": "function",
+      "label": "main()",
+      "signature": "def main() -> None",
+      "span": {
+        "end": 13,
+        "start": 12
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 4,
+      "complexity": null,
+      "content_hash": "fd6dcc735e862a30a63855cc38870396",
+      "doc": null,
+      "file": "inventory/models.py",
+      "id": "inventory_models_perishablestock_init",
+      "kind": "method",
+      "label": ".__init__()",
+      "signature": "def __init__(self, item: Item, quantity: int, days_left: int) -> None",
+      "span": {
+        "end": 27,
+        "start": 25
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 4,
+      "complexity": null,
+      "content_hash": "05dffcec2dd8d986e561c44bd1ffd5ac",
+      "doc": null,
+      "file": "inventory/models.py",
+      "id": "inventory_models_stock_init",
+      "kind": "method",
+      "label": ".__init__()",
+      "signature": "def __init__(self, item: Item, quantity: int) -> None",
+      "span": {
+        "end": 16,
+        "start": 14
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "f801a8a41179c2cfae6240a38bc5bc33",
+      "doc": null,
+      "file": "inventory/models.py",
+      "id": "inventory_models",
+      "kind": "file",
+      "label": "models.py",
+      "signature": null,
+      "span": {
+        "end": 31,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "7d38fd96612e8a46d33f7a942dd0e57b",
+      "doc": "Base class: a quantity of an item.",
+      "file": "inventory/models.py",
+      "id": "inventory_models_rationale_12",
+      "kind": "struct",
+      "label": "Base class: a quantity of an item.",
+      "signature": "class Stock",
+      "span": {
+        "end": 19,
+        "start": 11
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "31112d0da622872643e0efc3b435b6ee",
+      "doc": "Inherits from Stock; discounted when near expiry.",
+      "file": "inventory/models.py",
+      "id": "inventory_models_rationale_23",
+      "kind": "struct",
+      "label": "Inherits from Stock; discounted when near expiry.",
+      "signature": "class PerishableStock(Stock)",
+      "span": {
+        "end": 31,
+        "start": 22
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 2,
+      "complexity": null,
+      "content_hash": "f10aa28f9e8c75253d3c29299e2417c5",
+      "doc": null,
+      "file": "inventory/pricing.py",
+      "id": "inventory_pricing",
+      "kind": "file",
+      "label": "pricing.py",
+      "signature": null,
+      "span": {
+        "end": 2,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 2,
+      "complexity": null,
+      "content_hash": "87ce51f3122e1e06d325849ef76d9bae",
+      "doc": null,
+      "file": "inventory/warehouse.py",
+      "id": "inventory_warehouse",
+      "kind": "file",
+      "label": "warehouse.py",
+      "signature": null,
+      "span": {
+        "end": 16,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "test",
+      "community": 2,
+      "complexity": null,
+      "content_hash": "abd882eaccf8c1ddb63e36859580abd6",
+      "doc": null,
+      "file": "tests/test_warehouse.py",
+      "id": "tests_test_warehouse",
+      "kind": "file",
+      "label": "test_warehouse.py",
+      "signature": null,
+      "span": {
+        "end": 10,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 3,
+      "complexity": null,
+      "content_hash": "7b39afa81560eee7c283d7d5af90201c",
+      "doc": null,
+      "file": "inventory/cli.py",
+      "id": "inventory_cli",
+      "kind": "file",
+      "label": "cli.py",
+      "signature": null,
+      "span": {
+        "end": 17,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 3,
+      "complexity": null,
+      "content_hash": "3cc81f17972fae37396080bf0c0315d2",
+      "doc": null,
+      "file": "inventory/__main__.py",
+      "id": "inventory_main",
+      "kind": "file",
+      "label": "__main__.py",
+      "signature": null,
+      "span": {
+        "end": 3,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 5,
+      "complexity": null,
+      "content_hash": "19947a908567c09352bea73bf97d7000",
+      "doc": "A tiny inventory package used as a fixture.",
+      "file": "inventory/__init__.py",
+      "id": "inventory_init",
+      "kind": "file",
+      "label": "__init__.py",
+      "signature": null,
+      "span": {
+        "end": 1,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 5,
+      "complexity": null,
+      "content_hash": "19947a908567c09352bea73bf97d7000",
+      "doc": "A tiny inventory package used as a fixture.",
+      "file": "inventory/__init__.py",
+      "id": "inventory_init_rationale_1",
+      "kind": "module",
+      "label": "A tiny inventory package used as a fixture.",
+      "signature": null,
+      "span": {
+        "end": 1,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "test",
+      "community": 6,
+      "complexity": null,
+      "content_hash": "af1349b9f5f9a1a6a0404dea36dcc949",
+      "doc": null,
+      "file": "conftest.py",
+      "id": "conftest",
+      "kind": "file",
+      "label": "conftest.py",
+      "signature": null,
+      "span": {
+        "end": 1,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": null,
+      "doc": null,
+      "file": null,
+      "id": "dataclasses",
+      "kind": "external",
+      "label": "dataclasses",
+      "signature": null,
+      "span": null,
+      "summary": null
+    }
+  ],
+  "report": {
+    "code_nodes": 28,
+    "files_cached": 0,
+    "files_parsed": 8,
+    "matched": 28,
+    "rules": {
+      "file": 8,
+      "line_and_name": 17,
+      "line_only": 3
+    },
+    "skipped": 1,
+    "unmatched": []
+  }
+}
