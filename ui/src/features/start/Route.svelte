@@ -1,14 +1,20 @@
 <script lang="ts">
-  import { api, type Schemas } from "../../api/client";
+  import { api, get, type Schemas } from "../../api/client";
   import { mapHash } from "../map/url";
   import { nodeHref } from "../search/nav";
   import { loadProgress } from "../progress/model";
   import { firstParagraph } from "./readme";
   import { startCard } from "./continue";
+  import { pathHref } from "../paths/url";
 
   const repo = api.getRepo();
   // The way into the paths; with no paths or no progress service, the card is left out.
   const card = loadProgress().then(startCard).catch(() => null);
+
+  // The team's plan, when a lead committed one with steps; an unreadable plan has none and is skipped.
+  const plan = get("/api/paths")
+    .then((l) => l.paths.find((p) => p.kind === "plan" && p.steps.length > 0) ?? null)
+    .catch(() => null);
 
   // Text from the repository is rendered as text only, never as HTML.
   function pick(r: Schemas["RepoSummary"], ids: string[]): Schemas["Node"][] {
@@ -37,6 +43,12 @@
           <a class="primary" href={c.href}>{c.label}</a>
           <span class="muted">{c.note}</span>
         </div>
+      {/if}
+    {/await}
+
+    {#await plan then p}
+      {#if p}
+        <p class="plan">Your team has a plan for this repository: <a href={pathHref(p.id)}>{p.title}</a></p>
       {/if}
     {/await}
 

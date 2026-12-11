@@ -13,6 +13,15 @@ export function totalMinutes(path: Pick<Path, "steps">): number {
   return path.steps.reduce((sum, s) => sum + s.minutes, 0);
 }
 
+/** A step of a plan that is only the lead's note: no code of its own and no focus nodes. */
+export const noteOnly = (step: Pick<Step, "source" | "focus">): boolean => !step.source && step.focus.length === 0;
+
+/** The problems of a plan that are about the plan as a whole. */
+export const planWide = (path: Pick<Path, "problems">) => (path.problems ?? []).filter((p) => p.step === null);
+
+/** The problems of one step. */
+export const stepProblems = (path: Pick<Path, "problems">, step: string) => (path.problems ?? []).filter((p) => p.step === step);
+
 /**
  * Where to resume: the first step with no record, or one gone stale. A path
  * that was read to the end opens at its first step.
