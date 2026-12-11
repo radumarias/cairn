@@ -13,6 +13,7 @@ export const routes: Route[] = [
   { id: "ask", label: "Ask", path: "/ask" },
   { id: "change", label: "Change prep", path: "/change" },
   { id: "progress", label: "Progress", path: "/progress" },
+  { id: "settings", label: "Settings", path: "/settings" },
 ];
 
 /** Routes reached by link, not shown in the navigation. */

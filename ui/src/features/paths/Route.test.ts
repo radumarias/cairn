@@ -4,6 +4,8 @@ import list from "../../../../fixtures/api/listPaths.json";
 import view from "../../../../fixtures/api/getPath.json";
 import right from "../../../../fixtures/api/answerCheckpoint.json";
 import wrong from "../../../../fixtures/api/answerCheckpoint.wrong.json";
+import narrated from "../../../../fixtures/api/getNarration.json?raw";
+import notNarrated from "../../../../fixtures/api/getNarration.empty.json?raw";
 import type { PathsApi, Progress } from "./api";
 import { canvasHooks } from "../canvas/hooks.svelte";
 import Route from "./Route.svelte";
@@ -26,11 +28,22 @@ function fakeApi(over: Partial<PathsApi> = {}, rows: Progress[] = []): PathsApi 
 const key = (k: string) => fireEvent.keyDown(document.body, { key: k });
 const row = (step: string, state: Progress["state"]): Progress => ({ learner: "local", step, state, content_hash: null });
 
+/** The lesson's narration slot reads `/api/narration` itself: answer it with `body`. */
+function narration(body: string) {
+  const fetch = vi.fn(async () => new Response(body));
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
 beforeEach(() => {
   location.hash = "";
   sessionStorage.clear();
+  narration(notNarrated);
 });
-afterEach(() => history.replaceState(null, "", location.pathname));
+afterEach(() => {
+  history.replaceState(null, "", location.pathname);
+  vi.unstubAllGlobals();
+});
 
 describe("show on canvas", () => {
   it("focuses the step's nodes on the card canvas (#132)", async () => {
@@ -64,18 +77,32 @@ describe("path list", () => {
 });
 
 describe("player", () => {
+  it("shows the narration of the step's own slot, each sentence with its citation", async () => {
+    const fetch = narration(narrated);
+    location.hash = pathHref("follow-request", 2);
+    render(Route, { api: fakeApi() });
+    await screen.findByText("Step 3 of 3");
+    expect(await screen.findByText(/answers a read by asking the store/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "src/router.rs:15" })).toBeInTheDocument();
+    // The narration replaces the fallback, and the step's slot (a node) is the one asked for.
+    expect(screen.queryByText(/No agent explanation yet/)).toBeNull();
+    const asked = fetch.mock.calls.map((c) => (c as unknown as [URL])[0]).find((u) => u.pathname.endsWith("/narration"))!;
+    expect(asked.searchParams.get("kind")).toBe("node");
+    expect(asked.searchParams.get("id")).toBe("router_router_route");
+  });
+
   it("completes a whole path with the keyboard alone, with no narration", async () => {
     const api = fakeApi();
     location.hash = pathHref("follow-request");
     render(Route, { api });
     await screen.findByText("Step 1 of 3");
     // Without narration the lesson shows the node's own words.
-    expect(screen.getByText("fn main()")).toBeInTheDocument();
+    expect(await screen.findByText("fn main()")).toBeInTheDocument();
     expect(screen.getByText("Function in main.rs; calls run() in server.rs.")).toBeInTheDocument();
 
     await key("n");
     await screen.findByText("Step 2 of 3");
-    expect(screen.getByText("Reads requests from standard input until it closes.")).toBeInTheDocument();
+    expect(await screen.findByText("Reads requests from standard input until it closes.")).toBeInTheDocument();
     await key("ArrowRight");
     await screen.findByText("Step 3 of 3");
     expect(location.hash).toBe(pathHref("follow-request", 2));
@@ -165,7 +192,7 @@ describe("player", () => {
     location.hash = pathHref(reading.id);
     render(Route, { api });
     await screen.findByText("Step 1 of 1");
-    expect(screen.getByText("fn main()")).toBeInTheDocument();
+    expect(await screen.findByText("fn main()")).toBeInTheDocument();
     expect(api.node).toHaveBeenCalledWith("main_main");
   });
 

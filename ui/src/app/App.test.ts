@@ -87,7 +87,7 @@ describe("shell", () => {
   it("keeps the placeholder views under More", async () => {
     render(App);
     const nav = screen.getByRole("navigation", { name: "Views" });
-    for (const label of ["Ask", "Change prep", "Progress"]) {
+    for (const label of ["Ask", "Change prep", "Progress", "Settings"]) {
       expect(within(nav).getByRole("link", { name: label, hidden: true })).toHaveAttribute("href", expect.stringMatching(/^#\//));
     }
     // Paths is a primary tab (#132), not under More.

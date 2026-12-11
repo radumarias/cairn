@@ -5,6 +5,7 @@ import MapView from "../features/map/Route.svelte";
 import NodeView from "../features/node/Route.svelte";
 import Paths from "../features/paths/Route.svelte";
 import Progress from "../features/progress/Route.svelte";
+import Settings from "../features/settings/Route.svelte";
 import Start from "../features/start/Route.svelte";
 import Trace from "../features/trace/Route.svelte";
 
@@ -17,5 +18,6 @@ export const views: Record<string, Component> = {
   ask: Ask,
   change: Change,
   progress: Progress,
+  settings: Settings,
   node: NodeView,
 };

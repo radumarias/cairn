@@ -16,9 +16,12 @@ answer. `r`: try again after a wrong answer.
 
 ## Lesson slot
 
-`LessonSlot.svelte` (props `{pathId, step, nodes?}`) shows each focus node's
-signature and doc comment (or graph summary). It is the place to wire narration
-in later; the player does not depend on it.
+`LessonSlot.svelte` (props `{pathId, step, nodes?}`) shows the narration of the
+step's own slot (`step.slot`: often the node or area it is about, so two steps
+share one narration) through `NarrationSlot`, written on open by the local agent,
+each sentence with its `file:line` citation. With no agent, or no sentence that
+cited the code, it shows each focus node's signature and doc comment (or graph
+summary).
 
 ## Paths the server cannot build (change-prep reading list)
 
