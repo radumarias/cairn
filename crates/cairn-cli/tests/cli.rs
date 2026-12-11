@@ -350,9 +350,10 @@ fn fake_uv(dir: &Path, default: &Path) {
         "#!/bin/sh\n[ \"$1 $2 $3\" = \"tool dir --bin\" ] || exit 2\necho \"${{UV_TOOL_BIN_DIR:-{}}}\"\n",
         default.display()
     );
-    let uv = dir.join("uv");
-    std::fs::write(&uv, script).unwrap();
-    std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tmp = dir.join(".uv-tmp");
+    std::fs::write(&tmp, script).unwrap();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&tmp, dir.join("uv")).unwrap();
 }
 
 /// `cairn` with no `CAIRN_GRAPHIFY_BIN` and exactly `path_dirs` on `PATH`.
@@ -462,9 +463,11 @@ fn doctor_runs_uv_with_the_users_environment() {
     let custom = tempfile::tempdir().unwrap();
     let graphify = fake(custom.path(), "0.9.128");
     fake_uv(uv_dir.path(), Path::new("/nonexistent"));
+    let cwd = tempfile::tempdir().unwrap();
     let out = cairn_on_path(&[uv_dir.path()])
         .env("UV_TOOL_BIN_DIR", custom.path())
         .arg("doctor")
+        .current_dir(cwd.path())
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(3));
@@ -513,4 +516,25 @@ fn doctor_keeps_exit_3_for_bad_paths_and_configs() {
         .unwrap();
     assert_eq!(out.status.code(), Some(3));
     assert!(stdout(&out).contains("config.toml"), "{}", stdout(&out));
+}
+
+#[test]
+fn doctor_blames_a_stale_graphify_bin_not_the_path() {
+    let uv_dir = tempfile::tempdir().unwrap();
+    let uv_bin = tempfile::tempdir().unwrap();
+    fake(uv_bin.path(), "0.9.128");
+    fake_uv(uv_dir.path(), uv_bin.path());
+    let cwd = tempfile::tempdir().unwrap();
+    let out = cairn_on_path(&[uv_dir.path()])
+        .env("CAIRN_GRAPHIFY_BIN", "/old/graphify")
+        .arg("doctor")
+        .current_dir(cwd.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    let text = stdout(&out);
+    assert!(
+        text.contains("/old/graphify") && !text.contains("update-shell"),
+        "{text}"
+    );
 }

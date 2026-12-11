@@ -44,7 +44,10 @@ pub fn diagnose(repo: Option<&Path>) -> Report {
 
 /// True when `dir` holds graphify's output directory or `.cairn/`.
 fn looks_like_repo(dir: &Path) -> bool {
-    out_dir(dir).is_dir() || dir.join(".cairn").is_dir()
+    // An absolute GRAPHIFY_OUT names one place for every directory; it says nothing about `dir`.
+    let renamed_elsewhere =
+        std::env::var_os(engine::OUT_ENV).is_some_and(|o| Path::new(&o).is_absolute());
+    (!renamed_elsewhere && out_dir(dir).is_dir()) || dir.join(".cairn").is_dir()
 }
 
 /// The graphify, uv and agents sections. False when graphify is unusable.
@@ -60,18 +63,30 @@ fn machine(text: &mut String) -> bool {
     match engine::locate() {
         Err(cairn_core::Error::EngineMissing) => {
             ok = false;
-            match installed_in_uv(&uv) {
+            let pinned = std::env::var_os(engine::BIN_ENV).filter(|b| !b.is_empty());
+            match installed_in_uv(&uv).filter(|_| pinned.is_none()) {
                 Some((dir, exe)) => {
                     line(format!(
                         "  [fail] graphify is installed in {} but that directory is not on PATH",
                         dir.display()
                     ));
                     line("         run `uv tool update-shell` and open a new terminal, or".into());
-                    line(format!("         set CAIRN_GRAPHIFY_BIN={}", exe.display()));
+                    let exe = exe.display().to_string();
+                    let exe = if exe.contains(char::is_whitespace) {
+                        format!("\"{exe}\"")
+                    } else {
+                        exe
+                    };
+                    line(format!("         set CAIRN_GRAPHIFY_BIN={exe}"));
                 }
                 None => {
                     line(format!("  [fail] {}", cairn_core::Error::EngineMissing));
-                    if matches!(uv, Uv::Missing) {
+                    if let Some(b) = &pinned {
+                        line(format!(
+                            "         CAIRN_GRAPHIFY_BIN={} is not an executable file; unset it or fix it",
+                            b.to_string_lossy()
+                        ));
+                    } else if matches!(uv, Uv::Missing) {
                         line(format!("         uv is not installed: {UV_INSTALL_URL}"));
                     }
                 }
