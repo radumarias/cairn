@@ -35,3 +35,13 @@ it("works with no agent found", async () => {
   render(Settings);
   expect(await screen.findByText(/No agent is ready/)).toBeInTheDocument();
 });
+
+it("keeps the radios on the saved choice when saving fails", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (_u: URL, init?: RequestInit) =>
+    init?.method === "POST" ? new Response(JSON.stringify({ code: "internal", message: "no" }), { status: 500 }) : new Response(agents)));
+  render(Settings);
+  await screen.findByText("codex login");
+  await fireEvent.click(screen.getByRole("button", { name: /first ready/ }));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: /claude-code/ })).toBeChecked();
+});

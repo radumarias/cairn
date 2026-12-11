@@ -5,6 +5,8 @@
   let list = $state<Schemas["AgentList"] | null>(null);
   let error = $state<string | null>(null);
   let saving = $state(false);
+  /** Bumped when a save fails, to redraw the radios from what the server holds. */
+  let rev = $state(0);
 
   $effect(() => {
     const ctl = new AbortController();
@@ -25,6 +27,7 @@
       list = await post("/api/agents/select", { id });
     } catch (e) {
       error = e instanceof Error ? e.message : "could not save the choice";
+      rev++;
     } finally {
       saving = false;
     }
@@ -45,6 +48,7 @@
     {#if !anyReady}
       <p class="muted" role="status">No agent is ready. Everything else works; explanations show the code's own words.</p>
     {/if}
+    {#key rev}
     <ul class="agents">
       {#each list.agents as a (a.id)}
         <li>
@@ -64,6 +68,7 @@
         </li>
       {/each}
     </ul>
+    {/key}
     {#if list.selected !== null}
       <button type="button" disabled={saving} onclick={() => choose(null)}>Use the first ready agent</button>
     {/if}
