@@ -3,7 +3,7 @@ use cairn_core::api::SearchResults;
 
 use crate::load::Graph;
 
-/// Fuzzy search over node labels and file paths, best match first.
+/// Fuzzy search over node labels, file paths and signatures, best match first.
 ///
 /// Every whitespace-separated word of `q` must match; a node scores its
 /// weakest word. Per word, best first: the label equals it (ignoring case,
