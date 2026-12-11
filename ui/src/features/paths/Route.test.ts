@@ -1,0 +1,138 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import list from "../../../../fixtures/api/listPaths.json";
+import view from "../../../../fixtures/api/getPath.json";
+import right from "../../../../fixtures/api/answerCheckpoint.json";
+import wrong from "../../../../fixtures/api/answerCheckpoint.wrong.json";
+import type { PathsApi, Progress } from "./api";
+import Route from "./Route.svelte";
+import { pathHref } from "./url";
+
+const slice = (file: string, start: number, end: number) => ({ file, span: { start, end }, total_lines: 99, text: "line\n".repeat(end - start).concat("last") });
+
+function fakeApi(over: Partial<PathsApi> = {}, rows: Progress[] = []): PathsApi {
+  return {
+    paths: async () => list as never,
+    path: async () => view as never,
+    progress: async () => rows,
+    markRead: vi.fn(async (step: string) => ({ learner: "local", step, state: "read" as const, content_hash: null })),
+    answer: vi.fn(async () => right as never),
+    source: vi.fn(async (f: string, s: number, e: number) => slice(f, s, e)),
+    node: vi.fn(async () => { throw new Error("no node"); }),
+    ...over,
+  };
+}
+const key = (k: string) => fireEvent.keyDown(document.body, { key: k });
+const row = (step: string, state: Progress["state"]): Progress => ({ learner: "local", step, state, content_hash: null });
+
+beforeEach(() => {
+  location.hash = "";
+  sessionStorage.clear();
+});
+afterEach(() => history.replaceState(null, "", location.pathname));
+
+describe("path list", () => {
+  it("shows each path with its time estimate and steps read", async () => {
+    location.hash = "#/paths";
+    render(Route, { api: fakeApi({}, [row("follow-request/1", "read")]) });
+    const link = await screen.findByRole("link", { name: /Follow a request/ });
+    expect(link).toHaveTextContent("3 steps");
+    expect(link).toHaveTextContent("about 5 min");
+    expect(link).toHaveTextContent("1 of 3 read");
+    expect(link.getAttribute("href")).toBe(pathHref("follow-request"));
+  });
+});
+
+describe("player", () => {
+  it("completes a whole path with the keyboard alone, with no narration", async () => {
+    const api = fakeApi();
+    location.hash = pathHref("follow-request");
+    render(Route, { api });
+    await screen.findByText("Step 1 of 3");
+    // Without narration the lesson shows the node's own words.
+    expect(screen.getByText("fn main()")).toBeInTheDocument();
+    expect(screen.getByText("Function in main.rs; calls run() in server.rs.")).toBeInTheDocument();
+
+    await key("n");
+    await screen.findByText("Step 2 of 3");
+    expect(screen.getByText("Reads requests from standard input until it closes.")).toBeInTheDocument();
+    await key("ArrowRight");
+    await screen.findByText("Step 3 of 3");
+    expect(location.hash).toBe(pathHref("follow-request", 2));
+
+    // Checkpoint: choice 2 is server_handle.
+    await key("2");
+    expect(screen.getByRole("button", { name: /server_handle|handle\(\)/ })).toHaveAttribute("aria-pressed", "true");
+    await key("Enter");
+    const verdict = await screen.findByTestId("verdict");
+    expect(verdict).toHaveTextContent("Correct.");
+    expect(verdict).toHaveTextContent("calls");
+    expect(verdict).toHaveTextContent("src/server.rs:21");
+    expect(api.answer).toHaveBeenCalledWith("follow-request/3", ["server_handle"]);
+
+    await waitFor(() => expect(api.markRead).toHaveBeenCalledTimes(3));
+    expect(await screen.findByText(/You reached the end of this path/)).toBeInTheDocument();
+  });
+
+  it("answers wrong, shows the edge, and retries from the keyboard", async () => {
+    const api = fakeApi({ answer: vi.fn(async () => wrong as never) });
+    location.hash = pathHref("follow-request", 2);
+    render(Route, { api });
+    await screen.findByText("Step 3 of 3");
+    await key("1");
+    await key("Enter");
+    expect(await screen.findByTestId("verdict")).toHaveTextContent("Not quite.");
+    await key("r");
+    await waitFor(() => expect(screen.queryByTestId("verdict")).toBeNull());
+    expect(screen.getByRole("button", { name: /Check answer/ })).toBeDisabled();
+  });
+
+  it("goes back with p and not before the first step", async () => {
+    location.hash = pathHref("follow-request", 1);
+    render(Route, { api: fakeApi() });
+    await screen.findByText("Step 2 of 3");
+    await key("p");
+    await screen.findByText("Step 1 of 3");
+    await key("p");
+    expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+  });
+
+  it("resumes at the first step not yet read", async () => {
+    location.hash = pathHref("follow-request");
+    render(Route, { api: fakeApi({}, [row("follow-request/1", "read"), row("follow-request/2", "stale")]) });
+    await screen.findByText("Step 2 of 3");
+    expect(location.hash).toBe(pathHref("follow-request", 1));
+  });
+
+  it("follows a step link in the URL", async () => {
+    location.hash = pathHref("follow-request", 0);
+    render(Route, { api: fakeApi() });
+    await screen.findByText("Step 1 of 3");
+    location.hash = pathHref("follow-request", 2);
+    await screen.findByText("Step 3 of 3");
+  });
+
+  it("opens a change-prep reading list the server cannot build, from sessionStorage", async () => {
+    const reading = { id: "task:store_memorystore_get", kind: "task", title: "Before changing .get()", steps: [{ ...view.path.steps[0]!, id: "task:x/1", title: "The contract" }] };
+    sessionStorage.setItem(`cairn.path.${reading.id}`, JSON.stringify(reading));
+    const api = fakeApi({ path: vi.fn(async () => { throw new Error("not found"); }), node: vi.fn(async () => view.nodes[0] as never) });
+    location.hash = pathHref(reading.id);
+    render(Route, { api });
+    await screen.findByText("Step 1 of 1");
+    expect(screen.getByText("fn main()")).toBeInTheDocument();
+    expect(api.node).toHaveBeenCalledWith("main_main");
+  });
+
+  it("opens a handed path from history.state", async () => {
+    const reading = { path: { id: "task:y", kind: "task", title: "Reading", steps: [view.path.steps[0]!] }, nodes: view.nodes };
+    history.replaceState({ cairnPath: reading }, "", pathHref("task:y"));
+    render(Route, { api: fakeApi({ path: vi.fn(async () => { throw new Error("not found"); }) }) });
+    await screen.findByText("Step 1 of 1");
+  });
+
+  it("says so when the path cannot be opened", async () => {
+    location.hash = pathHref("nope");
+    render(Route, { api: fakeApi({ path: async () => { throw new Error("path nope not found"); } }) });
+    expect(await screen.findByRole("alert")).toHaveTextContent("path nope not found");
+  });
+});

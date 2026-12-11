@@ -137,6 +137,28 @@ for (const t of TARGETS) {
       expect(repo.stats.nodes).toBeGreaterThan(t.name === "cairn" ? 1000 : 20);
     });
 
+    test("Start here: areas and entry points on the first screen, balanced areas, the program's main first", async ({ page }) => {
+      await page.goto(base + "#/start");
+      await expect(page.getByRole("heading", { name: "Start here" })).toBeVisible();
+      // 1440x900: the README's first paragraph only, so both lists start on screen (#73).
+      await expect(page.locator("ul.areas li").first()).toBeInViewport();
+      const entry = page.locator("ul.symbols").first().locator("li").first();
+      await expect(entry).toBeInViewport();
+      // No raw Markdown: no heading marks, no badge or link syntax.
+      await expect(page.locator("section.start")).not.toContainText(/(^|\s)#+ |\]\(/);
+      const repo = await page.evaluate(async () => (await fetch("api/repo")).json());
+      const areas = repo.areas as { name: string; size: number }[];
+      const total = areas.reduce((n, a) => n + a.size, 0);
+      for (const a of areas) {
+        expect(a.size * 2, `${a.name}: ${a.size} of ${total}`).toBeLessThanOrEqual(total);
+        expect(a.name, "an area named after a config file").not.toMatch(/tsconfig|package\.json|Cargo\.toml|\.ya?ml|\.json/);
+      }
+      if (t.name === "cairn") {
+        expect(repo.entry_points[0]).toBe("crates_cairn_cli_src_main_main");
+        await expect(entry).toContainText("crates/cairn-cli/src/main.rs");
+      }
+    });
+
     test("drill from an area to a file to a symbol", async ({ page }) => {
       await page.goto(base + "#/explore");
       await expect(level(page)).toContainText(/\d+ areas/);

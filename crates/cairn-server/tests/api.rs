@@ -498,3 +498,48 @@ async fn a_fixture_main_is_not_an_entry_point() {
         "{entries:?}"
     );
 }
+
+/// In a workspace of several binaries, Start here lists the package's own
+/// `src/main.rs` before a `src/bin/` helper whose path sorts first, and no
+/// hub is a name with no file to open (#73).
+#[tokio::test]
+async fn the_programs_main_comes_first_and_hubs_have_files() {
+    let mut json = graph_json(vec![
+        serde_json::json!({
+            "id": "aaa_helper_main", "label": "main()", "file_type": "code",
+            "source_file": "crates/aaa/src/bin/helper.rs", "source_location": "L1", "community": 0,
+        }),
+        serde_json::json!({"id": "json", "label": "Json", "file_type": "code", "community": 0}),
+    ]);
+    let ids: Vec<String> = json["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["source_file"].is_string())
+        .map(|n| n["id"].as_str().unwrap().to_owned())
+        .collect();
+    let links = json["links"].as_array_mut().unwrap();
+    for id in &ids {
+        links.push(serde_json::json!({
+            "source": id, "target": "json", "relation": "uses",
+            "confidence": "EXTRACTED", "confidence_score": 1.0, "weight": 1.0,
+        }));
+    }
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path().join("rust-notes");
+    copy_dir(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repos/rust-notes"),
+        &root,
+    );
+    let graph = cairn_graph::load::parse_graph(json.to_string().as_bytes()).unwrap();
+    let snapshot = cairn_server::Snapshot::build(&root, graph).unwrap();
+    let repo = snapshot.summary();
+    let entries: Vec<&str> = repo.entry_points.iter().map(|n| n.as_str()).collect();
+    assert_eq!(entries, ["main_main", "aaa_helper_main"]);
+    assert!(!repo.hubs.is_empty());
+    assert!(
+        repo.hubs.iter().all(|h| h.as_str() != "json"),
+        "{:?}",
+        repo.hubs
+    );
+}

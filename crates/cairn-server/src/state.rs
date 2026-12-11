@@ -156,9 +156,17 @@ fn summarise(
     if entry_points.iter().any(|n| !beside(n)) {
         entry_points.retain(|n| !beside(n));
     }
-    entry_points.sort_by(|a, b| {
-        (&a.file, a.span.map(|s| s.start), &a.id).cmp(&(&b.file, b.span.map(|s| s.start), &b.id))
-    });
+    // A package's `src/main.rs` before a `src/bin/` helper, then by place (#73).
+    let key = |n: &Node| {
+        let file = n.file.as_deref().unwrap_or_default();
+        (
+            cairn_paths::entry::main_rank(file),
+            file.to_owned(),
+            n.span.map(|s| s.start),
+            n.id.clone(),
+        )
+    };
+    entry_points.sort_by_cached_key(|n| key(n));
 
     // Degree without containment edges, as the areas count it.
     let mut degree: BTreeMap<&NodeId, u64> = BTreeMap::new();
@@ -172,7 +180,13 @@ fn summarise(
     }
     let mut ranked: Vec<(u64, &NodeId)> = degree
         .into_iter()
-        .filter(|(id, _)| nodes.get(*id).is_some_and(|n| n.kind != NodeKind::External))
+        // A name with no file (graphify's `Json` for an imported type) is
+        // nowhere a reader can go (#73).
+        .filter(|(id, _)| {
+            nodes
+                .get(*id)
+                .is_some_and(|n| n.kind != NodeKind::External && n.file.is_some())
+        })
         .map(|(id, d)| (d, id))
         .collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));

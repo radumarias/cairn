@@ -62,6 +62,27 @@ fn is_binary_root(file: &str) -> bool {
     }
 }
 
+/// How surely a `main` in `file` is where the program starts, for ranking
+/// several: 0 for the main binary of a package (`src/main.rs`, a Go
+/// `main.go`, a Python `__main__.py`), 1 for another binary target
+/// (`src/bin/<name>.rs`, `src/bin/<name>/main.rs`), 2 for any other file and
+/// 3 for a file [beside the program](is_beside_the_program). Lower is surer.
+pub fn main_rank(file: &str) -> u8 {
+    if is_beside_the_program(file) {
+        return 3;
+    }
+    if file.ends_with("/src/main.rs")
+        || file == "src/main.rs"
+        || matches!(file_name(file), "main.go" | "__main__.py")
+    {
+        0
+    } else if is_binary_root(file) {
+        1
+    } else {
+        2
+    }
+}
+
 /// Whether `file` holds code that runs at build time or apart from the
 /// program: a Cargo build script, an example or a benchmark. Its `main` is
 /// not where a request starts. A build script sits beside `Cargo.toml`, so a

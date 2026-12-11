@@ -17,7 +17,10 @@
 //! **Entry.** The [entry points](crate::entry) are detected, and the path
 //! starts at the strongest one that calls anything: an entry with at least
 //! one hop comes first, then the stronger [kind](crate::entry::EntryKind),
-//! then the one whose chain leads furthest, then the node id. Fixtures,
+//! then, of two mains, the surer file by
+//! [`main_rank`](crate::entry::main_rank) (a package's `src/main.rs` before
+//! a `src/bin/` helper), then the one whose chain leads furthest, then the
+//! node id. Fixtures,
 //! examples and build scripts give no entry point unless the repository has
 //! no other (see
 //! [`is_beside_the_program`](crate::entry::is_beside_the_program)).
@@ -66,7 +69,7 @@ use cairn_core::{
 
 use super::step::{lines, minutes_for_lines, source_of, step_id};
 use super::{Curriculum, GeneratedPath};
-use crate::entry::{Context, Detectors, EntryPoint, bare_name, is_test_node};
+use crate::entry::{Context, Detectors, EntryKind, EntryPoint, bare_name, is_test_node, main_rank};
 use crate::order::{MIN_INFERRED_SCORE, Order};
 
 /// The id of the Follow a request path.
@@ -237,9 +240,18 @@ impl<'a> Curriculum<'a> {
             .map(|e| {
                 let moves = calls.next(&e.node, &BTreeSet::new()).is_some();
                 // Smallest first: moves, kind, furthest, id.
+                // Of two mains, a package's `src/main.rs` before a `src/bin/` helper (#73).
+                let rank = match e.kind {
+                    EntryKind::Binary | EntryKind::Main => self
+                        .node(&e.node)
+                        .and_then(|n| n.file.as_deref())
+                        .map_or(u8::MAX, main_rank),
+                    _ => 0,
+                };
                 let key = (
                     !moves,
                     e.kind,
+                    rank,
                     std::cmp::Reverse(calls.value(&e.node)),
                     e.node.clone(),
                 );
@@ -1049,6 +1061,31 @@ mod tests {
             .iter()
             .map(|s| s.focus[0].as_str())
             .collect()
+    }
+
+    /// In a workspace, the binary crate's `src/main.rs` starts the request
+    /// even when a `src/bin/` helper's chain leads further and its id sorts
+    /// first (#73).
+    #[test]
+    fn a_workspace_follows_the_binary_crates_main() {
+        let g = synthetic_named(
+            &[
+                ("a_fake_main", "main", "crates/agent/src/bin/fake-agent.rs"),
+                ("a1", "a1", "crates/agent/src/a1.rs"),
+                ("a2", "a2", "crates/agent/src/a2.rs"),
+                ("a3", "a3", "crates/agent/src/a3.rs"),
+                ("b_cli_main", "main", "crates/cli/src/main.rs"),
+                ("b1", "b1", "crates/cli/src/b1.rs"),
+            ],
+            &[
+                ("a_fake_main", "a1", "EXTRACTED", 1.0),
+                ("a1", "a2", "EXTRACTED", 1.0),
+                ("a2", "a3", "EXTRACTED", 1.0),
+                ("b_cli_main", "b1", "EXTRACTED", 1.0),
+            ],
+        );
+        let f = follow(&g, None).expect("a path");
+        assert_eq!(chain(&f), ["b_cli_main", "b1"]);
     }
 
     #[test]

@@ -16,6 +16,7 @@ cairn-core = { workspace = true }
 rayon = "1.12"
 thiserror = { workspace = true }
 tree-sitter = "0.26"
+tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
 

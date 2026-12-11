@@ -41,7 +41,9 @@ use cairn_graph::load::Graph;
 
 use crate::generators::NodeLookup;
 
-pub use detect::{BinaryTargets, LibraryRoots, MainFunctions, Tests, is_beside_the_program};
+pub use detect::{
+    BinaryTargets, LibraryRoots, MainFunctions, Tests, is_beside_the_program, main_rank,
+};
 pub(crate) use detect::{bare_name, is_test_node};
 
 /// What kind of entry point a node is. Kinds are ordered from the one that
@@ -189,11 +191,13 @@ impl Detectors {
         self.list.iter().map(|d| d.name()).collect()
     }
 
-    /// Every entry point the detectors find, once each, strongest kind first
-    /// and then by node id. A node found more than once keeps its strongest
-    /// kind and that finding's reason; a node that is not in the graph is
-    /// dropped, and so is one in a file [beside the program](is_beside_the_program)
-    /// when any entry point is not.
+    /// Every entry point the detectors find, once each: strongest kind
+    /// first, then, for a `main`, the surest file by [`main_rank`] (a
+    /// package's `src/main.rs` before a `src/bin/` helper), then by node id. A node
+    /// found more than once keeps its strongest kind and that finding's
+    /// reason; a node that is not in the graph is dropped, and so is one in a
+    /// file [beside the program](is_beside_the_program) when any entry point
+    /// is not.
     pub fn detect(&self, cx: &Context<'_>) -> Vec<EntryPoint> {
         let mut best: BTreeMap<NodeId, EntryPoint> = BTreeMap::new();
         for found in self.list.iter().flat_map(|d| d.detect(cx)) {
@@ -215,7 +219,20 @@ impl Detectors {
                     .is_some_and(is_beside_the_program)
             });
         let mut out = if program.is_empty() { beside } else { program };
-        out.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.node.cmp(&b.node)));
+        // Only a `main` is ranked by its file; other kinds keep the id order.
+        let rank = |e: &EntryPoint| match e.kind {
+            EntryKind::Binary | EntryKind::Main => cx
+                .graph
+                .node(&e.node)
+                .and_then(|n| n.file.as_deref())
+                .map_or(u8::MAX, main_rank),
+            _ => 0,
+        };
+        out.sort_by(|a, b| {
+            (a.kind, rank(a))
+                .cmp(&(b.kind, rank(b)))
+                .then_with(|| a.node.cmp(&b.node))
+        });
         out
     }
 }

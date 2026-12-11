@@ -12,16 +12,7 @@ pub mod typescript;
 
 /// Every language Cairn knows, implemented or not. A file whose extension is
 /// not listed here is not code to enrichment and its nodes are skipped.
-///
-/// Python is a [`NotImplemented`] entry until T41 replaces it with the type from
-/// `python.rs`.
-pub static LANGUAGES: &[&dyn Language] = &[&rust::Rust, &PYTHON, &typescript::TypeScript];
-
-/// Python, until T41 implements it in `python.rs`.
-pub static PYTHON: NotImplemented = NotImplemented {
-    name: "python",
-    extensions: &["py", "pyi"],
-};
+pub static LANGUAGES: &[&dyn Language] = &[&rust::Rust, &python::Python, &typescript::TypeScript];
 
 /// A registered language with no implementation yet. Its files count as code,
 /// and their nodes are reported as unmatched with the reason
@@ -132,11 +123,11 @@ mod tests {
     }
 
     #[test]
-    fn python_reports_not_implemented() {
-        let lang = LANGUAGES.iter().find(|l| l.name() == "python").unwrap();
-        assert_eq!(
-            lang.outline(""),
-            Err(OutlineError::NotImplemented("python"))
-        );
+    fn not_implemented_reports_its_name() {
+        let lang = NotImplemented {
+            name: "cobol",
+            extensions: &["cbl"],
+        };
+        assert_eq!(lang.outline(""), Err(OutlineError::NotImplemented("cobol")));
     }
 }

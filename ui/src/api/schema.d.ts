@@ -99,9 +99,11 @@ export interface paths {
         };
         /**
          * Search
-         * @description Fuzzy search over node labels and file paths. An ambiguous name returns
-         *     its candidates, best first and up to `limit`; the server never picks one
-         *     on the reader's behalf.
+         * @description Fuzzy search over node labels, file paths and signatures. Every word of
+         *     `q` must match; a word found only in a node's signature (so `save note`
+         *     finds `fn save(&mut self, note: Note)`) ranks below label and path
+         *     matches. An ambiguous name returns its candidates, best first and up to
+         *     `limit`; the server never picks one on the reader's behalf.
          */
         get: operations["searchNodes"];
         put?: never;

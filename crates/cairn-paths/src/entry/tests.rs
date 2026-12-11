@@ -213,3 +213,51 @@ fn dunder_main_runs_what_it_calls_not_any_import() {
         "`run` in pkg/app.py runs when the program starts: pkg/__main__.py imports it to run it."
     );
 }
+
+/// In a workspace of several crates, the binary crate's `src/main.rs` comes
+/// before a helper binary under another crate's `src/bin/`, whose id sorts
+/// first; a fixture's, an example's and a build script's `main` are dropped
+/// (#73).
+#[test]
+fn a_workspace_starts_at_the_binary_crates_main() {
+    use serde_json::json;
+    let node = |id: &str, file: &str| {
+        json!({"id": id, "label": "main()", "file_type": "code",
+               "source_file": file, "source_location": "L1"})
+    };
+    let doc = json!({
+        "directed": true, "multigraph": false,
+        "graph": {"schema_version": 1, "graphify_version": "0.9.128"},
+        "nodes": [
+            node("a_agent_fake_main", "crates/agent/src/bin/fake-agent.rs"),
+            node("b_cli_main", "crates/cli/src/main.rs"),
+            node("a_build_main", "crates/server/build.rs"),
+            node("a_example_main", "crates/graph/examples/timing.rs"),
+            node("a_fixture_main", "fixtures/repos/notes/src/main.rs"),
+            node("c_tool_main", "crates/core/src/tool.rs"),
+        ],
+        "links": [],
+    });
+    let g = cairn_graph::load::parse_graph(doc.to_string().as_bytes()).unwrap();
+    let found: Vec<(String, EntryKind)> = Detectors::default()
+        .detect(&Context::new(&g))
+        .into_iter()
+        .map(|e| (e.node.to_string(), e.kind))
+        .collect();
+    assert_eq!(
+        found,
+        own(&[
+            ("b_cli_main", EntryKind::Binary),
+            ("a_agent_fake_main", EntryKind::Binary),
+            ("c_tool_main", EntryKind::Main),
+        ])
+    );
+    assert_eq!(main_rank("crates/cli/src/main.rs"), 0);
+    assert_eq!(main_rank("src/main.rs"), 0);
+    assert_eq!(main_rank("cmd/serve/main.go"), 0);
+    assert_eq!(main_rank("crates/agent/src/bin/fake-agent.rs"), 1);
+    assert_eq!(main_rank("crates/agent/src/bin/x/main.rs"), 1);
+    assert_eq!(main_rank("crates/core/src/tool.rs"), 2);
+    assert_eq!(main_rank("crates/server/build.rs"), 3);
+    assert_eq!(main_rank("fixtures/repos/notes/src/main.rs"), 3);
+}
