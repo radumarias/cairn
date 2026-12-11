@@ -424,8 +424,8 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
 /// Replaces `path` with `bytes` so that a crash or a full disk never leaves a
 /// half-written plan: the bytes go to a new file in the same directory, are
 /// flushed, and that file is renamed over `path`. The rename replaces a link
-/// at `path` rather than writing through it. The new file gets the mode of
-/// `old`, the metadata of the file it replaces, and on Unix its owner where
+/// at `path` rather than writing through it. `old` is the metadata of the
+/// file it replaces: the new file gets its mode and, on Unix, its owner where
 /// the user may set it.
 fn replace_file(path: &Path, bytes: &[u8], old: &fs::Metadata) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
