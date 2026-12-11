@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -111,9 +112,7 @@ describe("change prep", () => {
       badge: "affected",
     });
     expect(canvasHooks.cardMark(card("unrelated"))).toBeNull();
-    await fireEvent.click(
-      screen.getByRole("button", { name: "Clear overlay" }),
-    );
+    await fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(canvasHooks.overlays.some((o) => o.id === "change-prep")).toBe(
       false,
     );
@@ -136,6 +135,26 @@ describe("change prep", () => {
     );
     expect(await screen.findByRole("alert")).toHaveTextContent("boom");
   });
+});
+
+it("keeps the result when the user comes back, and drops it on a new search", async () => {
+  const api = fake();
+  const first = await findPrep(api).then(() =>
+    screen.findByRole("heading", { name: /Before changing/ }),
+  );
+  expect(first).toBeInTheDocument();
+  cleanup();
+  render(Route, { api });
+  expect(
+    await screen.findByRole("heading", { name: /Before changing/ }),
+  ).toBeInTheDocument();
+  await fireEvent.input(screen.getByLabelText("Symbol to change"), {
+    target: { value: "put" },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Find" }));
+  await screen.findByRole("list", { name: "Matches" });
+  expect(screen.queryByRole("heading", { name: /Before changing/ })).toBeNull();
+  expect(canvasHooks.overlays.some((o) => o.id === "change-prep")).toBe(false);
 });
 
 describe("markFor", () => {

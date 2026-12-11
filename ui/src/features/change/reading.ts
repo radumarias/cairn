@@ -18,9 +18,3 @@ export function storeReading(reading: ChangePrep["reading"]): void {
     /* the player asks the server instead */
   }
 }
-
-/** Store the path, then go to the player. */
-export function openReading(reading: ChangePrep["reading"], step = 0): void {
-  storeReading(reading);
-  location.hash = readingHref(reading.id, step);
-}

@@ -19,17 +19,19 @@ export function markFor(
 }
 
 let remove: (() => void) | null = null;
+/** The prep on show, so the screen comes back to it after a visit elsewhere. */
+let shown: ChangePrep | null = null;
 
-export function showBlastRadius(
-  prep: Pick<ChangePrep, "target" | "affected">,
-): void {
+export function showBlastRadius(prep: ChangePrep): void {
   remove?.();
+  shown = prep;
   remove = addCanvasOverlay({ id: "change-prep", card: markFor(prep) });
 }
 
 export function clearBlastRadius(): void {
   remove?.();
   remove = null;
+  shown = null;
 }
 
-export const blastRadiusShown = (): boolean => remove !== null;
+export const currentPrep = (): ChangePrep | null => shown;

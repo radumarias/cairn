@@ -2,20 +2,22 @@
   import { onDestroy } from "svelte";
   import { nodeHash } from "../../lib/workspace";
   import { httpChangeApi, type ChangeApi, type ChangePrep, type Node } from "./api";
-  import { clearBlastRadius, showBlastRadius } from "./overlay.svelte";
-  import { openReading, readingHref, storeReading } from "./reading";
+  import { clearBlastRadius, currentPrep, showBlastRadius } from "./overlay.svelte";
+  import { readingHref, storeReading } from "./reading";
 
   let { api = httpChangeApi }: { api?: ChangeApi } = $props();
 
   let q = $state("");
   let candidates = $state.raw<Node[] | null>(null);
-  let prep = $state.raw<ChangePrep | null>(null);
+  let prep = $state.raw<ChangePrep | null>(currentPrep());
   let busy = $state(false);
   let error = $state<string | null>(null);
   let run = 0;
-  // A request that ends after the screen is gone must not leave an overlay behind.
+  // A response that arrives after the screen is gone is dropped. An overlay already shown stays, on purpose.
   onDestroy(() => run++);
 
+  const affected = $derived([...new Set(prep?.affected ?? [])]);
+  const tests = $derived([...new Set(prep?.tests ?? [])]);
   const byId = $derived(new Map((prep?.nodes ?? []).map((n) => [n.id, n] as const)));
   const label = (id: string) => byId.get(id)?.label ?? id;
 
@@ -26,6 +28,9 @@
     const mine = ++run;
     busy = true;
     error = null;
+    candidates = null;
+    prep = null;
+    clearBlastRadius();
     try {
       const found = await api.search(text);
       if (mine !== run) return;
@@ -94,20 +99,20 @@
   {#if prep}
     <h3>Before changing {label(prep.target)}</h3>
     <p class="note">
-      {prep.affected.length} affected on the canvas. <a href="#/explore">Show on Explore</a>
-      <button type="button" class="ghost" onclick={clear}>Clear overlay</button>
+      {affected.length} affected on the canvas. <a href="#/explore">Show on Explore</a>
+      <button type="button" class="ghost" onclick={clear}>Clear</button>
     </p>
-    <h3>Blast radius <span class="count">{prep.affected.length}</span></h3>
+    <h3>Blast radius <span class="count">{affected.length}</span></h3>
     <ul aria-label="Affected">
-      {#each [...new Set(prep.affected)] as id (id)}
+      {#each affected as id (id)}
         <li><a href={nodeHash(id)}>{label(id)}</a></li>
       {:else}
         <li class="note">Nothing depends on it.</li>
       {/each}
     </ul>
-    <h3>Tests <span class="count">{prep.tests.length}</span></h3>
+    <h3>Tests <span class="count">{tests.length}</span></h3>
     <ul aria-label="Tests">
-      {#each [...new Set(prep.tests)] as id (id)}
+      {#each tests as id (id)}
         <li><a href={nodeHash(id)}>{label(id)}</a></li>
       {:else}
         <li class="note">No test exercises it.</li>
@@ -115,7 +120,7 @@
     </ul>
     <h3>Read first</h3>
     <p>
-      <a class="reading" href={readingHref(prep.reading.id)} onclick={() => prep && openReading(prep.reading)}>
+      <a class="reading" href={readingHref(prep.reading.id)} onclick={() => prep && storeReading(prep.reading)}>
         {prep.reading.title} ({prep.reading.steps.length} {prep.reading.steps.length === 1 ? "step" : "steps"})
       </a>
     </p>
