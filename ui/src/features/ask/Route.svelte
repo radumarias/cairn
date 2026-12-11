@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { post, type Schemas } from "../../api/client";
   import { focusCanvas } from "../canvas/hooks.svelte";
   import { CitedSentences, nodeAt } from "../../lib/narration";
@@ -19,9 +20,10 @@
   let result = $state<Schemas["Answer"] | null>(null);
   let showSettings = $state(false);
   let ctl: AbortController | null = null;
+  onDestroy(() => ctl?.abort());
 
   const MESSAGES: Record<Schemas["AnswerOutcome"], string> = {
-    answered: "",
+    answered: "The agent gave no answer. The matching part of the graph is below.",
     no_agent: "No local agent is ready, so here is the part of the graph that matches. Open Settings to pick or sign in to an agent.",
     nothing_retrieved: "Nothing in the graph matched that question. Try other words, such as a name from the code.",
     no_source: "Some nodes matched but none has source that can be read.",
@@ -35,17 +37,18 @@
     const q = question.trim();
     if (!q) return;
     ctl?.abort();
-    ctl = new AbortController();
+    const mine = new AbortController();
+    ctl = mine;
     busy = true;
     error = null;
     result = null;
     try {
-      result = await post("/api/ask", { question: q }, { signal: ctl.signal });
+      result = await post("/api/ask", { question: q }, { signal: mine.signal });
     } catch (err) {
-      if (ctl.signal.aborted) return;
+      if (mine.signal.aborted) return;
       error = err instanceof Error ? err.message : "could not ask";
     } finally {
-      if (!ctl.signal.aborted) busy = false;
+      if (!mine.signal.aborted) busy = false;
     }
   }
 
@@ -80,7 +83,7 @@
   {#if busy}<p class="muted" role="status">Reading the code...</p>{/if}
 
   {#if result}
-    {#if result.answer}
+    {#if result.answer && result.outcome === "answered"}
       <div class="answer" aria-label="Answer">
         <CitedSentences narration={result.answer} oncite={onCite} />
       </div>

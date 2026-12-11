@@ -39,7 +39,7 @@
 <p class="sentences">
   {#each narration.sentences as s, i (i)}
     <span class="sentence">{s.text}
-      {#each s.citations as c (`${c.file}:${c.line}`)}
+      {#each s.citations as c, j (j)}
         <button
           type="button"
           class="cite"

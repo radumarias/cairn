@@ -45,7 +45,11 @@
       try {
         let view = await get("/api/narration", { kind: k, id: i, level: l }, { signal: ctl.signal });
         if (view.narration === null && gen) {
-          view = await post("/api/narration", { kind: k, id: i, level: l }, { signal: ctl.signal });
+          // A failed write keeps the empty view: the fallback shows.
+          view = await post("/api/narration", { kind: k, id: i, level: l }, { signal: ctl.signal }).catch((e) => {
+            if (ctl.signal.aborted) throw e;
+            return view;
+          });
         }
         vs = { status: "ready", view };
       } catch (e) {

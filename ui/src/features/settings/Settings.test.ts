@@ -5,7 +5,10 @@ import selected from "../../../../fixtures/api/selectAgent.json?raw";
 import { readerLevel } from "../../lib/narration";
 import Settings from "./Settings.svelte";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  readerLevel.set("intermediate");
+});
 
 it("lists agents, shows the sign-in command, has no key field, and saves the choice", async () => {
   vi.stubGlobal("fetch", vi.fn(async (_u: URL, init?: RequestInit) => new Response(init?.method === "POST" ? selected : agents)));
@@ -25,7 +28,6 @@ it("changes the reader level", async () => {
   render(Settings);
   await fireEvent.click(screen.getByRole("radio", { name: "expert" }));
   expect(readerLevel.value).toBe("expert");
-  readerLevel.set("intermediate");
 });
 
 it("works with no agent found", async () => {
