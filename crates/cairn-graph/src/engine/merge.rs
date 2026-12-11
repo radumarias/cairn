@@ -123,8 +123,9 @@ pub struct Merged {
 /// Fails, before graphify runs, on fewer than two repositories, a name that
 /// breaks [`is_member_name`], a repeated name, and a `GRAPHIFY_OUT` that is
 /// absolute or has a `..` segment (it would make the repositories share one
-/// output). A failed merge leaves the previous merged graph and its record
-/// as they were.
+/// output). When graphify cannot merge, the previous merged graph and its
+/// record stay as they were. If putting a new merged graph in place fails
+/// after graphify succeeded, the record is gone and the next call merges.
 pub fn merge_system(engine: &Engine, system: &System, timeout: Duration) -> Result<Merged> {
     build(
         engine,
@@ -219,7 +220,7 @@ fn build(
         })
         .collect::<Result<Vec<_>>>()?;
 
-    check_roots(&members, &roots)?;
+    check_roots(&members, &roots, &home)?;
     // Before graphify writes through a link, and again for what it created.
     checked_out_dirs(&members, &roots, out_env, false)?;
     let ran = run_graphify(engine, &members, &roots, only, out_env, timeout)?;
@@ -228,8 +229,11 @@ fn build(
         .flatten()
         .collect();
 
-    // Read and check every graph before anything is staged.
-    let mut graphs = Vec::with_capacity(members.len());
+    let derived = home.join(DERIVED_DIR);
+    std::fs::create_dir_all(&derived).map_err(|e| write_error(DERIVED_DIR, &e))?;
+    write_if_changed(&derived.join(".gitignore"), GITIGNORE.as_bytes())?;
+    // One graph in memory at a time: read, check, stage, hash.
+    let mut repos = Vec::with_capacity(members.len());
     for (m, out) in members.iter().zip(&out_dirs) {
         let bytes = std::fs::read(out.join(GRAPH_FILE)).map_err(|e| {
             Error::Internal(format!(
@@ -238,24 +242,15 @@ fn build(
             ))
         })?;
         let version = graph_header(&bytes).map_err(|e| in_repo(&m.name, e))?;
-        graphs.push((bytes, version));
-    }
-
-    let derived = home.join(DERIVED_DIR);
-    std::fs::create_dir_all(&derived).map_err(|e| write_error(DERIVED_DIR, &e))?;
-    write_if_changed(&derived.join(".gitignore"), GITIGNORE.as_bytes())?;
-    let mut repos = Vec::with_capacity(members.len());
-    for (m, (bytes, version)) in members.iter().zip(&graphs) {
         let dir = derived.join(GRAPHS).join(&m.name).join(STAGED_OUT);
         std::fs::create_dir_all(&dir).map_err(|e| write_error(&staged_rel(&m.name), &e))?;
-        write_if_changed(&dir.join(GRAPH_FILE), bytes)?;
+        write_if_changed(&dir.join(GRAPH_FILE), &bytes)?;
         repos.push(json!({
             "name": m.name,
-            "hash": content_hash(bytes),
+            "hash": content_hash(&bytes),
             "graphify_version": version,
         }));
     }
-    drop(graphs);
     remove_stale(&derived.join(GRAPHS), &members);
 
     let expected = json!({
@@ -403,10 +398,20 @@ fn ensure_member(
     Ok(outcome)
 }
 
-/// Refuses two members whose directories are the same or nested: graphify
-/// would run twice on one tree, and a file would belong to two repositories.
-fn check_roots(members: &[Member], roots: &[PathBuf]) -> Result<()> {
+/// Refuses two members whose directories are the same or nested (graphify
+/// would run twice on one tree, and a file would belong to two
+/// repositories), and a member that holds `home` or lies in its `.cairn/`.
+fn check_roots(members: &[Member], roots: &[PathBuf], home: &Path) -> Result<()> {
+    let cairn = home.join(".cairn");
     for (i, root) in roots.iter().enumerate() {
+        // `.cairn/` is Cairn's: stale copies are deleted there.
+        if home.starts_with(root) || root.starts_with(&cairn) {
+            return Err(Error::Internal(format!(
+                "repository `{}`: its directory holds the .cairn/ that declares it, \
+                 or lies inside that .cairn/",
+                members[i].name
+            )));
+        }
         for (j, other) in roots[..i].iter().enumerate() {
             if root.starts_with(other) || other.starts_with(root) {
                 return Err(Error::Internal(format!(
@@ -432,9 +437,19 @@ fn checked_out_dirs(
     let mut seen: Vec<(PathBuf, &str)> = Vec::new();
     let mut dirs = Vec::with_capacity(members.len());
     for (m, root) in members.iter().zip(roots) {
-        let out = match out_dir(root, out_env).canonicalize() {
+        let wanted = out_dir(root, out_env);
+        let out = match wanted.canonicalize() {
             Ok(out) => out,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !must_exist => {
+                // graphify would create it under its deepest existing
+                // ancestor, which must not lead out through a link.
+                let base = wanted
+                    .ancestors()
+                    .skip(1)
+                    .find_map(|a| a.canonicalize().ok());
+                if !base.is_some_and(|b| b.starts_with(root)) {
+                    return Err(leads_outside(&m.name));
+                }
                 dirs.push(None);
                 continue;
             }
@@ -447,10 +462,7 @@ fn checked_out_dirs(
             }
         };
         if !out.starts_with(root) {
-            return Err(Error::Internal(format!(
-                "repository `{}`: its graphify output directory leads outside it",
-                m.name
-            )));
+            return Err(leads_outside(&m.name));
         }
         if let Some((_, other)) = seen.iter().find(|(o, _)| *o == out) {
             return Err(Error::Internal(format!(
@@ -462,6 +474,12 @@ fn checked_out_dirs(
         dirs.push(Some(out));
     }
     Ok(dirs)
+}
+
+fn leads_outside(name: &str) -> Error {
+    Error::Internal(format!(
+        "repository `{name}`: its graphify output directory leads outside it"
+    ))
 }
 
 /// Checks `graph.schema_version` and returns `graph.graphify_version`
@@ -905,7 +923,7 @@ esac"#,
         );
         assert!(err.to_string().contains("repository `zeta`"), "{err}");
         assert!(!fx.take_log().iter().any(|l| l.starts_with("merge-graphs")));
-        assert!(!fx.staged("alpha").exists(), "nothing is staged");
+        assert!(!fx.staged("zeta").exists(), "the bad graph is not staged");
         fx.set_graph("zeta", r#"{"graph":{},"nodes":[]}"#);
         let err = fx.run().unwrap_err();
         assert!(
@@ -982,6 +1000,33 @@ esac"#,
         fx.system.members[0].root = fx.member("alpha").root.clone();
         let err = fx.run().unwrap_err();
         assert!(err.to_string().contains("share a directory"), "{err}");
+        assert!(fx.take_log().is_empty());
+        // Inside the home's .cairn/, or holding the home.
+        let derived = fx.system.derived_dir().join("graphs/old");
+        std::fs::create_dir_all(&derived).unwrap();
+        for root in [
+            derived,
+            fx.system.home.clone(),
+            fx._tmp.path().to_path_buf(),
+        ] {
+            fx.system.members[0].root = root;
+            let err = fx.run().unwrap_err();
+            assert!(err.to_string().contains("repository `zeta`"), "{err}");
+            assert!(err.to_string().contains(".cairn/"), "{err}");
+            assert!(fx.take_log().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_link_on_the_way_to_a_missing_output_directory_is_refused_before_graphify_runs() {
+        let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
+        let elsewhere = fx._tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, fx.member("zeta").root.join("build")).unwrap();
+        let out = Some(OsStr::new("build/graph"));
+        let err = build(&fx.engine, &fx.system, None, out, DEFAULT_TIMEOUT).unwrap_err();
+        assert!(err.to_string().contains("repository `zeta`"), "{err}");
+        assert!(err.to_string().contains("outside"), "{err}");
         assert!(fx.take_log().is_empty());
     }
 

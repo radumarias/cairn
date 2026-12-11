@@ -275,6 +275,9 @@ impl Config {
                     "is the directory that holds .cairn/config.toml, or contains it",
                 )));
             }
+            if root.starts_with(home.join(".cairn")) {
+                return Err(fail(at(line, field(), "lies inside .cairn/")));
+            }
             for (j, other) in roots.iter().enumerate() {
                 let relation = if *other == root {
                     "is the same directory as"
@@ -588,6 +591,18 @@ mod tests {
         let err = load_err(&["a/b"], &[("b", "a/b"), ("a", "a")]);
         assert!(
             err.contains("system.repos[1].path contains system.repos[0].path"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_path_inside_dot_cairn_is_refused() {
+        let err = load_err(
+            &["a", ".cairn/system/graphs/old"],
+            &[("a", "a"), ("b", ".cairn/system/graphs/old")],
+        );
+        assert!(
+            err.contains("system.repos[1].path lies inside .cairn/"),
             "{err}"
         );
     }
