@@ -508,8 +508,14 @@ fn error_codes_and_statuses_match_spec() {
 
 #[test]
 fn engine_errors_say_how_to_get_a_supported_graphify() {
-    assert_eq!(GRAPHIFY_INSTALL_COMMAND, "uv tool install graphifyy");
-    assert_eq!(GRAPHIFY_UPGRADE_COMMAND, "uv tool upgrade graphifyy");
+    assert_eq!(
+        GRAPHIFY_INSTALL_COMMAND,
+        "uv tool install \"graphifyy>=0.9.128,<0.10\""
+    );
+    assert_eq!(
+        GRAPHIFY_UPGRADE_COMMAND,
+        "uv tool install --force \"graphifyy>=0.9.128,<0.10\""
+    );
     let missing = Error::EngineMissing.to_string();
     assert!(missing.contains(GRAPHIFY_INSTALL_COMMAND), "`{missing}`");
 

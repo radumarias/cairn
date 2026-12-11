@@ -5,14 +5,17 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The command that installs the local graphify CLI. The PyPI name has a
-/// double y.
-pub const GRAPHIFY_INSTALL_COMMAND: &str = "uv tool install graphifyy";
+/// The command that installs the local graphify CLI, inside the range Cairn
+/// supports. The PyPI name has a double y; the quotes are double so the line
+/// pastes into sh, PowerShell and cmd. Its bounds equal `SUPPORTED_RANGE` in
+/// `cairn-graph` (a test there keeps them equal).
+pub const GRAPHIFY_INSTALL_COMMAND: &str = "uv tool install \"graphifyy>=0.9.128,<0.10\"";
 
-/// The command that upgrades a graphify CLI installed with
-/// [`GRAPHIFY_INSTALL_COMMAND`]. Running the install command again leaves an
-/// installed version as it is.
-pub const GRAPHIFY_UPGRADE_COMMAND: &str = "uv tool upgrade graphifyy";
+/// The command that moves an older graphify CLI into the supported range. It
+/// re-installs with the current range (`--force` replaces the constraint given
+/// at install), because `uv tool upgrade` keeps the old constraint and so can
+/// never pass a new minimum.
+pub const GRAPHIFY_UPGRADE_COMMAND: &str = "uv tool install --force \"graphifyy>=0.9.128,<0.10\"";
 
 /// A `Result` whose error is [`Error`].
 pub type Result<T> = std::result::Result<T, Error>;
