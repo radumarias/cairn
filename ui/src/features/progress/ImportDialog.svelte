@@ -1,7 +1,7 @@
 <script lang="ts">
   import { post, type Schemas } from "../../api/client";
   import Dialog from "./Dialog.svelte";
-  import { previewImport, type ImportPreview, type ProgressExport } from "./transfer";
+  import { MAX_BYTES, previewImport, type ImportPreview, type ProgressExport } from "./transfer";
 
   interface Props {
     onclose: () => void;
@@ -22,9 +22,11 @@
     const mine = ++chosen;
     preview = null;
     problem = null;
-    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
     if (!f) return;
     try {
+      if (f.size > MAX_BYTES) previewImport("", f.size); // refuses before the file is read
       const p = previewImport(await f.text(), f.size);
       if (mine === chosen) preview = p;
     } catch (err) {

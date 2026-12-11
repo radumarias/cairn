@@ -21,11 +21,13 @@
   let teamError = $state<string | null>(null);
 
   // Each entry to the team view asks again: files saved since, and a failed first try, show up.
+  let teamAsked = 0;
   function loadTeamNow() {
+    const mine = ++teamAsked;
     teamError = null;
     loadTeamData().then(
-      (t) => (team = t),
-      (e) => (teamError = e instanceof Error ? e.message : String(e)),
+      (t) => mine === teamAsked && (team = t),
+      (e) => mine === teamAsked && (teamError = e instanceof Error ? e.message : String(e)),
     );
   }
   let wasTeam = false;
@@ -130,7 +132,9 @@
   {/if}
 </section>
 
-{#if dialog === "export"}
+{#if loc.team}
+  <!-- no dialog over the team view -->
+{:else if dialog === "export"}
   <ExportDialog onclose={() => (dialog = null)} />
 {:else if dialog === "import"}
   <ImportDialog onclose={() => (dialog = null)} ondone={reload} />

@@ -111,7 +111,7 @@
         </tr>
       </thead>
       <tbody>
-        {#each chosen.steps as s, n (s.id)}
+        {#each chosen.steps as s, n (n)}
           <tr>
             <th scope="row">{n + 1}. {s.title}</th>
             {#each members as { states }, i (i)}

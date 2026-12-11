@@ -14,7 +14,10 @@ import { staleSteps } from "./model";
 import { downloadFile, exportFileName, previewImport, type ProgressExport } from "./transfer";
 
 beforeEach(() => localStorage.clear());
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("export", () => {
   const build = vi.fn(async (o: { learner: string; wrong_answers: boolean }) =>

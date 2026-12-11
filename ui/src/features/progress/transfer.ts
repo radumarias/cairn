@@ -43,7 +43,7 @@ export function downloadFile(filename: string, text: string): void {
   document.body.append(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** "4 records: 2 read, 1 stale". */
