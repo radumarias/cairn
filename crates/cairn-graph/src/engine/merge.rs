@@ -830,7 +830,11 @@ esac"#,
         // Staged under the declared names, sorted; no member path reaches graphify.
         assert_eq!(log[2], MERGE_ARGS);
         assert!(merged.merged);
-        assert_eq!(merged.graph, fx.system.merged_graph());
+        // Built from the canonical home (macOS: /var is /private/var).
+        assert_eq!(
+            merged.graph,
+            fx.system.merged_graph().canonicalize().unwrap()
+        );
         assert!(merged.graph.is_file());
         assert!(!fx.derived(NEXT_MERGED).exists());
         let names: Vec<_> = merged.members.iter().map(|m| m.name.as_str()).collect();
