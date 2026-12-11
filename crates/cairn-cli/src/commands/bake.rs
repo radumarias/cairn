@@ -2,12 +2,18 @@
 //! checkout holds into `.cairn/bundle/`, so a teammate with no agent reads
 //! them. Commit the bundle; `cairn serve` fills the cache from it.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use cairn_agent::Provider;
 use cairn_graph::engine::Engine;
 use cairn_narrate::domain::{self, BuildOptions, DomainError, DomainInput, Kept};
+use cairn_narrate::narration::{
+    Content, Context as NarrateContext, FallbackReason, Lookup, Narrator, NarratorOptions,
+    ReaderLevel, RepoFiles, SlotInput,
+};
 use cairn_server::Snapshot;
 use cairn_store::{Store, bundle};
 
@@ -35,16 +41,136 @@ pub struct Baked {
     pub domain_note: Option<String>,
 }
 
+/// What `--narrate-plans` did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Narrated {
+    /// Lessons it meant to ask for.
+    pub planned: usize,
+    /// Lessons the agent wrote.
+    pub written: usize,
+    /// Calls that gave no lesson (a failure, or no sentence citing the code).
+    pub failed: usize,
+    /// Whether it stopped at a usage limit of the agent.
+    pub limit: bool,
+}
+
+/// Whether the agent said it hit a usage or rate limit. `narrate` keeps only
+/// the provider's words, which for `AgentError::LimitReached` contain this
+/// phrase (a unit test keeps the two in step).
+fn is_limit(message: &str) -> bool {
+    message.contains("reached a usage limit")
+}
+
+/// The lessons the plans of `snapshot` lack: one input for each distinct slot
+/// of a plan step that has focus nodes, in plan order, that the cache holds no
+/// current narration for. A note-only step has no focus and is never listed;
+/// a slot with no source to cite cannot be narrated and is left out too.
+fn missing_lessons(repo: &Path, snapshot: &Snapshot, narrator: &Narrator) -> Vec<SlotInput> {
+    let (_, plans) = super::plan::compose(repo, snapshot);
+    let nodes = |id: &cairn_core::NodeId| snapshot.node(id).cloned();
+    let source = RepoFiles::new(repo);
+    let cx = NarrateContext {
+        graph: snapshot.graph(),
+        nodes: &nodes,
+        areas: &snapshot.areas().areas,
+        source: &source,
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for step in plans.iter().flat_map(|p| &p.path.steps) {
+        if step.focus.is_empty() || !seen.insert(step.slot.clone()) {
+            continue;
+        }
+        let input = SlotInput::step(&cx, step);
+        if input.sources.is_empty()
+            || matches!(
+                narrator.lookup(&input, ReaderLevel::default()),
+                Lookup::Fresh(_)
+            )
+        {
+            continue;
+        }
+        out.push(input);
+    }
+    out
+}
+
+/// Asks `provider` for each lesson the plans lack, one call at a time, and
+/// stops at the first usage limit. What was written is in the cache, so the
+/// bake that follows exports it.
+pub async fn narrate_plans(
+    repo: &Path,
+    snapshot: &Snapshot,
+    provider: Arc<dyn Provider>,
+) -> Result<Narrated> {
+    let repo = &repo.canonicalize().unwrap_or_else(|_| repo.to_owned());
+    let cache = Arc::new(Store::open(repo).context("cannot open the cache")?);
+    let narrator = Narrator::with_options(
+        Some(provider),
+        cache,
+        NarratorOptions {
+            repo: Some(repo.clone()),
+            ..NarratorOptions::default()
+        },
+    );
+    let todo = missing_lessons(repo, snapshot, &narrator);
+    let mut done = Narrated {
+        planned: todo.len(),
+        ..Narrated::default()
+    };
+    println!(
+        "narrate plans: asking the agent for {} lesson{}",
+        todo.len(),
+        if todo.len() == 1 { "" } else { "s" }
+    );
+    for input in &todo {
+        match narrator.narrate(input, ReaderLevel::default()).await {
+            Content::Narration { .. } => done.written += 1,
+            Content::Fallback {
+                reason: FallbackReason::AgentFailed { message, .. },
+                ..
+            } if is_limit(&message) => {
+                done.limit = true;
+                break;
+            }
+            Content::Fallback { .. } => done.failed += 1,
+        }
+    }
+    println!(
+        "narrate plans: {} written, {} without a lesson{}",
+        done.written,
+        done.failed,
+        if done.limit {
+            "; stopped at the agent's usage limit"
+        } else {
+            ""
+        }
+    );
+    Ok(done)
+}
+
 /// Runs `bake`: the graph is made current, then the bundle written. The local
-/// agent is asked only to build a domain view that is not yet kept for this
-/// graph; without one, everything else is still baked.
-pub fn run(engine: &Engine, path: &Path) -> Result<()> {
+/// agent is asked to build a domain view that is not yet kept for this graph,
+/// and with `narrate` for the missing lesson of each plan step; without one,
+/// everything else is still baked.
+pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
     let prepared = load(engine, path)?;
     let snapshot =
         Snapshot::build(&prepared.repo, prepared.graph).context("cannot build the snapshot")?;
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
     let baked = runtime.block_on(async {
-        let provider = cairn_agent::first_ready(cairn_agent::providers::all()).await;
+        let provider: Option<Arc<dyn Provider>> =
+            cairn_agent::first_ready(cairn_agent::providers::all())
+                .await
+                .map(Arc::from);
+        if narrate {
+            match &provider {
+                Some(p) => {
+                    narrate_plans(&prepared.repo, &snapshot, Arc::clone(p)).await?;
+                }
+                None => println!("narrate plans: no agent is ready; baking what the cache holds"),
+            }
+        }
         bake(&prepared.repo, &snapshot, provider.as_deref()).await
     })?;
     println!(
@@ -330,6 +456,20 @@ mod tests {
         assert_eq!(baked.narrations, 1);
         assert!(!baked.domains, "{baked:?}");
         assert!(!baked.dir.join("domains.json").exists());
+    }
+
+    #[test]
+    fn a_limit_error_of_the_agent_is_recognised_by_its_words() {
+        let e = cairn_agent::AgentError::LimitReached {
+            provider: "claude-code",
+            message: "resets at 5pm".into(),
+        };
+        assert!(is_limit(&e.to_string()));
+        let e = cairn_agent::AgentError::Failed {
+            provider: "claude-code",
+            message: "boom".into(),
+        };
+        assert!(!is_limit(&e.to_string()));
     }
 
     #[test]

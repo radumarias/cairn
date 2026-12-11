@@ -1,0 +1,214 @@
+//! `cairn bake --narrate-plans`, over a fake `graphify` that writes a saved
+//! fixture graph and `fake-agent` standing in for Claude Code; no agent, no
+//! network.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use assert_cmd::Command;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+/// `fake-agent`, built next to `cairn` when `cargo test` has not built it.
+fn fake_agent() -> PathBuf {
+    let cairn = assert_cmd::cargo::cargo_bin("cairn");
+    let fake = cairn.with_file_name("fake-agent");
+    if !fake.exists() {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let ok = std::process::Command::new(cargo)
+            .args(["build", "-p", "cairn-agent", "--bin", "fake-agent"])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok && fake.exists(), "cannot build fake-agent");
+    }
+    fake
+}
+
+const PLAN: &str = r#"format = 1
+title = "Onboarding"
+
+[[step]]
+id = "intro"
+title = "Welcome"
+note = "Welcome. Read the next two steps."
+
+[[step]]
+id = "store-trait"
+file = "src/store.rs"
+symbol = "Store"
+note = "Persist here."
+
+[[step]]
+id = "errors"
+file = "src/error.rs"
+note = "Errors."
+"#;
+
+/// A checkout of rust-notes with a plan, and an agent directory.
+struct Fx {
+    repo: TempDir,
+    _tools: TempDir,
+    graphify: PathBuf,
+    agent_dir: PathBuf,
+    empty_path: PathBuf,
+}
+
+impl Fx {
+    /// `scenario` is fake-agent's `call`; `None` leaves no agent installed.
+    fn new(scenario: Option<&str>) -> Self {
+        let repo = tempfile::tempdir().unwrap();
+        copy_dir(&fixtures().join("repos/rust-notes"), repo.path());
+        std::fs::create_dir_all(repo.path().join(".cairn/plans")).unwrap();
+        std::fs::write(repo.path().join(".cairn/plans/onboarding.toml"), PLAN).unwrap();
+        let tools = tempfile::tempdir().unwrap();
+        let json = fixtures().join("graphs/rust-notes/0.9.128/graph.json");
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo graphify 0.9.128;;\n  *) PATH=/usr/bin:/bin; mkdir -p graphify-out && cp '{}' graphify-out/graph.json;;\nesac\n",
+            json.display()
+        );
+        let graphify = tools.path().join("graphify");
+        std::fs::write(&graphify, script).unwrap();
+        std::fs::set_permissions(&graphify, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let agent_dir = tools.path().join("agent");
+        std::fs::create_dir(&agent_dir).unwrap();
+        let empty_path = tools.path().join("empty");
+        std::fs::create_dir(&empty_path).unwrap();
+        if let Some(call) = scenario {
+            std::fs::copy(fake_agent(), agent_dir.join("claude")).unwrap();
+            let config = json!({"call": call, "record": agent_dir.join("calls.jsonl")});
+            std::fs::write(agent_dir.join("fake-agent.json"), config.to_string()).unwrap();
+        }
+        Fx {
+            repo,
+            _tools: tools,
+            graphify,
+            agent_dir,
+            empty_path,
+        }
+    }
+
+    fn bake(&self, flag: bool) -> (Option<i32>, String) {
+        let mut cmd = Command::cargo_bin("cairn").unwrap();
+        cmd.env_remove("GRAPHIFY_OUT")
+            .env("CAIRN_GRAPHIFY_BIN", &self.graphify)
+            .env("CAIRN_CLAUDE_BIN", self.agent_dir.join("claude"))
+            // No other agent is found.
+            .env("PATH", &self.empty_path)
+            .arg("bake")
+            .arg(self.repo.path());
+        if flag {
+            cmd.arg("--narrate-plans");
+        }
+        let o = cmd.output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        (o.status.code(), text)
+    }
+
+    /// Every `-p` call fake-agent recorded.
+    fn calls(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.agent_dir.join("calls.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// The calls that ask for a lesson: the ones that show source blocks.
+    fn lesson_calls(&self) -> usize {
+        self.calls()
+            .iter()
+            .filter(|c| c["stdin"].as_str().unwrap().contains("BEGIN SOURCE"))
+            .count()
+    }
+
+    fn narrations(&self) -> usize {
+        let file = self.repo.path().join(".cairn/bundle/narrations.json");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        v["narrations"].as_array().unwrap().len()
+    }
+}
+
+#[test]
+fn asks_for_each_missing_lesson_once_and_bakes_them() {
+    let fx = Fx::new(Some("cite"));
+    let (code, out) = fx.bake(true);
+    assert_eq!(code, Some(0), "{out}");
+    // Two steps have focus nodes; the note-only one has none.
+    assert!(out.contains("asking the agent for 2 lessons"), "{out}");
+    assert_eq!(fx.lesson_calls(), 2, "{out}");
+    assert_eq!(fx.narrations(), 2, "{out}");
+    // The count comes before the first call's result.
+    assert!(out.find("asking").unwrap() < out.find("2 written").unwrap());
+
+    let before = fx.calls().len();
+    let (code, out) = fx.bake(true);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("asking the agent for 0 lessons"), "{out}");
+    assert_eq!(fx.lesson_calls(), 2, "a second run asks for no lesson");
+    // Whatever else bake asks for (the domain view) is the same as before.
+    assert!(fx.calls().len() - before <= before, "{out}");
+    assert_eq!(fx.narrations(), 2);
+}
+
+#[test]
+fn without_the_flag_no_lesson_is_asked_for() {
+    let fx = Fx::new(Some("cite"));
+    let (code, out) = fx.bake(false);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(!out.contains("narrate plans"), "{out}");
+    assert_eq!(fx.lesson_calls(), 0);
+    assert_eq!(fx.narrations(), 0);
+}
+
+#[test]
+fn with_no_agent_it_says_so_and_bakes_the_cache() {
+    let fx = Fx::new(None);
+    let (code, out) = fx.bake(true);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("no agent is ready"), "{out}");
+    assert!(
+        fx.repo
+            .path()
+            .join(".cairn/bundle/narrations.json")
+            .exists()
+    );
+    assert_eq!(fx.narrations(), 0);
+}
+
+#[test]
+fn it_stops_at_the_first_limit_error_and_still_bakes() {
+    let fx = Fx::new(Some("limit"));
+    let (code, out) = fx.bake(true);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("asking the agent for 2 lessons"), "{out}");
+    assert!(out.contains("stopped at the agent's usage limit"), "{out}");
+    assert_eq!(fx.lesson_calls(), 1, "{out}");
+    assert!(
+        fx.repo
+            .path()
+            .join(".cairn/bundle/narrations.json")
+            .exists()
+    );
+}
