@@ -58,7 +58,7 @@
 {#if tour.view && tour.path}
   {@const path = tour.path}
   {@const step = tour.step}
-  {@const wide = (path.problems ?? []).filter((p) => p.step === null)}
+  {@const wide = (path.problems ?? []).filter((p) => p.step == null || !path.steps.some((x) => x.id === p.step))}
   {@const notices = step ? (path.problems ?? []).filter((p) => p.step === step.id) : []}
   {@const bare = !!step && noteOnly(step)}
   <section class="player" aria-label="Tour: {path.title}">
@@ -84,7 +84,7 @@
     </header>
 
     {#if tour.error}<p class="alert" role="alert">{tour.error}</p>{/if}
-    {#each wide as pr, i (i)}<p class="stale-note" role="note" data-testid="plan-problem">{pr.message}</p>{/each}
+    {#each wide as pr, i (i)}<p class="problem" role="note" data-testid="plan-problem">{pr.message}</p>{/each}
 
     {#if step}
       <article class="step" aria-labelledby="step-title">
@@ -95,7 +95,7 @@
           <p class="stale-note" role="status"><strong>Changed since you last read this.</strong> The code behind this step was edited, so the lesson may be out of date.</p>
         {/if}
 
-        {#each notices as pr, i (i)}<p class="stale-note" role="note" data-testid="step-problem">{pr.message}</p>{/each}
+        {#each notices as pr, i (i)}<p class="problem" role="note" data-testid="step-problem">{pr.message}</p>{/each}
 
         {#if step.note}
           <section class="team" aria-label="From your team">
@@ -251,6 +251,7 @@
   .text p { color: var(--text); line-height: 1.55; }
   .cite { font-size: var(--text-xs); color: var(--muted); margin-left: 0.25rem; }
   .stale-note { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
+  .problem { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .hop { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--muted); }
   .hop.weak { color: var(--text); }
   .chip { font-family: var(--mono); font-size: 0.6875rem; padding: 0 0.4rem; border-radius: 4px; border: 1px solid var(--border-strong); color: var(--muted); white-space: nowrap; }
