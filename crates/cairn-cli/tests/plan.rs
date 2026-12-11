@@ -299,10 +299,8 @@ fn pin_writes_only_what_it_should_and_keeps_the_file() {
         assert!(it.any(|n| n == l), "lost line {l:?}\n{after}");
     }
     assert_eq!(new.len(), old.len() + 1);
-    assert_eq!(
-        without_pins(&before).len() + 1 - 1,
-        without_pins(&after).len()
-    );
+    // Only pin lines were added.
+    assert_eq!(without_pins(&before), without_pins(&after));
 
     // A named step is re-pinned, and no other.
     let o = fx.cairn(&["plan", "pin", "a", "errors"]);
