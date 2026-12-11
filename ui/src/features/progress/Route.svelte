@@ -1,12 +1,44 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { get } from "../../api/client";
+  import ExportDialog from "./ExportDialog.svelte";
+  import ImportDialog from "./ImportDialog.svelte";
   import { areaState, continueStep, loadProgress, steps, staleSteps, type ProgressData } from "./model";
+  import { loadTeam, teamHref, teamLocation, type TeamData } from "./team";
+  import TeamView from "./TeamView.svelte";
 
   interface Props {
     load?: () => Promise<ProgressData>;
+    loadTeamData?: () => Promise<TeamData>;
   }
-  let { load = loadProgress }: Props = $props();
+  let { load = loadProgress, loadTeamData = loadTeam }: Props = $props();
+
+  let dialog = $state<"export" | "import" | null>(null);
+  // The team view is chosen by the fragment, so it survives a reload and adds no route.
+  let loc = $state(teamLocation(location.hash));
+  let team = $state<TeamData | null>(null);
+  let teamError = $state<string | null>(null);
+  let teamAsked = false;
+
+  function loadTeamOnce() {
+    if (teamAsked) return;
+    teamAsked = true;
+    loadTeamData().then(
+      (t) => (team = t),
+      (e) => (teamError = e instanceof Error ? e.message : String(e)),
+    );
+  }
+  $effect(() => {
+    if (loc.team) loadTeamOnce();
+  });
+
+  async function reload() {
+    try {
+      data = await load();
+    } catch {
+      /* the page keeps what it had */
+    }
+  }
 
   let data = $state<ProgressData | null>(null);
   let error = $state<string | null>(null);
@@ -30,13 +62,29 @@
   const pct = (n: number, size: number) => (size > 0 && n > 0 ? Math.max(1, Math.round((n / size) * 100)) : 0);
 </script>
 
+<svelte:window onhashchange={() => (loc = teamLocation(location.hash))} />
+
 <section class="progress">
   <h2>Progress</h2>
-  {#if error}
+  {#if loc.team}
+    <a class="back" href="#/progress">Back to your progress</a>
+    {#if teamError}
+      <p class="muted" role="alert">The team view could not be loaded: {teamError}</p>
+    {:else if !team}
+      <p class="muted">Loading...</p>
+    {:else}
+      <TeamView data={team} plan={loc.plan} />
+    {/if}
+  {:else if error}
     <p class="muted" role="alert">Progress could not be loaded: {error}</p>
   {:else if !data}
     <p class="muted">Loading...</p>
   {:else}
+    <div class="tools">
+      <button type="button" onclick={() => (dialog = "export")}>Export</button>
+      <button type="button" onclick={() => (dialog = "import")}>Import</button>
+      <a href={teamHref()}>Team view</a>
+    </div>
     {#if next}
       <a class="continue" href={next.href}>Continue: {next.title}</a>
     {:else if steps(data).length === 0}
@@ -75,6 +123,12 @@
   {/if}
 </section>
 
+{#if dialog === "export"}
+  <ExportDialog onclose={() => (dialog = null)} />
+{:else if dialog === "import"}
+  <ImportDialog onclose={() => (dialog = null)} ondone={reload} />
+{/if}
+
 <style>
   .progress { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
@@ -83,5 +137,6 @@
   .read { background: var(--accent); }
   .stale { background: var(--warn); }
   .continue { align-self: flex-start; padding: var(--space-2) var(--space-4); border-radius: var(--radius); background: var(--accent); color: var(--accent-text); text-decoration: none; }
+  .tools { display: flex; gap: var(--space-3); align-items: center; }
   .num { font-size: var(--text-sm); color: var(--muted); }
 </style>
