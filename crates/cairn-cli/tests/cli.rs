@@ -538,3 +538,19 @@ fn doctor_blames_a_stale_graphify_bin_not_the_path() {
         "{text}"
     );
 }
+
+#[test]
+fn doctor_ignores_an_absolute_graphify_out_for_the_implicit_directory() {
+    let bins = tempfile::tempdir().unwrap();
+    fake(bins.path(), "0.9.128");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let out = cairn_on_path(&[bins.path()])
+        .env("GRAPHIFY_OUT", elsewhere.path())
+        .arg("doctor")
+        .current_dir(cwd.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!stdout(&out).contains("graph for"), "{}", stdout(&out));
+}

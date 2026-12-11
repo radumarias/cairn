@@ -181,7 +181,10 @@ fn probe_uv() -> Uv {
     if status.success() && !dir.is_empty() {
         Uv::BinDir(PathBuf::from(dir))
     } else {
-        Uv::Failed("`uv tool dir --bin` failed; is this uv too old?".into())
+        Uv::Failed(format!(
+            "`uv tool dir --bin` failed ({status}) or printed nothing; \
+             check UV_TOOL_BIN_DIR, UV_TOOL_DIR and the uv version"
+        ))
     }
 }
 
