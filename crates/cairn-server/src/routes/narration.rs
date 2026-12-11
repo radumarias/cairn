@@ -261,6 +261,20 @@ async fn generate_narration(
         kind: req.kind,
         id: req.id,
     };
+    // A plan step that is only a note has no code to explain: no agent call.
+    if slot.kind == SlotKind::Step {
+        let (_, b) = built(&state).await?;
+        if let Some(step) = b.step(&StepId::new(&slot.id))
+            && step.source.is_none()
+            && step.focus.is_empty()
+        {
+            return Ok(Json(NarrationView {
+                slot,
+                narration: None,
+                stale: false,
+            }));
+        }
+    }
     let input = Arc::new(slot_input(&state, &slot).await?);
     let level = req.level.unwrap_or_default();
     let root = state.repo_root().to_owned();

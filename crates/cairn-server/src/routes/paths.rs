@@ -9,6 +9,10 @@
 //! checkpoint the server holds, not one the client sends.
 
 use std::collections::HashSet;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use axum::extract::rejection::JsonRejection;
@@ -19,6 +23,7 @@ use axum::{Json, Router};
 use cairn_core::{Edge, Error, Node, NodeId, Path, PathId, Step, StepId};
 use cairn_paths::checkpoints::{Generator, Options, grade};
 use cairn_paths::generators::Curriculum;
+use cairn_paths::plans::{Composer, MAX_DIR_ENTRIES, MAX_PLAN_BYTES, MAX_PLAN_FILES, read_plans};
 use cairn_paths::progress::{Nodes, record_checkpoint};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -51,6 +56,7 @@ impl Built {
     }
 }
 
+/// The generated paths of one snapshot, checkpoints attached.
 fn build(snap: &Snapshot, root: &std::path::Path) -> Built {
     let nodes: Nodes = snap
         .graph()
@@ -61,10 +67,23 @@ fn build(snap: &Snapshot, root: &std::path::Path) -> Built {
         })
         .collect();
     let lookup = |id: &NodeId| snap.node(id);
-    let curriculum = Curriculum::new(snap.graph(), snap.hierarchy(), snap.areas())
-        .with_nodes(&lookup)
-        .with_repo(root);
+    let curriculum = curriculum(snap, root, &lookup);
     let mut paths: Vec<Path> = curriculum.paths().into_iter().map(|g| g.path).collect();
+    attach_checkpoints(snap, &mut paths);
+    Built { paths, nodes }
+}
+
+fn curriculum<'a>(
+    snap: &'a Snapshot,
+    root: &std::path::Path,
+    lookup: &'a (dyn Fn(&NodeId) -> Option<&'a Node> + Sync),
+) -> Curriculum<'a> {
+    Curriculum::new(snap.graph(), snap.hierarchy(), snap.areas())
+        .with_nodes(lookup)
+        .with_repo(root)
+}
+
+fn attach_checkpoints(snap: &Snapshot, paths: &mut [Path]) {
     let generator = Generator::new(snap.graph(), Some(snap.areas()), Options::default());
     for step in paths.iter_mut().flat_map(|p| &mut p.steps) {
         if step.checkpoint.is_none() {
@@ -75,7 +94,121 @@ fn build(snap: &Snapshot, root: &std::path::Path) -> Built {
                 .find_map(|f| generator.generate_any(f, seed));
         }
     }
-    Built { paths, nodes }
+}
+
+/// The plans of the repository composed over `base`, then `base`'s paths:
+/// plans come first, in the order of their file names.
+fn with_plans(snap: &Snapshot, root: &std::path::Path, base: &Arc<Built>) -> Arc<Built> {
+    let inputs = read_plans(root);
+    if inputs.is_empty() {
+        // No plans: serve the generated paths as they are, with no second copy.
+        return Arc::clone(base);
+    }
+    COMPOSED.fetch_add(1, Ordering::Relaxed);
+    let lookup = |id: &NodeId| snap.node(id);
+    let curriculum = curriculum(snap, root, &lookup);
+    // `Composer` is not `Sync`: one is built here, on this thread.
+    let composer = Composer::new(&curriculum, &base.paths);
+    let mut paths: Vec<Path> = composer
+        .compose_all(&inputs)
+        .into_iter()
+        .map(|p| p.path)
+        .collect();
+    attach_checkpoints(snap, &mut paths);
+    paths.extend(base.paths.iter().cloned());
+    Arc::new(Built {
+        paths,
+        nodes: base.nodes.clone(),
+    })
+}
+
+/// How many times plans were composed since the process began. Read by the
+/// tests: an unchanged plan directory must not add to it.
+#[doc(hidden)]
+pub static COMPOSED: AtomicUsize = AtomicUsize::new(0);
+
+/// What [`plan_fingerprint`] read.
+#[doc(hidden)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Reads {
+    /// Files opened.
+    pub files: usize,
+    /// Bytes read from them.
+    pub bytes: u64,
+    /// The most bytes read from one file.
+    pub largest: u64,
+}
+
+fn is_real_dir(path: &std::path::Path) -> Option<bool> {
+    std::fs::symlink_metadata(path).ok().map(|m| m.is_dir())
+}
+
+/// A hash of the plan directory that changes when a plan file's bytes do, even
+/// when its size and modification time do not. It is bounded as composing is:
+/// the first [`MAX_PLAN_FILES`] `*.toml` names and the count of the rest; for
+/// each its name and a hash of its bytes when it is a regular file of at most
+/// [`MAX_PLAN_BYTES`], else its name and size only; a directory of more than
+/// [`MAX_DIR_ENTRIES`] entries is not listed further. No link is followed.
+#[doc(hidden)]
+pub fn plan_fingerprint(root: &std::path::Path, reads: &mut Reads) -> u64 {
+    let mut h = DefaultHasher::new();
+    let cairn = root.join(".cairn");
+    let dir = cairn.join("plans");
+    let state = (is_real_dir(&cairn), is_real_dir(&dir));
+    state.hash(&mut h);
+    if state != (Some(true), Some(true)) {
+        return h.finish();
+    }
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        "unreadable".hash(&mut h);
+        return h.finish();
+    };
+    let mut names = Vec::new();
+    for (i, entry) in entries.enumerate() {
+        if i == MAX_DIR_ENTRIES {
+            "too large".hash(&mut h);
+            return h.finish();
+        }
+        let Ok(entry) = entry else {
+            "unreadable".hash(&mut h);
+            return h.finish();
+        };
+        let name = entry.file_name();
+        let b = name.as_encoded_bytes();
+        if b.len() >= 5 && b[b.len() - 5..].eq_ignore_ascii_case(b".toml") {
+            names.push(name);
+        }
+    }
+    names.sort_by(|a, b| a.as_encoded_bytes().cmp(b.as_encoded_bytes()));
+    names.len().saturating_sub(MAX_PLAN_FILES).hash(&mut h);
+    names.truncate(MAX_PLAN_FILES);
+    for name in names {
+        name.as_encoded_bytes().hash(&mut h);
+        let path = dir.join(&name);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            "gone".hash(&mut h);
+            continue;
+        };
+        meta.len().hash(&mut h);
+        if !meta.file_type().is_file() || meta.len() > MAX_PLAN_BYTES {
+            continue;
+        }
+        let Ok(file) = std::fs::File::open(&path) else {
+            "unopened".hash(&mut h);
+            continue;
+        };
+        let mut bytes = Vec::new();
+        // Never past the limit, whatever the file grew to since the check.
+        let Ok(n) = file.take(MAX_PLAN_BYTES + 1).read_to_end(&mut bytes) else {
+            "read error".hash(&mut h);
+            continue;
+        };
+        reads.files += 1;
+        reads.bytes += n as u64;
+        reads.largest = reads.largest.max(n as u64);
+        bytes.hash(&mut h);
+    }
+    h.finish()
 }
 
 fn fnv(s: &str) -> u64 {
@@ -84,9 +217,19 @@ fn fnv(s: &str) -> u64 {
     })
 }
 
+/// What is kept for one snapshot: its generated paths, and the paths with the
+/// plans over them for the plan directory as `fingerprint` saw it.
+struct Cached {
+    snap: Weak<Snapshot>,
+    base: Arc<Built>,
+    full: Option<(u64, Arc<Built>)>,
+}
+
 /// Paths built for the snapshots seen lately. A snapshot never changes, so its
-/// paths are worked out once.
-static BUILT: Mutex<Vec<(Weak<Snapshot>, Arc<Built>)>> = Mutex::new(Vec::new());
+/// generated paths are worked out once; the plans are composed again only when
+/// the plan directory's fingerprint changes (the watcher ignores `.cairn/`, so
+/// an edit to a plan makes no new snapshot).
+static BUILT: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
 
 /// The paths of `snap`, built on a blocking thread the first time.
 pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>), Error> {
@@ -97,13 +240,30 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
         // The lock is held across the build, so requests that arrive together
         // build once.
         let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
-        seen.retain(|(w, _)| w.strong_count() > 0);
-        if let Some((_, b)) = seen.iter().find(|(w, _)| w.as_ptr() == Arc::as_ptr(&s)) {
-            return Arc::clone(b);
+        seen.retain(|c| c.snap.strong_count() > 0);
+        // Inside the lock, so a slow request never stores an older fingerprint
+        // over a newer one.
+        let fingerprint = plan_fingerprint(&root, &mut Reads::default());
+        let at = match seen.iter().position(|c| c.snap.as_ptr() == Arc::as_ptr(&s)) {
+            Some(at) => at,
+            None => {
+                seen.push(Cached {
+                    snap: Arc::downgrade(&s),
+                    base: Arc::new(build(&s, &root)),
+                    full: None,
+                });
+                seen.len() - 1
+            }
+        };
+        let c = &mut seen[at];
+        match &c.full {
+            Some((f, full)) if *f == fingerprint => Arc::clone(full),
+            _ => {
+                let full = with_plans(&s, &root, &c.base);
+                c.full = Some((fingerprint, Arc::clone(&full)));
+                full
+            }
         }
-        let b = Arc::new(build(&s, &root));
-        seen.push((Arc::downgrade(&s), Arc::clone(&b)));
-        b
     })
     .await
     .map_err(|e| Error::Internal(e.to_string()))?;
