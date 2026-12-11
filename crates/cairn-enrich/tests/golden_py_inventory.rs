@@ -125,8 +125,8 @@ fn files_methods_classes_tests_and_docs_are_recognised() {
     }
     assert_ne!(values[0].span, values[1].span);
 
-    let add = find(".__init__()", "inventory/warehouse.py");
-    assert_eq!(add.kind, NodeKind::Method);
+    let init = find(".__init__()", "inventory/warehouse.py");
+    assert_eq!(init.kind, NodeKind::Method);
     assert_eq!(
         find("apply_tax()", "inventory/pricing.py")
             .signature

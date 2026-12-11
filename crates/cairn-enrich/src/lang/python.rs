@@ -18,7 +18,8 @@ pub struct Python;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Module,
-    Class,
+    /// A class body; whether the class is named like a test class (`Test*`).
+    Class(bool),
     Function,
 }
 
@@ -59,7 +60,10 @@ impl Language for Python {
                     _ => (child, child),
                 };
                 let inner_scope = match def.kind() {
-                    "class_definition" => Scope::Class,
+                    "class_definition" => Scope::Class(
+                        def.child_by_field_name("name")
+                            .is_some_and(|n| text(n, src).starts_with("Test")),
+                    ),
                     "function_definition" => Scope::Function,
                     _ => scope,
                 };
@@ -69,7 +73,7 @@ impl Language for Python {
                 // A decorated definition is visited through its definition, so
                 // its decorators (which hold expressions only) are skipped.
                 if outer.id() != def.id() {
-                    stack.push((def, scope));
+                    stack.push((def, inner_scope));
                 } else if child.child_count() > 0 {
                     stack.push((child, inner_scope));
                 }
@@ -111,9 +115,9 @@ fn symbol(def: SyntaxNode<'_>, outer: SyntaxNode<'_>, scope: Scope, src: &[u8]) 
     }
     let kind = if is_class {
         NodeKind::Struct
-    } else if is_test_name(&name) {
+    } else if is_test_name(&name) && matches!(scope, Scope::Module | Scope::Class(true)) {
         NodeKind::Test
-    } else if scope == Scope::Class {
+    } else if matches!(scope, Scope::Class(_)) {
         NodeKind::Method
     } else {
         NodeKind::Function
@@ -152,9 +156,17 @@ fn is_test_name(name: &str) -> bool {
 /// The decorators and the `def` or `class` line(s) up to the colon.
 fn signature(def: SyntaxNode<'_>, outer: SyntaxNode<'_>, src: &[u8]) -> Option<String> {
     let start = outer.start_byte();
-    let end = def
-        .child_by_field_name("body")
-        .map_or(def.end_byte(), |b| b.start_byte());
+    // Up to the last node before the body that is not a comment, so a comment
+    // after the colon stays out.
+    let end = {
+        let mut cursor = def.walk();
+        let body = def.child_by_field_name("body").map(|b| b.id());
+        def.children(&mut cursor)
+            .take_while(|c| Some(c.id()) != body)
+            .filter(|c| c.kind() != "comment")
+            .last()
+            .map_or(def.end_byte(), |c| c.end_byte())
+    };
     let raw = String::from_utf8_lossy(src.get(start..end)?);
     let raw = raw.trim_end().trim_end_matches(':').trim_end();
     if raw.is_empty() {
@@ -175,9 +187,13 @@ fn signature(def: SyntaxNode<'_>, outer: SyntaxNode<'_>, src: &[u8]) -> Option<S
 }
 
 /// The docstring of a module or of a definition's `block` and its lines: the
-/// first statement, when that is a plain string.
+/// first statement (comments aside), when that is a plain string. The text is
+/// the source's, escape sequences included.
 fn docstring(container: SyntaxNode<'_>, src: &[u8]) -> Option<(String, Span)> {
-    let first = container.named_child(0)?;
+    let mut cursor = container.walk();
+    let first = container
+        .named_children(&mut cursor)
+        .find(|n| n.kind() != "comment")?;
     if first.kind() != "expression_statement" {
         return None;
     }
@@ -344,6 +360,30 @@ if True:
             find(&o, "m").signature.as_deref(),
             Some("def m(\n    self,\n    x: int = 1,\n) -> None")
         );
+    }
+
+    #[test]
+    fn decorated_classes_and_methods_keep_their_scope() {
+        let o = outline(
+            "@dataclass\nclass Item:\n    def total(self): ...\n\n    @staticmethod\n    def f():\n        def inner(): ...\n\nclass Client:\n    def test_connection(self): ...\n",
+        );
+        assert_eq!(find(&o, "total").kind, NodeKind::Method);
+        assert_eq!(find(&o, "f").kind, NodeKind::Method);
+        assert_eq!(find(&o, "inner").kind, NodeKind::Function);
+        // Not a test: a method of a class that is not a test class.
+        assert_eq!(find(&o, "test_connection").kind, NodeKind::Method);
+    }
+
+    #[test]
+    fn comments_do_not_hide_docstrings_or_join_signatures() {
+        let o = outline(
+            "#!/usr/bin/env python\n\"\"\"Module doc.\"\"\"\n\ndef f(x):  # pragma: no cover\n    # note\n    \"\"\"Doc.\"\"\"\n    return x\n",
+        );
+        assert_eq!(o.file_doc.as_deref(), Some("Module doc."));
+        let f = find(&o, "f");
+        assert_eq!(f.doc.as_deref(), Some("Doc."));
+        assert_eq!(f.signature.as_deref(), Some("def f(x)"));
+        assert_eq!(f.head, Span { start: 4, end: 6 });
     }
 
     #[test]
