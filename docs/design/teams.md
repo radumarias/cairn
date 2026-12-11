@@ -206,8 +206,8 @@ id. It holds the names a person would use:
   files of its area and may leave the named one out; `cairn plan check` remarks
   on that without failing, and a lead who wants the file shown for certain adds
   a step for it.
-- **A file** is named by its path. It must be a file the graph names; Cairn never
-  opens a path because a plan says so (see [Plan files are untrusted input](#plan-files-are-untrusted-input)).
+- **A file** is named by its path. It must be a file that a node of the graph
+  names; Cairn never opens a path because a plan says so (see [Plan files are untrusted input](#plan-files-are-untrusted-input)).
 - **A symbol** is named by its label inside that file. Labels are graphify's own
   and are read through the hierarchy, so this works for every language graphify
   extracts, enriched by Cairn or not. A label is compared after trimming it and
@@ -231,9 +231,11 @@ and by the lead, and that it costs one line in the plan file to repair.
 
 ### How a plan becomes a path
 
-`cairn_paths::plans` (a new module) turns one plan file, the generated paths, the
-hierarchy, the areas and the enriched nodes into one `Path` of kind `plan`. It is
-pure apart from one function that lists and reads the plan directory.
+`cairn_paths::plans` (a new module) turns one plan file and the `Curriculum` the
+generated paths came from (the graph, the hierarchy, the areas, the enriched
+nodes and the line count of each file a node names) into one `Path` of kind
+`plan`. It reads nothing itself apart from one function that lists and reads
+the plan directory.
 
 | Entry | Becomes |
 | --- | --- |
@@ -242,8 +244,9 @@ pure apart from one function that lists and reads the plan directory.
 | own step with `file` only | A step whose `source` is the whole file and whose `focus` is the file node alone. Where graphify gives the file no node of its own (a manifest such as `Cargo.toml`), the focus is the nodes the graph has in that file that are nested in no other node of it, by line, and the slot is the step's own. |
 | own step with no `file` | A step with empty `focus`, `source` `null`, the slot `{kind: step, id: <step id>}` and a reading time from the length of the note. |
 
-What makes a step a step without code is `source` being `null`, not an empty
-focus: a file the graph names only in its manifest has a `source` and no node.
+A step without code is one whose `source` is `null` **and** whose `focus` is
+empty. Neither alone says it: an Orientation step has focus nodes and no `source`
+of its own, and the player shows the first focus node's lines for it.
 
 A file step does not take the deep dive's focus (the file node and its most
 depended-on symbols). `step_hash` digests the ids in focus as well as their
@@ -284,8 +287,13 @@ not be resolved becomes a `PlanProblem` on the path:
 | The file is not valid TOML, has an unknown key, a repeated or malformed `id`, or breaks a limit | `unreadable` | The plan is listed with no steps and the message: a line number and one of a fixed list of reasons that Cairn words itself. |
 | `format` is newer than this build reads | `unreadable` | The same, saying a newer Cairn is needed. |
 | The file's name breaks the rule for a plan's name | `unreadable` | A plan with no steps under a placeholder id, with a message that states the rule and does not repeat the name. |
+| There are more than 64 plan files | `unreadable` | The first 64 by name are read. One more plan with no steps, under a placeholder id, says how many files were not read. |
+
+A placeholder id is `plan:_<n>`, with `n` counting such plans from 1 in the order
+of the file names. `_` cannot be in a plan's name, so a placeholder never
+collides with a plan and two of them never share an id.
 | `include` names no path Cairn generated (no entry point, so no Follow a request; the file of a deep dive is not in the graph, has no node, or lies in an area with no deep dive) | `target_missing` | Nothing is included for that entry; the message says which. |
-| `file` is not in the graph | `target_missing` | The step is kept with its title and note and no code. |
+| `file` is named by no node of the graph | `target_missing` | The step is kept with its title and note and no code. |
 | `symbol` is not in the file, or is ambiguous | `target_missing` | The step is kept and shows the whole file. An ambiguous name lists the candidates with their lines. |
 
 The rule behind the table: the lead's words always reach the reader; only the code
@@ -361,9 +369,11 @@ A plan arrives with a cloned repository, which may be a stranger's. So:
   never carries text from the file, neither a key nor a value, so the parser's
   own message is not passed on. `Config::parse` is not the model here: it names
   the line but forwards the `toml` crate's message, which can quote a value.
-- `file` is normalised like every file path of the API and must be a file the
-  graph or the manifest names, the rule `getSource` already applies. A plan
-  cannot make Cairn read or show any other file.
+- `file` is normalised like every file path of the API and must be a file that a
+  node of the graph names, which is narrower than what `getSource` serves (it
+  also serves files only the manifest names). A plan cannot make Cairn read or
+  show any other file, and the length of every file a plan can show is already
+  counted by `Curriculum::with_repo`.
 - `title` and `note` are plain text. The UI renders them as text with line breaks:
   no HTML, no Markdown, no active links.
 - The plan directory is listed without following a link out of the repository.
@@ -404,10 +414,11 @@ A plan arrives with a cloned repository, which may be a stranger's. So:
   the keys are unchanged. A step with a `note` shows it in a block headed "From
   your team", above the lesson slot. A problem for the step shown is a notice
   under the heading; a problem that belongs to no step is a notice above the
-  step list, on every step. A step whose `source` is `null` shows the note
-  alone, asks for no source (and for no narration when its focus is empty), and
-  is drawn in the step list without a number, so a lead can use one to open a
-  part of the plan.
+  step list, on every step. A step whose `source` is `null` and whose `focus`
+  is empty shows the note alone, asks for no source and no narration, and is
+  drawn in the step list without a number, so a lead can use one to open a part
+  of the plan. Every other step is shown as today, a generated step with focus
+  nodes and no `source` of its own included.
 - **Tour tab.** The side panel's Tour tab lists the same paths and is where a
   newcomer in the default Learn persona meets them first, so it gets the same
   treatment as the player: plans first, the note above the step's text, the
@@ -417,8 +428,9 @@ A plan arrives with a cloned repository, which may be a stranger's. So:
   one chain of calls, so in a plan it labels none and asks for none; an included
   Follow a request step still says in its title when it was reached over an
   inferred call.
-- **Start here.** When there is a plan, a line with its title and a Start (or
-  Continue) link, above the areas.
+- **Start here.** When there is a plan with steps, a line with the title of the
+  first such plan and a Start (or Continue) link, above the areas. A plan with
+  no steps is never linked.
 - **Progress page.** A step that stands in a plan and in a generated path is
   listed once. Continue follows the order of `listPaths`, so it leads into the
   plan first.
@@ -447,8 +459,8 @@ document, saved by the browser as `cairn-progress-<name>.json`:
   "learner": "Ana",
   "exported_on": "2026-12-11",
   "progress": [
-    { "learner": "local", "step": "plan:onboarding/store-trait", "state": "passed", "content_hash": "9a3f1c0e5b7d2a48" },
     { "learner": "local", "step": "orientation/area:mod:src", "state": "read", "content_hash": "f910ce1acb41936c" },
+    { "learner": "local", "step": "plan:onboarding/store-trait", "state": "passed", "content_hash": "9a3f1c0e5b7d2a48" },
     { "learner": "local", "step": "plan:onboarding/welcome", "state": "read", "content_hash": null }
   ]
 }
@@ -504,7 +516,7 @@ being served:
 An export is at most 4 MiB, for Import and for the team view alike; Import sets
 that as the limit of its request body, because the server's default is lower.
 A record for a step that is in no path now is not stored and is counted as
-`unknown`. The answer says how many records were added, replaced, kept and
+`unknown`. The answer says how many records were added, updated, kept and
 unknown. Importing the same file twice changes nothing the second time. Every
 stored record has `learner` `local`: the store never holds anyone else's
 progress.
@@ -812,8 +824,8 @@ hash to pin for each step.
 - [ ] Each row of the note's problem table has a fixture under `fixtures/plans/` and a test; in every `target_missing` case for an own step the step is still in the path with its note.
 - [ ] A parse error is a line number and a reason from a fixed list, with no text from the file: tests put a recognisable string in as an unknown key, as a value of the wrong type and in broken TOML, and assert it is absent from each message.
 - [ ] A `file` that is absolute, has `..`, or is not in the graph's file list never reaches a file read (a test with a file outside the repository).
-- [ ] A file named `Onboarding.toml`, one with a space and one with a control character in its name each give an `unreadable` plan whose id and message do not contain the name.
-- [ ] The limits of the note hold: a 65th file, a file over 256 KiB, a 201st entry and an over-long note each give `unreadable` or are skipped with a problem, without reading the whole input.
+- [ ] A file named `Onboarding.toml`, one with a space and one with a control character in its name each give an `unreadable` plan whose id and message do not contain the name; the three ids differ.
+- [ ] The limits of the note hold: a file over 256 KiB, a 201st entry and an over-long note each give an `unreadable` plan, the first without reading the file; with 70 plan files the first 64 by name are composed and one `unreadable` placeholder plan says that 6 were not read.
 - [ ] A property test: for any plan composed over the Rust fixture, every step id is unique within the path, every focus node exists, and composing twice gives equal paths.
 - [ ] `pin` returns, for each own step with a note, a hash and a resolved target, the value `cairn_paths::progress::step_hash` gives, and nothing for a step with a `target_missing` problem; a plan whose `content_hash` differs gets `note_outdated` for that step, and one with no `content_hash` gets none.
 - [ ] `cargo test -p cairn-paths` passes with no network and no agent.
@@ -822,7 +834,7 @@ hash to pin for each step.
 
 - [ ] Define the plan file types with `serde` and `toml` (unknown keys refused), the limits, and the directory reader. — model: claude-sonnet-5-5, effort: medium (parsing against a written format)
 - [ ] Resolve `file` and `symbol` against the hierarchy, with the label rule and the ambiguity rule of the design note; add one read-only lookup to `hierarchy` if it needs one. — model: claude-opus-5-5, effort: high (subtle correctness on real labels)
-- [ ] Compose entries into a `Path`; widen a symbol's source with `unit_source`, made visible inside the crate and re-exported from `generators`, never copied; collect problems. — model: claude-opus-5-5, effort: high (design latitude)
+- [ ] Compose entries into a `Path` from a `Curriculum`; widen a symbol's source with `unit_source` and take a file's length from `Curriculum::file_lines`, both made visible inside the crate, never copied; collect problems. — model: claude-opus-5-5, effort: high (design latitude)
 - [ ] Pin and `note_outdated`, on top of `progress::step_hash`. — model: claude-sonnet-5-5, effort: medium (small, well specified)
 - [ ] For a missing symbol or file, find the same name elsewhere in the graph, for `cairn plan check` to print. — model: claude-sonnet-5-5, effort: medium (a graph query)
 - [ ] Fixtures under `fixtures/plans/` and the tests, the property test included. — model: claude-sonnet-5-5, effort: medium (tests against fixtures)
@@ -833,14 +845,14 @@ hash to pin for each step.
 - **Advisor:** claude-fable-5-2, when and how much at the worker's discretion
 - **Wave:** 12 · **Parallel with:** TM4, TM5, TM6, TM9
 - **Blocked by:** TM0
-- **Owns:** `crates/cairn-paths/src/plans/`, `crates/cairn-paths/src/lib.rs` (the `pub mod plans;` line), `crates/cairn-paths/Cargo.toml` (the `serde` and `toml` lines), `crates/cairn-paths/src/generators/core_abstractions.rs` (the visibility of `unit_source` only) and `crates/cairn-paths/src/generators/mod.rs` (its crate-visible re-export only), `crates/cairn-paths/src/hierarchy/mod.rs` (one read-only lookup), `fixtures/plans/`
+- **Owns:** `crates/cairn-paths/src/plans/`, `crates/cairn-paths/src/lib.rs` (the `pub mod plans;` line), `crates/cairn-paths/Cargo.toml` (the `serde` and `toml` lines), `crates/cairn-paths/src/generators/core_abstractions.rs` (the visibility of `unit_source` only) and `crates/cairn-paths/src/generators/mod.rs` (crate-visible access to what `plans` reads from a `Curriculum`: `unit_source`, `file_lines`, `node`, the hierarchy and the areas; no change of behaviour), `crates/cairn-paths/src/hierarchy/mod.rs` (one read-only lookup), `fixtures/plans/`
 
 #### Context
 
 - docs/design/teams.md, section 1 in full.
 - graphify labels: a function is `check_title()`, a method `.save()`, a type `MemoryStore`, a file node the bare file name (ARCHITECTURE.md, "graphify integration").
 - Keep plan fixtures out of `fixtures/repos/`: a plan inside a fixture repository would appear in every test that serves it. Tests copy the repository to a temporary directory and add the plan, as the `bake` tests do. The root `.gitignore` ignores `**/.cairn/*` except `bundle/`.
-- The module is pure apart from the directory reader; the server and the CLI call it.
+- The module reads nothing apart from the plan directory; the server and the CLI build the `Curriculum` (with `with_nodes` and `with_repo`, as `routes/paths.rs` does) and call it.
 
 ### TM2: Server: serve plans as paths
 
@@ -880,7 +892,7 @@ and `getProgress`, and picks up an edited plan file without a restart.
 #### Context
 
 - docs/design/teams.md, section 2 "Server".
-- The watcher ignores `.cairn/` (`IGNORED_DIRS` in `watch/mod.rs`); do not change that. `bundle_keys` in `routes/narration.rs` re-reads on a change of size or modification time, which is not enough here.
+- The watcher ignores `.cairn/` (`IGNORED_DIRS` in `watch/mod.rs`); do not change that. `bundle_keys` in `routes/narration.rs` re-reads on a change of modification time, which is not enough here.
 - `Built::step` finds the first step with an id; an included step stands in two paths with equal content, so either is right.
 
 ### TM3: CLI: `cairn plan`
@@ -991,8 +1003,8 @@ points at code that moved.
 - [ ] The player at `#/paths?id=plan:<name>` shows a step's `note` as text under "From your team"; a note with `<b>` in it shows the characters, not bold text.
 - [ ] A step with a `target_missing` or `note_outdated` problem shows the problem's message as a notice.
 - [ ] A problem whose `step` is `null` on a plan that has steps shows its message on the plan's row in the list and above the step list in the player.
-- [ ] A step whose `source` is `null` shows the note alone, requests no source, and no narration when its focus is empty (asserted on the fake API), is marked read when shown and is drawn without a number in the step list. A step with a `source` and empty focus shows its code.
-- [ ] Start here shows a line with the first plan's title and a link to it when `listPaths` holds a plan, and nothing new when it holds none.
+- [ ] A step whose `source` is `null` and whose `focus` is empty shows the note alone, requests no source and no narration (asserted on the fake API), is marked read when shown and is drawn without a number in the step list. The steps of `fixtures/api/listPaths.json` with `source: null` and focus nodes keep their numbers and their code.
+- [ ] Start here shows a line with the title of the first plan that has steps and a link to it, also when an `unreadable` plan with no steps comes before it in `listPaths`, and nothing new when no plan has steps.
 - [ ] `pathHref` and the keys are unchanged; the existing tests of `ui/src/features/paths/` pass.
 - [ ] `npm run check && npm run lint && npm test` pass.
 
@@ -1031,7 +1043,7 @@ the files saved under `.cairn/team/` side by side.
 #### Acceptance criteria
 
 - [ ] The Progress page has Export. Its dialog has a name field (remembered in `localStorage`), a "Include wrong answers" checkbox that is off, the counts, the exact JSON that will be saved and the sentence "This is everything in the file."; Save downloads `cairn-progress-<name>.json` whose bytes are the JSON shown.
-- [ ] The Progress page has Import. Choosing a file posts it to `importProgress` and shows how many records were added, replaced, kept and unknown; a `400` shows the server's message.
+- [ ] The Progress page has Import. Choosing a file posts it to `importProgress` and shows how many records were added, updated, kept and unknown; a `400` shows the server's message.
 - [ ] `#/progress?view=team` shows one row per member of a mock `getTeam`, with a column per plan and per generated path ("7 of 12, 1 changed since"), under a plan's heading how many problems the plan has, the date of each file, the unreadable files with their reasons, and what the comparison is against.
 - [ ] Choosing a plan on `#/progress?view=team` shows its steps against the members.
 - [ ] With no member and no unreadable file, `#/progress?view=team` says where to save the files and that they are kept out of git.
@@ -1098,7 +1110,7 @@ the gaps between the tasks are closed.
 
 #### Context
 
-- docs/design/teams.md in full; the earlier gates T27 and T40 for the form of the review.
+- docs/design/teams.md in full; the gate reviews in PLAN.md (the M1 gate and the UX gate, and T27 and T40 if they are done by then) for the form of the review.
 - New e2e specs need `page.addInitScript(() => localStorage.setItem("cairn.welcome","seen"))`.
 - `cairn` embeds `ui/dist` at compile time: build the UI, then the binary.
 
@@ -1154,7 +1166,7 @@ team's plans first and plays them with the lead's notes and the problem notices.
 - [ ] With a mock `listPaths` that holds a plan, the Tour tab lists it first, labelled as a plan, with its problems counted as on the Paths page; a plan with no steps shows its message and cannot be started.
 - [ ] A step with a `note` shows it as text under "From your team"; a note with `<b>` in it shows the characters.
 - [ ] A step's problem, and a problem whose `step` is `null`, show their messages as notices.
-- [ ] A step with empty `focus` shows its note, and its code when it has a `source`, moves the canvas nowhere, lists no components, asks for no narration and is marked read when shown.
+- [ ] A step whose `source` is `null` and whose `focus` is empty shows its note, moves the canvas nowhere, lists no components, asks for no narration and is marked read when shown.
 - [ ] Playing a plan makes no neighbour request for hops and shows no hop label and no "weakest hop" mark (asserted on the fake API).
 - [ ] A path that is not a plan plays exactly as before; the existing tests of `ui/src/features/tour/` pass.
 - [ ] `npm run check && npm run lint && npm test` pass.
@@ -1200,6 +1212,7 @@ team's plans first and plays them with the lead's notes and the problem notices.
 On 2026-12-11, against `main` at `591215d`:
 
 - Path and step ids, and the generators' constants: `crates/cairn-paths/src/generators/mod.rs`, `follow_request.rs`, `deep_dive.rs`.
+- `Curriculum` keeps its graph, hierarchy, areas, `node` and `file_lines` private, and `with_repo` counts the lines of every file a node names: `crates/cairn-paths/src/generators/mod.rs`.
 - `step_hash`, `record_read`, `record_checkpoint`, `mark_stale`, `coverage`: `crates/cairn-paths/src/progress/mod.rs`.
 - Area ids (`area:<largest member>`) and `Areas::area_of`: `crates/cairn-paths/src/areas/mod.rs`. Hierarchy ids (`file:`, `sym:`): `crates/cairn-paths/src/hierarchy/build.rs`.
 - Node ids and labels of the Rust fixture, `NoteService<S>` and the `method` edges from it and from `MemoryStore` included: `fixtures/graphs/rust-notes/0.9.128/graph.json`.
