@@ -25,6 +25,7 @@
   let fetchedFor = "";
   let opener: HTMLElement | null = null;
   let input = $state<HTMLInputElement>();
+  let dialog = $state<HTMLDivElement>();
   let seq = 0;
   let mode = $state<"fuzzy" | "semantic">("fuzzy");
   let availability = $state<Availability | null>(null);
@@ -143,6 +144,12 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    // Escape closes the palette even when focus has left it (the dialog's own handler saw nothing then).
+    if (open && e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof Node && dialog?.contains(e.target))) {
+      e.preventDefault();
+      close();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !e.repeat && e.key.toLowerCase() === "k") {
       e.preventDefault();
       if (open) close();
@@ -174,7 +181,7 @@
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="backdrop" onclick={close}>
-    <div class="palette" role="dialog" aria-modal="true" aria-label="Search symbols" tabindex="-1" onkeydown={onDialogKey} onclick={(e) => e.stopPropagation()}>
+    <div class="palette" bind:this={dialog} role="dialog" aria-modal="true" aria-label="Search symbols" tabindex="-1" onkeydown={onDialogKey} onclick={(e) => e.stopPropagation()}>
       <div class="bar">
         <input
           bind:this={input}

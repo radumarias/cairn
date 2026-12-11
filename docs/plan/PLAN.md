@@ -553,7 +553,9 @@ The spec passes with the real graphify 0.9.128 and with the stand-in
 - The path player's keys were missing from the shortcut list. They are listed now,
   and the player uses `viewKeyBlocked` from `features/shortcuts`: no key while
   focus is in a field or a dialog, and none while a modal dialog (search palette,
-  shortcut list, welcome) is open wherever focus is.
+  shortcut list, welcome) is open wherever focus is. The global keys (`/`, `?`,
+  Esc) also wait while a modal is open, and the palette closes on Esc when focus
+  has left it (before, Esc there went up a breadcrumb level behind the palette).
 - Paths, Progress and Change prep are reachable from the toolbar's More menu; the
   spec reaches them that way.
 

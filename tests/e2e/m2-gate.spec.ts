@@ -39,7 +39,11 @@ interface Progress {
 /** The edit (b) makes: the body of `check_title`, which the Orientation path shows. */
 const EDIT = { file: "src/validate.rs", find: "n == 0", replace: "n < 1" };
 
+/** The player's URL, as `pathHref` in ui/src/features/paths/url.ts builds it. */
 const pathHref = (id: string, step: number) => `#/paths?${new URLSearchParams({ id, step: String(step) })}`;
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Matches the page URL when it ends with the player at `step`. */
+const atStep = (id: string, step: number) => new RegExp(`${escape(pathHref(id, step))}$`);
 
 async function api<T>(page: Page, path: string): Promise<T> {
   return page.evaluate(async (p) => {
@@ -152,8 +156,10 @@ test.describe("M2 gate on rust-notes", () => {
     const palette = page.getByRole("dialog", { name: "Search symbols" });
     await expect(palette).toBeVisible();
     await page.keyboard.press("n");
-    // Focus leaves the field while the palette stays open: still no step change.
-    await palette.click({ position: { x: 4, y: 4 } });
+    // Focus leaves the palette while it stays open: still no step change.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await expect(palette).toBeVisible();
     await page.keyboard.press("n");
     await page.keyboard.press("Escape");
     await expect(palette).toBeHidden();
@@ -162,7 +168,7 @@ test.describe("M2 gate on rust-notes", () => {
     let retried = false;
     for (const [i, step] of first.steps.entries()) {
       await expect(position(page)).toHaveText(`Step ${i + 1} of ${n}`);
-      await expect(page).toHaveURL(new RegExp(`${pathHref(first.id, i).replace(/[?.*+^$()[\]\\|{}]/g, "\\$&")}$`));
+      await expect(page).toHaveURL(atStep(first.id, i));
       const lesson = page.getByRole("region", { name: step.title });
       await expect(lesson).toBeVisible();
       // No agent: the lesson is the graph's own words, and the code is shown.
@@ -176,6 +182,7 @@ test.describe("M2 gate on rust-notes", () => {
         if (!retried) {
           // One wrong answer first, then `r` to try again.
           const wrong = cp.choices.findIndex((id) => !cp.expected.includes(id));
+          expect(wrong, `${step.id}: a choice that is not an answer`).toBeGreaterThanOrEqual(0);
           await page.keyboard.press(String(wrong + 1));
           await page.keyboard.press("Enter");
           await expect(page.getByTestId("verdict")).toContainText("Not quite.");
@@ -254,9 +261,9 @@ test.describe("M2 gate on rust-notes", () => {
     await expect(item).toContainText(`in ${first.title}, step ${index + 1}`);
     // Continue goes to a stale lesson first.
     const firstStale = first.steps.findIndex((s) => stale.includes(s.id));
-    await expect(page.getByRole("link", { name: /^Continue: / })).toHaveAttribute("href", `#/paths?id=${encodeURIComponent(first.id)}&step=${firstStale}`);
+    await expect(page.getByRole("link", { name: /^Continue: / })).toHaveAttribute("href", pathHref(first.id, firstStale));
     await item.getByRole("link", { name: target.title }).click();
-    await expect(page).toHaveURL(new RegExp(`#/paths\\?id=${encodeURIComponent(first.id)}&step=${index}$`));
+    await expect(page).toHaveURL(atStep(first.id, index));
     await expect(position(page)).toHaveText(`Step ${index + 1} of ${first.steps.length}`);
 
     // Reading it again (the link did) clears the mark.

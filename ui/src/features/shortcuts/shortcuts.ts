@@ -77,16 +77,24 @@ function ignored(e: KeyboardEvent): boolean {
  * dialog (the search palette, this list, the welcome) is open, wherever focus is.
  */
 export function viewKeyBlocked(e: KeyboardEvent): boolean {
-  return ignored(e) || (typeof document !== "undefined" && document.querySelector("[aria-modal='true']") !== null);
+  if (ignored(e) || modalOpen()) return true;
+  // A slider or colour picker takes arrows and digits itself.
+  return e.target instanceof HTMLInputElement && (e.target.type === "range" || e.target.type === "color");
+}
+
+/** A modal dialog (the search palette, this list, the welcome) is on screen. */
+function modalOpen(): boolean {
+  return typeof document !== "undefined" && document.querySelector("[aria-modal='true']") !== null;
 }
 
 /**
  * The global command a key press asks for, or null. Keys typed into a field,
- * pressed with a modifier, inside a dialog, or already handled by a view
- * (`defaultPrevented`) run nothing.
+ * pressed with a modifier, inside a dialog or while a modal dialog is open
+ * (it handles its own keys), or already handled by a view (`defaultPrevented`)
+ * run nothing.
  */
 export function commandFor(e: KeyboardEvent): Command | null {
-  if (ignored(e)) return null;
+  if (ignored(e) || modalOpen()) return null;
   switch (e.key) {
     case "/":
       return "search";

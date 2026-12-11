@@ -1,8 +1,15 @@
 <script lang="ts">
   // The toolbar's Progress switch for the card canvas: read, unread and stale
   // marks from `progressCanvasOverlay`, kept current by `progressMode`.
+  import { onMount } from "svelte";
   import { live } from "../../lib/live";
   import { progressMode } from "./canvas-mode.svelte";
+
+  // The switch is shown on Explore only, but the marks stay on across views:
+  // coming back, read progress again, since a refresh or a step may have happened meanwhile.
+  onMount(() => {
+    if (progressMode.on) void progressMode.load();
+  });
 
   // A live refresh can turn read lessons stale: read progress again after one.
   let seen = live.version;
@@ -29,5 +36,6 @@
 </button>
 
 <style>
-  .tool[data-error] { border-color: var(--warn); color: var(--warn); }
+  /* Above the toolbar's pressed style, which would otherwise hide the failure. */
+  :global(.tools) .tool[data-error][aria-pressed] { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
 </style>

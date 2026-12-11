@@ -46,12 +46,20 @@ describe("viewKeyBlocked", () => {
     expect(viewKeyBlocked(press("n"))).toBe(false);
     expect(viewKeyBlocked(press("n", {}, document.createElement("input")))).toBe(true);
     expect(viewKeyBlocked(press("n", { altKey: true }))).toBe(true);
+    const slider = document.createElement("input");
+    slider.type = "range";
+    expect(viewKeyBlocked(press("ArrowRight", {}, slider))).toBe(true);
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    expect(viewKeyBlocked(press("n", {}, box))).toBe(false);
     const modal = document.createElement("div");
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
     document.body.append(modal);
-    // Focus is on the page, not in the dialog: still off.
+    // Focus is on the page, not in the dialog: still off, and the global keys too.
     expect(viewKeyBlocked(press("n"))).toBe(true);
+    expect(commandFor(press("Escape"))).toBeNull();
+    expect(commandFor(press("?", { shiftKey: true }))).toBeNull();
     modal.remove();
   });
 });
