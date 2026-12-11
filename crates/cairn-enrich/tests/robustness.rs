@@ -182,25 +182,20 @@ fn files_over_the_limit_are_skipped() {
 
 #[test]
 fn languages_not_implemented_are_code_but_unmatched() {
-    let dir = repo(&[
-        ("app.py", "def f():\n    pass\n"),
-        ("web/a.ts", "export function g() {}\n"),
-    ]);
+    let dir = repo(&[("app.py", "def f():\n    pass\n")]);
     let mut nodes = vec![
         node("py", "f()", Some("app.py"), Some(1)),
-        node("ts", "g()", Some("web/a.ts"), Some(1)),
         node("md", "README", Some("README.md"), Some(1)),
     ];
     let report = enrich(dir.path(), &mut nodes);
-    assert_eq!(report.code_nodes, 2);
+    assert_eq!(report.code_nodes, 1);
     assert_eq!(report.skipped, 1);
     let reasons: Vec<_> = report.unmatched.iter().map(|u| u.reason.clone()).collect();
     assert_eq!(
         reasons,
-        [
-            UnmatchedReason::Outline(OutlineError::NotImplemented("python")),
-            UnmatchedReason::Outline(OutlineError::NotImplemented("typescript")),
-        ]
+        [UnmatchedReason::Outline(OutlineError::NotImplemented(
+            "python"
+        ))]
     );
 }
 

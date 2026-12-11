@@ -1,0 +1,475 @@
+{
+  "nodes": [
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "8e73c67a748cbded8e53f4de956b6755",
+      "doc": null,
+      "file": "src/shape.ts",
+      "id": "src_shape_shape",
+      "kind": "trait",
+      "label": "Shape",
+      "signature": "export interface Shape",
+      "span": {
+        "end": 4,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "39c3d62db138840fd45f0371a234fd31",
+      "doc": null,
+      "file": "src/rect.ts",
+      "id": "src_rect_rect",
+      "kind": "struct",
+      "label": "Rect",
+      "signature": "export class Rect extends BaseShape",
+      "span": {
+        "end": 13,
+        "start": 3
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "507c4d17b1c46ed90dad2a2b6518994c",
+      "doc": null,
+      "file": "src/shape.ts",
+      "id": "src_shape_baseshape",
+      "kind": "struct",
+      "label": "BaseShape",
+      "signature": "export abstract class BaseShape implements Shape",
+      "span": {
+        "end": 12,
+        "start": 6
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 3,
+      "complexity": null,
+      "content_hash": "4580dba8c461356b5546511de56cb22e",
+      "doc": null,
+      "file": "src/circle.ts",
+      "id": "src_circle_circle",
+      "kind": "struct",
+      "label": "Circle",
+      "signature": "export class Circle extends BaseShape",
+      "span": {
+        "end": 10,
+        "start": 3
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "db61502d311ba2409562c647ad56f656",
+      "doc": null,
+      "file": "src/index.ts",
+      "id": "src_index_report",
+      "kind": "function",
+      "label": "report()",
+      "signature": "export function report(): string",
+      "span": {
+        "end": 8,
+        "start": 5
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "5e49a7256ee7bbeed0e53429b7f1f4d6",
+      "doc": null,
+      "file": "src/rect.ts",
+      "id": "src_rect_rect_area",
+      "kind": "method",
+      "label": ".area()",
+      "signature": "area(): number",
+      "span": {
+        "end": 12,
+        "start": 10
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "672254eba55ecf34b5a2b37a696e00e8",
+      "doc": null,
+      "file": "src/rect.ts",
+      "id": "src_rect_rect_constructor",
+      "kind": "method",
+      "label": ".constructor()",
+      "signature": "constructor(\n  private w: number,\n  private h: number,\n)",
+      "span": {
+        "end": 9,
+        "start": 4
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "5a5ef2cad6f41349669f43c7be5a29b3",
+      "doc": null,
+      "file": "src/total.ts",
+      "id": "src_total_totalarea",
+      "kind": "function",
+      "label": "totalArea()",
+      "signature": "export function totalArea(shapes: Shape[]): number",
+      "span": {
+        "end": 5,
+        "start": 3
+      },
+      "summary": null
+    },
+    {
+      "category": "test",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "d816d207d0b38d7bfaf83f9d04966c46",
+      "doc": null,
+      "file": "test/total.test.ts",
+      "id": "test_total_test_testtotalarea",
+      "kind": "test",
+      "label": "testTotalArea()",
+      "signature": "export function testTotalArea(): void",
+      "span": {
+        "end": 8,
+        "start": 4
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "bb29fe843ff910130bb608da31d21ab8",
+      "doc": null,
+      "file": "src/shape.ts",
+      "id": "src_shape_baseshape_area",
+      "kind": "method",
+      "label": ".area()",
+      "signature": "abstract area(): number",
+      "span": {
+        "end": 8,
+        "start": 8
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "3bbacb5f400cbbbbc9247855cb006984",
+      "doc": null,
+      "file": "src/shape.ts",
+      "id": "src_shape_baseshape_constructor",
+      "kind": "method",
+      "label": ".constructor()",
+      "signature": "constructor(public name: string)",
+      "span": {
+        "end": 7,
+        "start": 7
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "89598d7e6b5b8d5086bd6df6477a74aa",
+      "doc": null,
+      "file": "src/shape.ts",
+      "id": "src_shape_baseshape_describe",
+      "kind": "method",
+      "label": ".describe()",
+      "signature": "describe(): string",
+      "span": {
+        "end": 11,
+        "start": 9
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "5ed9b6bd5953a6d3d3fcacd3e1415376",
+      "doc": null,
+      "file": "src/shape.ts",
+      "id": "src_shape_shape_area",
+      "kind": "method",
+      "label": ".area()",
+      "signature": "area(): number",
+      "span": {
+        "end": 3,
+        "start": 3
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 3,
+      "complexity": null,
+      "content_hash": "3db9853585f7350d99ecc796908ccad7",
+      "doc": null,
+      "file": "src/circle.ts",
+      "id": "src_circle_circle_area",
+      "kind": "method",
+      "label": ".area()",
+      "signature": "area(): number",
+      "span": {
+        "end": 9,
+        "start": 7
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 3,
+      "complexity": null,
+      "content_hash": "3543d5cb5b71a5c63b978c51b6aac1a9",
+      "doc": null,
+      "file": "src/circle.ts",
+      "id": "src_circle_circle_constructor",
+      "kind": "method",
+      "label": ".constructor()",
+      "signature": "constructor(private radius: number)",
+      "span": {
+        "end": 6,
+        "start": 4
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "cc88f0ec68755f68bf25a58ab7389c42",
+      "doc": null,
+      "file": "src/index.ts",
+      "id": "src_index",
+      "kind": "file",
+      "label": "index.ts",
+      "signature": null,
+      "span": {
+        "end": 8,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "bd091bbec9a0500949af895559a27aea",
+      "doc": null,
+      "file": "src/rect.ts",
+      "id": "src_rect",
+      "kind": "file",
+      "label": "rect.ts",
+      "signature": null,
+      "span": {
+        "end": 13,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "5bbaa8665e49781d4486516a0cf6ff06",
+      "doc": null,
+      "file": "src/total.ts",
+      "id": "src_total",
+      "kind": "file",
+      "label": "total.ts",
+      "signature": null,
+      "span": {
+        "end": 5,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "test",
+      "community": 0,
+      "complexity": null,
+      "content_hash": "9014042d0ce0c194b1af120a12256bfa",
+      "doc": null,
+      "file": "test/total.test.ts",
+      "id": "test_total_test",
+      "kind": "file",
+      "label": "total.test.ts",
+      "signature": null,
+      "span": {
+        "end": 8,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "a2e57da050bc389c798ffb223062d4d1",
+      "doc": null,
+      "file": "src/circle.ts",
+      "id": "src_circle",
+      "kind": "file",
+      "label": "circle.ts",
+      "signature": null,
+      "span": {
+        "end": 10,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "code",
+      "community": 1,
+      "complexity": null,
+      "content_hash": "6d8fe3c76f3546a4b2083c3c15bd61a9",
+      "doc": null,
+      "file": "src/shape.ts",
+      "id": "src_shape",
+      "kind": "file",
+      "label": "shape.ts",
+      "signature": null,
+      "span": {
+        "end": 12,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "config",
+      "community": 2,
+      "complexity": null,
+      "content_hash": null,
+      "doc": null,
+      "file": "package.json",
+      "id": "package",
+      "kind": "file",
+      "label": "package.json",
+      "signature": null,
+      "span": {
+        "end": 1,
+        "start": 1
+      },
+      "summary": null
+    },
+    {
+      "category": "config",
+      "community": 2,
+      "complexity": null,
+      "content_hash": null,
+      "doc": null,
+      "file": "package.json",
+      "id": "package_license",
+      "kind": "unknown",
+      "label": "license",
+      "signature": null,
+      "span": {
+        "end": 6,
+        "start": 6
+      },
+      "summary": null
+    },
+    {
+      "category": "config",
+      "community": 2,
+      "complexity": null,
+      "content_hash": null,
+      "doc": null,
+      "file": "package.json",
+      "id": "package_name",
+      "kind": "unknown",
+      "label": "name",
+      "signature": null,
+      "span": {
+        "end": 2,
+        "start": 2
+      },
+      "summary": null
+    },
+    {
+      "category": "config",
+      "community": 2,
+      "complexity": null,
+      "content_hash": null,
+      "doc": null,
+      "file": "package.json",
+      "id": "package_private",
+      "kind": "unknown",
+      "label": "private",
+      "signature": null,
+      "span": {
+        "end": 4,
+        "start": 4
+      },
+      "summary": null
+    },
+    {
+      "category": "config",
+      "community": 2,
+      "complexity": null,
+      "content_hash": null,
+      "doc": null,
+      "file": "package.json",
+      "id": "package_type",
+      "kind": "unknown",
+      "label": "type",
+      "signature": null,
+      "span": {
+        "end": 5,
+        "start": 5
+      },
+      "summary": null
+    },
+    {
+      "category": "config",
+      "community": 2,
+      "complexity": null,
+      "content_hash": null,
+      "doc": null,
+      "file": "package.json",
+      "id": "package_version",
+      "kind": "unknown",
+      "label": "version",
+      "signature": null,
+      "span": {
+        "end": 3,
+        "start": 3
+      },
+      "summary": null
+    }
+  ],
+  "report": {
+    "code_nodes": 21,
+    "files_cached": 0,
+    "files_parsed": 6,
+    "matched": 21,
+    "rules": {
+      "file": 6,
+      "line_and_name": 15
+    },
+    "skipped": 6,
+    "unmatched": []
+  }
+}

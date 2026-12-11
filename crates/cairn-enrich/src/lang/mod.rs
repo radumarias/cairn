@@ -13,20 +13,14 @@ pub mod typescript;
 /// Every language Cairn knows, implemented or not. A file whose extension is
 /// not listed here is not code to enrichment and its nodes are skipped.
 ///
-/// Python and TypeScript are registered as [`NotImplemented`] entries; T41 and
-/// T42 replace their entry with the type from `python.rs` or `typescript.rs`.
-pub static LANGUAGES: &[&dyn Language] = &[&rust::Rust, &PYTHON, &TYPESCRIPT];
+/// Python is a [`NotImplemented`] entry until T41 replaces it with the type from
+/// `python.rs`.
+pub static LANGUAGES: &[&dyn Language] = &[&rust::Rust, &PYTHON, &typescript::TypeScript];
 
 /// Python, until T41 implements it in `python.rs`.
 pub static PYTHON: NotImplemented = NotImplemented {
     name: "python",
     extensions: &["py", "pyi"],
-};
-
-/// TypeScript and JavaScript, until T42 implements them in `typescript.rs`.
-pub static TYPESCRIPT: NotImplemented = NotImplemented {
-    name: "typescript",
-    extensions: &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
 };
 
 /// A registered language with no implementation yet. Its files count as code,
@@ -138,10 +132,11 @@ mod tests {
     }
 
     #[test]
-    fn python_and_typescript_report_not_implemented() {
-        for name in ["python", "typescript"] {
-            let lang = LANGUAGES.iter().find(|l| l.name() == name).unwrap();
-            assert_eq!(lang.outline(""), Err(OutlineError::NotImplemented(name)));
-        }
+    fn python_reports_not_implemented() {
+        let lang = LANGUAGES.iter().find(|l| l.name() == "python").unwrap();
+        assert_eq!(
+            lang.outline(""),
+            Err(OutlineError::NotImplemented("python"))
+        );
     }
 }
