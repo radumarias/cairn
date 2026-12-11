@@ -58,8 +58,16 @@ fn typescript_pair_has_one_cross_repo_call() {
 fn rust_pair_has_no_direct_link_between_repositories_and_keeps_stubs() {
     let g = merged("system-notes");
     assert!(cross_repo_edges(&g).is_empty());
-    // No edge of any relation joins directly (they still share stubs such as `super`) a `core` node and a `cli` node.
+    // No edge joins a `core` node directly to a `cli` node; they only share
+    // external stubs such as `super`. Both ends of every edge must be nodes.
     for l in items(&g, "links") {
+        for end in ["source", "target"] {
+            let id = l[end].as_str().unwrap();
+            assert!(
+                items(&g, "nodes").iter().any(|n| n["id"] == id),
+                "dangling {l}"
+            );
+        }
         let a = repo_of(&g, l["source"].as_str().unwrap());
         let b = repo_of(&g, l["target"].as_str().unwrap());
         assert!(
