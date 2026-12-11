@@ -34,7 +34,7 @@ end. A task that relies on one checks it again, because release tooling moves fa
   missing or too old. `doctor [path]` (default `.`) checks graphify, the
   repository's config and graph, and the agents. `serve` opens the browser through
   a temporary redirect file with the `open` crate, so the access token never shows
-  in the browser's history; `--no-open` skips it.
+  on the browser's command line, where other local users could read it with `ps`; `--no-open` skips it.
 - The hint text comes from `GRAPHIFY_INSTALL_COMMAND = "uv tool install graphifyy"`
   and `GRAPHIFY_UPGRADE_COMMAND` in `cairn-core`. The supported range,
   `>=0.9.128, <0.10`, lives in `cairn_graph::engine::SUPPORTED_RANGE`. The README
@@ -145,7 +145,12 @@ If it cannot, the fallback is `pr-run-mode = "upload"`, which builds and uploads
 every archive on pull requests, plus a smoke job in that run. The generated
 workflow has no path filter, so that would build all targets on every pull
 request; use it only on a release-preparation pull request (set before the tag,
-set back to `"plan"` after) and say so in `RELEASING.md`.
+set back to `"plan"` after) and say so in `RELEASING.md`. The fallback tests
+archives built from the same commit, not the ones the tag build publishes, so it
+is weaker: a smoke failure must stop publishing, and only the `host-jobs` route
+gives that. If `dist` cannot make publishing wait for the smoke job without hand
+edits, the release task stops and the owner chooses between `allow-dirty = ["ci"]`
+and a hand-written workflow.
 
 ### Supply chain
 
@@ -433,7 +438,9 @@ The e2e browser gate stays Linux-only. Windows arm64 waits for demand.
 ## Tasks
 
 Proposed issues, in the format of `.github/ISSUE_TEMPLATE/task.md`. They are not
-created yet; numbers P1 to P7 are placeholders until the owner creates them. Waves
+created yet; numbers P1 to P7 are placeholders until the owner creates them.
+Create them before this note is merged, since merging closes #44 and its acceptance
+and the issues. Waves
 continue from T44 (wave 8): a task is in the wave after its latest blocker. Tasks
 that share a file are ordered by a blocker, so no two tasks that can be open at
 the same time own the same path. Waves 11 and 12 are new; their labels do not exist
@@ -508,7 +515,7 @@ installed".
 - [ ] With no graphify on `PATH` and a fake `uv` whose `uv tool dir --bin` names a directory holding a fake `graphify`, doctor exits 3 and suggests `uv tool update-shell` and `CAIRN_GRAPHIFY_BIN` set to the full path of that `graphify` executable.
 - [ ] The uv probe sees the user's `UV_TOOL_BIN_DIR` (a test sets it and the fake `uv` echoes it back).
 - [ ] With neither graphify nor uv, doctor exits 3 and prints the uv install link and `GRAPHIFY_INSTALL_COMMAND`.
-- [ ] Exit code 3 for a path that is not a directory and for a broken `.cairn/config.toml` is kept, with and without an explicit path.
+- [ ] Exit code 3 is kept for an explicit path that is not a directory, and for a broken `.cairn/config.toml` both with an explicit path and with no path inside that repository.
 - [ ] No code path uses the graphify found in uv's directory for anything but the message (a test runs `cairn build` in the same setup and gets exit 3).
 - [ ] Tests run with no network and no real uv, graphify or agent.
 
@@ -581,7 +588,8 @@ GitHub Release with checksums, attestations and a shell installer.
 #### Acceptance criteria
 
 - [ ] `dist plan` lists the four targets and the shell installer; `dist-workspace.toml` and `.github/workflows/release.yml` are committed and `dist` reports the workflow up to date.
-- [ ] With `CAIRN_REQUIRE_UI=1` and no `ui/dist`, `cargo build -p cairn-server` fails with a message naming `npm run build`, also right after a cached build without the variable (`rerun-if-env-changed`); without the variable it builds as today. A CI step shows both.
+- [ ] With `CAIRN_REQUIRE_UI=1` and no `ui/dist`, `cargo build -p cairn-server` fails with a message naming `npm run build`, also right after a cached build without the variable (`rerun-if-env-changed`); without the variable it builds as today. The pull request shows both runs (a local log is enough; `ci.yml` belongs to P1 and P3).
+- [ ] On a tag, a failing smoke job stops publishing: the generated workflow's `needs:` chain puts the smoke job before the host or publish step. If `dist` cannot express that in config, the task stops and reports instead of hand-editing `release.yml`.
 - [ ] A dry run on this task's own pull request (`pr-run-mode = "upload"` while it is open, back to `"plan"` before merging; no tag is pushed) produces the four archives, and the smoke job passes on each: `--version` prints the workspace version, exit 3 without graphify, `cairn build` on `fixtures/repos/rust-notes` with graphify, and the tokened URL that `cairn serve` prints returns the real UI.
 - [ ] `gh attestation verify <archive> --repo radumarias/cairn` succeeds for one archive.
 - [ ] The installer's closing message is the one in the design note and names `cairn doctor`.
