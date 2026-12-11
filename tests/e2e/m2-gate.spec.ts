@@ -135,7 +135,7 @@ test.describe("M2 gate on rust-notes", () => {
     await page.goto(base + "#/explore");
     await openFromMore(page, "Paths");
     await expect(page).toHaveURL(/#\/paths$/);
-    const link = page.getByRole("link", { name: new RegExp(`^${first.title}`) });
+    const link = page.getByRole("link", { name: new RegExp(`^${escape(first.title)}`) });
     await expect(link).toContainText(`${n} steps`);
     await expect(link).not.toContainText("read");
     // From here on, keys only.
@@ -178,6 +178,8 @@ test.describe("M2 gate on rust-notes", () => {
       if (cp) {
         const form = page.getByRole("form", { name: "Checkpoint" });
         await expect(form).toBeVisible();
+        // The player picks choices 1 to 9 by key.
+        expect(cp.choices.length, `${step.id}: choices`).toBeLessThanOrEqual(9);
         const right = cp.expected.map((id) => cp.choices.indexOf(id));
         if (!retried) {
           // One wrong answer first, then `r` to try again.
@@ -214,7 +216,7 @@ test.describe("M2 gate on rust-notes", () => {
     await expect(position(page)).toHaveText(`Step ${n - 1} of ${n}`);
     // Back to the list: the path is read to the end.
     await page.goto(base + "#/paths");
-    await expect(page.getByRole("link", { name: new RegExp(`^${first.title}`) })).toContainText(`${n} of ${n} read`);
+    await expect(page.getByRole("link", { name: new RegExp(`^${escape(first.title)}`) })).toContainText(`${n} of ${n} read`);
   });
 
   test("(b) an edit to the code turns the lesson stale, on the canvas and the Progress page", async ({ page }) => {
@@ -269,6 +271,8 @@ test.describe("M2 gate on rust-notes", () => {
     // Reading it again (the link did) clears the mark.
     await expect.poll(async () => (await progress(page)).find((p) => p.step === target.id)?.state).toBe("read");
     await openFromMore(page, "Progress");
+    // Loaded first: an empty list while the page still says "Loading" proves nothing.
+    await expect(page.getByRole("heading", { name: "Stale lessons" })).toBeVisible();
     await expect(list.locator("li", { hasText: target.title }).filter({ hasText: `step ${index + 1}` })).toHaveCount(0);
   });
 

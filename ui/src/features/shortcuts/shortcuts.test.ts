@@ -56,11 +56,14 @@ describe("viewKeyBlocked", () => {
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
     document.body.append(modal);
-    // Focus is on the page, not in the dialog: still off, and the global keys too.
-    expect(viewKeyBlocked(press("n"))).toBe(true);
-    expect(commandFor(press("Escape"))).toBeNull();
-    expect(commandFor(press("?", { shiftKey: true }))).toBeNull();
-    modal.remove();
+    try {
+      // Focus is on the page, not in the dialog: still off, and the global keys too.
+      expect(viewKeyBlocked(press("n"))).toBe(true);
+      expect(commandFor(press("Escape"))).toBeNull();
+      expect(commandFor(press("?", { shiftKey: true }))).toBeNull();
+    } finally {
+      modal.remove();
+    }
   });
 });
 

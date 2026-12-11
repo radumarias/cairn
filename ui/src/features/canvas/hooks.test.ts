@@ -23,6 +23,19 @@ describe("canvas overlays", () => {
     expect(canvasHooks.overlays).toHaveLength(0);
   });
 
+  it("puts an under-layer below the others whatever the order, and does not fade what they point at", () => {
+    const top = addCanvasOverlay({ id: "tour", card: () => ({ tone: "accent", badge: "step 1" }) });
+    const under = addCanvasOverlay({ id: "progress", layer: "under", card: () => ({ tone: "muted", badge: "unread", dim: true }) });
+    expect(canvasHooks.cardMark(card)).toEqual({ tone: "accent", badge: "step 1" });
+    top();
+    expect(canvasHooks.cardMark(card)).toEqual({ tone: "muted", badge: "unread", dim: true });
+    // A filter that only fades keeps the progress badge, faded.
+    const filter = addCanvasOverlay({ id: "filter", card: () => ({ dim: true }) });
+    expect(canvasHooks.cardMark(card)).toEqual({ tone: "muted", badge: "unread", dim: true });
+    filter();
+    under();
+  });
+
   it("merges marks, the last overlay winning", () => {
     const a = addCanvasOverlay({ id: "a", card: () => ({ tone: "accent", badge: "step 1" }) });
     const b = addCanvasOverlay({ id: "b", card: () => ({ tone: "danger" }) });

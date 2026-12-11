@@ -95,15 +95,20 @@ describe("player", () => {
     const palette = document.createElement("div");
     palette.setAttribute("role", "dialog");
     palette.setAttribute("aria-modal", "true");
-    document.body.append(palette);
-    await key("n");
-    expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
-    palette.remove();
     const field = document.createElement("input");
-    document.body.append(field);
-    await fireEvent.keyDown(field, { key: "n" });
-    expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
-    field.remove();
+    try {
+      document.body.append(palette);
+      await key("n");
+      expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+      palette.remove();
+      document.body.append(field);
+      await fireEvent.keyDown(field, { key: "n" });
+      expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+    } finally {
+      // Left behind, a modal would block the keys of every later test.
+      palette.remove();
+      field.remove();
+    }
     await key("n");
     await screen.findByText("Step 2 of 3");
   });

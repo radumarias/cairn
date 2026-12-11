@@ -3,10 +3,19 @@
 // progress may have changed: a step read or a checkpoint answered (by the path
 // player or the tour, here), and a live refresh of the graph or a return to
 // Explore (lessons go stale; `ProgressToggle` asks).
-import { onPosted } from "../../api/client";
+import { get, onPosted } from "../../api/client";
+import { live } from "../../lib/live";
 import { addCanvasOverlay, type CanvasOverlay } from "../canvas/hooks.svelte";
 import { progressCanvasOverlay } from "./canvas-overlay";
-import { loadProgress, type ProgressData } from "./model";
+import type { PathList, ProgressReport } from "./model";
+
+/** The two reads behind the marks. Tests pass fakes. */
+export interface ProgressSource {
+  report(): Promise<ProgressReport>;
+  paths(): Promise<PathList>;
+}
+
+const http: ProgressSource = { report: () => get("/api/progress"), paths: () => get("/api/paths") };
 
 /** The POSTs that change what the progress report says. */
 const WRITES: readonly string[] = ["/api/progress", "/api/checkpoint"];
@@ -20,10 +29,12 @@ export class ProgressMode {
   #remove: (() => void) | null = null;
   #stopListening: (() => void) | null = null;
   #run = 0;
-  #load: () => Promise<ProgressData>;
+  #source: ProgressSource;
+  /** The curriculum changes only with the graph: kept per `live.version`, while a step read re-reads the report alone. */
+  #paths: { version: number; list: Promise<PathList> } | null = null;
 
-  constructor(load: () => Promise<ProgressData> = loadProgress) {
-    this.#load = load;
+  constructor(source: ProgressSource = http) {
+    this.#source = source;
   }
 
   /** Switch the marks on or off. */
@@ -31,10 +42,9 @@ export class ProgressMode {
     if (on === this.on) return;
     this.on = on;
     if (on) {
-      // Added once, and kept in its place in the overlay list while the data
-      // under it is read again: an overlay added after it (a tour's steps, a
-      // diff) keeps its badges over these.
-      this.#remove = addCanvasOverlay({ id: "progress", card: (card) => this.marks?.card?.(card) ?? null });
+      // Added once, as a background layer: a tour's steps, a diff or change
+      // prep keep their badges over these, and the cards they point at are not faded.
+      this.#remove = addCanvasOverlay({ id: "progress", layer: "under", card: (card) => this.marks?.card?.(card) ?? null });
       this.#stopListening = onPosted((path) => {
         if (WRITES.includes(path)) void this.load();
       });
@@ -53,10 +63,14 @@ export class ProgressMode {
     this.loading = true;
     this.error = null;
     try {
-      const data = await this.#load();
+      const version = live.version;
+      if (this.#paths?.version !== version) this.#paths = { version, list: this.#source.paths() };
+      const [report, paths] = await Promise.all([this.#source.report(), this.#paths.list]);
       if (run !== this.#run || !this.on) return;
-      this.marks = progressCanvasOverlay(data);
+      this.marks = progressCanvasOverlay({ report, paths });
     } catch (e) {
+      // A failed read of the curriculum is not kept.
+      this.#paths = null;
       if (run !== this.#run) return;
       // Marks from older progress must not outlive a failed reload.
       this.marks = null;

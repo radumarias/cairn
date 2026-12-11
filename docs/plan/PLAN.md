@@ -509,8 +509,8 @@ shows it."
 - [#115](https://github.com/radumarias/cairn/issues/115): polish (raw tour kind
   labels, the Domain view's stale breadcrumb, duplicate search results, canvas
   handles in the accessibility tree, list-like area names).
-- Still open from M1: [#73](https://github.com/radumarias/cairn/issues/73)
-  (one area holds most of Cairn's crates).
+- From M1: [#73](https://github.com/radumarias/cairn/issues/73)
+  (one area holds most of Cairn's crates), closed since.
 
 ### M2 gate review
 
@@ -549,7 +549,10 @@ The spec passes with the real graphify 0.9.128 and with the stand-in
   (`ui/src/features/progress/ProgressToggle.svelte`, `canvas-mode.svelte.ts`). It
   reloads after any accepted `POST /api/progress` or `POST /api/checkpoint` (a
   generic `onPosted` hook in `ui/src/api/client.ts`, so the path player and the
-  tour both refresh it) and after a live refresh.
+  tour both refresh it; the curriculum is read again only when the graph changes),
+  after a live refresh and on coming back to Explore. Canvas overlays may now be a
+  background layer (`layer: "under"`): a tour, a diff or change prep keeps its
+  badges over the progress marks, and the cards they mark are not faded.
 - The path player's keys were missing from the shortcut list. They are listed now,
   and the player uses `viewKeyBlocked` from `features/shortcuts`: no key while
   focus is in a field or a dialog, and none while a modal dialog (search palette,

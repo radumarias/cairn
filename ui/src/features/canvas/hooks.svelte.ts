@@ -29,6 +29,12 @@ export interface EdgeMark {
 export interface CanvasOverlay {
   /** Unique; a second overlay with the same id replaces the first. */
   id: string;
+  /**
+   * `under`: a background layer (learning progress) whose marks every other
+   * overlay's go over, whatever the order they were added in; a card another
+   * overlay gives a tone or badge is not faded by it either.
+   */
+  layer?: "under";
   card?(card: Card): CardMark | null | undefined;
   edge?(edge: CanvasEdge): EdgeMark | null | undefined;
 }
@@ -65,22 +71,28 @@ class CanvasHooks {
     this.fitTo = ids && ids.length ? { ids: [...ids], seq: ++this.#seq } : null;
   }
 
-  /** The marks of all overlays on a card, merged: the last overlay's tone and badge win. */
+  /** The marks of all overlays on a card, merged: the last overlay's tone and badge win; `under` overlays go below. */
   cardMark(card: Card): CardMark | null {
-    let out: CardMark | null = null;
-    for (const o of this.overlays) {
-      const m = o.card?.(card);
-      if (m) out = { ...(out ?? {}), ...m };
-    }
-    return out;
+    return this.#merge((o) => o.card?.(card));
   }
 
   edgeMark(edge: CanvasEdge): EdgeMark | null {
-    let out: EdgeMark | null = null;
+    return this.#merge((o) => o.edge?.(edge));
+  }
+
+  #merge<M extends CardMark | EdgeMark>(markOf: (o: CanvasOverlay) => M | null | undefined): M | null {
+    let under: M | null = null;
+    let top: M | null = null;
     for (const o of this.overlays) {
-      const m = o.edge?.(edge);
-      if (m) out = { ...(out ?? {}), ...m };
+      const m = markOf(o);
+      if (!m) continue;
+      if (o.layer === "under") under = { ...(under ?? {}), ...m };
+      else top = { ...(top ?? {}), ...m };
     }
+    if (!under || !top) return top ?? under;
+    const out = { ...under, ...top };
+    // A card another overlay points at is not faded by the background layer.
+    if (top.dim === undefined && (top.tone !== undefined || ("badge" in top && top.badge !== undefined))) delete out.dim;
     return out;
   }
 }
