@@ -13,8 +13,11 @@ export function totalMinutes(path: Pick<Path, "steps">): number {
   return path.steps.reduce((sum, s) => sum + s.minutes, 0);
 }
 
-/** A step of a plan that is only the lead's note: no code of its own and no focus nodes. */
-export const noteOnly = (step: Pick<Step, "source" | "focus">): boolean => !step.source && step.focus.length === 0;
+/**
+ * A step that is only the lead's note: no code of its own, no focus nodes, a note.
+ * With no note (every target missing) it keeps the lesson area and its fallback text.
+ */
+export const noteOnly = (step: Pick<Step, "source" | "focus" | "note">): boolean => !step.source && step.focus.length === 0 && !!step.note;
 
 /** The problems of a path, none for a document without the field. */
 export const problemsOf = (path: Pick<Path, "problems">) => path.problems ?? [];
