@@ -527,3 +527,169 @@ fn directory_names_say_something_and_stay_apart() {
         ]
     );
 }
+
+/// A graph shaped like a real multi-crate workspace (this repository, #73):
+/// Rust crates that call each other everywhere and share graphify's
+/// communities, one of them cut into modules for its mixed communities; a UI
+/// package of many feature directories and config files that each make a
+/// community of their own; and fixtures and scripts tied to nothing.
+fn real_workspace() -> (GraphJson, BTreeSet<String>) {
+    let mut j = GraphJson::new();
+    let mut files: Vec<(String, Vec<String>)> = Vec::new();
+    let mut add = |j: &mut GraphJson, path: &str, community: u32, syms: u32| {
+        let file = j.file(path, Some(community));
+        let mut ids = Vec::new();
+        for k in 0..syms {
+            let id = format!("{}_{k}", path.replace(['/', '.', '-'], "_"));
+            j.sym(&id, &format!("f{k}()"), path, 2 + k, Some(community));
+            j.edge(&file, &id, "contains", "EXTRACTED");
+            ids.push(id);
+        }
+        files.push((path.to_owned(), ids));
+    };
+    // Crates: one community per crate, plus a shared one every crate uses.
+    let crates = ["core", "graph", "store", "enrich", "server", "cli", "agent"];
+    for (c, name) in crates.iter().enumerate() {
+        let c = c as u32;
+        add(&mut j, &format!("crates/{name}/Cargo.toml"), 90, 2);
+        add(&mut j, &format!("crates/{name}/src/lib.rs"), c, 6);
+        for f in 0..4 {
+            add(&mut j, &format!("crates/{name}/src/m{f}.rs"), c, 8);
+            add(&mut j, &format!("crates/{name}/src/s{f}.rs"), 50 + f, 4);
+        }
+    }
+    // A crate whose modules lean on different crates, so the cut opens it.
+    add(&mut j, "crates/paths/Cargo.toml", 90, 2);
+    add(&mut j, "crates/paths/src/lib.rs", 91, 1);
+    for (m, community) in [("areas", 0), ("entry", 4), ("order", 1), ("change", 3)] {
+        for f in 0..3 {
+            add(
+                &mut j,
+                &format!("crates/paths/src/{m}/f{f}.rs"),
+                community,
+                10,
+            );
+        }
+    }
+    // The UI: features, each its own community, tied through a shared lib.
+    add(&mut j, "ui/package.json", 70, 40);
+    add(&mut j, "ui/tsconfig.json", 71, 12);
+    add(&mut j, "ui/tsconfig.node.json", 72, 10);
+    add(&mut j, "ui/src/lib/store.ts", 60, 30);
+    for (f, name) in [
+        "canvas", "map", "tour", "trace", "search", "domain", "filters", "ask",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let syms = if *name == "ask" { 1 } else { 40 };
+        add(
+            &mut j,
+            &format!("ui/src/features/{name}/Route.svelte"),
+            61 + f as u32,
+            syms,
+        );
+    }
+    // Beside the program: tied to nothing.
+    add(&mut j, "fixtures/repos/demo/src/main.rs", 80, 12);
+    add(&mut j, "scripts/make.sh", 81, 3);
+    add(&mut j, ".github/workflows/ci.yml", 82, 20);
+
+    // Calls: each crate's files call the crates below it and the shared
+    // community; the UI features call the lib.
+    let sym = |files: &[(String, Vec<String>)], prefix: &str| -> Vec<String> {
+        files
+            .iter()
+            .filter(|(p, _)| p.starts_with(prefix) && !p.ends_with(".toml"))
+            .flat_map(|(_, ids)| ids.iter().cloned())
+            .collect()
+    };
+    let mut call = |from: &str, to: &str, every: usize| {
+        let (a, b) = (sym(&files, from), sym(&files, to));
+        for (k, s) in a.iter().enumerate().step_by(every) {
+            j.edge(s, &b[k % b.len()], "calls", "EXTRACTED");
+        }
+    };
+    for (from, to) in [
+        ("crates/graph/", "crates/core/"),
+        ("crates/store/", "crates/core/"),
+        ("crates/enrich/", "crates/core/"),
+        ("crates/server/", "crates/graph/"),
+        ("crates/server/", "crates/paths/"),
+        ("crates/server/", "crates/core/"),
+        ("crates/cli/", "crates/server/"),
+        ("crates/agent/", "crates/core/"),
+        ("crates/paths/", "crates/graph/"),
+        ("crates/paths/", "crates/enrich/"),
+        ("ui/src/features/", "ui/src/lib/"),
+    ] {
+        call(from, to, 3);
+    }
+    for (name, _) in crates.iter().zip(0..) {
+        call(
+            &format!("crates/{name}/src/m"),
+            &format!("crates/{name}/src/s"),
+            2,
+        );
+    }
+    let mut packages: BTreeSet<String> = crates.iter().map(|c| format!("crates/{c}")).collect();
+    packages.insert("crates/paths".to_owned());
+    packages.insert("ui".to_owned());
+    packages.insert(String::new());
+    (j, packages)
+}
+
+/// On a workspace like the real one, no area holds more than half the code,
+/// none is named after a config file, and the areas roll up along the crate
+/// tree: no crate is split between areas (#73).
+#[test]
+fn a_real_workspace_rolls_up_by_crate_into_balanced_areas() {
+    let (json, packages) = real_workspace();
+    let g = json.graph();
+    let (tree, areas) = build(&g, &packages);
+    assert_sound(&g, &tree, &areas);
+    let total: u32 = areas.areas.iter().map(|a| a.size).sum();
+    let n = areas.areas.len();
+    assert!((MIN_AREAS..=MAX_AREAS).contains(&n), "{n} areas");
+    for a in &areas.areas {
+        assert!(
+            a.size * 2 <= total,
+            "{} holds {} of {total}",
+            a.name,
+            a.size
+        );
+        for word in ["tsconfig", "package", "Cargo", "ci", "json", "toml"] {
+            assert!(
+                !a.name.contains(word),
+                "{} is named after a config file",
+                a.name
+            );
+        }
+    }
+    for p in packages.iter().filter(|p| !p.is_empty()) {
+        let id = HierarchyId::new(format!("pkg:{p}"));
+        let owners: BTreeSet<&str> = tree
+            .nodes_under(&id)
+            .into_iter()
+            .filter_map(|n| areas.area_of(n))
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(owners.len(), 1, "{p} is split over {owners:?}");
+    }
+    // The config files and the one-symbol feature go with the code beside them.
+    let ui = areas
+        .area_of(&NodeId::new("ui_src_lib_store_ts_0"))
+        .unwrap();
+    for n in [
+        "ui_tsconfig_json",
+        "ui_package_json",
+        "ui_src_features_ask_Route_svelte_0",
+    ] {
+        assert_eq!(areas.area_of(&NodeId::new(n)).unwrap().id, ui.id, "{n}");
+    }
+    // Byte for byte the same whatever the input order.
+    let first = dump(&areas);
+    for seed in [3, 4] {
+        assert_eq!(first, dump(&build(&json.shuffled(seed), &packages).1));
+    }
+}

@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use cairn_core::HierarchyLevel;
 use cairn_graph::load::Graph;
 
-use super::{MAX_AREAS, MIN_AREAS};
-use crate::hierarchy::Hierarchy;
+use super::{MAX_AREAS, MIN_AREAS, has_code};
+use crate::hierarchy::{Hierarchy, ROOT_PACKAGE_ID};
 
 /// The most units the cut may hold. Merging is cubic in it, at worst.
 pub(crate) const MAX_UNITS: usize = 64;
@@ -19,6 +19,10 @@ const IMPURE_SHARE: u64 = 5;
 /// Two groups are coupled strongly enough to merge below [`MAX_AREAS`] when their
 /// ties cover at least this share (as 1 / N) of the smaller group.
 const STRONG_SHARE: u64 = 2;
+
+/// A group is small when it holds less than this share (as 1 / N) of the
+/// code: half of what each area would hold if there were [`MAX_AREAS`] equal ones.
+const SMALL_SHARE: u64 = 2 * MAX_AREAS as u64;
 
 /// Community counts of the code nodes in each item's subtree, keyed by item.
 fn histogram(graph: &Graph, tree: &Hierarchy, item: usize) -> BTreeMap<u32, u64> {
@@ -60,6 +64,11 @@ fn openable(tree: &Hierarchy, unit: &Unit) -> Option<usize> {
         [item] if opens(tree, *item) => Some(*item),
         _ => None,
     }
+}
+
+/// Whether any item of the unit holds code or test code.
+fn unit_has_code(tree: &Hierarchy, unit: &Unit) -> bool {
+    unit.iter().any(|&i| has_code(tree.item_at(i)))
 }
 
 fn unit_size(tree: &Hierarchy, unit: &Unit) -> u64 {
@@ -143,6 +152,9 @@ struct Group {
     units: Vec<usize>,
     size: u64,
     hist: BTreeMap<u32, u64>,
+    /// Whether any of its files is code or test code, not only config,
+    /// docs, infra or data.
+    code: bool,
 }
 
 /// Merges units into groups, returned as lists of unit positions (indices into
@@ -150,11 +162,23 @@ struct Group {
 ///
 /// Affinity of two groups: the community mass they share (per community, the
 /// smaller count) plus the graph edges between them, `contains` and `method`
-/// left out. Average linkage picks the pair: affinity over the product of the
-/// sizes. When no pair has any affinity, the smallest group joins the one
-/// nearest to it in the module tree. Merging runs to [`MAX_AREAS`] groups, then
-/// on to [`MIN_AREAS`] while the best-coupled pair's affinity covers at least
-/// half of its smaller group.
+/// left out. A group is small below 1 / [`SMALL_SHARE`] of the code, and a
+/// stray when it is small and has no affinity to any other group.
+///
+/// 1. A unit with no code (a manifest, a CI file) joins the code nearest to
+///    it in the module tree, so it never names or makes an area.
+/// 2. Down to [`MAX_AREAS`] groups, the merging rolls up the module tree: a
+///    pair inside the deepest directory or package goes first; at that depth
+///    a pair with a small group, then the highest affinity over the product
+///    of the sizes (average linkage), then the smallest pair.
+/// 3. On towards [`MIN_AREAS`]: a stray joins the group nearest to it in the
+///    tree; then the best-coupled pair merges while its affinity covers at
+///    least half of its smaller group.
+///
+/// No merge makes a group of more than half the code while another pair
+/// could merge instead. Crates of a workspace call each other everywhere and
+/// would otherwise fold into one area, while small files tied to nothing
+/// (a `tsconfig.json`) would keep areas of their own (#73).
 pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<usize>> {
     let mut unit_of = vec![usize::MAX; tree.len()];
     for (k, unit) in units.iter().enumerate() {
@@ -184,6 +208,7 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<
             units: vec![k],
             size: unit_size(tree, u),
             hist: unit_histogram(graph, tree, u),
+            code: unit_has_code(tree, u),
         })
         .collect();
 
@@ -196,71 +221,125 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<
         shared + edges[a][b]
     };
 
+    let chains = chains(tree, units);
+    let total: u64 = groups.iter().map(|g| g.size).sum();
+    let too_big = |size: u64| size * 2 > total;
+    let small = |size: u64| size * SMALL_SHARE < total;
+
+    // Manifests, CI files and other code-free units go with the code beside them.
+    if groups.iter().any(|g| g.code) {
+        while let Some(f) = (0..groups.len()).find(|&g| !groups[g].code) {
+            let pair = nearest_to(tree, &chains, &groups, f, true);
+            join(&mut groups, &mut edges, pair);
+        }
+    }
+
     while groups.len() > MIN_AREAS {
-        let forced = groups.len() > MAX_AREAS;
-        let mut best: Option<(usize, usize, u64)> = None;
-        for a in 0..groups.len() {
-            for b in a + 1..groups.len() {
-                let aff = affinity(&groups, &edges, a, b);
-                if aff == 0 {
-                    continue;
-                }
-                let better = match best {
-                    None => true,
-                    Some((ba, bb, baff)) => {
-                        if forced {
-                            // Higher affinity / (size_a * size_b), exactly.
-                            let lhs = u128::from(aff)
-                                * u128::from(groups[ba].size)
-                                * u128::from(groups[bb].size);
-                            let rhs = u128::from(baff)
-                                * u128::from(groups[a].size)
-                                * u128::from(groups[b].size);
-                            lhs.cmp(&rhs).then_with(|| {
+        let n = groups.len();
+        let aff: Vec<Vec<u64>> = (0..n)
+            .map(|a| {
+                (0..n)
+                    .map(|b| {
+                        if a == b {
+                            0
+                        } else {
+                            affinity(&groups, &edges, a, b)
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        // A stray: a small group tied to nothing.
+        let stray: Vec<bool> = (0..n)
+            .map(|g| small(groups[g].size) && (0..n).all(|o| aff[g][o] == 0))
+            .collect();
+        // Pairs that stay within half the code, when there are any.
+        let capped = (0..n).any(|a| (a + 1..n).any(|b| !too_big(groups[a].size + groups[b].size)));
+        let allowed = |a: usize, b: usize| !capped || !too_big(groups[a].size + groups[b].size);
+        let tiny = |a: usize, b: usize| small(groups[a].size) || small(groups[b].size);
+        let pair = if n > MAX_AREAS {
+            // Inside the deepest directory or package first; there, a pair
+            // with a small group, then the highest affinity / (size_a *
+            // size_b), then the smallest pair.
+            let anchors: Vec<&[usize]> = groups.iter().map(|g| anchor(&chains, g)).collect();
+            let mut best: Option<(usize, usize, usize)> = None;
+            for a in 0..n {
+                for b in a + 1..n {
+                    if !allowed(a, b) {
+                        continue;
+                    }
+                    let depth = shared(anchors[a], anchors[b]);
+                    let better = best.is_none_or(|(ba, bb, bdepth)| {
+                        // aff / (size_a * size_b) against the best's, exactly.
+                        let lhs = u128::from(aff[a][b])
+                            * u128::from(groups[ba].size)
+                            * u128::from(groups[bb].size);
+                        let rhs = u128::from(aff[ba][bb])
+                            * u128::from(groups[a].size)
+                            * u128::from(groups[b].size);
+                        depth
+                            .cmp(&bdepth)
+                            .then(tiny(a, b).cmp(&tiny(ba, bb)))
+                            .then(lhs.cmp(&rhs))
+                            .then_with(|| {
                                 (groups[ba].size + groups[bb].size)
                                     .cmp(&(groups[a].size + groups[b].size))
-                            }) == Ordering::Greater
-                        } else {
-                            // Higher affinity / min(size_a, size_b).
-                            let lhs =
-                                u128::from(aff) * u128::from(groups[ba].size.min(groups[bb].size));
-                            let rhs =
-                                u128::from(baff) * u128::from(groups[a].size.min(groups[b].size));
-                            lhs > rhs
-                        }
+                            })
+                            == Ordering::Greater
+                    });
+                    if better {
+                        best = Some((a, b, depth));
                     }
-                };
-                if better {
-                    best = Some((a, b, aff));
                 }
             }
-        }
-        let pair = match best {
-            Some((a, b, aff)) => {
-                let smaller = groups[a].size.min(groups[b].size);
-                if !forced && aff * STRONG_SHARE < smaller {
-                    break;
+            let (a, b, _) = best.expect("more than one group");
+            (a, b)
+        } else if let Some(s) = (0..n)
+            .filter(|&g| stray[g])
+            .min_by_key(|&g| (groups[g].size, g))
+        {
+            // Towards MIN_AREAS: a stray joins its neighbour in the tree.
+            nearest_to(tree, &chains, &groups, s, false)
+        } else {
+            // Then the best-tied pair by affinity / min(size_a, size_b),
+            // while it is tied strongly enough.
+            let mut best: Option<(usize, usize)> = None;
+            for a in 0..n {
+                for b in a + 1..n {
+                    if aff[a][b] == 0 || !allowed(a, b) {
+                        continue;
+                    }
+                    let better = best.is_none_or(|(ba, bb)| {
+                        let lhs = u128::from(aff[a][b])
+                            * u128::from(groups[ba].size.min(groups[bb].size));
+                        let rhs = u128::from(aff[ba][bb])
+                            * u128::from(groups[a].size.min(groups[b].size));
+                        lhs > rhs
+                    });
+                    if better {
+                        best = Some((a, b));
+                    }
                 }
-                (a, b)
             }
-            None if forced => nearest_pair(tree, units, &groups),
-            None => break,
+            match best {
+                Some((a, b)) if aff[a][b] * STRONG_SHARE >= groups[a].size.min(groups[b].size) => {
+                    (a, b)
+                }
+                _ => break,
+            }
         };
         join(&mut groups, &mut edges, pair);
     }
     groups.into_iter().map(|g| g.units).collect()
 }
 
-/// The smallest group (then the earliest) and the group nearest to it in the
-/// module tree: the deepest common ancestor of any two of their units, then the
-/// smallest, then the earliest.
-/// A bucket's items are siblings, so its first item stands for it.
-fn nearest_pair(tree: &Hierarchy, units: &[Unit], groups: &[Group]) -> (usize, usize) {
-    let small = (0..groups.len())
-        .min_by_key(|&g| (groups[g].size, g))
-        .expect("more than one group");
-    let depth_of_lca = |a: usize, b: usize| -> usize {
-        let chain = |mut i: usize| {
+/// Each unit's chain of items from the root down to its (first) item. A
+/// bucket's items are siblings, so its first item stands for it.
+fn chains(tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<usize>> {
+    units
+        .iter()
+        .map(|u| {
+            let mut i = u[0];
             let mut c = vec![i];
             while let Some(p) = tree.parent_at(i) {
                 c.push(p);
@@ -268,30 +347,80 @@ fn nearest_pair(tree: &Hierarchy, units: &[Unit], groups: &[Group]) -> (usize, u
             }
             c.reverse();
             c
-        };
-        let (ca, cb) = (chain(a), chain(b));
-        ca.iter().zip(&cb).take_while(|(x, y)| x == y).count()
+        })
+        .collect()
+}
+
+/// How many items two chains share from the root down.
+fn shared(a: &[usize], b: &[usize]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+/// The chain down to the deepest item that holds every unit of a group.
+fn anchor<'a>(chains: &'a [Vec<usize>], group: &Group) -> &'a [usize] {
+    let first = &chains[group.units[0]];
+    let depth = group.units[1..]
+        .iter()
+        .map(|&u| shared(first, &chains[u]))
+        .min()
+        .unwrap_or(first.len());
+    &first[..depth]
+}
+
+/// Group `small` and the group nearest to it in the module tree, the lower
+/// index first: the deepest common ancestor of any two of their units; among
+/// equally near groups the largest when that ancestor is a directory or
+/// package, so that the strays of one directory do not gather into an area
+/// of their own, and the smallest when it is only the repository or its root
+/// package; then the earliest. With `code`, groups with code come before any
+/// other, so a code-free unit never makes an area on its own.
+fn nearest_to(
+    tree: &Hierarchy,
+    chains: &[Vec<usize>],
+    groups: &[Group],
+    small: usize,
+    code: bool,
+) -> (usize, usize) {
+    // The deepest item shared by a unit of `g` and a unit of `small`, as its
+    // depth and the item.
+    let near = |g: usize| -> (usize, Option<usize>) {
+        let mut best = (0, None);
+        for &u in &groups[g].units {
+            for &s in &groups[small].units {
+                let d = shared(&chains[u], &chains[s]);
+                if d > best.0 {
+                    best = (d, Some(chains[u][d - 1]));
+                }
+            }
+        }
+        best
     };
-    let other = (0..groups.len())
-        .filter(|&g| g != small)
+    // Groups with code when asked, then the deepest shared item, then the
+    // group that sits nearest to it.
+    let key = |g: usize| {
+        (
+            code && groups[g].code,
+            near(g).0,
+            std::cmp::Reverse(anchor(chains, &groups[g]).len()),
+        )
+    };
+    let others = (0..groups.len()).filter(|&g| g != small);
+    let at = others.clone().map(key).max().expect("more than one group");
+    // Whether that item is only the repository or its root package.
+    let top = others
+        .clone()
+        .find(|&g| key(g) == at)
+        .and_then(|g| near(g).1)
+        .is_none_or(|i| {
+            let item = tree.item_at(i);
+            item.level == HierarchyLevel::Repo || item.id.as_str() == ROOT_PACKAGE_ID
+        });
+    let other = others
+        .filter(|&g| key(g) == at)
         .max_by(|&x, &y| {
-            let near = |g: usize| {
-                groups[g]
-                    .units
-                    .iter()
-                    .flat_map(|&u| {
-                        groups[small]
-                            .units
-                            .iter()
-                            .map(move |&s| depth_of_lca(units[u][0], units[s][0]))
-                    })
-                    .max()
-                    .unwrap_or(0)
-            };
-            near(x)
-                .cmp(&near(y))
-                .then(groups[y].size.cmp(&groups[x].size))
-                .then(y.cmp(&x))
+            let size = groups[x].size.cmp(&groups[y].size);
+            let size = if top { size.reverse() } else { size };
+            size.then(y.cmp(&x))
         })
         .expect("more than one group");
     (small.min(other), small.max(other))
@@ -304,6 +433,7 @@ fn join(groups: &mut Vec<Group>, edges: &mut Vec<Vec<u64>>, (a, b): (usize, usiz
     ga.units.extend(gb.units);
     ga.units.sort_unstable();
     ga.size += gb.size;
+    ga.code |= gb.code;
     for (c, x) in gb.hist {
         *ga.hist.entry(c).or_insert(0) += x;
     }

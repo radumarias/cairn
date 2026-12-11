@@ -490,10 +490,10 @@ fn a_capped_deep_dive_names_only_the_files_it_shows() {
                 }
             }
             let last = dive.why.last().unwrap();
-            let want = format!(
-                "the other {} files of this area are on the canvas.",
-                o.len() - steps.len()
-            );
+            let want = match o.len() - steps.len() {
+                1 => "the other 1 file of this area is on the canvas.".to_owned(),
+                n => format!("the other {n} files of this area are on the canvas."),
+            };
             assert!(last.ends_with(&want), "{last}");
         }
     }
