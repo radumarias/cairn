@@ -6,7 +6,7 @@ mod support;
 use std::fs;
 
 use cairn_core::NodeKind;
-use cairn_enrich::{Enricher, MAX_FILE_BYTES, MatchRule, OutlineError, UnmatchedReason, enrich};
+use cairn_enrich::{Enricher, MAX_FILE_BYTES, MatchRule, UnmatchedReason, enrich};
 use support::node;
 use tempfile::TempDir;
 
@@ -178,25 +178,6 @@ fn files_over_the_limit_are_skipped() {
     let mut nodes = vec![node("b", "big.rs", Some("big.rs"), Some(1))];
     let report = enrich(dir.path(), &mut nodes);
     assert_eq!(report.unmatched[0].reason, UnmatchedReason::TooLarge);
-}
-
-#[test]
-fn languages_not_implemented_are_code_but_unmatched() {
-    let dir = repo(&[("web/a.ts", "export function g() {}\n")]);
-    let mut nodes = vec![
-        node("ts", "g()", Some("web/a.ts"), Some(1)),
-        node("md", "README", Some("README.md"), Some(1)),
-    ];
-    let report = enrich(dir.path(), &mut nodes);
-    assert_eq!(report.code_nodes, 1);
-    assert_eq!(report.skipped, 1);
-    let reasons: Vec<_> = report.unmatched.iter().map(|u| u.reason.clone()).collect();
-    assert_eq!(
-        reasons,
-        [UnmatchedReason::Outline(OutlineError::NotImplemented(
-            "typescript"
-        ))]
-    );
 }
 
 #[test]

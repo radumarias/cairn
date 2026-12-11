@@ -12,16 +12,7 @@ pub mod typescript;
 
 /// Every language Cairn knows, implemented or not. A file whose extension is
 /// not listed here is not code to enrichment and its nodes are skipped.
-///
-/// TypeScript is a [`NotImplemented`] entry until T42 replaces it with the type
-/// from `typescript.rs`.
-pub static LANGUAGES: &[&dyn Language] = &[&rust::Rust, &python::Python, &TYPESCRIPT];
-
-/// TypeScript and JavaScript, until T42 implements them in `typescript.rs`.
-pub static TYPESCRIPT: NotImplemented = NotImplemented {
-    name: "typescript",
-    extensions: &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
-};
+pub static LANGUAGES: &[&dyn Language] = &[&rust::Rust, &python::Python, &typescript::TypeScript];
 
 /// A registered language with no implementation yet. Its files count as code,
 /// and their nodes are reported as unmatched with the reason
@@ -132,11 +123,11 @@ mod tests {
     }
 
     #[test]
-    fn typescript_reports_not_implemented() {
-        let lang = LANGUAGES.iter().find(|l| l.name() == "typescript").unwrap();
-        assert_eq!(
-            lang.outline(""),
-            Err(OutlineError::NotImplemented("typescript"))
-        );
+    fn not_implemented_reports_its_name() {
+        let lang = NotImplemented {
+            name: "cobol",
+            extensions: &["cbl"],
+        };
+        assert_eq!(lang.outline(""), Err(OutlineError::NotImplemented("cobol")));
     }
 }
