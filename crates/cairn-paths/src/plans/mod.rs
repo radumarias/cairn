@@ -14,7 +14,10 @@
 //! let composer = plans::Composer::new(&curriculum, &generated);
 //! for plan in composer.compose_all(&plans::read_plans(repo)) {
 //!     for (problem, at) in plan.path.problems.iter().zip(&plan.diagnostics) {
-//!         println!("{}:{}: {}", plan.file, at.line.unwrap_or(1), problem.message);
+//!         // The message of an unreadable plan starts with its line already.
+//!         let text = at.reason.map_or_else(|| problem.message.clone(), |r| r.to_string());
+//!         // Escape both before printing them: they come from the repository.
+//!         println!("{}:{}: {text}", plan.file, at.line.unwrap_or(1));
 //!     }
 //! }
 //! # Ok::<(), cairn_core::Error>(())

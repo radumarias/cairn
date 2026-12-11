@@ -138,7 +138,7 @@ pub struct Text {
 pub enum Reason {
     /// `.cairn` or `.cairn/plans` is a symbolic link.
     LinkedDir,
-    /// `.cairn/plans` is not a directory.
+    /// `.cairn` or `.cairn/plans` is not a directory.
     NotADir,
     /// `.cairn/plans` could not be listed.
     DirUnreadable,
@@ -207,12 +207,12 @@ pub enum Reason {
 
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use super::{MAX_DIR_ENTRIES, MAX_PLAN_FILES};
+        use super::{MAX_DIR_ENTRIES, MAX_NAME_CHARS, MAX_PLAN_BYTES, MAX_PLAN_FILES};
         match self {
             Self::LinkedDir => f.write_str(
                 "`.cairn` or `.cairn/plans` is a symbolic link; no plan is read through a link",
             ),
-            Self::NotADir => f.write_str("`.cairn/plans` is not a directory"),
+            Self::NotADir => f.write_str("`.cairn` or `.cairn/plans` is not a directory"),
             Self::DirUnreadable => f.write_str("`.cairn/plans` could not be listed"),
             Self::DirTooLarge => write!(
                 f,
@@ -225,14 +225,20 @@ impl fmt::Display for Reason {
                     "{n} plan file{s} not read: at most {MAX_PLAN_FILES} are read, the first by name"
                 )
             }
-            Self::BadName => f.write_str(
+            Self::BadName => write!(
+                f,
                 "a plan's file name is its name and `.toml`; the name is lower-case letters, \
-                 digits and `-`, starts with a letter or a digit and is at most 64 characters",
+                 digits and `-`, starts with a letter or a digit and is at most \
+                 {MAX_NAME_CHARS} characters"
             ),
             Self::NotAFile => f.write_str(
                 "the plan file is a symbolic link or not a regular file, and is not read",
             ),
-            Self::TooLarge => f.write_str("the plan file is larger than 256 KiB, and is not read"),
+            Self::TooLarge => write!(
+                f,
+                "the plan file is larger than {} KiB, and is not read",
+                MAX_PLAN_BYTES / 1024
+            ),
             Self::FileUnreadable => f.write_str("the plan file could not be read"),
             Self::NotUtf8 => f.write_str("the plan file is not UTF-8 text"),
             Self::NotToml => f.write_str("not valid TOML"),
@@ -267,9 +273,10 @@ impl fmt::Display for Reason {
             Self::FileOnlyForDeepDive => {
                 f.write_str("`file` goes with `include` only for `area-deep-dive`")
             }
-            Self::BadId => f.write_str(
+            Self::BadId => write!(
+                f,
                 "`id` must be lower-case letters, digits and `-`, start with a letter or a digit \
-                 and be at most 64 characters",
+                 and be at most {MAX_NAME_CHARS} characters"
             ),
             Self::DuplicateId => f.write_str("`id` is used twice"),
             Self::SymbolWithoutFile => f.write_str("`symbol` needs `file`"),
@@ -498,11 +505,8 @@ impl Reader<'_> {
 
     fn entry(&self, table: &Table<'_>, span: Range<usize>) -> Result<Entry, PlanError> {
         let fields = self.known(table, &ENTRY_KEYS)?;
-        // The line of an entry is the line of its first key; an empty inline
-        // table has none, and the span of the table stands in.
-        let line = fields
-            .first()
-            .map_or_else(|| self.line(span.clone()), |(_, k, _)| self.line(k.clone()));
+        // The line of the entry's `[[step]]`, or of its `{` when inline.
+        let line = self.line(span);
         let get = |key: &str| fields.iter().find(|(k, ..)| *k == key).map(|(_, _, v)| *v);
         match (get("include"), get("id")) {
             (Some(_), Some(id)) => Err(self.err(id.span(), Reason::IncludeAndId)),

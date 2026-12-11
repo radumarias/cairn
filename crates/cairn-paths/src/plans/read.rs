@@ -58,7 +58,7 @@ pub fn read_plans(repo_root: &Path) -> Vec<PlanInput> {
         Ok(m) if m.file_type().is_symlink() => {
             return vec![PlanInput::placeholder(".cairn", Reason::LinkedDir)];
         }
-        Ok(m) if !m.is_dir() => return Vec::new(),
+        Ok(m) if !m.is_dir() => return vec![PlanInput::placeholder(".cairn", Reason::NotADir)],
         Ok(_) => {}
     }
     let dir = cairn.join("plans");

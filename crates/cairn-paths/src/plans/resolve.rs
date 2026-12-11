@@ -141,26 +141,41 @@ pub(super) fn symbols<'a>(c: &Curriculum<'a>, file: &HierarchyItem) -> Vec<Candi
 #[derive(Debug)]
 pub(super) enum Resolved<'a> {
     /// One symbol: its nodes, by line.
-    Found(Vec<&'a NodeId>),
+    Found(Vec<Candidate<'a>>),
     /// No symbol of the file answers to the name.
     NotFound,
-    /// Several symbols answer to the name.
+    /// Several symbols answer to the name, by line.
     Ambiguous(Vec<Candidate<'a>>),
 }
 
 /// Resolves the parts of a symbol among the symbols of one file.
+///
+/// The matches are taken from the first of these that has any: nodes whose
+/// chain of names is the symbol as written; nodes whose whole chain answers
+/// to it (`NotesError` for an `impl Display for NotesError`); nodes whose
+/// chain ends in it. The matches are one symbol when they carry the same
+/// chain of names, as a type and its generic `impl` do, and an ambiguity
+/// otherwise: two `fmt` of two trait impls of one type are two symbols.
 pub(super) fn resolve<'a>(candidates: &[Candidate<'a>], parts: &[String]) -> Resolved<'a> {
+    let written = parts.join(".");
     let whole: Vec<&Candidate<'a>> = candidates
         .iter()
         .filter(|c| c.matches(parts, true))
         .collect();
-    let mut found = if whole.is_empty() {
+    let exact: Vec<&Candidate<'a>> = whole
+        .iter()
+        .copied()
+        .filter(|c| c.name() == written)
+        .collect();
+    let mut found = if !exact.is_empty() {
+        exact
+    } else if !whole.is_empty() {
+        whole
+    } else {
         candidates
             .iter()
             .filter(|c| c.matches(parts, false))
             .collect()
-    } else {
-        whole
     };
     if found.is_empty() {
         return Resolved::NotFound;
@@ -168,19 +183,12 @@ pub(super) fn resolve<'a>(candidates: &[Candidate<'a>], parts: &[String]) -> Res
     found.sort_by(|a, b| {
         (a.line.unwrap_or(u32::MAX), a.node).cmp(&(b.line.unwrap_or(u32::MAX), b.node))
     });
-    // Every match carries the parts; what tells two symbols apart is the
-    // chain above them, which a whole match does not have.
-    let above = |c: &Candidate<'_>| -> Vec<String> {
-        c.chain[..c.chain.len() - parts.len()]
-            .iter()
-            .map(|l| label_name(l))
-            .collect()
-    };
-    let first = above(found[0]);
-    if found.iter().all(|c| above(c) == first) {
-        Resolved::Found(found.into_iter().map(|c| c.node).collect())
+    let first = found[0].name();
+    let found: Vec<Candidate<'a>> = found.into_iter().cloned().collect();
+    if found.iter().all(|c| c.name() == first) {
+        Resolved::Found(found)
     } else {
-        Resolved::Ambiguous(found.into_iter().cloned().collect())
+        Resolved::Ambiguous(found)
     }
 }
 

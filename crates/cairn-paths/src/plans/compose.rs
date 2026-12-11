@@ -1,7 +1,9 @@
 //! A plan file and the generated paths, composed into a [`Path`] of kind
 //! [`PathKind::Plan`].
 
-use std::collections::HashSet;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
 
 use cairn_core::{
     HierarchyItem, HierarchyLevel, NarrationSlot, NodeId, Path, PathKind, PlanProblem,
@@ -29,10 +31,22 @@ const NOTE_WORDS_PER_MINUTE: usize = 200;
 const PLACEHOLDER_TITLE: &str = "A plan that could not be read";
 
 /// Composes plans over one curriculum and the paths it generated.
-#[derive(Debug, Clone, Copy)]
 pub struct Composer<'c, 'a> {
     c: &'c Curriculum<'a>,
     generated: &'c [Path],
+    /// Every symbol of the graph by each key of its own label, with its
+    /// file, built the first time a name is looked for elsewhere.
+    by_name: OnceCell<ByName<'a>>,
+}
+
+type ByName<'a> = HashMap<String, Vec<(&'a str, Candidate<'a>)>>;
+
+impl fmt::Debug for Composer<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Composer")
+            .field("generated", &self.generated.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// One plan, composed: the path, and for each of its problems where in the
@@ -58,6 +72,9 @@ pub struct Diagnostic {
     pub line: Option<u32>,
     /// For a `file` or `symbol` not found: where the graph has the same name.
     pub elsewhere: Vec<Elsewhere>,
+    /// For an unreadable plan, the reason: the problem's message without the
+    /// line it starts with, for a printer that puts `line` before it.
+    pub reason: Option<Reason>,
 }
 
 /// A place in the graph that has the name a plan was looking for.
@@ -152,7 +169,7 @@ impl Builder {
 fn at(line: u32) -> Diagnostic {
     Diagnostic {
         line: Some(line),
-        elsewhere: Vec::new(),
+        ..Diagnostic::default()
     }
 }
 
@@ -164,6 +181,7 @@ impl<'c, 'a> Composer<'c, 'a> {
         Self {
             c: curriculum,
             generated,
+            by_name: OnceCell::new(),
         }
     }
 
@@ -208,6 +226,7 @@ impl<'c, 'a> Composer<'c, 'a> {
                     diagnostics: vec![Diagnostic {
                         line: error.line,
                         elsewhere: Vec::new(),
+                        reason: Some(error.reason),
                     }],
                     remarks: Vec::new(),
                 }
@@ -347,6 +366,7 @@ impl<'c, 'a> Composer<'c, 'a> {
                 Diagnostic {
                     line: Some(file.line),
                     elsewhere: self.files_named_like(&file.text),
+                    reason: None,
                 },
             );
             return None;
@@ -393,6 +413,7 @@ impl<'c, 'a> Composer<'c, 'a> {
                         Diagnostic {
                             line: Some(file.line),
                             elsewhere,
+                            reason: None,
                         },
                     );
                     let mut step = note_step(&id, own);
@@ -513,13 +534,17 @@ impl<'c, 'a> Composer<'c, 'a> {
                 Diagnostic {
                     line: Some(symbol.line),
                     elsewhere: self.symbols_named(&symbol.text, Some(path)),
+                    reason: None,
                 },
             )
         };
         let parts = resolve::parts(&symbol.text).ok_or_else(not_found)?;
         let candidates = resolve::symbols(self.c, item);
-        let focus: Vec<NodeId> = match resolve::resolve(&candidates, &parts) {
-            Resolved::Found(nodes) => nodes.into_iter().cloned().collect(),
+        let (focus, label): (Vec<NodeId>, String) = match resolve::resolve(&candidates, &parts) {
+            Resolved::Found(found) => (
+                found.iter().map(|c| c.node.clone()).collect(),
+                found[0].name(),
+            ),
             Resolved::NotFound => return Err(not_found()),
             Resolved::Ambiguous(found) => {
                 let list: Vec<String> = found.iter().map(describe).collect();
@@ -554,10 +579,7 @@ impl<'c, 'a> Composer<'c, 'a> {
         let lines = source.as_ref().map_or(1, |s| s.span.end - s.span.start + 1);
         Ok(Step {
             id: id.clone(),
-            title: own
-                .title
-                .clone()
-                .unwrap_or_else(|| symbol.text.replace("::", ".")),
+            title: own.title.clone().unwrap_or(label),
             slot: NarrationSlot {
                 kind: SlotKind::Node,
                 id: focus[0].to_string(),
@@ -591,20 +613,34 @@ impl<'c, 'a> Composer<'c, 'a> {
         let Some(parts) = resolve::parts(symbol) else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        for file in resolve::files(self.c) {
-            let path = resolve::item_path(file);
-            if Some(path) == except {
-                continue;
+        let by_name = self.by_name.get_or_init(|| {
+            let mut map: ByName<'a> = HashMap::new();
+            for file in resolve::files(self.c) {
+                let path = resolve::item_path(file);
+                for cand in resolve::symbols(self.c, file) {
+                    let last = cand.chain.last().copied().unwrap_or_default();
+                    for key in cairn_enrich::match_keys(last) {
+                        map.entry(key).or_default().push((path, cand.clone()));
+                    }
+                }
             }
-            let candidates = resolve::symbols(self.c, file);
+            map
+        });
+        let last = parts.last().map(String::as_str).unwrap_or_default();
+        // Only a symbol whose own label answers to the last part can match.
+        let mut files: BTreeMap<&str, Vec<Candidate<'a>>> = BTreeMap::new();
+        for (path, cand) in by_name.get(last).into_iter().flatten() {
+            if Some(*path) != except {
+                files.entry(path).or_default().push(cand.clone());
+            }
+        }
+        let mut out = Vec::new();
+        for (path, candidates) in files {
             let found = match resolve::resolve(&candidates, &parts) {
-                Resolved::Found(nodes) => candidates
-                    .iter()
-                    .filter(|c| nodes.contains(&c.node))
-                    .take(1)
-                    .cloned()
-                    .collect(),
+                Resolved::Found(mut found) => {
+                    found.truncate(1);
+                    found
+                }
                 Resolved::Ambiguous(found) => found,
                 Resolved::NotFound => Vec::new(),
             };
@@ -613,11 +649,8 @@ impl<'c, 'a> Composer<'c, 'a> {
                 symbol: Some(c.name()),
                 line: c.line,
             }));
-            if out.len() >= MAX_ELSEWHERE {
-                out.truncate(MAX_ELSEWHERE);
-                break;
-            }
         }
+        out.truncate(MAX_ELSEWHERE);
         out
     }
 }

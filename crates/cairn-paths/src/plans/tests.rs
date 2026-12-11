@@ -376,6 +376,62 @@ fn a_whole_chain_wins_over_a_name_that_only_ends_in_it() {
 }
 
 #[test]
+fn two_trait_impls_of_one_type_are_two_symbols() {
+    let mut g = GraphJson::new();
+    let file = g.file("src/error.rs", Some(0));
+    let ty = g.sym("e_err", "AppError", "src/error.rs", 2, Some(0));
+    let display = g.sym(
+        "e_display",
+        "impl Display for AppError",
+        "src/error.rs",
+        6,
+        Some(0),
+    );
+    let d_fmt = g.sym("e_display_fmt", ".fmt()", "src/error.rs", 7, Some(0));
+    let debug = g.sym(
+        "e_debug",
+        "impl fmt::Debug for AppError",
+        "src/error.rs",
+        12,
+        Some(0),
+    );
+    let g_fmt = g.sym("e_debug_fmt", ".fmt()", "src/error.rs", 13, Some(0));
+    for t in [&ty, &display, &debug] {
+        g.edge(&file, t, "contains", "EXTRACTED");
+    }
+    g.edge(&display, &d_fmt, "method", "EXTRACTED");
+    g.edge(&debug, &g_fmt, "method", "EXTRACTED");
+    let dir = tempfile::tempdir().unwrap();
+    let fx = Fx::at(dir.path().to_path_buf(), g.graph());
+    for (name, want) in [
+        ("AppError", "e_err"),
+        ("Display for AppError", "e_display"),
+        ("Display for AppError.fmt", "e_display_fmt"),
+        ("Debug for AppError::fmt", "e_debug_fmt"),
+    ] {
+        let plan = fx.compose("p", &symbol_plan("src/error.rs", name));
+        assert!(
+            plan.path.problems.is_empty(),
+            "{name}: {:?}",
+            plan.path.problems
+        );
+        assert_eq!(step(&plan, "plan:p/s").focus, node_ids(&[want]), "{name}");
+    }
+    for name in ["AppError.fmt", "fmt"] {
+        let plan = fx.compose("p", &symbol_plan("src/error.rs", name));
+        let [(PlanProblemKind::TargetMissing, _, message)] = problems(&plan)[..] else {
+            panic!("{name}: {:?}", plan.path.problems);
+        };
+        assert!(
+            message.ends_with(
+                "is ambiguous: Display for AppError.fmt (line 7), Debug for AppError.fmt (line 13)"
+            ),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn labels_answer_through_match_keys() {
     assert!(answers_to("impl Display for NotesError", "NotesError"));
     assert!(answers_to(
@@ -410,8 +466,12 @@ fn every_label_of_the_fixture_graphs_resolves() {
             for cand in &candidates {
                 let parts = resolve::parts(&cand.name()).unwrap();
                 match resolve::resolve(&candidates, &parts) {
-                    resolve::Resolved::Found(nodes) => {
-                        assert!(nodes.contains(&cand.node), "{tree}: {}", cand.name());
+                    resolve::Resolved::Found(found) => {
+                        assert!(
+                            found.iter().any(|f| f.node == cand.node),
+                            "{tree}: {}",
+                            cand.name()
+                        );
                     }
                     other => panic!("{tree}: {} gave {other:?}", cand.name()),
                 }
@@ -555,6 +615,10 @@ fn a_file_that_is_not_a_plan_is_unreadable_with_its_line() {
         );
         assert!(message.contains(reason), "{file}: {message}");
         assert_eq!(plan.diagnostics[0].line, Some(line), "{file}");
+        let reason = plan.diagnostics[0]
+            .reason
+            .expect("an unreadable plan has its reason");
+        assert_eq!(message, format!("line {line}: {reason}"));
     }
 }
 
@@ -590,7 +654,7 @@ fn an_include_that_finds_nothing_is_a_problem_of_the_plan() {
         "{}",
         got[1].2
     );
-    assert_eq!(plan.diagnostics[0].line, Some(11));
+    assert_eq!(plan.diagnostics[0].line, Some(10));
     assert_eq!(plan.diagnostics[1].line, Some(16));
 }
 
@@ -877,6 +941,20 @@ fn the_limits_hold() {
     std::fs::create_dir(fx.root.join(".cairn/plans/dir.toml")).unwrap();
     let [plan] = &fx.read()[..] else { panic!() };
     assert!(unreadable(plan).contains("not a regular file"));
+
+    // `.cairn` a file: said, not ignored.
+    let (_dir, root) = copy_repo("rust-notes");
+    std::fs::write(root.join(".cairn"), "").unwrap();
+    let [input] = &read_plans(&root)[..] else {
+        panic!()
+    };
+    assert_eq!(
+        input.plan,
+        Err(PlanError {
+            line: None,
+            reason: Reason::NotADir
+        })
+    );
 
     // No `.cairn/plans`, no plans.
     let fx = Fx::load("rust-notes");
