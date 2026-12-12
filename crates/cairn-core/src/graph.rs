@@ -150,8 +150,9 @@ pub struct Node {
     pub doc: Option<String>,
     /// graphify's community number for the node. `None` when it gave none.
     pub community: Option<u32>,
-    /// A hash of the text inside `span`. Equal hashes mean unchanged text;
-    /// compare for equality and nothing else. `None` until enrichment has run.
+    /// A hash of the text inside `span`, with each CRLF read as LF. Equal
+    /// hashes mean unchanged text; compare for equality and nothing else.
+    /// `None` until enrichment has run.
     pub content_hash: Option<String>,
     /// What the node's file is for. [`NodeCategory::Code`] until enrichment
     /// has classified the file, and for an external name.

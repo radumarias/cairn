@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cairn_agent::providers::claude_code::CHILD_ENV;
-use cairn_agent::runner::env_allowed;
+use cairn_agent::runner::{env_allowed, without_verbatim};
 use cairn_agent::{AgentError, ClaudeCode, Provider, Request, Status};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -216,7 +216,28 @@ fn assert_tree_dead(fake: &Fake) {
     panic!("grandchild {pid} of the timed-out call is still running");
 }
 
-#[cfg(not(unix))]
+/// Windows: the job object took the grandchild with it. `tasklist` names a
+/// live process by pid; a dead one gives no row.
+#[cfg(windows)]
+fn assert_tree_dead(fake: &Fake) {
+    let calls = fake.calls();
+    let pid = calls[0]["grandchild"].as_u64().expect("grandchild pid");
+    let row = format!("\"{pid}\"");
+    for _ in 0..250 {
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "tasklist failed: {out:?}");
+        if !String::from_utf8_lossy(&out.stdout).contains(&row) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("grandchild {pid} of the timed-out call is still running");
+}
+
+#[cfg(not(any(unix, windows)))]
 fn assert_tree_dead(_fake: &Fake) {}
 
 #[tokio::test]
@@ -231,7 +252,7 @@ async fn the_child_never_runs_inside_the_analysed_repository() {
         .unwrap();
     let calls = fake.calls();
     let cwd = PathBuf::from(calls[0]["cwd"].as_str().unwrap());
-    let repo_real = repo.path().canonicalize().unwrap();
+    let repo_real = without_verbatim(repo.path().canonicalize().unwrap());
     assert!(
         !cwd.starts_with(&repo_real),
         "{cwd:?} is inside {repo_real:?}"
@@ -239,7 +260,9 @@ async fn the_child_never_runs_inside_the_analysed_repository() {
     assert!(!cwd.starts_with(repo.path()));
     assert_eq!(calls[0]["cwd_entries"], 0, "the working directory is empty");
     assert!(
-        cwd.starts_with(fake.scratch.path().canonicalize().unwrap()),
+        cwd.starts_with(without_verbatim(
+            fake.scratch.path().canonicalize().unwrap()
+        )),
         "{cwd:?} is not Cairn's scratch directory"
     );
     assert!(

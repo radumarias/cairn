@@ -454,11 +454,9 @@ with a recorded fixture before relying on it, and must confirm the smallest
 
 ### Other adapters
 
-Codex CLI ([non-interactive mode](https://developers.openai.com/codex/noninteractive),
-[command reference](https://learn.chatgpt.com/docs/developer-commands?surface=cli)),
-Gemini CLI ([headless mode](https://geminicli.com/docs/cli/headless/)) and Ollama
-(local HTTP on `127.0.0.1:11434`) follow the same trait. The Codex flags are
-read against its documentation, not yet run against a real binary; the other adapter tasks start by reading their linked page.
+Codex CLI, the Antigravity CLI (provider id `gemini`) and Ollama (local HTTP on
+`127.0.0.1:11434`) follow the same trait. Their flags were read against their
+documentation, not yet run against real binaries.
 
 Codex, checked against the documentation on 2026-12-12 (no real binary yet, so the
 signed-out exit code, error texts and effort values are unconfirmed and the
@@ -469,6 +467,24 @@ model_reasoning_effort="<e>"] -` with the prompt on stdin. `--json` prints JSON
 Lines; the answer is the last `agent_message` item. Codex has no system-prompt
 flag, so the system prompt is put before the prompt. No API key variable is read
 or set; the CLI's own login is used.
+
+The `gemini` provider id is the Antigravity CLI (`agy`). Google replaced Gemini CLI
+with it on 2026-06-18 ([notice](https://geminicli.com/docs/cli/headless/)), so the
+adapter targets `agy` and does not look for the old `gemini` binary. Verified
+2026-12-12 against the [CLI](https://antigravity.google/docs/cli),
+[headless](https://antigravity.google/docs/cli/headless) and
+[sign-in](https://antigravity.google/docs/install?tab=cli) pages:
+
+- Call: `agy -p <prompt> --output-format json --json-schema <schema> --sandbox [--model <m>]
+  [--effort <e>]`. `-p` takes the prompt as its value (stdin is not documented), so
+  the prompt is capped near 100 KiB; a system prompt is prepended to it.
+- Output: one JSON envelope with `status` (`SUCCESS` or `ERROR`), `response`,
+  `error` and, with `--json-schema`, `structured_output`.
+- Login: the CLI's own cached login; `authentication required` when missing. There
+  is no status command, so detection checks `agy --version` only and the first call
+  reports `NotSignedIn`. The API-key mode is never used.
+- Tools: headless mode soft-denies any action needing approval, so no tool runs
+  unless the developer allowed it in their own settings.
 
 Tests use a `fake-agent` binary that replays recorded envelopes, so CI needs no
 agent and no account.

@@ -1,7 +1,12 @@
 mod common;
 
 use std::fs;
-use std::os::unix::fs::symlink;
+#[cfg(unix)]
+use std::os::unix::fs::{symlink as symlink_dir, symlink as symlink_file};
+// Windows: creating a link needs Developer Mode or an administrator, which
+// CI runners have.
+#[cfg(windows)]
+use std::os::windows::fs::{symlink_dir, symlink_file};
 
 use axum::http::StatusCode;
 use common::*;
@@ -40,10 +45,10 @@ async fn only_files_the_graph_names_inside_the_root_are_served() {
     fs::write(&outside, "TOP SECRET\n").unwrap();
     fs::create_dir(f.dir.path().join("outdir")).unwrap();
     fs::write(f.dir.path().join("outdir/x.rs"), "SECRET\n").unwrap();
-    symlink(&outside, f.root.join("src/link.rs")).unwrap();
-    symlink(f.dir.path().join("outdir"), f.root.join("linkdir")).unwrap();
+    symlink_file(&outside, f.root.join("src/link.rs")).unwrap();
+    symlink_dir(f.dir.path().join("outdir"), f.root.join("linkdir")).unwrap();
     // a link that stays inside the root is fine
-    symlink(f.root.join("src/app.rs"), f.root.join("src/inner.rs")).unwrap();
+    symlink_file(f.root.join("src/app.rs"), f.root.join("src/inner.rs")).unwrap();
 
     // refused: 404, never the content
     for file in [

@@ -778,8 +778,9 @@ export interface components {
             /** @description graphify's community number for the node. `null` when it gave none. */
             community: number | null;
             /**
-             * @description A hash of the text inside `span`. Equal hashes mean unchanged text;
-             *     compare for equality and nothing else. `null` until enrichment has run.
+             * @description A hash of the text inside `span`, with each CRLF read as LF. Equal
+             *     hashes mean unchanged text; compare for equality and nothing else.
+             *     `null` until enrichment has run.
              */
             content_hash: string | null;
             /**
