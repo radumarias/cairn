@@ -32,8 +32,8 @@ pub use provider::{
 pub use providers::claude_code::ClaudeCode;
 pub use scripted::{Reply, ScriptedProvider};
 
-/// Detects every known provider, Claude Code first. Codex, Gemini and Ollama
-/// report [`Status::NotImplemented`] until their adapters exist.
+/// Detects every known provider, Claude Code first. A provider whose adapter
+/// is not written yet reports [`Status::NotImplemented`].
 pub async fn detect_all() -> Vec<Detection> {
     detect_each(&providers::all()).await
 }
@@ -69,20 +69,22 @@ mod tests {
 
     #[tokio::test]
     async fn placeholders_report_not_implemented() {
-        let all = providers::all();
-        let found = detect_each(&all[1..]).await;
-        assert!(found.iter().all(|d| d.status == Status::NotImplemented));
+        // A stand-in, not a real adapter, so this test outlives the adapters.
+        let p = providers::NotImplemented::new("placeholder", "Placeholder");
+        assert_eq!(p.detect().await.status, Status::NotImplemented);
         let schema = serde_json::json!({"type": "object"});
         assert!(matches!(
-            all[1].complete(Request::new("x", schema)).await,
-            Err(AgentError::NotImplemented { provider: "codex" })
+            p.complete(Request::new("x", schema)).await,
+            Err(AgentError::NotImplemented {
+                provider: "placeholder"
+            })
         ));
     }
 
     #[tokio::test]
     async fn first_ready_skips_what_is_not_ready() {
         let list: Vec<Box<dyn Provider>> = vec![
-            providers::codex::provider(),
+            Box::new(providers::NotImplemented::new("placeholder", "Placeholder")),
             Box::new(ScriptedProvider::new([]).with_id("x")),
         ];
         assert_eq!(first_ready(list).await.unwrap().id(), "x");
