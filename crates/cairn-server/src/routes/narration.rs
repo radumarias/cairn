@@ -174,12 +174,19 @@ fn bundle_keys(root: &Path) -> Vec<Key> {
 
 /// What the cache holds for the slot under any key an agent or a bundle could
 /// have written it with. A fresh narration beats a stale one.
-fn lookup(root: &Path, chosen: Option<String>, input: &SlotInput, level: ReaderLevel) -> Lookup {
+fn lookup(
+    root: &Path,
+    chosen: Option<String>,
+    ollama_model: Option<String>,
+    input: &SlotInput,
+    level: ReaderLevel,
+) -> Lookup {
     let Ok(cache) = store(root).map(Arc::new) else {
         return Lookup::Missing;
     };
     let mut keys: Vec<Key> = Vec::new();
     let default = |p: String| (p, DEFAULT_MODEL.to_owned(), "en".to_owned());
+    keys.extend(ollama_model.map(|m| ("ollama".to_owned(), m, "en".to_owned())));
     keys.extend(chosen.map(default));
     keys.extend(bundle_keys(root));
     keys.extend(providers::all().iter().map(|p| default(p.id().to_owned())));
@@ -222,8 +229,9 @@ async fn get_narration(
     let level = q.level.unwrap_or_default();
     let root = state.repo_root().to_owned();
     let chosen = chosen(&root).await;
+    let ollama = state.model_for("ollama");
     let ready_root = root.clone();
-    let found = tokio::task::spawn_blocking(move || lookup(&root, chosen, &input, level))
+    let found = tokio::task::spawn_blocking(move || lookup(&root, chosen, ollama, &input, level))
         .await
         .map_err(internal)?;
     let stale = found.is_stale();
@@ -243,7 +251,12 @@ async fn get_narration(
 
 /// One narrator for each repository and provider, so two requests for the same
 /// slot share one agent call.
-fn narrator_for(root: &Path, agent: Arc<dyn Provider>, cache: Arc<Store>) -> Narrator {
+fn narrator_for(
+    root: &Path,
+    agent: Arc<dyn Provider>,
+    cache: Arc<Store>,
+    model: Option<String>,
+) -> Narrator {
     type Narrators = HashMap<(PathBuf, &'static str), Narrator>;
     static NARRATORS: Mutex<Option<Narrators>> = Mutex::new(None);
     let mut all = NARRATORS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -255,6 +268,7 @@ fn narrator_for(root: &Path, agent: Arc<dyn Provider>, cache: Arc<Store>) -> Nar
                 cache,
                 NarratorOptions {
                     repo: Some(root.to_owned()),
+                    model,
                     ..NarratorOptions::default()
                 },
             )
@@ -291,7 +305,8 @@ async fn generate_narration(
     let cached = {
         let (root, input) = (root.clone(), Arc::clone(&input));
         let chosen = chosen(&root).await;
-        tokio::task::spawn_blocking(move || lookup(&root, chosen, &input, level))
+        let ollama = state.model_for("ollama");
+        tokio::task::spawn_blocking(move || lookup(&root, chosen, ollama, &input, level))
             .await
             .map_err(internal)?
     };
@@ -314,7 +329,8 @@ async fn generate_narration(
             .await
             .map_err(internal)??
     };
-    let content = narrator_for(&root, agent, cache)
+    let model = state.model_for(agent.id());
+    let content = narrator_for(&root, agent, cache, model)
         .narrate(&input, level)
         .await;
     match content.narration() {

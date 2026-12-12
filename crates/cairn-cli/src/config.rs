@@ -4,6 +4,9 @@
 //! `api_key` is an error and not silently kept. An error names the field and
 //! the line and never repeats a value from the file.
 //!
+//! `[agent] ollama_model = "llama3.2"` names the model Ollama is asked for; without it
+//! the first installed chat model is used.
+//!
 //! `[system]` declares several repositories learned together; the directory
 //! that holds `.cairn/` is then not a repository itself:
 //!
@@ -59,6 +62,8 @@ pub struct Config {
     pub serve: ServeSection,
     /// `[graph]`.
     pub graph: GraphSection,
+    /// `[agent]`.
+    pub agent: AgentSection,
     /// `[system]`: present when this directory declares several repositories.
     pub system: Option<SystemSection>,
 }
@@ -88,6 +93,15 @@ impl Default for ServeSection {
 pub struct GraphSection {
     /// Seconds one graphify run may take. `None` keeps the built-in limit.
     pub timeout_secs: Option<u64>,
+}
+
+/// `[agent]`: which model the agents are asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AgentSection {
+    /// The Ollama model to ask for. `None` uses the first one installed. Not
+    /// sent to any other agent.
+    pub ollama_model: Option<String>,
 }
 
 /// `[system]`: several repositories learned together.
@@ -366,6 +380,15 @@ mod tests {
         let err = Config::parse("[serve]\nport = \"a\"", "p").unwrap_err();
         assert!(err.to_string().starts_with("invalid p"));
         assert!(Config::parse("[graph]\ntimeout_secs = 0", "x").is_err());
+    }
+
+    #[test]
+    fn the_agent_section_names_the_ollama_model() {
+        assert_eq!(Config::default().agent.ollama_model, None);
+        let c = Config::parse("[agent]\nollama_model = \"llama3.2\"", "x").unwrap();
+        assert_eq!(c.agent.ollama_model.as_deref(), Some("llama3.2"));
+        assert!(Config::parse("[agent]\nmodel = \"x\"", "x").is_err());
+        assert!(Config::parse("[agent]\napi_key = \"x\"", "x").is_err());
     }
 
     #[test]

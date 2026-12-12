@@ -406,3 +406,40 @@ async fn semantic_search_rejects_a_limit_outside_the_range() {
         assert_eq!(s, 400, "{limit}: {v}");
     }
 }
+
+/// Asks one question through a server whose config names `model` for Ollama,
+/// with a provider of id `id`; returns the model that provider was asked for.
+async fn model_asked(id: &'static str, model: Option<&str>) -> Option<String> {
+    let f = fixture(vec![]);
+    let snapshot = cairn_server::Snapshot::build(
+        &f.root,
+        cairn_graph::load::parse_graph(graph_json(vec![]).to_string().as_bytes()).unwrap(),
+    )
+    .unwrap();
+    let state = cairn_server::AppState::new(f.root.clone(), snapshot)
+        .with_ollama_model(model.map(str::to_owned));
+    let f = Fixture {
+        router: cairn_server::app(state.clone(), TOKEN, PORT, None).unwrap(),
+        state,
+        ..f
+    };
+    let reply = json!({"verdict": "answered", "sentences": [
+        cited("dispatch hands the request to a handler.", "src/router.rs", 7)
+    ]});
+    let p = Arc::new(ScriptedProvider::new([Ok(reply)]).with_id(id));
+    use_provider(&f.root, Some(p.clone() as Arc<dyn Provider>));
+    let q = json!({"question": "how does dispatch route a request?"});
+    let (s, v) = post(&f, "/api/ask", &q).await;
+    assert_eq!(s, 200, "{v}");
+    p.requests()[0].model.clone()
+}
+
+#[tokio::test]
+async fn the_configured_ollama_model_reaches_only_ollama_requests() {
+    assert_eq!(
+        model_asked("ollama", Some("llama3.2")).await.as_deref(),
+        Some("llama3.2")
+    );
+    assert_eq!(model_asked("ollama", None).await, None);
+    assert_eq!(model_asked("claude-code", Some("llama3.2")).await, None);
+}

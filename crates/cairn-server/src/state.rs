@@ -276,6 +276,7 @@ struct Inner {
     repo_root: PathBuf,
     snapshot: RwLock<Arc<Snapshot>>,
     events: broadcast::Sender<Event>,
+    ollama_model: Option<String>,
 }
 
 impl AppState {
@@ -287,8 +288,27 @@ impl AppState {
                 repo_root,
                 snapshot: RwLock::new(Arc::new(snapshot)),
                 events,
+                ollama_model: None,
             }),
         }
+    }
+
+    /// Names the model Ollama is asked for (`[agent] ollama_model` of the
+    /// config). Only requests to Ollama carry it. Call before sharing the state.
+    #[must_use]
+    pub fn with_ollama_model(mut self, model: Option<String>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.ollama_model = model;
+        }
+        self
+    }
+
+    /// The model to ask `provider` for, when the config names one for it.
+    pub fn model_for(&self, provider: &str) -> Option<String> {
+        self.inner
+            .ollama_model
+            .clone()
+            .filter(|_| provider == "ollama")
     }
 
     /// The repository root, as given.
