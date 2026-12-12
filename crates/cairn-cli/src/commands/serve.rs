@@ -125,7 +125,6 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
     for line in super::plan::serve_lines(&plans) {
         eprintln!("{line}");
     }
-    let system = snapshot.roots().is_system();
     let state = AppState::new(repo, snapshot);
     state.set_ollama_model(config.agent.ollama_model.clone());
     let serve_config = ServeConfig {
@@ -143,22 +142,13 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
     let result: Result<()> = runtime.block_on(async move {
         let running = bind(serve_config, state.clone()).await?;
         // Live refresh: keep the handle alive for as long as the server runs.
-        // Without it the app still works, only without automatic refresh.
-        // The watcher follows one repository; a system is served without it
-        // until it can refresh one member at a time.
-        let _watch = if system {
-            eprintln!(
-                "warning: live refresh is off for a system of repositories; \
-                 restart `cairn serve` to see changes"
-            );
-            None
-        } else {
-            match cairn_server::watch::spawn_with(state.clone(), engine, watch_config) {
-                Ok(w) => Some(w),
-                Err(e) => {
-                    eprintln!("warning: live refresh is off: {e}");
-                    None
-                }
+        // Without it the app still works, only without automatic refresh. In
+        // a system it watches every member and refreshes the one that changed.
+        let _watch = match cairn_server::watch::spawn_with(state.clone(), engine, watch_config) {
+            Ok(w) => Some(w),
+            Err(e) => {
+                eprintln!("warning: live refresh is off: {e}");
+                None
             }
         };
         say("Cairn is running. Open this address (it contains your access token):");
