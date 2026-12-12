@@ -2725,9 +2725,6 @@ export interface operations {
                  *     gets `400`. A value that names no repository of `repos` gets
                  *     `400` as well, and so does any value when one repository is
                  *     served, where `repos` is `[]` and the parameter is left out.
-                 *     Until the server compares a repository of a system it does not
-                 *     read `repo`, and answers as if it had not been sent (see "One
-                 *     repository or a system" above).
                  */
                 repo?: string;
                 /**

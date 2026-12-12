@@ -535,6 +535,8 @@ the owner's answer.
 
 ## Open questions for the owner
 
+**Answered on 2026-12-12.** The owner asked Claude to decide, and every default below was taken: code-level dependencies first; `[system]` in the config is the only way to declare a system; a checkpoint may rest on an edge between repositories at a score of 0.8 or more, shown with its confidence; the word is "system"; the gate proves five repositories and 50,000 nodes; progress does not follow a repository into a system.
+
 These are product direction. Each has a default this note assumes; none is
 decided here.
 

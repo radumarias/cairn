@@ -798,6 +798,8 @@ sharing" to name `.cairn/plans/` and `.cairn/team/`.
 
 ## Open questions for the owner
 
+**Answered on 2026-12-12.** The owner asked Claude to decide, and every default below was taken.
+
 Each has the default this note is written to. None blocks TM0; changing an answer
 later changes one task, named beside it.
 
