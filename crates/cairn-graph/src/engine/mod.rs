@@ -5,6 +5,8 @@
 //! variables (and `GRAPHIFY_OUT`, the output directory) is passed, so no
 //! `*_API_KEY` and no other `GRAPHIFY_*` setting reaches it.
 
+#[cfg(windows)]
+mod job;
 pub mod merge;
 mod proc;
 mod run;
@@ -272,7 +274,7 @@ fn scrubbed_command_from(bin: &Path, vars: impl Iterator<Item = (OsString, OsStr
     cmd
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(unix, windows)))]
 pub(crate) mod testutil {
     use std::path::{Path, PathBuf};
 
@@ -288,9 +290,33 @@ pub(crate) mod testutil {
         std::fs::rename(&tmp, &path).unwrap();
         path
     }
+
+    /// Windows: the same shell script as `graphify.sh`, run by Git for
+    /// Windows' `sh` from a `graphify.cmd` that `PATHEXT` lookup finds.
+    /// `CAIRN_TEST_SH` names another `sh.exe`.
+    #[cfg(windows)]
+    pub fn fake_graphify(dir: &Path, body: &str) -> PathBuf {
+        let sh = std::env::var_os("CAIRN_TEST_SH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Git\bin\sh.exe"));
+        assert!(sh.is_file(), "no sh at {}; set CAIRN_TEST_SH", sh.display());
+        std::fs::write(dir.join("graphify.sh"), format!("{body}\n")).unwrap();
+        let tmp = dir.join(".graphify.tmp");
+        std::fs::write(
+            &tmp,
+            format!(
+                "@\"{}\" \"%~dp0graphify.sh\" %*\r\n@exit /b %ERRORLEVEL%\r\n",
+                sh.display()
+            ),
+        )
+        .unwrap();
+        let path = dir.join("graphify.cmd");
+        std::fs::rename(&tmp, &path).unwrap();
+        path
+    }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::testutil::fake_graphify;
     use super::*;
@@ -372,6 +398,8 @@ mod tests {
         );
     }
 
+    // Unix only: the relative path is built by climbing to `/`.
+    #[cfg(unix)]
     #[test]
     fn a_relative_path_is_made_absolute() {
         let dir = tempfile::tempdir().unwrap();
@@ -426,6 +454,8 @@ mod tests {
         );
     }
 
+    // Unix only: Windows has no executable bit to take away.
+    #[cfg(unix)]
     #[test]
     fn non_executable_is_skipped_or_reported() {
         use std::os::unix::fs::PermissionsExt;

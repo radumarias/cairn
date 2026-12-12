@@ -12,7 +12,9 @@
 //!   network, and nothing that carries a credential. In particular no
 //!   `*_API_KEY`, no `*_TOKEN` and no cloud credential variable is passed.
 //! - On Unix the child leads its own process group. When it exits, times
-//!   out, or the call is dropped, the whole group gets `SIGKILL`.
+//!   out, or the call is dropped, the whole group gets `SIGKILL`. On Windows
+//!   the child starts suspended inside its own job object, and the job is
+//!   terminated at the same points (see `job.rs`).
 //! - Calls to one binary run one at a time ([`call_lock`]).
 
 use std::ffi::{OsStr, OsString};
@@ -281,10 +283,15 @@ pub async fn run(inv: Invocation) -> Result<Output, RunError> {
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
+    #[cfg(windows)]
+    cmd.creation_flags(crate::job::CREATE_SUSPENDED);
     let mut child = spawn_retrying(&mut cmd).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => RunError::NotFound,
         _ => RunError::Io(e),
     })?;
+    // On error the suspended child is dropped, and `kill_on_drop` ends it.
+    #[cfg(windows)]
+    contain(&child).map_err(RunError::Io)?;
     let guard = GroupGuard::new(child.id());
     if let Some(mut pipe) = child.stdin.take() {
         let input = inv.stdin;
@@ -301,6 +308,10 @@ pub async fn run(inv: Invocation) -> Result<Output, RunError> {
         if let Some(pid) = child.id() {
             leader_exited(pid).await.map_err(RunError::Io)?;
         }
+        // Windows: the job is held by handle, so no id can be reused; wait
+        // for the child, then end what it left in the job.
+        #[cfg(windows)]
+        child.wait().await.map_err(RunError::Io)?;
         // The child has exited but is not reaped yet, so its process group id
         // cannot have been reused: end whatever it left in the group.
         drop(guard);
@@ -410,8 +421,8 @@ pub fn kill_running() {
 
 /// Kills the child's whole process group when dropped: after the child
 /// exits, on timeout, on an I/O error, or when the caller drops the call.
-/// `kill_on_drop` covers the child itself, and is all there is on non-Unix
-/// systems.
+/// `kill_on_drop` covers the child itself, and is all there is on systems
+/// other than Unix and Windows.
 struct GroupGuard(Option<u32>);
 
 impl GroupGuard {
@@ -448,7 +459,37 @@ fn kill_group(pgid: u32) {
     }
 }
 
-#[cfg(not(unix))]
+/// Job objects of calls still running, by the pid of the child that started
+/// each. A job is removed when it is terminated, so no pid outlives its job.
+#[cfg(windows)]
+static JOBS: std::sync::Mutex<Vec<(u32, crate::job::Job)>> = std::sync::Mutex::new(Vec::new());
+
+/// Puts the suspended `child` in a new job object, then lets it run.
+#[cfg(windows)]
+fn contain(child: &tokio::process::Child) -> std::io::Result<()> {
+    let (Some(pid), Some(handle)) = (child.id(), child.raw_handle()) else {
+        return Err(std::io::Error::other("the agent exited before it started"));
+    };
+    let job = crate::job::Job::contain(handle, pid)?;
+    JOBS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((pid, job));
+    Ok(())
+}
+
+/// Terminates the job of the child whose pid is `pid`: the child and every
+/// process it started.
+#[cfg(windows)]
+fn kill_group(pid: u32) {
+    let mut jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = jobs.iter().position(|(p, _)| *p == pid) {
+        let (_, job) = jobs.swap_remove(i);
+        drop(jobs);
+        job.terminate();
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn kill_group(_pgid: u32) {}
 
 /// One lock per CLI binary, shared by the whole process, so calls to one

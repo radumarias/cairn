@@ -216,7 +216,28 @@ fn assert_tree_dead(fake: &Fake) {
     panic!("grandchild {pid} of the timed-out call is still running");
 }
 
-#[cfg(not(unix))]
+/// Windows: the job object took the grandchild with it. `tasklist` names a
+/// live process by pid; a dead one gives no row.
+#[cfg(windows)]
+fn assert_tree_dead(fake: &Fake) {
+    let calls = fake.calls();
+    let pid = calls[0]["grandchild"].as_u64().expect("grandchild pid");
+    let row = format!("\"{pid}\"");
+    for _ in 0..250 {
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "tasklist failed: {out:?}");
+        if !String::from_utf8_lossy(&out.stdout).contains(&row) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("grandchild {pid} of the timed-out call is still running");
+}
+
+#[cfg(not(any(unix, windows)))]
 fn assert_tree_dead(_fake: &Fake) {}
 
 #[tokio::test]

@@ -4,6 +4,8 @@ pub mod ask;
 pub mod domain;
 pub mod narration;
 pub mod rerank;
+#[cfg(test)]
+mod testutil;
 
 #[cfg(test)]
 mod tests {

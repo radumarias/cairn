@@ -173,10 +173,9 @@ fn step_area_and_path_intro_inputs_cite_real_code() {
 
 /// A stand-in for `claude` that discards the prompt, keeps a copy of it, and
 /// prints a recorded Claude Code envelope whose `structured_output` is
-/// `answer`. Unix only: it is a shell script.
-#[cfg(unix)]
+/// `answer`: a shell script (run by Git for Windows' `sh` on Windows).
+#[cfg(any(unix, windows))]
 fn fake_claude(dir: &Path, answer: &serde_json::Value) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let envelope = serde_json::json!({
         "type": "result",
         "subtype": "success",
@@ -194,15 +193,10 @@ fn fake_claude(dir: &Path, answer: &serde_json::Value) -> PathBuf {
          echo unexpected >&2; exit 2\n",
         d = dir.display()
     );
-    let bin = dir.join("claude");
-    let tmp = dir.join("claude.tmp");
-    std::fs::write(&tmp, script).unwrap();
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::rename(&tmp, &bin).unwrap();
-    bin
+    write_script(dir, "claude", &script)
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[tokio::test]
 async fn a_fabricated_citation_from_the_agent_is_dropped() {
     use cairn_agent::{ClaudeCode, Provider};
@@ -257,4 +251,39 @@ async fn a_fabricated_citation_from_the_agent_is_dropped() {
     let again = narrator.narrate(&input, ReaderLevel::Beginner).await;
     assert_eq!(again.narration(), Some(narration));
     assert!(!bin_dir.path().join("stdin.txt").exists());
+}
+
+/// Writes `script` as an executable named `name` in `dir` and returns its
+/// path: a `/bin/sh` script, written under a temporary name, made executable,
+/// then renamed.
+#[cfg(unix)]
+fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::write(&tmp, script).unwrap();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = dir.join(name);
+    std::fs::rename(&tmp, &bin).unwrap();
+    bin
+}
+
+/// Windows: the same script as `<name>.sh`, run by Git for Windows' `sh`
+/// from a `<name>.cmd` that `PATHEXT` lookup finds. `CAIRN_TEST_SH` names
+/// another `sh.exe`.
+#[cfg(windows)]
+fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
+    let sh = std::env::var_os("CAIRN_TEST_SH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Git\bin\sh.exe"));
+    assert!(sh.is_file(), "no sh at {}; set CAIRN_TEST_SH", sh.display());
+    std::fs::write(dir.join(format!("{name}.sh")), script).unwrap();
+    let tmp = dir.join(format!("{name}.tmp"));
+    let cmd = format!(
+        "@\"{}\" \"%~dp0{name}.sh\" %*\r\n@exit /b %ERRORLEVEL%\r\n",
+        sh.display()
+    );
+    std::fs::write(&tmp, cmd).unwrap();
+    let bin = dir.join(format!("{name}.cmd"));
+    std::fs::rename(&tmp, &bin).unwrap();
+    bin
 }
