@@ -388,18 +388,16 @@ Limits worth knowing:
   can be pinned; `cairn plan pin` says so.
 - A hash is compared across machines here (a lead's pin against a newcomer's
   checkout; an exported record against a lead's checkout), as the bundle already
-  does for narrations. `cairn-enrich` hashes the bytes of a span's lines without
-  normalising line endings, so **a checkout with CRLF endings sees every pin as
-  outdated**. Checked by the gate on 2026-12-11 (graphify 0.9.128): the example
-  plan pinned and committed in an LF checkout of rust-notes passes
-  `cairn plan check --strict`; a `git clone -c core.autocrlf=true` of that
-  commit reports both pinned notes as written for an earlier version, and
-  `--strict` exits 1. Progress compares the same hash, so an imported record
-  and the team view count every step with code as changed between the two
-  kinds of checkout, and a baked lesson reads as stale. A team that mixes them
-  should set `* text=auto eol=lf` in `.gitattributes` until
-  [#187](https://github.com/radumarias/cairn/issues/187) (normalise the line
-  endings before hashing) is decided. The plan file itself reads the same with
+  does for narrations. The gate found on 2026-12-11 (graphify 0.9.128) that
+  `cairn-enrich` hashed the bytes of a span's lines, so a `git clone -c
+  core.autocrlf=true` of an LF commit saw every pin as outdated and `--strict`
+  exited 1. Since [#187](https://github.com/radumarias/cairn/issues/187)
+  enrichment reads each CRLF as LF before hashing, so both checkouts give the
+  same `content_hash`; the experiment now exits 0. Text with no CRLF hashes as
+  before, so nothing stored from an LF checkout changes; pins and progress
+  stored in a CRLF checkout by an earlier build read as outdated once there,
+  until pinned or read again. Narrations were never affected: their input
+  already strips `\r` from each line. The plan file itself reads the same with
   either ending, and `cairn plan pin` keeps CRLF in a file whose every line ends
   in CRLF.
 - Generated paths, and so included steps, are the same on two machines only for

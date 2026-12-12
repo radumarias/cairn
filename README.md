@@ -76,6 +76,8 @@ A lead can give newcomers an onboarding plan as files in the repository. There i
 
 `cairn plan check` prints `<file>:<line>: <message>` for each problem and exits 1 when a plan is unreadable or points at code that is not there, so a team can run it in CI. An outdated note is a warning; `--strict` makes it fail too. `cairn bake` and `cairn serve` report problems in plans and carry on.
 
+Checkouts with LF and with CRLF line endings (Git for Windows' `core.autocrlf=true`) see the same code: a pin, an exported record and a baked lesson made in one stay current in the other. Before this was so, a CRLF checkout hashed code differently. **Upgrading from such a version, in a CRLF checkout only:** pins written there read as outdated once (`cairn plan check` warns; run `cairn plan pin <plan> <step id>...` to confirm them again), and progress stored there shows its steps with code as changed once, until each is read again. Records from LF checkouts are not affected.
+
 If the repository's `.gitignore` has the line `.cairn/`, change it to `.cairn/*` and add `!.cairn/plans/` and `!.cairn/bundle/` below it: git cannot re-include a file under an ignored directory. `.cairn/team/` is kept out of git once `cairn serve` has run.
 
 A lead with an agent can fill the bundle with the lesson of every plan step in one go: `cairn bake --narrate-plans` first asks the agent, one call at a time, for each step that has code and no current lesson in the cache, prints how many it will ask for, and stops at the first usage limit the agent reports, baking what it has. Those calls count against your agent subscription, which is why it is a flag; a second run asks only for the lessons still missing. With no agent ready it says so and bakes what the cache holds.

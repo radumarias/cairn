@@ -436,13 +436,26 @@ impl<'a> LineIndex<'a> {
     }
 }
 
-/// A hash of `text`: BLAKE3, the first 16 bytes in hex. Opaque.
+/// A hash of `text`: BLAKE3 over the text with each CRLF read as LF, the
+/// first 16 bytes in hex. Opaque.
 ///
 /// The text is the span's whole lines, as the contract defines `content_hash`,
 /// so other text on the first or last line (a trailing comment) counts too.
+/// The hash is compared across machines (a lead's pin, an exported progress
+/// record), so the same commit checked out with LF and with CRLF endings
+/// (`core.autocrlf=true`) must give the same hash. Text with no CRLF hashes
+/// exactly its bytes, as before; a lone `\r` is text and is kept.
 fn content_hash(text: &str) -> String {
-    let hash = blake3::hash(text.as_bytes());
-    hash.as_bytes()[..16]
+    let mut hasher = blake3::Hasher::new();
+    let mut lines = text.split("\r\n");
+    if let Some(first) = lines.next() {
+        hasher.update(first.as_bytes());
+    }
+    for line in lines {
+        hasher.update(b"\n");
+        hasher.update(line.as_bytes());
+    }
+    hasher.finalize().as_bytes()[..16]
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
@@ -733,5 +746,40 @@ mod tests {
         assert_eq!(h.len(), 32);
         assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(h, content_hash("fn b() {}\n"));
+    }
+
+    #[test]
+    fn content_hash_reads_crlf_as_lf() {
+        let lf = "/// Doc.\nfn a() {\n    b();\n}\n";
+        let crlf = lf.replace('\n', "\r\n");
+        assert_eq!(content_hash(&crlf), content_hash(lf));
+        // Mixed endings, and a last line with no ending.
+        assert_eq!(content_hash("a\r\nb\nc"), content_hash("a\nb\nc"));
+        // Text with no CRLF hashes its bytes, so hashes stored before this
+        // rule from LF checkouts still match.
+        let old = |t: &str| -> String {
+            blake3::hash(t.as_bytes()).as_bytes()[..16]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        assert_eq!(content_hash(lf), old(lf));
+        assert_eq!(content_hash(""), old(""));
+        // A lone CR is text, not a line ending.
+        assert_ne!(content_hash("a\rb"), content_hash("a\nb"));
+        assert_ne!(content_hash("a\rb"), content_hash("ab"));
+        assert_ne!(content_hash("a\r\r\nb"), content_hash("a\nb"));
+    }
+
+    #[test]
+    fn crlf_spans_slice_and_hash_like_lf() {
+        let lf = "fn a() {}\n\nfn b() {\n    1\n}\n";
+        let crlf = lf.replace('\n', "\r\n");
+        let (l, c) = (LineIndex::new(lf), LineIndex::new(&crlf));
+        assert_eq!(l.count(), c.count());
+        for (start, end) in [(1, 1), (3, 5), (1, 5), (5, 9)] {
+            let span = Span { start, end };
+            assert_eq!(content_hash(c.text(span)), content_hash(l.text(span)));
+        }
     }
 }
