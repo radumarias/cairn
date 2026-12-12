@@ -392,10 +392,12 @@ with a recorded fixture before relying on it, and must confirm the smallest
 Codex CLI ([non-interactive mode](https://developers.openai.com/codex/noninteractive),
 [command reference](https://learn.chatgpt.com/docs/developer-commands?surface=cli)),
 Gemini CLI ([headless mode](https://geminicli.com/docs/cli/headless/)) and Ollama
-(local HTTP on `127.0.0.1:11434`) follow the same trait. Only the Codex flags are
-verified so far; the other adapter tasks start by reading their linked page.
+(local HTTP on `127.0.0.1:11434`) follow the same trait. The Codex flags are
+checked against its documentation; the other adapter tasks start by reading their linked page.
 
-Codex, verified 2026-12-12: the login check is `codex login status`, which exits 0
+Codex, checked against the documentation on 2026-12-12 (no real binary yet, so the
+signed-out exit code, error texts and effort values are unconfirmed and the
+fixtures are written, not recorded): the login check is `codex login status`, which exits 0
 when logged in. A call is `codex exec --json --ephemeral --skip-git-repo-check
 --sandbox=read-only --output-schema=<file> [--model=<m>] [-c
 model_reasoning_effort="<e>"] -` with the prompt on stdin. `--json` prints JSON

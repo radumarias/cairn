@@ -155,9 +155,12 @@ impl Codex {
                 found.status = Status::Ready;
                 found.auth_method = auth_method(&out);
             }
-            Some(_) => {
+            Some(_) if signed_out_text(&out) => {
                 found.status = Status::NotSignedIn;
                 found.detail = Some("Run `codex login`; Cairn uses that login.".into());
+            }
+            Some(_) => {
+                found.detail = Some(format!("`codex login status` failed: {}", cli_text(&out)));
             }
             None => {
                 found.detail = Some("`codex login status` was ended by a signal.".into());
@@ -312,8 +315,14 @@ fn valid_model(model: &str) -> bool {
 fn version_of(text: &str) -> Option<String> {
     text.split_whitespace()
         .find(|w| w.starts_with(|c: char| c.is_ascii_digit()))
-        .or_else(|| text.split_whitespace().last())
         .map(str::to_owned)
+}
+
+/// Whether `codex login status` said the developer is signed out, and did
+/// not fail for another reason (an older CLI without the subcommand).
+fn signed_out_text(out: &Output) -> bool {
+    let text = format!("{} {}", out.stdout, out.stderr).to_ascii_lowercase();
+    text.contains("not logged in") || text.contains("logged out")
 }
 
 /// How the developer signed in, from the words of `codex login status`.
@@ -332,7 +341,11 @@ fn auth_method(out: &Output) -> Option<String> {
 #[derive(Debug, Default, PartialEq)]
 struct Events {
     answer: Option<String>,
+    /// Text of `turn.failed`: the turn did not finish.
     failure: Option<String>,
+    /// Text of the last `error` event; Codex also sends non-fatal ones
+    /// (reconnect notices), so on its own it does not fail a call.
+    error: Option<String>,
     completed: bool,
 }
 
@@ -356,10 +369,9 @@ fn read_events(stdout: &str) -> Events {
                 let message = event["error"]["message"].as_str().unwrap_or("turn failed");
                 events.failure = Some(message.to_owned());
             }
-            // `turn.failed` follows with the same text; keep the first.
-            Some("error") if events.failure.is_none() => {
+            Some("error") => {
                 let message = event["message"].as_str().unwrap_or("error");
-                events.failure = Some(message.to_owned());
+                events.error = Some(message.to_owned());
             }
             _ => {}
         }
@@ -374,7 +386,7 @@ fn parse_call(out: &Output, model: Option<&str>) -> Result<Response, AgentError>
         return Err(failure(message));
     }
     if !out.success() {
-        return Err(failure(&cli_text(out)));
+        return Err(failure(&events.error.unwrap_or_else(|| cli_text(out))));
     }
     let Some(answer) = events.answer.filter(|_| events.completed) else {
         return Err(AgentError::BadOutput {
@@ -549,6 +561,23 @@ mod tests {
     }
 
     #[test]
+    fn a_non_fatal_error_event_does_not_fail_a_finished_call() {
+        let with_notice = format!(
+            "{}\n{SUCCESS}",
+            r#"{"type":"error","message":"Reconnecting... 1/5"}"#
+        );
+        assert!(parse_call(&out(0, &with_notice, ""), None).is_ok());
+        let notice_then_limit = format!(
+            "{}\n{LIMIT}",
+            r#"{"type":"error","message":"Reconnecting... 1/5"}"#
+        );
+        assert!(matches!(
+            parse_call(&out(1, &notice_then_limit, ""), None),
+            Err(AgentError::LimitReached { .. })
+        ));
+    }
+
+    #[test]
     fn bad_output() {
         let no_answer = r#"{"type":"turn.started"}
 {"type":"turn.completed"}"#;
@@ -578,6 +607,7 @@ mod tests {
     fn versions() {
         assert_eq!(version_of("codex-cli 0.1.2\n").as_deref(), Some("0.1.2"));
         assert_eq!(version_of("0.9.0").as_deref(), Some("0.9.0"));
+        assert_eq!(version_of("codex-cli dev"), None);
     }
 
     #[test]
@@ -671,6 +701,11 @@ esac
         let d = fake.provider().detect().await;
         assert_eq!(d.status, Status::NotSignedIn);
         assert!(d.detail.unwrap().contains("codex login"));
+
+        let fake = Fake::new("echo 'unrecognized subcommand' >&2; exit 2", "", 0);
+        let d = fake.provider().detect().await;
+        assert_eq!(d.status, Status::Error);
+        assert!(d.detail.unwrap().contains("unrecognized subcommand"));
     }
 
     #[tokio::test]
