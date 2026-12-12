@@ -22,21 +22,15 @@ export function repositoryColor(index: number): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
 
-// The legend names the repositories of the frame last prepared.
-let shown: { label: string; color: string }[] = [];
-
 export default defineOverlay({
   id: "repository",
   label: "Repository",
   description: "Colours nodes by the repository of the system they lie in.",
   systemOnly: true,
-  get legend() {
-    return shown;
-  },
-  prepare(frame: Frame) {
+  legendFor(frame: Frame) {
     const seen = new Map<number, string>();
     for (const i of frame.items) if (i.repo) seen.set(i.repo.index, i.repo.name);
-    shown = [...seen].sort((a, b) => a[0] - b[0]).map(([index, label]) => ({ label, color: repositoryColor(index) }));
+    return [...seen].sort((a, b) => a[0] - b[0]).map(([index, label]) => ({ label, color: repositoryColor(index) }));
   },
   node: (item) => (item.repo ? { color: repositoryColor(item.repo.index) } : {}),
 });

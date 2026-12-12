@@ -71,9 +71,9 @@ class DiffMode {
     this.loading = true;
     this.error = null;
     try {
-      const repo = await get("/api/repo").catch(() => null);
+      const repo = await get("/api/repo");
       if (run !== this.#run || !this.on) return;
-      const system = repo !== null && isSystem(repo);
+      const system = isSystem(repo);
       this.repos = system ? repo.repos!.map((r) => r.name) : [];
       if (this.repo !== null && !this.repos.includes(this.repo)) this.repo = null;
       this.#remove?.();

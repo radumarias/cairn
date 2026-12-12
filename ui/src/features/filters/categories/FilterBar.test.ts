@@ -45,6 +45,10 @@ describe("FilterBar", () => {
     it("counts the repository when it is the scope", async () => {
       expect(await scopeAsked(crumbs)).toEqual(["repo:core"]);
     });
+    it("counts the repository of an area", async () => {
+      const area = { id: "area:x", level: "area", label: "x", node: null } as const;
+      expect(await scopeAsked([...crumbs, area] as never)).toEqual(["repo:core"]);
+    });
     it("counts everything for the system item", async () => {
       expect(await scopeAsked(crumbs.slice(0, 1))).toEqual([undefined]);
     });

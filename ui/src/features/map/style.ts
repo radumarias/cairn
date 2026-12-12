@@ -33,6 +33,8 @@ export interface Overlay {
   label: string;
   description: string;
   legend?: { label: string; color: string; shape?: EdgeShape; arrow?: boolean }[];
+  /** A legend that depends on the frame on screen; it replaces `legend`. */
+  legendFor?(frame: Frame): { label: string; color: string; shape?: EdgeShape; arrow?: boolean }[];
   /** Called before a frame is styled with this overlay on; load what the hooks need here. */
   prepare?(frame: Frame): void | Promise<void>;
   node?(item: MapItem, base: NodeStyle, frame: Frame): Partial<NodeStyle> | void;

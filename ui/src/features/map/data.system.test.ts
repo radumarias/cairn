@@ -93,12 +93,11 @@ describe("MapData in a system", () => {
   it("colours nodes by repository through the overlay, with token colours", async () => {
     const d = new MapData(api());
     const f = await d.frame(null);
-    await repository.prepare!(f);
     const s = styleFrame(f, { selected: null, overlays: [repository], areaColor: (a) => d.colorOf(a) });
     expect(s.nodes.get("repo:cli")!.color).toBe(repositoryColor(0));
     expect(s.nodes.get("repo:core")!.color).toBe(repositoryColor(1));
     expect(repositoryColor(0)).not.toBe(repositoryColor(1));
-    expect(repository.legend!.map((l) => l.label)).toEqual(["cli", "core"]);
+    expect(repository.legendFor!(f).map((l) => l.label)).toEqual(["cli", "core"]);
     expect(repository.systemOnly).toBe(true);
   });
 });

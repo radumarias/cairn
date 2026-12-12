@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { isSystem } from "../../lib/workspace/repos";
-import { MapData, httpApi, type Crumb, type MapApi } from "./data";
+  import { MapData, httpApi, type Crumb, type MapApi } from "./data";
   import { LEVELS, relationCounts, type Frame, type MapItem } from "./model";
   import { overlays as registeredOverlays } from "./overlay-registry";
   import { sigmaRenderer, type MapRenderer, type RendererFactory, type ScreenPoint } from "./renderer";
@@ -371,9 +371,10 @@ import { MapData, httpApi, type Crumb, type MapApi } from "./data";
           <p class="muted note">This level has many uncertain edges, so they are drawn straight rather than curved.</p>
         {/if}
         {#each activeOverlays as o (o.id)}
-          {#if o.legend}
+          {@const legend = (frame && o.legendFor?.(frame)) || o.legend}
+          {#if legend?.length}
             <div class="legend" aria-label="{o.label} legend">
-              {#each o.legend as l (l.label)}
+              {#each legend as l (l.label)}
                 <span>
                   <svg class="swatch" viewBox="0 0 24 10" aria-hidden="true">
                     <path
