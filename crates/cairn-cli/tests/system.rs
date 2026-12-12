@@ -53,7 +53,7 @@ impl Fx {
         let base = PathBuf::from(base.strip_prefix(r"\\?\").unwrap_or(&base));
         let home = base.join("home");
         let core = home.join("lib-dir");
-        let cli = base.join("elsewhere/app-dir");
+        let cli = base.join("elsewhere").join("app-dir");
         copy_dir(&fixtures().join("repos/system-notes/notes-core"), &core);
         copy_dir(&fixtures().join("repos/system-notes/notes-cli"), &cli);
         std::fs::write(
@@ -261,7 +261,7 @@ fn bake_writes_the_systems_bundle() {
     let fx = Fx::new();
     let (code, out, err) = fx.run(&["bake"]);
     assert_eq!(code, Some(0), "{out}{err}");
-    let bundle = fx.home.join(".cairn/bundle");
+    let bundle = fx.home.join(".cairn").join("bundle");
     assert!(bundle.is_dir(), "{out}");
     assert!(
         out.contains(&format!("bundle: {}", bundle.display())),
