@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 
 use super::proc::{RunError, run_capture};
 use super::run::{GraphOutcome, extract, out_dir, update};
-use super::{Engine, OUT_ENV, scrubbed_command};
+use super::{Engine, OUT_ENV, scrubbed_command, without_verbatim};
 use crate::load::SUPPORTED_SCHEMA_VERSION;
 
 /// Where the derived files live, relative to the home directory.
@@ -242,6 +242,10 @@ fn build(
         .flatten()
         .collect();
 
+    // Checked as canonical above; the paths Cairn writes under, shows and
+    // hands graphify as a working directory drop the `\\?\` prefix Windows
+    // adds (extract and update strip the member roots themselves).
+    let home = without_verbatim(home);
     let derived = home.join(DERIVED_DIR);
     std::fs::create_dir_all(&derived).map_err(|e| write_error(DERIVED_DIR, &e))?;
     write_if_changed(&derived.join(".gitignore"), GITIGNORE.as_bytes())?;
@@ -288,8 +292,8 @@ fn build(
             .zip(ran)
             .map(|(((m, root), out_dir), ran)| MemberGraph {
                 name: m.name,
-                root,
-                out_dir,
+                root: without_verbatim(root),
+                out_dir: without_verbatim(out_dir),
                 ran,
             })
             .collect(),
@@ -699,13 +703,13 @@ fn content_hash(bytes: &[u8]) -> String {
     format!("fnv1a128:{hash:032x}")
 }
 
-// Unix only: these tests compare inodes and plant symbolic links.
-#[cfg(all(test, unix))]
+// These run on Windows too, with the fake graphify of `testutil`; the two
+// that plant a directory link need the privilege to create one there.
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::super::{DEFAULT_TIMEOUT, Version, detect_at, testutil::fake_graphify};
     use super::*;
     use std::collections::HashSet;
-    use std::os::unix::fs::MetadataExt;
 
     /// A fake graphify that logs every command but `--version` to `log`.
     /// `extract` writes a small graph; `update` changes nothing; `merge-graphs`
@@ -713,11 +717,12 @@ mod tests {
     fn script(log: &Path) -> String {
         format!(
             r#"log='{}'
+d=$(printf '%s' "$2" | tr '\\' /)
 case "$1" in
   --version) echo "graphify 0.9.128" ;;
-  extract) echo "extract $2 $3" >> "$log"; mkdir -p "$2/graphify-out"
-    printf '{{"graph":{{"schema_version":1,"graphify_version":"0.9.128"}},"nodes":[{{"id":"%s"}}],"links":[]}}' "$(basename "$2")" > "$2/graphify-out/graph.json" ;;
-  update) echo "update $2" >> "$log" ;;
+  extract) echo "extract $d $3" >> "$log"; mkdir -p "$d/graphify-out"
+    printf '{{"graph":{{"schema_version":1,"graphify_version":"0.9.128"}},"nodes":[{{"id":"%s"}}],"links":[]}}' "$(basename "$d")" > "$d/graphify-out/graph.json" ;;
+  update) echo "update $d" >> "$log" ;;
   merge-graphs) shift; echo "merge-graphs $*" >> "$log"
     if [ -e FAIL_MERGE ]; then echo "merge broke" >&2; exit 2; fi
     out=""; prev=""; for a in "$@"; do [ "$prev" = --out ] && out="$a"; prev="$a"; done
@@ -782,9 +787,11 @@ esac"#,
         fn take_log(&self) -> Vec<String> {
             let text = std::fs::read_to_string(&self.log).unwrap_or_default();
             let _ = std::fs::remove_file(&self.log);
-            let tmp = self._tmp.path().canonicalize().unwrap();
+            let tmp = without_verbatim(self._tmp.path().canonicalize().unwrap());
+            // Forward slashes on every platform.
+            let tmp = tmp.to_str().unwrap().replace('\\', "/");
             text.lines()
-                .map(|l| l.replace(tmp.to_str().unwrap(), "$T"))
+                .map(|l| l.replace('\\', "/").replace(&tmp, "$T"))
                 .collect()
         }
 
@@ -813,6 +820,14 @@ esac"#,
         )
     }
 
+    /// A symbolic link at `link` to the directory `target`.
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    }
+
     fn read(path: &Path) -> Vec<u8> {
         std::fs::read(path).unwrap()
     }
@@ -834,8 +849,16 @@ esac"#,
         // Built from the canonical home (macOS: /var is /private/var).
         assert_eq!(
             merged.graph,
-            fx.system.merged_graph().canonicalize().unwrap()
+            without_verbatim(fx.system.merged_graph().canonicalize().unwrap())
         );
+        for p in merged
+            .members
+            .iter()
+            .flat_map(|m| [&m.root, &m.out_dir])
+            .chain([&merged.graph])
+        {
+            assert!(!p.to_string_lossy().starts_with(r"\\?\"), "{p:?}");
+        }
         assert!(merged.graph.is_file());
         assert!(!fx.derived(NEXT_MERGED).exists());
         let names: Vec<_> = merged.members.iter().map(|m| m.name.as_str()).collect();
@@ -883,22 +906,23 @@ esac"#,
     fn changing_one_graph_restages_that_one_and_merges() {
         let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
         fx.run().unwrap();
-        let alpha_ino = std::fs::metadata(fx.staged("alpha")).unwrap().ino();
-        let zeta_ino = std::fs::metadata(fx.staged("zeta")).unwrap().ino();
+        // A second name for each staged file: writing through it reaches the
+        // staged path only while that path is still the same file.
+        let alpha_link = fx._tmp.path().join("alpha.link");
+        let zeta_link = fx._tmp.path().join("zeta.link");
+        std::fs::hard_link(fx.staged("alpha"), &alpha_link).unwrap();
+        std::fs::hard_link(fx.staged("zeta"), &zeta_link).unwrap();
         fx.set_graph("zeta", &graph("changed"));
         fx.take_log();
         assert!(fx.run().unwrap().merged);
         assert_eq!(fx.take_log().last().unwrap(), MERGE_ARGS);
         assert_eq!(read(&fx.staged("zeta")), graph("changed").as_bytes());
-        // A staged copy is replaced by a rename, so an untouched one keeps its inode.
-        assert_eq!(
-            std::fs::metadata(fx.staged("alpha")).unwrap().ino(),
-            alpha_ino
-        );
-        assert_ne!(
-            std::fs::metadata(fx.staged("zeta")).unwrap().ino(),
-            zeta_ino
-        );
+        // A staged copy is replaced by a rename, so an untouched one stays
+        // the same file and a changed one does not.
+        std::fs::write(&alpha_link, "marker").unwrap();
+        std::fs::write(&zeta_link, "marker").unwrap();
+        assert_eq!(read(&fx.staged("alpha")), b"marker");
+        assert_eq!(read(&fx.staged("zeta")), graph("changed").as_bytes());
     }
 
     #[test]
@@ -1036,8 +1060,7 @@ esac"#,
         let elsewhere = fx._tmp.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
         std::fs::write(elsewhere.join("graph.json"), graph("z")).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, fx.member("zeta").root.join("graphify-out"))
-            .unwrap();
+        link_dir(&elsewhere, &fx.member("zeta").root.join("graphify-out"));
         let err = fx.run().unwrap_err();
         assert!(err.to_string().contains("repository `zeta`"), "{err}");
         assert!(err.to_string().contains("outside"), "{err}");
@@ -1079,7 +1102,7 @@ esac"#,
         let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
         let elsewhere = fx._tmp.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, fx.member("zeta").root.join("build")).unwrap();
+        link_dir(&elsewhere, &fx.member("zeta").root.join("build"));
         let out = Some(OsStr::new("build/graph"));
         let err = build(&fx.engine, &fx.system, None, out, DEFAULT_TIMEOUT).unwrap_err();
         assert!(err.to_string().contains("repository `zeta`"), "{err}");
@@ -1225,7 +1248,7 @@ esac"#,
     #[test]
     fn shown_paths_start_at_cairn() {
         assert_eq!(
-            shown(Path::new("/home/u/sys/.cairn/system/inputs.json")),
+            shown(Path::new("/home/u/sys/.cairn/system/inputs.json")).replace('\\', "/"),
             ".cairn/system/inputs.json"
         );
     }
