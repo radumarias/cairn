@@ -1,6 +1,11 @@
 //! `getDiff`: the nodes that changed since a git revision and their blast
 //! radius. Git runs as a child process with a fixed argument list and no
 //! shell; no agent is involved.
+//!
+//! In a system each member has a git history of its own: `repo` names the
+//! member, git runs in its directory, and the paths git gives are read as
+//! `<name>/<path>`, the way the system's graph names files. The blast radius
+//! may reach into the other members.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -29,6 +34,7 @@ pub fn router() -> Router<AppState> {
 #[derive(Deserialize)]
 struct DiffQuery {
     base: Option<String>,
+    repo: Option<String>,
 }
 
 async fn get_diff(
@@ -36,20 +42,37 @@ async fn get_diff(
     query: Result<Query<DiffQuery>, QueryRejection>,
 ) -> ApiResult<DiffOverlay> {
     // A query that does not parse is an `invalid_request` `ErrorBody`, as on every other route.
-    let base = query
-        .map_err(|e| Error::InvalidRequest(e.body_text()))?
-        .0
-        .base;
+    let DiffQuery { base, repo } = query.map_err(|e| Error::InvalidRequest(e.body_text()))?.0;
     if let Some(b) = &base
         && (b.is_empty() || b.starts_with('-') || b.contains('\0'))
     {
         return Err(Error::InvalidRequest("base is not a git revision".into()).into());
     }
     let snap = state.snapshot();
-    let root = state.repo_root().to_owned();
-    let overlay = tokio::task::spawn_blocking(move || overlay(&root, &snap, base.as_deref()))
-        .await
-        .map_err(|e| Error::Internal(e.to_string()))??;
+    // The directory git runs in, and the member whose name prefixes its paths.
+    let (root, member) = if snap.roots().is_system() {
+        let name = repo.ok_or_else(|| {
+            Error::InvalidRequest("repo is required: name the repository to compare".into())
+        })?;
+        // The value is not shown: it may be any text.
+        let root = snap.roots().root_of(&name).ok_or_else(|| {
+            Error::InvalidRequest("repo names no repository of this system".into())
+        })?;
+        (root.to_owned(), Some(name))
+    } else {
+        if repo.is_some() {
+            return Err(Error::InvalidRequest(
+                "repo is only read when a system of repositories is served".into(),
+            )
+            .into());
+        }
+        (state.repo_root().to_owned(), None)
+    };
+    let overlay = tokio::task::spawn_blocking(move || {
+        overlay(&root, member.as_deref(), &snap, base.as_deref())
+    })
+    .await
+    .map_err(|e| Error::Internal(e.to_string()))??;
     Ok(Json(overlay))
 }
 
@@ -61,8 +84,15 @@ struct Changes {
     whole: HashSet<String>,
 }
 
-fn overlay(root: &Path, snap: &Snapshot, base: Option<&str>) -> Result<DiffOverlay, ApiError> {
-    let Some((base, changes)) = changes(root, base)? else {
+/// The overlay of the work tree at `root`. In a system `member` is the name
+/// of the repository at `root`, and the changes are lifted to its files.
+fn overlay(
+    root: &Path,
+    member: Option<&str>,
+    snap: &Snapshot,
+    base: Option<&str>,
+) -> Result<DiffOverlay, ApiError> {
+    let Some((base, mut changes)) = changes(root, base)? else {
         return Ok(DiffOverlay {
             status: DiffStatus::GitRequired,
             base: None,
@@ -73,7 +103,21 @@ fn overlay(root: &Path, snap: &Snapshot, base: Option<&str>) -> Result<DiffOverl
             nodes: vec![],
         });
     };
+    if let Some(name) = member {
+        changes = changes.in_member(name);
+    }
     Ok(build(snap, base, &changes))
+}
+
+impl Changes {
+    /// The same changes with each path as the system names it: `<name>/<path>`.
+    fn in_member(self, name: &str) -> Self {
+        let lift = |p: String| format!("{name}/{p}");
+        Self {
+            hunks: self.hunks.into_iter().map(|(p, h)| (lift(p), h)).collect(),
+            whole: self.whole.into_iter().map(lift).collect(),
+        }
+    }
 }
 
 fn build(snap: &Snapshot, base: String, changes: &Changes) -> DiffOverlay {
@@ -112,10 +156,22 @@ fn build(snap: &Snapshot, base: String, changes: &Changes) -> DiffOverlay {
 
     // Blast radius: everything that reaches a changed node over an edge that is
     // not containment, nearest first. One breadth-first walk from all changed
-    // nodes at once, over the same edges `query::affected` follows.
+    // nodes at once. Unlike `query::affected` it skips two kinds of edge. One
+    // with no direction (`same_type_as`) says two things are alike, not that
+    // one depends on the other, so it is not followed either way. And in a
+    // system the walk does not pass through an external node: graphify
+    // shares one stub among all members, so it would join unrelated
+    // repositories.
     let graph = snap.graph();
+    let system = snap.roots().is_system();
+    let external =
+        |id: &NodeId| system && snap.node(id).is_some_and(|n| n.kind == NodeKind::External);
     let mut callers: HashMap<&NodeId, Vec<&NodeId>> = HashMap::new();
-    for e in graph.edges().filter(|e| !e.relation.is_containment()) {
+    for e in graph
+        .edges()
+        .filter(|e| !e.relation.is_containment() && !e.relation.is_undirected())
+        .filter(|e| !external(&e.source))
+    {
         callers.entry(&e.target).or_default().push(&e.source);
     }
     let mut seen: HashSet<&NodeId> = changed.iter().collect();

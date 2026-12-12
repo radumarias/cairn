@@ -331,13 +331,6 @@ fn serve_answers_over_the_system() {
     let url = rx
         .recv_timeout(std::time::Duration::from_secs(60))
         .expect("no URL printed");
-    let warning = erx
-        .recv_timeout(std::time::Duration::from_secs(30))
-        .expect("no word on live refresh");
-    assert!(
-        warning.contains("live refresh is off for a system"),
-        "{warning}"
-    );
 
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(None)
@@ -384,6 +377,10 @@ fn serve_answers_over_the_system() {
         for dir in [&fx.home, &fx.core, &fx.cli] {
             assert!(!body.contains(&dir.display().to_string()), "{body}");
         }
+    }
+    // Live refresh is on for a system: no warning that it is off comes.
+    if let Ok(warning) = erx.recv_timeout(std::time::Duration::from_secs(2)) {
+        panic!("live refresh did not start: {warning}");
     }
 }
 

@@ -8,10 +8,15 @@
 //! Keep the returned [`WatchHandle`] alive for as long as the server runs;
 //! dropping it stops the watcher.
 //!
+//! In a system every member's directory is watched, with one debounce for
+//! them all. A change in `cli` runs graphify for `cli` only, then the graphs
+//! are staged and merged once (`engine::refresh_member`), and the merged graph
+//! is loaded (see [`system`]). Files in `UpdateStarted` are `<name>/<path>`.
+//!
 //! M1 note: the snapshot is rebuilt in full after every update (enrichment of
-//! the whole graph), not only for the changed files. If the update, the load or
-//! the build fails, the previous snapshot stays in place and
-//! `Event::UpdateFailed` is sent.
+//! the whole graph, of every member in a system), not only for the changed
+//! files. If the update, the merge, the load or the build fails, the previous
+//! snapshot stays in place and `Event::UpdateFailed` is sent.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -28,6 +33,8 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::state::{AppState, Snapshot};
+
+mod system;
 
 /// Directories that are never watched, wherever they sit in the tree.
 const IGNORED_DIRS: [&str; 5] = [".git", "graphify-out", ".cairn", "target", "node_modules"];
@@ -46,13 +53,15 @@ pub enum WatchError {
 /// Timings of the watcher.
 #[derive(Debug, Clone)]
 pub struct WatchConfig {
-    /// How long the repository must be quiet before an update starts.
+    /// How long the repository (every member of a system) must be quiet
+    /// before an update starts.
     pub debounce: Duration,
-    /// How long `graphify update` may run.
+    /// How long one graphify run may take.
     pub timeout: Duration,
     /// Where graphify writes; `None` is `GRAPHIFY_OUT`, or `graphify-out`. A
-    /// relative path is taken from the repository root. It must be where
-    /// graphify really writes (set `GRAPHIFY_OUT` to match).
+    /// relative path is taken from the repository root, and in a system from
+    /// each member's. It must be where graphify really writes (set
+    /// `GRAPHIFY_OUT` to match).
     pub out_dir: Option<PathBuf>,
 }
 
@@ -69,7 +78,7 @@ impl Default for WatchConfig {
 /// Keeps the watcher running; dropping it stops it.
 #[derive(Debug)]
 pub struct WatchHandle {
-    _watcher: RecommendedWatcher,
+    _watchers: Vec<RecommendedWatcher>,
     task: JoinHandle<()>,
 }
 
@@ -79,8 +88,8 @@ impl Drop for WatchHandle {
     }
 }
 
-/// Starts watching the repository of `state` with the default timings.
-/// Must be called inside a tokio runtime.
+/// Starts watching the repository of `state`, or every member when it serves
+/// a system, with the default timings. Must be called inside a tokio runtime.
 pub fn spawn(state: AppState, engine: Engine) -> Result<WatchHandle, WatchError> {
     spawn_with(state, engine, WatchConfig::default())
 }
@@ -91,99 +100,182 @@ pub fn spawn_with(
     engine: Engine,
     config: WatchConfig,
 ) -> Result<WatchHandle, WatchError> {
-    let root = state
-        .repo_root()
-        .canonicalize()
-        .map_err(|e| WatchError::Root(state.repo_root().to_path_buf(), e))?;
-    let out_dir = match &config.out_dir {
-        Some(o) => root.join(o),
-        None => match std::env::var_os(engine::OUT_ENV).filter(|o| !o.is_empty()) {
-            Some(o) => root.join(o),
-            None => root.join("graphify-out"),
-        },
+    let snap = state.snapshot();
+    // One repository: its root as given. A system: each member's directory
+    // (the system's own directory is none of them and is not watched).
+    let wanted: Vec<(Option<String>, PathBuf)> = if snap.roots().is_system() {
+        snap.roots()
+            .roots()
+            .into_iter()
+            .map(|(name, root)| (name.map(str::to_owned), root.to_path_buf()))
+            .collect()
+    } else {
+        vec![(None, state.repo_root().to_path_buf())]
     };
-    let filter = Filter::new(&root, &out_dir);
+    drop(snap);
+    let mut members = Vec::with_capacity(wanted.len());
+    for (name, given) in wanted {
+        let root = given
+            .canonicalize()
+            .map_err(|e| WatchError::Root(given.clone(), e))?;
+        let out_dir = match &config.out_dir {
+            Some(o) => root.join(o),
+            None => match std::env::var_os(engine::OUT_ENV).filter(|o| !o.is_empty()) {
+                Some(o) => root.join(o),
+                None => root.join("graphify-out"),
+            },
+        };
+        let filter = Filter::new(&root, &out_dir);
+        members.push(Watched {
+            name,
+            root,
+            out_dir,
+            filter,
+        });
+    }
 
     let (tx, rx) = mpsc::unbounded_channel::<Msg>();
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        match res {
-            // A lost or failed watch may have missed changes: refresh to be safe.
-            Err(_) => {
-                let _ = tx.send(Msg::Rescan);
-            }
-            Ok(ev) if ev.need_rescan() => {
-                let _ = tx.send(Msg::Rescan);
-            }
-            Ok(ev) if !matches!(ev.kind, EventKind::Access(_)) => {
-                for p in ev.paths {
-                    let _ = tx.send(Msg::Path(p));
+    let mut watchers = Vec::with_capacity(members.len());
+    for (i, m) in members.iter().enumerate() {
+        let tx = tx.clone();
+        let mut watcher =
+            notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
+                // A lost or failed watch may have missed changes: refresh to be safe.
+                Err(_) => {
+                    let _ = tx.send(Msg::Rescan(i));
                 }
-            }
-            Ok(_) => {}
-        }
-    })?;
-    watcher.watch(&root, RecursiveMode::Recursive)?;
+                Ok(ev) if ev.need_rescan() => {
+                    let _ = tx.send(Msg::Rescan(i));
+                }
+                Ok(ev) if !matches!(ev.kind, EventKind::Access(_)) => {
+                    for p in ev.paths {
+                        let _ = tx.send(Msg::Path(i, p));
+                    }
+                }
+                Ok(_) => {}
+            })?;
+        watcher.watch(&m.root, RecursiveMode::Recursive)?;
+        watchers.push(watcher);
+    }
 
-    let task = tokio::spawn(run(
-        state,
-        Arc::new(engine),
-        config,
-        root,
-        out_dir,
-        filter,
-        rx,
-    ));
+    let task = tokio::spawn(run(state, Arc::new(engine), config, Arc::new(members), rx));
     Ok(WatchHandle {
-        _watcher: watcher,
+        _watchers: watchers,
         task,
     })
+}
+
+/// One watched directory: the repository, or one member of a system.
+struct Watched {
+    /// The member's name; `None` for one repository.
+    name: Option<String>,
+    /// Canonical.
+    root: PathBuf,
+    /// Where graphify writes in it.
+    out_dir: PathBuf,
+    filter: Filter,
+}
+
+impl Watched {
+    /// A path inside this directory as `UpdateStarted.files` names it. The
+    /// directory itself (a rescan) is `.` in one repository and `<name>/.`
+    /// in a system.
+    fn shown(&self, rel: String) -> String {
+        match &self.name {
+            Some(name) => format!("{name}/{rel}"),
+            None => rel,
+        }
+    }
 }
 
 async fn run(
     state: AppState,
     engine: Arc<Engine>,
     config: WatchConfig,
-    root: PathBuf,
-    out_dir: PathBuf,
-    filter: Filter,
+    members: Arc<Vec<Watched>>,
     mut rx: mpsc::UnboundedReceiver<Msg>,
 ) {
+    let accept = |msg: Msg| -> Option<(usize, String)> {
+        let (i, rel) = match msg {
+            Msg::Path(i, p) => (i, members.get(i)?.filter.relative(&p)?),
+            Msg::Rescan(i) => (i, ".".to_owned()),
+        };
+        Some((i, members.get(i)?.shown(rel)))
+    };
     let mut files: BTreeSet<String> = BTreeSet::new();
+    let mut touched: BTreeSet<usize> = BTreeSet::new();
+    // The members whose graphify run failed or did not happen in a refresh
+    // that failed. Their graphs may still be old on disk, so they run again
+    // with the next change, wherever it is: otherwise a change elsewhere
+    // would merge their old graphs and report success.
+    let mut retry: BTreeSet<usize> = BTreeSet::new();
     while let Some(first) = rx.recv().await {
-        files.extend(filter.accept(first));
-        if files.is_empty() {
+        let Some((i, f)) = accept(first) else {
             continue;
-        }
-        // Debounce: wait until no relevant change has come for `debounce`.
-        // Noise in ignored paths does not restart the wait.
+        };
+        files.insert(f);
+        touched.insert(i);
+        // Debounce: wait until no relevant change has come for `debounce`, in
+        // any member. Noise in ignored paths does not restart the wait.
         let mut deadline = tokio::time::Instant::now() + config.debounce;
         while let Ok(Some(msg)) = tokio::time::timeout_at(deadline, rx.recv()).await {
-            if let Some(f) = filter.accept(msg) {
+            if let Some((i, f)) = accept(msg) {
                 files.insert(f);
+                touched.insert(i);
                 deadline = tokio::time::Instant::now() + config.debounce;
             }
         }
         let changed_files: Vec<String> = std::mem::take(&mut files).into_iter().collect();
+        touched.append(&mut retry);
+        let changed_members: Vec<usize> = std::mem::take(&mut touched).into_iter().collect();
+        // If the task dies, none of them is known to be current.
+        let attempted = changed_members.clone();
         let events = state.events();
         let _ = events.send(Event::UpdateStarted {
             files: changed_files,
         });
 
-        let (st, eng, root, out, timeout) = (
+        let (st, eng, watched, timeout) = (
             state.clone(),
             Arc::clone(&engine),
-            root.clone(),
-            out_dir.clone(),
+            Arc::clone(&members),
             config.timeout,
         );
-        let result =
-            tokio::task::spawn_blocking(move || refresh(&st, &eng, &root, &out, timeout)).await;
+        let result = tokio::task::spawn_blocking(move || {
+            let names: Vec<&str> = changed_members
+                .iter()
+                .filter_map(|&i| watched[i].name.as_deref())
+                .collect();
+            if names.is_empty() {
+                let m = &watched[0];
+                refresh(&st, &eng, &m.root, &m.out_dir, timeout).map_err(|message| {
+                    system::Failure {
+                        message,
+                        stale: Vec::new(),
+                    }
+                })
+            } else {
+                system::refresh(&st, &eng, &names, timeout)
+            }
+        })
+        .await;
         let event = match result {
             Ok(Ok(changed)) => Event::GraphUpdated { changed },
-            Ok(Err(message)) => Event::UpdateFailed { message },
-            Err(e) => Event::UpdateFailed {
-                message: format!("the update task failed: {e}"),
-            },
+            Ok(Err(failure)) => {
+                retry.extend(members.iter().enumerate().filter_map(|(i, m)| {
+                    let name = m.name.as_ref()?;
+                    failure.stale.contains(name).then_some(i)
+                }));
+                Event::UpdateFailed {
+                    message: failure.message,
+                }
+            }
+            Err(e) => {
+                retry.extend(attempted);
+                Event::UpdateFailed {
+                    message: format!("the update task failed: {e}"),
+                }
+            }
         };
         let _ = events.send(event);
     }
@@ -223,11 +315,12 @@ fn diff(old: &Snapshot, new: &Snapshot) -> Vec<NodeId> {
     ids.into_iter().collect()
 }
 
-/// What the watcher callback hands to the task.
+/// What a watcher callback hands to the task: the index of the watched
+/// directory it came from, and what happened there.
 enum Msg {
-    Path(PathBuf),
+    Path(usize, PathBuf),
     /// Changes may have been missed.
-    Rescan,
+    Rescan(usize),
 }
 
 /// Decides which paths are worth an update.
@@ -247,13 +340,6 @@ impl Filter {
             root: root.to_path_buf(),
             out_dir: out_dir.to_path_buf(),
             gitignore: b.build().unwrap_or_else(|_| Gitignore::empty()),
-        }
-    }
-
-    fn accept(&self, msg: Msg) -> Option<String> {
-        match msg {
-            Msg::Path(p) => self.relative(&p),
-            Msg::Rescan => Some(".".to_owned()),
         }
     }
 
