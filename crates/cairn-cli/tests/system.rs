@@ -226,7 +226,24 @@ fn doctor_reports_each_member_and_the_merged_graph() {
     assert!(out.contains("[ok]   cli: "), "{out}");
     assert!(out.contains("[ok]   merged graph is current"), "{out}");
 
-    // A member's graph that changed since the merge.
+    // Exit 3 when graphify is missing.
+    let without_graphify = || {
+        let o = fx
+            .cairn()
+            .env("CAIRN_GRAPHIFY_BIN", fx.empty_path.join("graphify"))
+            .arg("doctor")
+            .arg(&fx.home)
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(3));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let out = without_graphify();
+    // The members are still listed; whether the merge is current needs graphify.
+    assert!(out.contains("[ok]   core: "), "{out}");
+    assert!(out.contains("[info] merged graph found"), "{out}");
+
+    // A member's graph that changed since the merge, with or without graphify.
     let graph = fx.cli.join("graphify-out/graph.json");
     let mut json: Value = serde_json::from_slice(&std::fs::read(&graph).unwrap()).unwrap();
     json["nodes"].as_array_mut().unwrap().pop();
@@ -234,20 +251,7 @@ fn doctor_reports_each_member_and_the_merged_graph() {
     let (code, out, _) = fx.run(&["doctor"]);
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("merged graph is out of date"), "{out}");
-
-    // Exit 3 when graphify is missing.
-    let o = fx
-        .cairn()
-        .env("CAIRN_GRAPHIFY_BIN", fx.empty_path.join("graphify"))
-        .arg("doctor")
-        .arg(&fx.home)
-        .output()
-        .unwrap();
-    assert_eq!(o.status.code(), Some(3));
-    let out = String::from_utf8_lossy(&o.stdout);
-    // The members are still listed; the merge cannot be judged.
-    assert!(out.contains("[ok]   core: "), "{out}");
-    assert!(out.contains("[info] merged graph found"), "{out}");
+    assert!(without_graphify().contains("merged graph is out of date"));
 }
 
 #[test]

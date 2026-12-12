@@ -330,9 +330,6 @@ fn merged_state(system: &System, members: &[&Member], graphify: Option<&str>) ->
     if !derived.join(merge::MERGED_GRAPH).is_file() {
         return Merged::Missing;
     }
-    let Some(graphify) = graphify else {
-        return Merged::Unknown;
-    };
     let Some(inputs) = std::fs::read(derived.join(merge::INPUTS))
         .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
@@ -345,7 +342,8 @@ fn merged_state(system: &System, members: &[&Member], graphify: Option<&str>) ->
         .unwrap_or_default();
     let same_names =
         names.len() == members.len() && members.iter().all(|m| names.contains(&m.name.as_str()));
-    let same_graphify = inputs["graphify_version"].as_str() == Some(graphify);
+    // Only the graphify that merges can say; the rest is judged without it.
+    let same_graphify = graphify.map(|g| inputs["graphify_version"].as_str() == Some(g));
     // The staged copy sits under the declared name, as the merge leaves it.
     let staged = |name: &str| {
         derived
@@ -363,10 +361,10 @@ fn merged_state(system: &System, members: &[&Member], graphify: Option<&str>) ->
             _ => false,
         }
     });
-    if same_names && same_graphify && same_graphs {
-        Merged::Current
-    } else {
-        Merged::Outdated
+    match (same_names && same_graphs, same_graphify) {
+        (true, Some(true)) => Merged::Current,
+        (true, None) => Merged::Unknown,
+        _ => Merged::Outdated,
     }
 }
 
