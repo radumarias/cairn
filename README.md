@@ -14,30 +14,26 @@ Milestone 1, the read-only explorer, and the explorer workspace are built: open 
 
 ## Quickstart
 
-### Prerequisites
+Full steps, graphify setup, the macOS note and uninstalling are in [docs/install.md](docs/install.md).
 
-- Rust stable, 1.88 or newer (`rustup` picks the toolchain from `rust-toolchain.toml`).
-- Node.js 22, to build the web UI that is embedded in the binary.
-- The local graphify CLI, version 0.9.128 or newer in the 0.9 line. It is required: Cairn refuses to start without it and never uses hosted Graphify.
+1. Install the local graphify CLI, which is required (package `graphifyy`, command `graphify`, Python 3.11.5 to 3.14; needs [uv](https://docs.astral.sh/uv/)). Cairn never uses hosted Graphify.
 
-  ```bash
-  uv tool install "graphifyy>=0.9.128,<0.10"
-  ```
+   ```bash
+   uv tool install "graphifyy>=0.9.128,<0.10"
+   ```
 
-  (The package is `graphifyy`, the command is `graphify`. To use a graphify that is not on `PATH`, set `CAIRN_GRAPHIFY_BIN` to its path.)
+2. Install `cairn`. No release is tagged yet, so for now build from source (Rust 1.88 or newer, Node.js 22):
 
-No API key, account or agent CLI is needed.
+   ```bash
+   git clone https://github.com/radumarias/cairn.git
+   cd cairn
+   (cd ui && npm ci && npm run build)    # the UI is embedded at compile time
+   cargo install --locked --path crates/cairn-cli # installs `cairn`
+   ```
 
-### Build and install
+   Build the UI first; if you build it later, the binary serves a page that says the UI is not built; run `touch crates/cairn-server/build.rs` and build the binary again. From the first release, a shell installer will also be available; see [docs/install.md](docs/install.md).
 
-```bash
-git clone https://github.com/radumarias/cairn.git
-cd cairn
-(cd ui && npm ci && npm run build)    # the UI is embedded at compile time
-cargo install --locked --path crates/cairn-cli # installs `cairn`
-```
-
-Build the UI before the binary. If you build it later, run `touch crates/cairn-server/build.rs` and build the binary again, otherwise it serves a page that says the UI is not built.
+No API key, account or agent CLI is needed. To use a graphify that is not on `PATH`, set `CAIRN_GRAPHIFY_BIN` to its path.
 
 ### Run
 
