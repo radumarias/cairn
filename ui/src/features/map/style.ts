@@ -37,6 +37,8 @@ export interface Overlay {
   prepare?(frame: Frame): void | Promise<void>;
   node?(item: MapItem, base: NodeStyle, frame: Frame): Partial<NodeStyle> | void;
   edge?(edge: MapEdge, base: EdgeStyle, frame: Frame): Partial<EdgeStyle> | void;
+  /** Offered only when the summary is a system. */
+  systemOnly?: boolean;
 }
 
 /** Identity helper so an overlay file gets type checking: `export default defineOverlay({...})`. */
@@ -131,6 +133,8 @@ export function styleFrame(frame: Frame, ctx: StyleContext): StyledFrame {
       opacity: 0.8,
       hidden: false,
       ...SHAPE_OF[e.confidence],
+      // `same_type_as` is a plain association: no arrow.
+      ...(e.association ? { arrow: false } : {}),
     };
     for (const o of ctx.overlays) s = { ...s, ...(o.edge?.(e, s, frame) ?? {}) };
     if (ctx.selected && e.source !== ctx.selected && e.target !== ctx.selected) s = { ...s, opacity: s.opacity * 0.25 };

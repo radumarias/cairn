@@ -1,6 +1,7 @@
 // The map's pure model: frames, edge aggregation and the deterministic layout.
 // Nothing here touches the DOM or the renderer, so it is tested in isolation.
 import type { Schemas } from "../../api/client";
+import { SAME_TYPE } from "../../lib/workspace/repos";
 
 export type Confidence = Schemas["Confidence"];
 export type Area = Schemas["Area"];
@@ -35,6 +36,8 @@ export interface MapItem {
   weight: number;
   /** The area the item belongs to (for its colour), if any. */
   area: string | null;
+  /** In a system, the repository the item lies in and its place among the repositories; absent otherwise. */
+  repo?: { name: string; index: number };
 }
 
 /** One relation inside a drawn edge. */
@@ -53,6 +56,10 @@ export interface MapEdge {
   /** The weakest confidence among the merged links. */
   confidence: Confidence;
   relations: RelationCount[];
+  /** The edge joins two repositories. Set only when true. */
+  crossing?: true;
+  /** Every relation in it is `same_type_as`: drawn without an arrow. Set only when true. */
+  association?: true;
 }
 
 /** One container opened on the map. `id` null is the top level (the areas). */
@@ -120,7 +127,7 @@ export interface FoldedAreas {
   links: Link[];
 }
 
-export function foldAreas(repo: Pick<RepoSummary, "areas" | "area_links">): FoldedAreas {
+export function foldAreas(repo: Pick<RepoSummary, "areas" | "area_links">, otherId: string = OTHER_AREAS): FoldedAreas {
   const shownAs = new Map(repo.areas.map((a) => [a.id, a.id]));
   if (repo.areas.length <= MAX_AREAS) return { areas: repo.areas, shownAs, links: repo.area_links };
   const keep = new Set(
@@ -132,7 +139,7 @@ export function foldAreas(repo: Pick<RepoSummary, "areas" | "area_links">): Fold
   );
   const folded = repo.areas.filter((a) => !keep.has(a.id));
   const other: Area = {
-    id: OTHER_AREAS,
+    id: otherId,
     name: `${folded.length} more areas`,
     members: folded.flatMap((a) => a.members),
     size: folded.reduce((n, a) => n + a.size, 0),
@@ -141,7 +148,7 @@ export function foldAreas(repo: Pick<RepoSummary, "areas" | "area_links">): Fold
     summary: null,
     complexity: null,
   };
-  for (const a of folded) shownAs.set(a.id, OTHER_AREAS);
+  for (const a of folded) shownAs.set(a.id, otherId);
   const links = repo.area_links.map((l) => ({
     ...l,
     source: shownAs.get(l.source) ?? l.source,
@@ -150,7 +157,7 @@ export function foldAreas(repo: Pick<RepoSummary, "areas" | "area_links">): Fold
   return { areas: [...repo.areas.filter((a) => keep.has(a.id)), other], shownAs, links };
 }
 
-const LEVEL_OF_KIND: Record<string, Level> = { area: 0, package: 1, module: 1, file: 2, symbol: 3 };
+const LEVEL_OF_KIND: Record<string, Level> = { repo: 0, area: 0, package: 1, module: 1, file: 2, symbol: 3 };
 
 /** The level a frame sits at, from what it draws; the shallowest kind wins. */
 export function levelOf(items: readonly MapItem[], fallback: Level): Level {
@@ -164,7 +171,11 @@ export function levelOf(items: readonly MapItem[], fallback: Level): Level {
 
 /** The top level: the areas and the links between them. */
 export function rootFrame(repo: Pick<RepoSummary, "name" | "areas" | "area_links">): Frame {
-  const { areas, links } = foldAreas(repo);
+  return areasFrame(repo.name, foldAreas(repo));
+}
+
+/** The areas of one repository, already folded, as a frame (`id` is set by the caller for a repository of a system). */
+export function areasFrame(title: string, { areas, links }: FoldedAreas, id: string | null = null): Frame {
   const items: MapItem[] = areas.map((a) => ({
     key: a.id,
     label: a.name,
@@ -175,7 +186,35 @@ export function rootFrame(repo: Pick<RepoSummary, "name" | "areas" | "area_links
     weight: Math.max(a.size, 1),
     area: a.id,
   }));
-  return { id: null, level: 0, title: repo.name, items, edges: aggregate(links, new Set(items.map((i) => i.key))) };
+  return { id, level: 0, title, items, edges: aggregate(links, new Set(items.map((i) => i.key))) };
+}
+
+/**
+ * The top of a system: one item per repository and the links between them,
+ * which all cross repositories. `MapItem.area` holds the repository item, which gets its own colour.
+ */
+export function systemFrame(
+  title: string,
+  repos: readonly Pick<Schemas["RepoEntry"], "name" | "item">[],
+  view: Pick<HierarchyView, "children" | "links">,
+): Frame {
+  const byItem = new Map(view.children.map((c) => [c.id, c]));
+  const items: MapItem[] = repos.map((r) => ({
+    key: r.item,
+    label: r.name,
+    kind: "repo",
+    detail: "repository",
+    node: null,
+    openable: true,
+    weight: Math.max((byItem.get(r.item)?.counts ?? []).reduce((n, c) => n + c.files, 0), 1),
+    area: r.item,
+  }));
+  const edges = aggregate(view.links, new Set(items.map((i) => i.key))).map((e) => ({
+    ...e,
+    crossing: true as const,
+    ...(e.relations.every((r) => r.relation === SAME_TYPE) ? { association: true as const } : {}),
+  }));
+  return { id: null, level: 0, title, items, edges };
 }
 
 export function hierarchyItem(h: HierarchyItem, area: string | null, nodeKind?: string): MapItem {

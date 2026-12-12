@@ -1,6 +1,7 @@
 // The Trace route drawn on the card canvas, as pure functions: which cards and
 // edges lie on it, and how each is marked. The route itself comes from `getTrace`.
 import type { Schemas } from "../../api/client";
+import { repoOfFile, type RepoEntry } from "../../lib/workspace/repos";
 import type { CardMark, EdgeMark } from "../canvas/hooks.svelte";
 import type { CanvasEdge, Card } from "../canvas/model";
 
@@ -80,4 +81,14 @@ export function hopLines(t: Trace): HopLine[] {
     const from = t.nodes[i]!;
     return { index: i, from, to: t.nodes[i + 1]!, edge, forward: edge.source === from.id, weakest: t.weakest === i };
   });
+}
+
+/**
+ * Whether a hop joins two repositories of a system. A node with no file (an
+ * external name) has no repository, so it never makes a hop crossing.
+ */
+export function crossesRepos(repos: readonly RepoEntry[] | undefined, a: Pick<Schemas["Node"], "file">, b: Pick<Schemas["Node"], "file">): boolean {
+  const from = a.file ? repoOfFile(repos, a.file) : null;
+  const to = b.file ? repoOfFile(repos, b.file) : null;
+  return from !== null && to !== null && from.name !== to.name;
 }
