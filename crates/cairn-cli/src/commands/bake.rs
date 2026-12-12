@@ -105,7 +105,9 @@ pub async fn narrate_plans(
     snapshot: &Snapshot,
     provider: Arc<dyn Provider>,
 ) -> Result<Narrated> {
-    let repo = &repo.canonicalize().unwrap_or_else(|_| repo.to_owned());
+    let repo = &repo
+        .canonicalize()
+        .map_or_else(|_| repo.to_owned(), cairn_agent::runner::without_verbatim);
     let cache = Arc::new(Store::open(repo).context("cannot open the cache")?);
     let narrator = Narrator::with_options(
         Some(provider),
@@ -203,7 +205,9 @@ pub async fn bake(
     snapshot: &Snapshot,
     provider: Option<&dyn Provider>,
 ) -> Result<Baked> {
-    let repo = &repo.canonicalize().unwrap_or_else(|_| repo.to_owned());
+    let repo = &repo
+        .canonicalize()
+        .map_or_else(|_| repo.to_owned(), cairn_agent::runner::without_verbatim);
     let dir = bundle_dir(repo);
     let store = Store::open(repo).context("cannot open the cache")?;
     // Merge what the bundle already holds first, so baking from a checkout with

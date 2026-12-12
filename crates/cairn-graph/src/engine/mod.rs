@@ -177,7 +177,9 @@ fn candidates(dir: &Path) -> Vec<PathBuf> {
 /// when the rest is an ordinary drive path short enough to leave room for a
 /// name beneath it within `MAX_PATH`, so graphify is given the path a
 /// developer would type. Elsewhere `path` is returned as it is. The same
-/// function is `cairn_agent::runner::without_verbatim`.
+/// function is `cairn_agent::runner::without_verbatim`; it is kept in both
+/// crates because neither depends on the other and the only crate they share,
+/// `cairn-core`, is the contract.
 pub(crate) fn without_verbatim(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {

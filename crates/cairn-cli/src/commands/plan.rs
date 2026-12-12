@@ -154,6 +154,7 @@ pub fn new(engine: &Engine, repo: &Path, name: &str) -> Result<()> {
     check_name(name)?;
     let repo_root = repo
         .canonicalize()
+        .map(cairn_agent::runner::without_verbatim)
         .with_context(|| format!("cannot open repository {}", repo.display()))?;
     check_writable_dirs(&repo_root)?;
     let prepared = load(engine, &repo_root)?;
@@ -311,6 +312,7 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
     check_name(&args.plan)?;
     let repo_root = repo
         .canonicalize()
+        .map(cairn_agent::runner::without_verbatim)
         .with_context(|| format!("cannot open repository {}", repo.display()))?;
     check_writable_dirs(&repo_root)?;
     let rel = format!("{PLANS_DIR}/{}.toml", args.plan);

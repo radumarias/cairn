@@ -32,6 +32,7 @@ pub fn run(engine: &Engine, path: &Path) -> Result<()> {
 pub fn load(engine: &Engine, path: &Path) -> Result<Prepared> {
     let repo = path
         .canonicalize()
+        .map(cairn_agent::runner::without_verbatim)
         .with_context(|| format!("cannot open repository {}", path.display()))?;
     let config = Config::load(&repo)?;
     if let Some(w) = &engine.warning {

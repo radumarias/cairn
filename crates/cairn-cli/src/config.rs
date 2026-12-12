@@ -23,6 +23,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use cairn_agent::runner::without_verbatim;
 use cairn_graph::engine::{Member, System, is_member_name, merge::MAX_NAME_LEN};
 use serde::Deserialize;
 use toml::Spanned;
@@ -320,9 +321,12 @@ impl Config {
             .zip(roots)
             .map(|(entry, root)| Member {
                 name: entry.name.get_ref().clone(),
-                root,
+                root: without_verbatim(root),
             })
             .collect();
+        // Compared as canonical above; shown and handed to graphify without
+        // the `\\?\` prefix Windows adds.
+        let home = without_verbatim(home);
         Ok(Some(System { home, members }))
     }
 
@@ -413,8 +417,10 @@ mod tests {
         assert_eq!(section.name.as_ref().unwrap().get_ref(), "notes");
         assert_eq!(section.repos[1].name.get_ref(), "cli");
         let system = config.system(dir.path()).unwrap().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = without_verbatim(dir.path().canonicalize().unwrap());
         assert_eq!(system.home, home);
+        // Windows: no `\\?\` prefix on what is shown or handed to graphify.
+        assert!(!system.home.to_string_lossy().starts_with(r"\\?\"));
         let members: Vec<_> = system
             .members
             .iter()
@@ -447,11 +453,11 @@ mod tests {
         let system = Config::load(&home).unwrap().system(&home).unwrap().unwrap();
         assert_eq!(
             system.members[0].root,
-            outside.path().canonicalize().unwrap()
+            without_verbatim(outside.path().canonicalize().unwrap())
         );
         assert_eq!(
             system.members[1].root,
-            dir.path().join("sibling").canonicalize().unwrap()
+            without_verbatim(dir.path().join("sibling").canonicalize().unwrap())
         );
     }
 
