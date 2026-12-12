@@ -1,19 +1,21 @@
 //! What Cairn adds to a loaded graph: calls graphify missed, and imports
-//! through the crate's own name resolved to the symbol they name.
+//! through a crate's name resolved to the symbol they name, in the importer's
+//! own repository or, in a system, in another member.
 //!
 //! A loaded [`Graph`] is graphify's graph as written. These two steps change
 //! it, so they are explicit: the server runs them before it builds a snapshot
 //! (`cairn_server::Snapshot::build`); a test of the loader does not.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
 
-use cairn_core::{Confidence, Edge, Node, NodeKind, Relation};
+use cairn_core::{Confidence, Edge, Node, NodeId, NodeKind, Relation};
 use petgraph::Direction::{Incoming, Outgoing};
 use petgraph::graph::{DiGraph, EdgeIndex, NodeIndex};
 use petgraph::visit::EdgeRef;
 use serde_json::{Map, Value};
 
-use super::Graph;
+use super::{Graph, SourceRoots};
 
 /// The value of `_origin` in the extras of an edge Cairn added
 /// ([`Graph::add_inferred_edges`]); graphify writes `ast` there.
@@ -26,10 +28,34 @@ pub const RESOLVED_FROM: &str = "cairn_resolved_from";
 /// The edge extras key in which graphify 0.9.128 records a Rust `use` path.
 const USE_PATH: &str = "_rust_use_module_path";
 
+/// The score of an edge between two repositories that rests on a declared
+/// dependency: an import moved into another member whose package the
+/// importer's manifest declares, and the `crate_depends_on` edge itself.
+const SCORE_DECLARED: f64 = 0.8;
+
+/// The score of an import moved into another member on its path alone: the
+/// importer's manifest declares no dependency on that member's package.
+const SCORE_PATH_ONLY: f64 = 0.5;
+
+/// A `Cargo.toml` larger than this is not read.
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+
+/// The tables of a manifest that declare dependencies, at the top level and
+/// under each `[target.'..']`, and whether the package's own code (not only
+/// its tests, examples or build script) may use them.
+const DEPENDENCY_TABLES: &[(&str, bool)] = &[
+    ("dependencies", true),
+    ("dev-dependencies", false),
+    ("build-dependencies", false),
+    ("dev_dependencies", false),
+    ("build_dependencies", false),
+];
+
 /// What [`Graph::resolve_crate_imports`] did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ImportResolution {
-    /// Import edges moved from an external stub to the in-repo node.
+    /// Import edges moved from an external stub to the node it names, in the
+    /// importer's repository or in another member of a system.
     pub edges: usize,
     /// External stubs removed because no edge was left on them.
     pub stubs_removed: usize,
@@ -76,7 +102,7 @@ impl Graph {
             == Some(CAIRN_ORIGIN)
     }
 
-    /// Points imports through the crate's own name at the in-repo node.
+    /// Points imports through a crate's name at the node they name.
     ///
     /// graphify 0.9.128 resolves `use crate::app::handle_request` but not
     /// `use notes_fixture::app::handle_request`: the second points at an
@@ -90,11 +116,48 @@ impl Graph {
     /// and the last segment a symbol in it, or itself a module file. When
     /// exactly one node fits, the edge is moved to it, keeps its confidence,
     /// and records the stub's id under [`RESOLVED_FROM`]. A stub with no edge
-    /// left is removed.
-    pub fn resolve_crate_imports(&mut self) -> ImportResolution {
-        let packages = self.packages();
+    /// left is removed. Resolution is per edge: a stub that several imports
+    /// share loses only the edges that were moved.
+    ///
+    /// In a system each edge is resolved in the importer's own repository
+    /// first, as above, when the root names one of its packages (or, when
+    /// the importer's manifest renames the root, `utils = { package = ".." }`,
+    /// when that package is one of its own). Otherwise the edge may cross
+    /// into another member:
+    ///
+    /// - The importer's package manifest is read from disk through `roots`
+    ///   (the graph's package node lists no dependencies). A dependency it
+    ///   declares under the root's name names a package, `package = ".."`
+    ///   included; a root it does not declare is taken as a package name.
+    /// - Exactly one other member must have a package of that name, and the
+    ///   importer's own repository none, or the stub stays.
+    /// - The rest of the path resolves as above, and then through that
+    ///   crate's own re-exports (graphify's `imports_from` edge from the
+    ///   module file to the symbol, as for `pub use store::Store;`), to
+    ///   exactly one node.
+    /// - The moved edge is [`Confidence::Inferred`], scored 0.8 with a
+    ///   declared dependency and 0.5 without, with a `context` that starts
+    ///   with `cairn:` and names the repository it was resolved in, and
+    ///   `_origin: "cairn"` in its extras besides [`RESOLVED_FROM`].
+    ///
+    /// Each package of a member whose manifest declares a dependency in
+    /// `[dependencies]` (not only for its tests or build script) on a package
+    /// that exactly one other member has, and its own repository none, gains
+    /// a `crate_depends_on` edge to that package's node,
+    /// [`Confidence::Inferred`] 0.8 (see [`Graph::add_inferred_edges`]).
+    ///
+    /// For one repository nothing is read from disk, and a second run changes
+    /// nothing.
+    pub fn resolve_crate_imports(&mut self, roots: &SourceRoots) -> ImportResolution {
+        let packages = self.package_nodes();
         if packages.is_empty() {
             return ImportResolution::default();
+        }
+        // The package of each name in each repository; the last of one name
+        // in a repository wins.
+        let mut own: HashMap<(Option<&str>, &str), &str> = HashMap::new();
+        for p in &packages {
+            own.insert((p.repo.as_deref(), p.name.as_str()), p.dir.as_str());
         }
         let mut by_file: HashMap<&str, Vec<NodeIndex>> = HashMap::new();
         for i in self.graph.node_indices() {
@@ -105,7 +168,8 @@ impl Graph {
                 by_file.entry(f).or_default().push(i);
             }
         }
-        let mut moves: HashMap<EdgeIndex, NodeIndex> = HashMap::new();
+        let mut manifests = Manifests::new(roots);
+        let mut moves: HashMap<EdgeIndex, Move> = HashMap::new();
         for e in self.graph.edge_references() {
             if e.weight().relation.as_str() != Relation::IMPORTS_FROM
                 || !self.is_external(e.target())
@@ -126,47 +190,173 @@ impl Graph {
             if path.get("root").and_then(Value::as_str) != Some(root) || rest.is_empty() {
                 continue;
             }
-            let Some(dir) = packages.get(root) else {
+            let repo = self.repo_of(&self.graph[e.source()].id);
+            let importer = repo.and_then(|r| {
+                self.graph[e.source()]
+                    .file
+                    .as_deref()
+                    .and_then(|f| package_of(&packages, r, f))
+            });
+            // In a system a dependency the importer renames
+            // (`utils = { package = "notes-core" }`) names that package, not
+            // a package of the root's name in its own repository.
+            let renamed = importer
+                .and_then(|p| manifests.dependencies(self, p))
+                .and_then(|d| d.get(root))
+                .map(|d| d.package.clone())
+                .filter(|p| p != root);
+            if let Some(dir) = own.get(&(repo, renamed.as_deref().unwrap_or(root))) {
+                if let Some(target) = self.resolve_path(dir, rest, &by_file, false) {
+                    moves.insert(e.id(), Move::inside(target));
+                }
+                continue;
+            }
+            let Some(repo) = repo else {
                 continue;
             };
-            if let Some(target) = self.resolve_path(dir, rest, &by_file) {
-                moves.insert(e.id(), target);
+            if let Some(m) = self.resolve_across(
+                repo,
+                importer,
+                root,
+                rest,
+                &packages,
+                &by_file,
+                &mut manifests,
+            ) {
+                moves.insert(e.id(), m);
             }
         }
-        if moves.is_empty() {
-            return ImportResolution::default();
-        }
-        let stubs: HashSet<NodeIndex> = moves
-            .keys()
-            .filter_map(|&e| self.graph.edge_endpoints(e).map(|(_, t)| t))
-            .collect();
-        let removed: HashSet<NodeIndex> = stubs
-            .into_iter()
-            .filter(|&s| {
-                self.graph
-                    .edges_directed(s, Incoming)
-                    .chain(self.graph.edges_directed(s, Outgoing))
-                    .all(|e| moves.contains_key(&e.id()))
-            })
-            .collect();
-        let result = ImportResolution {
-            edges: moves.len(),
-            stubs_removed: removed.len(),
+        let depends = if self.is_system {
+            self.package_dependencies(&packages, &mut manifests)
+        } else {
+            Vec::new()
         };
-        self.rebuild(&moves, &removed);
+        let mut result = ImportResolution::default();
+        if !moves.is_empty() {
+            let stubs: HashSet<NodeIndex> = moves
+                .keys()
+                .filter_map(|&e| self.graph.edge_endpoints(e).map(|(_, t)| t))
+                .collect();
+            let removed: HashSet<NodeIndex> = stubs
+                .into_iter()
+                .filter(|&s| {
+                    self.graph
+                        .edges_directed(s, Incoming)
+                        .chain(self.graph.edges_directed(s, Outgoing))
+                        .all(|e| moves.contains_key(&e.id()))
+                })
+                .collect();
+            result = ImportResolution {
+                edges: moves.len(),
+                stubs_removed: removed.len(),
+            };
+            self.rebuild(&moves, &removed);
+        }
+        self.add_inferred_edges(depends);
         result
+    }
+
+    /// An import from `repo` whose root names no package of `repo`, resolved
+    /// in another member (see [`Graph::resolve_crate_imports`]). `importer` is
+    /// the package that holds the importing file.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_across(
+        &self,
+        repo: &str,
+        importer: Option<&Package>,
+        root: &str,
+        rest: &[&str],
+        packages: &[Package],
+        by_file: &HashMap<&str, Vec<NodeIndex>>,
+        manifests: &mut Manifests<'_>,
+    ) -> Option<Move> {
+        let declared = importer.and_then(|p| {
+            manifests
+                .dependencies(self, p)
+                .and_then(|d| d.get(root))
+                .map(|d| d.package.clone())
+        });
+        let wanted = declared.as_deref().unwrap_or(root);
+        let target = only_other(packages, repo, wanted)?;
+        let node = self.resolve_path(&target.dir, rest, by_file, true)?;
+        let there = target.repo.as_deref()?;
+        let (score, how) = if declared.is_some() {
+            (SCORE_DECLARED, "through a declared dependency")
+        } else {
+            (
+                SCORE_PATH_ONLY,
+                "on its path alone, with no declared dependency",
+            )
+        };
+        Some(Move {
+            target: node,
+            across: Some(Across {
+                score,
+                context: format!("cairn: import resolved in {there} {how}"),
+            }),
+        })
+    }
+
+    /// The `crate_depends_on` edges of a system: from each package of a
+    /// member to the package of another member that its manifest declares a
+    /// dependency on (see [`Graph::resolve_crate_imports`]).
+    fn package_dependencies(
+        &self,
+        packages: &[Package],
+        manifests: &mut Manifests<'_>,
+    ) -> Vec<Edge> {
+        let mut out = Vec::new();
+        for p in packages {
+            let Some(repo) = p.repo.as_deref() else {
+                continue;
+            };
+            let Some(deps) = manifests.dependencies(self, p) else {
+                continue;
+            };
+            // A dependency of the tests or the build script alone does not
+            // make the package depend on another.
+            let wanted: BTreeSet<&str> = deps
+                .values()
+                .filter(|d| d.normal)
+                .map(|d| d.package.as_str())
+                .collect();
+            for name in wanted {
+                let Some(target) = only_other(packages, repo, name) else {
+                    continue;
+                };
+                let Some(there) = target.repo.as_deref() else {
+                    continue;
+                };
+                let source = &self.graph[p.node];
+                let file = source.file.clone();
+                out.push(Edge {
+                    source: source.id.clone(),
+                    target: self.graph[target.node].id.clone(),
+                    relation: Relation::new(Relation::CRATE_DEPENDS_ON),
+                    confidence: Confidence::Inferred,
+                    score: Some(SCORE_DECLARED),
+                    context: Some(format!(
+                        "cairn: dependency declared in {}, resolved in {there}",
+                        file.as_deref().unwrap_or("Cargo.toml")
+                    )),
+                    file,
+                    line: None,
+                });
+            }
+        }
+        out
     }
 
     fn is_external(&self, i: NodeIndex) -> bool {
         self.graph[i].kind == NodeKind::External
     }
 
-    /// Package name (with `_` for `-`) to the package's directory, `""` or
-    /// ending in `/`: from the nodes graphify writes for a Cargo package
-    /// (`type: "package"`, file `Cargo.toml`, labelled with the name).
-    fn packages(&self) -> HashMap<String, String> {
-        let mut out = HashMap::new();
-        for n in self.graph.node_weights() {
+    /// The nodes graphify writes for a Cargo package (`type: "package"`, file
+    /// `Cargo.toml`, labelled with the name), in node order.
+    fn package_nodes(&self) -> Vec<Package> {
+        let mut out = Vec::new();
+        for i in self.graph.node_indices() {
+            let n = &self.graph[i];
             let Some(file) = n.file.as_deref() else {
                 continue;
             };
@@ -184,17 +374,25 @@ impl Graph {
             } else {
                 format!("{dir}/")
             };
-            out.insert(n.label.replace('-', "_"), dir);
+            out.push(Package {
+                node: i,
+                name: n.label.replace('-', "_"),
+                dir,
+                repo: self.repo_of(&n.id).map(str::to_owned),
+            });
         }
         out
     }
 
-    /// The one node a crate-relative path names, if exactly one does.
+    /// The one node a crate-relative path names, if exactly one does. With
+    /// `reexports`, a symbol the module file imports (a `pub use`) counts
+    /// when the module defines none of the name.
     fn resolve_path(
         &self,
         dir: &str,
         rest: &[&str],
         by_file: &HashMap<&str, Vec<NodeIndex>>,
+        reexports: bool,
     ) -> Option<NodeIndex> {
         let (name, module) = rest.split_last()?;
         let module_files = |m: &[&str]| -> Vec<String> {
@@ -205,14 +403,37 @@ impl Graph {
                 vec![format!("{dir}src/{p}.rs"), format!("{dir}src/{p}/mod.rs")]
             }
         };
-        let symbols: Vec<NodeIndex> = module_files(module)
+        let in_module: Vec<NodeIndex> = module_files(module)
             .iter()
             .flat_map(|f| by_file.get(f.as_str()).into_iter().flatten().copied())
-            .filter(|&i| {
-                let n = &self.graph[i];
-                !is_file_node(n) && symbol_name(&n.label) == *name
-            })
             .collect();
+        let is_symbol = |i: NodeIndex| {
+            let n = &self.graph[i];
+            !is_file_node(n) && symbol_name(&n.label) == *name
+        };
+        let mut symbols: Vec<NodeIndex> = in_module
+            .iter()
+            .copied()
+            .filter(|&i| is_symbol(i))
+            .collect();
+        if symbols.is_empty() && reexports {
+            symbols = in_module
+                .iter()
+                .flat_map(|&i| self.graph.edges_directed(i, Outgoing))
+                .filter(|e| e.weight().relation.as_str() == Relation::IMPORTS_FROM)
+                .map(|e| e.target())
+                .filter(|&t| {
+                    !self.is_external(t)
+                        && self.graph[t]
+                            .file
+                            .as_deref()
+                            .is_some_and(|f| f.starts_with(dir))
+                        && is_symbol(t)
+                })
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+        }
         if let [one] = symbols[..] {
             return Some(one);
         }
@@ -246,7 +467,7 @@ impl Graph {
 
     /// Rebuilds the petgraph with `moves` applied (edge to its new target) and
     /// `removed` nodes left out, keeping node and edge order and extras.
-    fn rebuild(&mut self, moves: &HashMap<EdgeIndex, NodeIndex>, removed: &HashSet<NodeIndex>) {
+    fn rebuild(&mut self, moves: &HashMap<EdgeIndex, Move>, removed: &HashSet<NodeIndex>) {
         let old = std::mem::take(&mut self.graph);
         let mut old_extra = std::mem::take(&mut self.edge_extra);
         let mut graph = DiGraph::with_capacity(old.node_count() - removed.len(), old.edge_count());
@@ -263,18 +484,25 @@ impl Graph {
             index.insert(n.id.clone(), j);
         }
         for e in old.edge_references() {
-            let target = moves.get(&e.id()).copied().unwrap_or(e.target());
+            let moved = moves.get(&e.id());
+            let target = moved.map_or(e.target(), |m| m.target);
             let (Some(&s), Some(&t)) = (map.get(&e.source()), map.get(&target)) else {
                 continue;
             };
             let mut edge = e.weight().clone();
             let mut extra = old_extra.remove(&e.id()).unwrap_or_default();
-            if moves.contains_key(&e.id()) {
+            if let Some(m) = moved {
                 extra.insert(
                     RESOLVED_FROM.into(),
                     Value::String(edge.target.as_str().to_owned()),
                 );
                 edge.target = old[target].id.clone();
+                if let Some(a) = &m.across {
+                    edge.confidence = edge.confidence.min(Confidence::Inferred);
+                    edge.score = Some(edge.score.map_or(a.score, |s| s.min(a.score)));
+                    edge.context = Some(a.context.clone());
+                    extra.insert("_origin".into(), Value::String(CAIRN_ORIGIN.into()));
+                }
             }
             let k = graph.add_edge(s, t, edge);
             if !extra.is_empty() {
@@ -301,4 +529,239 @@ fn symbol_name(label: &str) -> &str {
     let l = l.strip_prefix('.').unwrap_or(l);
     let l = l.strip_suffix("()").unwrap_or(l);
     l.split('<').next().unwrap_or(l).trim()
+}
+
+/// Where [`Graph::resolve_crate_imports`] moves an import edge.
+struct Move {
+    target: NodeIndex,
+    /// Set when the target is in another member of a system.
+    across: Option<Across>,
+}
+
+impl Move {
+    fn inside(target: NodeIndex) -> Self {
+        Self {
+            target,
+            across: None,
+        }
+    }
+}
+
+/// What an import edge moved into another member becomes.
+struct Across {
+    score: f64,
+    context: String,
+}
+
+/// A Cargo package of the graph.
+struct Package {
+    /// graphify's `type: "package"` node.
+    node: NodeIndex,
+    /// The package name as code writes it: `_` for `-`.
+    name: String,
+    /// The directory of its `Cargo.toml`, `""` or ending in `/`.
+    dir: String,
+    /// Its repository, in a system.
+    repo: Option<String>,
+}
+
+/// The package of `repo` that holds `file`: the one with the longest
+/// directory `file` is under.
+fn package_of<'p>(packages: &'p [Package], repo: &str, file: &str) -> Option<&'p Package> {
+    packages
+        .iter()
+        .filter(|p| p.repo.as_deref() == Some(repo) && file.starts_with(p.dir.as_str()))
+        .max_by_key(|p| p.dir.len())
+}
+
+/// The one package called `name` in a member other than `repo`, when `repo`
+/// has none of the name and no two other packages have it.
+fn only_other<'p>(packages: &'p [Package], repo: &str, name: &str) -> Option<&'p Package> {
+    let mut found = None;
+    for p in packages.iter().filter(|p| p.name == name) {
+        match p.repo.as_deref() {
+            Some(r) if r != repo => {
+                if found.replace(p).is_some() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    found
+}
+
+/// A package or dependency name as code writes it: `notes_core` for
+/// `notes-core`.
+fn crate_name(name: &str) -> String {
+    name.trim().replace('-', "_")
+}
+
+/// The manifests of a system's packages, each read once.
+struct Manifests<'r> {
+    roots: &'r SourceRoots,
+    read: HashMap<NodeId, Option<HashMap<String, Dependency>>>,
+}
+
+impl<'r> Manifests<'r> {
+    fn new(roots: &'r SourceRoots) -> Self {
+        Self {
+            roots,
+            read: HashMap::new(),
+        }
+    }
+
+    /// The dependencies the manifest of `p` declares (see
+    /// [`declared_dependencies`]); `None` when it cannot be read.
+    fn dependencies(&mut self, g: &Graph, p: &Package) -> Option<&HashMap<String, Dependency>> {
+        let node = &g.graph[p.node];
+        self.read
+            .entry(node.id.clone())
+            .or_insert_with(|| {
+                let text = read_manifest(self.roots, node.file.as_deref()?)?;
+                Some(declared_dependencies(&text))
+            })
+            .as_ref()
+    }
+}
+
+/// Reads a `Cargo.toml` of the graph (`cli/Cargo.toml`) under the root of its
+/// repository: `None` for a file of no member, one whose canonical path is
+/// outside that root, one that is not a regular file, one larger than
+/// [`MAX_MANIFEST_BYTES`], and one that cannot be read.
+fn read_manifest(roots: &SourceRoots, file: &str) -> Option<String> {
+    let (root, rel) = roots.locate(file)?;
+    let root = root.canonicalize().ok()?;
+    let path = root.join(rel).canonicalize().ok()?;
+    if !path.starts_with(&root) {
+        return None;
+    }
+    let meta = fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_MANIFEST_BYTES {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+/// A dependency a manifest declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Dependency {
+    /// The package's name, `_` for `-`: its `package`, else its key.
+    package: String,
+    /// Declared in `[dependencies]` (or a `[target.'..']` form of it), not
+    /// only for tests, examples or the build script.
+    normal: bool,
+}
+
+/// The dependencies a manifest declares, in `[dependencies]`,
+/// `[dev-dependencies]`, `[build-dependencies]` and their
+/// `[target.'..']` forms, by the name code writes (the key, `_` for `-`).
+/// A key that two tables give different packages is left out, and so is
+/// every dependency of a manifest that does not parse.
+fn declared_dependencies(manifest: &str) -> HashMap<String, Dependency> {
+    let mut out: HashMap<String, Dependency> = HashMap::new();
+    let mut clashes = HashSet::new();
+    let Ok(doc) = manifest.parse::<toml::Table>() else {
+        return out;
+    };
+    for scope in std::iter::once(&doc).chain(
+        doc.get("target")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flat_map(|t| t.values().filter_map(toml::Value::as_table)),
+    ) {
+        for &(name, normal) in DEPENDENCY_TABLES {
+            let Some(t) = scope.get(name).and_then(toml::Value::as_table) else {
+                continue;
+            };
+            for (key, spec) in t {
+                let package = crate_name(
+                    spec.as_table()
+                        .and_then(|s| s.get("package"))
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(key),
+                );
+                let key = crate_name(key);
+                match out.get_mut(&key) {
+                    Some(d) if d.package != package => {
+                        clashes.insert(key);
+                    }
+                    Some(d) => d.normal |= normal,
+                    None => {
+                        out.insert(key, Dependency { package, normal });
+                    }
+                }
+            }
+        }
+    }
+    out.retain(|k, _| !clashes.contains(k));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dep(package: &str, normal: bool) -> Dependency {
+        Dependency {
+            package: package.into(),
+            normal,
+        }
+    }
+
+    #[test]
+    fn declared_dependencies_read_every_table_form() {
+        let deps = declared_dependencies(
+            r#"
+[package]
+name = "notes-cli"
+
+[dependencies]
+notes-core = { path = "../notes-core" }
+ncore = { package = "notes-store", version = "1" }
+serde.workspace = true
+
+[dependencies.kv]
+package = "kv-store"
+path = "../kv"
+
+[dev-dependencies]
+notes-core = { path = "../notes-core" }
+fixture-kit = "0.1"
+
+[build-dependencies]
+cc = "1"
+
+[target.'cfg(unix)'.dependencies]
+nix = "0.29"
+"#,
+        );
+        assert_eq!(deps["notes_core"], dep("notes_core", true));
+        assert_eq!(deps["ncore"], dep("notes_store", true));
+        assert_eq!(deps["serde"], dep("serde", true));
+        assert_eq!(deps["kv"], dep("kv_store", true));
+        assert_eq!(deps["fixture_kit"], dep("fixture_kit", false));
+        assert_eq!(deps["cc"], dep("cc", false));
+        assert_eq!(deps["nix"], dep("nix", true));
+        assert_eq!(deps.len(), 7);
+    }
+
+    #[test]
+    fn a_name_two_tables_give_different_packages_is_left_out() {
+        let deps = declared_dependencies(
+            r#"
+[dependencies]
+notes-core = { path = "../notes-core" }
+
+[target.'cfg(windows)'.dependencies]
+notes_core = { package = "notes-core-win", path = "../win" }
+"#,
+        );
+        assert!(deps.is_empty(), "{deps:?}");
+    }
+
+    #[test]
+    fn a_manifest_that_does_not_parse_declares_nothing() {
+        assert!(declared_dependencies("[dependencies\nnotes-core = 1").is_empty());
+    }
 }

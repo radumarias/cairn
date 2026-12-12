@@ -40,7 +40,7 @@ fn main_run_calls_the_commands_through_their_module_path() {
     let engine = detect().unwrap();
     ensure_graph(&engine, repo.path(), DEFAULT_TIMEOUT).unwrap();
     let mut graph = load_graph(&repo.path().join("graphify-out")).unwrap();
-    graph.resolve_crate_imports();
+    graph.resolve_crate_imports(&SourceRoots::single(repo.path()));
     let mut nodes: Vec<_> = graph.nodes().cloned().collect();
     cairn_enrich::enrich(&SourceRoots::single(repo.path()), &mut nodes);
     let inferred = calls::infer(&SourceRoots::single(repo.path()), &nodes, graph.edges());

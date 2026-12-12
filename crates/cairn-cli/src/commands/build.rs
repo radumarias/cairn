@@ -67,9 +67,9 @@ pub fn prepare(engine: &Engine, path: &Path) -> Result<Prepared> {
     // for real. The imports and calls Cairn adds (#69) go into the graph here,
     // so the counts and areas match what `serve` shows; `Snapshot::build`
     // adding them again changes nothing.
-    graph.resolve_crate_imports();
-    let mut nodes: Vec<_> = graph.nodes().cloned().collect();
     let roots = SourceRoots::single(&repo);
+    graph.resolve_crate_imports(&roots);
+    let mut nodes: Vec<_> = graph.nodes().cloned().collect();
     let report = cairn_enrich::enrich(&roots, &mut nodes);
     let inferred =
         graph.add_inferred_edges(cairn_enrich::calls::infer(&roots, &nodes, graph.edges()));

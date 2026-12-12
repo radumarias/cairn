@@ -30,7 +30,7 @@ fn fixture() -> &'static Fixture {
         let dir =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/graphs/rust-notes/0.9.128");
         let mut graph = load_graph(&dir).unwrap();
-        graph.resolve_crate_imports();
+        graph.resolve_crate_imports(&SourceRoots::single(repo()));
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
         cairn_enrich::enrich(&SourceRoots::single(repo()), &mut nodes);
         graph.add_inferred_edges(cairn_enrich::calls::infer(
@@ -566,4 +566,63 @@ async fn a_question_through_the_claude_code_adapter() {
     let prompt = std::fs::read_to_string(bin_dir.path().join("stdin.txt")).unwrap();
     assert!(prompt.contains("> Where is the title checked?"));
     assert!(prompt.contains("BEGIN SOURCE src/validate.rs lines"));
+}
+
+/// The merged graph of `fixtures/graphs/system-notes`, as loaded, before
+/// Cairn resolves any import: `cli` and `core` share only external stubs,
+/// such as `super` (`use super::*` in both test modules).
+fn system_notes() -> (Graph, HashMap<NodeId, Node>, RepoFiles) {
+    use cairn_graph::load::{SystemMember, load_system_graph};
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let graphs = fixtures.join("graphs/system-notes/0.9.128");
+    let members = [
+        SystemMember {
+            name: "core".into(),
+            out_dir: graphs.join("core"),
+        },
+        SystemMember {
+            name: "cli".into(),
+            out_dir: graphs.join("cli"),
+        },
+    ];
+    let graph = load_system_graph(&graphs.join("merged-graph.json"), &members).unwrap();
+    let repos = fixtures.join("repos/system-notes");
+    let roots = SourceRoots::system([
+        ("core", repos.join("notes-core")),
+        ("cli", repos.join("notes-cli")),
+    ]);
+    let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
+    cairn_enrich::enrich(&roots, &mut nodes);
+    let nodes = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
+    (graph, nodes, RepoFiles::new(roots))
+}
+
+#[test]
+fn retrieval_in_a_system_does_not_walk_through_a_stub_both_members_import() {
+    let (graph, nodes, files) = system_notes();
+    let cx = Context {
+        graph: &graph,
+        nodes: &nodes,
+        areas: &[],
+        source: &files,
+    };
+    let budget = Budget {
+        max_depth: 4,
+        ..Budget::default()
+    };
+    let r = retrieve(
+        &cx,
+        "What does the main module of saves_and_loads import from super?",
+        &budget,
+    );
+    let ids = ids(&r);
+    assert!(ids.iter().any(|id| id.starts_with("cli::")), "{ids:?}");
+    // The stub is reached and kept, but not walked from.
+    assert!(ids.contains(&"super"), "{ids:?}");
+    // `super` is two hops from `core`'s lib.rs; nothing of `core` is reached.
+    assert!(
+        !ids.iter().any(|id| id.starts_with("core::")),
+        "reached core through a stub: {ids:?}"
+    );
+    assert!(r.slices.iter().all(|s| s.slice.file.starts_with("cli/")));
 }

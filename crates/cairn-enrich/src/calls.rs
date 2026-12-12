@@ -19,9 +19,20 @@
 //! | a module path (`commands::serve::run()`), through the file's `use` items, from `crate`, `self`, `super`, a child module or a workspace crate | the free function of that name in the module's file (`serve.rs` or `serve/mod.rs`), not one nested in a function or an inline module | [`SCORE_TYPED`] when one fits, [`SCORE_BY_NAME`] each when several do |
 //! | a type outside the repository (`String`, `std::process::Command`) | none | |
 //! | unknown | every method of that name in the caller's own Cargo package, when there are one to [`MAX_BY_NAME`] and the name is not one std types commonly have ([`STD_METHOD_NAMES`]) | [`SCORE_BY_NAME`] |
+//! | none, a plain `f()` that a `use` at the top of the file binds from a crate by its name (`use notes_core::create_note`), in a system, unless the file has its own function of the name it writes | the free function of that name in that crate's module, in another repository (graphify links a plain call inside its own scan) | as for a module path |
 //!
 //! A type or trait is matched by its bare name only where the caller can mean
 //! it: it is in the caller's Cargo package, or the caller's file imports it.
+//!
+//! In a system (files are `<repository>/<path>`) a call never reaches into
+//! another repository by name alone, and a crate's name in a path means the
+//! caller's own repository's crate when it has one, else the one crate of
+//! that name in another repository. A call whose target is in another
+//! repository needs evidence that the caller's package sees the target's,
+//! and is scored no higher than it: a `crate_depends_on` edge between the two
+//! packages ([`SCORE_TYPED`]), or else an import from the caller's file
+//! resolved into the target's package (that import's score, 0.5 without a
+//! declared dependency). Without either the call is left out.
 //!
 //! graphify scores its own `calls` edges 0.85, so a threshold of 0.8 (the
 //! checkpoint rule of #71) admits a typed Cairn call and refuses a name-only one.
@@ -288,6 +299,14 @@ struct Index<'n> {
     crate_root_files: HashSet<&'n str>,
     /// Free functions by file and name, for calls through a module path.
     functions: HashMap<(&'n str, String), Vec<&'n NodeId>>,
+    /// Whether the files are a system's, `<repository>/<path>`.
+    system: bool,
+    /// The `crate_depends_on` edges between packages, by the directories of
+    /// the package that depends and of its dependency, with their score.
+    depends: HashMap<(String, String), f64>,
+    /// The best score of the imports from a file into a package of another
+    /// repository, by the file and the package's directory.
+    imports_across: HashMap<(&'n str, String), f64>,
     /// For a `lib.rs` or `main.rs` with the other one beside it, the modules
     /// it declares with `mod x;`, to tell which crate a module file is in.
     declared: HashMap<&'n str, HashSet<String>>,
@@ -522,6 +541,9 @@ impl<'n> Index<'n> {
             crate_root_files,
             functions,
             declared,
+            system: root.system,
+            depends: HashMap::new(),
+            imports_across: HashMap::new(),
         };
         let mut seen_methods: HashSet<&NodeId> = HashSet::new();
         for e in edges {
@@ -567,6 +589,30 @@ impl<'n> Index<'n> {
                         && tgt.kind != NodeKind::External
                     {
                         index.imports.entry(from).or_default().insert((to, name));
+                        if index.system
+                            && repo_of(from) != repo_of(to)
+                            && let Some(dir) = index.package_of(to)
+                        {
+                            let score = e.score.unwrap_or(SCORE_BY_NAME);
+                            let best = index
+                                .imports_across
+                                .entry((from, dir.to_owned()))
+                                .or_insert(score);
+                            *best = best.max(score);
+                        }
+                    }
+                }
+                Relation::CRATE_DEPENDS_ON => {
+                    let dir = |n: &Node| {
+                        n.file
+                            .as_deref()
+                            .and_then(|f| f.strip_suffix("Cargo.toml"))
+                            .map(str::to_owned)
+                    };
+                    if let (Some(a), Some(b)) = (dir(src), dir(tgt)) {
+                        let score = e.score.unwrap_or(SCORE_TYPED);
+                        let best = index.depends.entry((a, b)).or_insert(score);
+                        *best = best.max(score);
                     }
                 }
                 Relation::CALLS => {
@@ -614,6 +660,38 @@ impl<'n> Index<'n> {
         self.by_id.get(id).and_then(|n| n.file.as_deref())
     }
 
+    /// Whether two files are in one Cargo package of one repository.
+    fn same_package(&self, a: &str, b: &str) -> bool {
+        self.package_of(a) == self.package_of(b) && self.same_repo(a, b)
+    }
+
+    /// Whether two files are in one repository: always, outside a system.
+    fn same_repo(&self, a: &str, b: &str) -> bool {
+        !self.system || repo_of(a) == repo_of(b)
+    }
+
+    /// The highest score a call from `file` to `target` may have: `None` when
+    /// the target is in another repository and nothing shows that the
+    /// caller's package sees the target's (see the module documentation).
+    fn cap(&self, file: &str, target: &NodeId) -> Option<f64> {
+        let Some(to) = self.file_of(target) else {
+            return Some(1.0);
+        };
+        if self.same_repo(file, to) {
+            return Some(1.0);
+        }
+        let there = self.package_of(to)?;
+        let declared = self
+            .package_of(file)
+            .and_then(|here| self.depends.get(&(here.to_owned(), there.to_owned())))
+            .copied();
+        let imported = self.imports_across.get(&(file, there.to_owned())).copied();
+        match (declared, imported) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// Whether code in `file` can mean `owner` by its bare name: the owner is
     /// in the same Cargo package, or the file imports a node of that name
     /// from the owner's file. Without it, `Command::new()` in one crate would
@@ -622,7 +700,7 @@ impl<'n> Index<'n> {
         let Some(owner_file) = self.file_of(owner) else {
             return false;
         };
-        if self.package_of(file) == self.package_of(owner_file) {
+        if self.same_package(file, owner_file) {
             return true;
         }
         let name = self.by_id.get(owner).and_then(|n| key(&n.label));
@@ -674,12 +752,14 @@ impl<'n> Index<'n> {
         ) else {
             return Vec::new();
         };
-        let home = self.package_of(ty_file);
         self.owners
             .get(&ty_name)
             .into_iter()
             .flatten()
-            .filter(|o| self.file_of(o).is_some_and(|f| self.package_of(f) == home))
+            .filter(|o| {
+                self.file_of(o)
+                    .is_some_and(|f| self.same_package(f, ty_file))
+            })
             .flat_map(|o| self.methods_of_node(o, name))
             .collect()
     }
@@ -841,7 +921,7 @@ impl<'n> Index<'n> {
             m => {
                 let at = step(file, m);
                 if at.is_empty() {
-                    self.crates.get(m).cloned().unwrap_or_default()
+                    self.crate_named(file, m)
                 } else {
                     at
                 }
@@ -863,20 +943,65 @@ impl<'n> Index<'n> {
             .collect()
     }
 
+    /// The free functions called `name` that `file`'s imports point at in
+    /// another repository: a function a crate re-exports
+    /// (`pub use store::open;` in its `lib.rs`), whose import
+    /// [`Receiver::Imported`] names through the crate root, once
+    /// `resolve_crate_imports` has moved that import to it.
+    fn imported_functions(&self, file: &str, name: &str) -> Vec<&'n NodeId> {
+        self.imports
+            .get(file)
+            .into_iter()
+            .flatten()
+            .filter(|(to, n)| n == name && !self.same_repo(to, file))
+            .flat_map(|(to, _)| {
+                self.functions
+                    .get(&(*to, name.to_owned()))
+                    .into_iter()
+                    .flatten()
+                    .copied()
+            })
+            .collect()
+    }
+
+    /// Whether `file`'s module has a free function called `name` (not one
+    /// nested in a function or an inline module, see [`Self::drop_nested`]).
+    fn defines_function(&self, file: &str, name: &str) -> bool {
+        self.functions.contains_key(&(file, name.to_owned()))
+    }
+
+    /// The root files of the crates called `name` that a path in `file` can
+    /// mean. In a system: the caller's own repository's when it has one, else
+    /// the one crate of that name in another repository, else none.
+    fn crate_named(&self, file: &str, name: &str) -> Vec<&'n str> {
+        let all = self.crates.get(name).cloned().unwrap_or_default();
+        if !self.system {
+            return all;
+        }
+        let (own, other): (Vec<&str>, Vec<&str>) =
+            all.into_iter().partition(|f| self.same_repo(f, file));
+        if !own.is_empty() {
+            own
+        } else if other.len() == 1 {
+            other
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The targets of a call on a value whose type is unknown: the methods of
     /// that name in the caller's package, when few enough and not a std name.
     fn by_name(&self, file: &str, name: &str) -> Vec<&'n NodeId> {
         if STD_METHOD_NAMES.contains(&name) {
             return Vec::new();
         }
-        let home = self.package_of(file);
         let found: Vec<&NodeId> = self
             .by_name
             .get(name)
             .into_iter()
             .flatten()
             .copied()
-            .filter(|m| self.file_of(m).is_some_and(|f| self.package_of(f) == home))
+            .filter(|m| self.file_of(m).is_some_and(|f| self.same_package(f, file)))
             .collect();
         if found.len() > MAX_BY_NAME {
             Vec::new()
@@ -911,6 +1036,19 @@ impl<'n> Index<'n> {
                 }
             }
             Receiver::Module(path) => (self.through_module(file, path, name), CONTEXT_PATH),
+            // The file's own function of the name wins (a glob import
+            // brought the `use`d one, or the code does not compile).
+            Receiver::Imported { written, .. } if self.defines_function(file, written) => {
+                (Vec::new(), CONTEXT_PATH)
+            }
+            Receiver::Imported { path, .. } => {
+                let mut found = self.through_module(file, path, name);
+                if found.is_empty() {
+                    found = self.imported_functions(file, name);
+                }
+                found.retain(|t| self.file_of(t).is_some_and(|f| !self.same_repo(f, file)));
+                (found, CONTEXT_PATH)
+            }
             Receiver::External => (Vec::new(), CONTEXT_TYPED),
             Receiver::Unknown => (self.by_name(file, name), CONTEXT_BY_NAME),
         };
@@ -924,6 +1062,11 @@ impl<'n> Index<'n> {
             return Vec::new();
         };
         let (targets, context) = self.targets(file, site);
+        // A target in another repository with no evidence is not one.
+        let targets: Vec<(&NodeId, f64)> = targets
+            .into_iter()
+            .filter_map(|t| Some((t, self.cap(file, t)?)))
+            .collect();
         let score = if context != CONTEXT_BY_NAME && targets.len() == 1 {
             SCORE_TYPED
         } else {
@@ -931,18 +1074,23 @@ impl<'n> Index<'n> {
         };
         targets
             .into_iter()
-            .map(|t| Edge {
+            .map(|(t, cap)| Edge {
                 source: caller.id.clone(),
                 target: t.clone(),
                 relation: Relation::new(Relation::CALLS),
                 confidence: Confidence::Inferred,
-                score: Some(score),
+                score: Some(score.min(cap)),
                 file: Some(file.to_owned()),
                 line: Some(site.line),
                 context: Some(context.to_owned()),
             })
             .collect()
     }
+}
+
+/// The repository of a system's file: its first segment.
+fn repo_of(file: &str) -> Option<&str> {
+    file.split_once('/').map(|(r, _)| r)
 }
 
 fn add_once<T: PartialEq>(list: &mut Vec<T>, item: T) {
