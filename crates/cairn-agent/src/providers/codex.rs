@@ -160,7 +160,11 @@ impl Codex {
                 found.detail = Some("Run `codex login`; Cairn uses that login.".into());
             }
             Some(_) => {
-                found.detail = Some(format!("`codex login status` failed: {}", cli_text(&out)));
+                // Its text may hold a masked key, so it is not repeated here.
+                found.detail = Some(format!(
+                    "`codex login status` exited with code {}; run it in a terminal to see why.",
+                    out.code.unwrap_or_default()
+                ));
             }
             None => {
                 found.detail = Some("`codex login status` was ended by a signal.".into());
@@ -263,6 +267,9 @@ impl Provider for Codex {
 fn child_env() -> Vec<(OsString, OsString)> {
     let mut env = runner::scrub_env(std::env::vars_os());
     if let Some(home) = std::env::var_os("CODEX_HOME") {
+        // The child runs in a scratch directory, so a relative path would
+        // point somewhere else.
+        let home = std::path::absolute(&home).map_or(home, PathBuf::into_os_string);
         env.push(("CODEX_HOME".into(), home));
     }
     env
@@ -386,7 +393,16 @@ fn parse_call(out: &Output, model: Option<&str>) -> Result<Response, AgentError>
         return Err(failure(message));
     }
     if !out.success() {
-        return Err(failure(&events.error.unwrap_or_else(|| cli_text(out))));
+        // No `turn.failed`: a crash or kill. Classify on the last `error`
+        // event and stderr together, since either may hold the real cause.
+        let text = match events.error {
+            Some(error) if !out.stderr.trim().is_empty() => {
+                format!("{error}\n{}", out.stderr.trim())
+            }
+            Some(error) => error,
+            None => cli_text(out),
+        };
+        return Err(failure(&text));
     }
     let Some(answer) = events.answer.filter(|_| events.completed) else {
         return Err(AgentError::BadOutput {
@@ -416,7 +432,6 @@ fn failure(message: &str) -> AgentError {
     let message = clip(message.trim());
     if any(&[
         "usage limit",
-        "rate limit",
         "quota exceeded",
         "exceeded your current quota",
     ]) {
@@ -426,7 +441,6 @@ fn failure(message: &str) -> AgentError {
         }
     } else if any(&[
         "not logged in",
-        "codex login",
         "401 unauthorized",
         "authentication required",
         "token has expired",
@@ -578,6 +592,16 @@ mod tests {
     }
 
     #[test]
+    fn a_crash_after_a_notice_keeps_the_stderr_cause() {
+        let stream = r#"{"type":"error","message":"Reconnecting... 1/5"}"#;
+        let stderr = "401 Unauthorized: not logged in";
+        assert!(matches!(
+            parse_call(&out(1, stream, stderr), None),
+            Err(AgentError::NotSignedIn { .. })
+        ));
+    }
+
+    #[test]
     fn bad_output() {
         let no_answer = r#"{"type":"turn.started"}
 {"type":"turn.completed"}"#;
@@ -705,7 +729,8 @@ esac
         let fake = Fake::new("echo 'unrecognized subcommand' >&2; exit 2", "", 0);
         let d = fake.provider().detect().await;
         assert_eq!(d.status, Status::Error);
-        assert!(d.detail.unwrap().contains("unrecognized subcommand"));
+        let detail = d.detail.unwrap();
+        assert!(detail.contains("code 2") && !detail.contains("unrecognized"));
     }
 
     #[tokio::test]
@@ -740,7 +765,7 @@ esac
     async fn a_hung_call_times_out() {
         let fake = Fake::new("exit 0", "", 0);
         let script = std::fs::read_to_string(fake.dir.path().join("codex")).unwrap();
-        let script = script.replace("cat <<'EOF'", "sleep 30\n    cat <<'EOF'");
+        let script = script.replace("cat <<'EOF'", "exec sleep 30\n    cat <<'EOF'");
         std::fs::write(fake.dir.path().join("codex"), script).unwrap();
         let req = request().timeout(Duration::from_millis(500));
         assert!(matches!(
