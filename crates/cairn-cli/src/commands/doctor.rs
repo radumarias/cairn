@@ -260,10 +260,19 @@ fn agent_lines(found: &[Detection]) -> Vec<String> {
             .map(|t| format!(": {t}"))
             .unwrap_or_default();
         lines.push(match d.status {
-            Status::Ready => format!("  [ok]   {}{version}, signed in", d.name),
+            Status::Ready => match d.id {
+                // Ollama has no account: Ready means the server answered and has a model.
+                "ollama" => format!("  [ok]   {}{version}, running with a chat model", d.name),
+                // `agy` has no sign-in check, so Ready only means it is installed.
+                "gemini" => format!("  [ok]   {}{version}, found{detail}", d.name),
+                _ => format!("  [ok]   {}{version}, signed in", d.name),
+            },
             Status::NotSignedIn => format!("  [warn] {}{version} is not signed in{detail}", d.name),
             Status::NotInstalled => format!("  [info] {} not found", d.name),
             Status::NotImplemented => format!("  [info] {} is not supported yet", d.name),
+            Status::Error if d.id == "ollama" => {
+                format!("  [warn] {}{version}{detail}", d.name)
+            }
             Status::Error => format!("  [warn] {}{version} did not answer{detail}", d.name),
         });
     }
@@ -353,5 +362,26 @@ mod tests {
             lines.last().unwrap().contains("no agent is ready"),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn agent_lines_fit_providers_without_an_account() {
+        let line = |d: Detection| agent_lines(&[d])[0].clone();
+        let ollama = Detection::new("ollama", "Ollama", Status::Ready);
+        let l = line(ollama);
+        assert!(l.contains("running") && !l.contains("signed in"), "{l}");
+        let none = Detection::new("ollama", "Ollama", Status::Error)
+            .with_detail("Ollama has no chat model installed; run `ollama pull <model>`");
+        let l = line(none);
+        assert!(
+            l.contains("no chat model") && !l.contains("did not answer"),
+            "{l}"
+        );
+        let agy = Detection::new("gemini", "Antigravity CLI", Status::Ready)
+            .with_detail("`agy` has no sign-in check");
+        let l = line(agy);
+        assert!(l.contains("found") && !l.contains("signed in"), "{l}");
+        let codex = Detection::new("codex", "Codex CLI", Status::Ready);
+        assert!(line(codex).contains("signed in"));
     }
 }

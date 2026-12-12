@@ -14,7 +14,9 @@ export const root = resolve(here, "../..");
 /** Output a local run may have left in a fixture; a copy starts clean. */
 const LEFTOVERS = new Set(["graphify-out", ".cairn", "target", "node_modules"]);
 /** The variables that point Cairn at an agent CLI instead of PATH. */
-const AGENT_BIN_VARS = ["CAIRN_CLAUDE_BIN", "CAIRN_CODEX_BIN", "CAIRN_GEMINI_BIN", "CAIRN_OLLAMA_BIN"];
+const AGENT_BIN_VARS = ["CAIRN_CLAUDE_BIN", "CAIRN_CODEX_BIN", "CAIRN_AGY_BIN"];
+/** Ollama is found over HTTP: an address nothing listens on. */
+const OLLAMA_ADDR_VAR = "CAIRN_OLLAMA_ADDR";
 /** A real graphify extract of a repository takes seconds; allow for a cold CI runner. */
 const START_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -82,6 +84,7 @@ export function noAgentEnv(extra: Record<string, string> = {}): NodeJS.ProcessEn
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.GRAPHIFY_OUT;
   for (const k of AGENT_BIN_VARS) env[k] = join(missing, k.toLowerCase());
+  env[OLLAMA_ADDR_VAR] = "127.0.0.1:1";
   return { ...env, ...extra };
 }
 
