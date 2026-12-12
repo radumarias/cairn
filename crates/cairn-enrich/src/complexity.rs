@@ -37,8 +37,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cairn_core::{Complexity, Edge, Node, NodeId, NodeKind};
 
-use crate::SourceRoots;
-use crate::roots::Roots;
+use crate::{Roots, SourceRoots};
 
 /// Lines at which a node starts to earn a point.
 pub const LINES_MID: u32 = 20;

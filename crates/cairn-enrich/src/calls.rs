@@ -32,8 +32,7 @@ use cairn_core::{Confidence, Edge, Node, NodeId, NodeKind, Relation};
 use rayon::prelude::*;
 
 use crate::lang::rust::{CallSite, FileCalls, Receiver, declared_modules, file_calls};
-use crate::roots::Roots;
-use crate::{SourceRoots, match_keys, read_inside};
+use crate::{Roots, SourceRoots, match_keys, read_inside};
 
 /// The start of the `context` of every edge [`infer`] returns.
 pub const CONTEXT_PREFIX: &str = "cairn:";

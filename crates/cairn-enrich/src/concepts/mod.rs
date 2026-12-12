@@ -274,7 +274,7 @@ fn line(row: usize) -> u32 {
 /// or whose file cannot be read get no entry. Where nodes share a span, a node
 /// that is not a file wins.
 pub fn tag_nodes(roots: &SourceRoots, nodes: &[Node]) -> BTreeMap<NodeId, Vec<Tag>> {
-    let root = crate::roots::Roots::new(roots);
+    let root = crate::Roots::new(roots);
     let mut by_file: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
     for node in nodes {
         let Some(file) = node.file.as_deref() else {
