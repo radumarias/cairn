@@ -804,3 +804,33 @@ fn the_spec_names_every_known_relation() {
         );
     }
 }
+
+/// A repository's name is the first segment of every file path of it, so the
+/// spec admits only one plain segment: no `/`, no `..`, nothing that differs
+/// by case alone.
+#[test]
+fn a_repository_name_is_one_plain_path_segment() {
+    let spec = spec();
+    let name_schema = &schemas(&spec)["RepoEntry"]["properties"]["name"];
+    let admits = |name: &str| violations(&spec, name_schema, &json!(name), name).is_empty();
+    for good in ["core", "cli", "notes-core", "a", "v2.api", "x_y", "9lives"] {
+        assert!(admits(good), "`{good}` is a repository name");
+    }
+    let too_long = "a".repeat(65);
+    for bad in [
+        "",
+        ".",
+        "..",
+        "libs/core",
+        "a\\b",
+        "Core",
+        "-x",
+        "_x",
+        ".x",
+        "x.",
+        "a b",
+        too_long.as_str(),
+    ] {
+        assert!(!admits(bad), "`{bad}` is not a repository name");
+    }
+}

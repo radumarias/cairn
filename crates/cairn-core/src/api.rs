@@ -36,6 +36,12 @@ pub struct RepoEntry {
     /// The name the system gives the repository. It is unique in the system,
     /// it is the label of the repository's hierarchy item, and it is the
     /// first segment of the path of every file in the repository.
+    ///
+    /// It is one plain path segment: 1 to 64 characters of `a-z`, `0-9`,
+    /// `-`, `_` and `.`, starting with a letter or a digit and not ending
+    /// with `.`, and never a device name Windows reserves (`con`, `prn`,
+    /// `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) whole or before its
+    /// first `.`. The config that declares the system refuses any other.
     pub name: String,
     /// The hierarchy item for the repository: a child of
     /// [`RepoSummary::root`], at level

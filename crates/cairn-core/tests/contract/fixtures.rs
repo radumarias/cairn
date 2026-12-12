@@ -234,10 +234,14 @@ fn assert_repos_divide_the_summary(repo: &RepoSummary, what: &str) {
     }
 }
 
-/// The level of the root in a mock: the system in the `system` variant of an
-/// operation, the repository in every other mock.
+/// The level of the root in a mock: the system in a variant of an operation
+/// whose name starts with `system` (`getRepo.system.json`, and for instance
+/// `getHierarchy.system-core.json` for a repository opened inside a system),
+/// the repository in every other mock.
 fn root_level(fixture: &Fixture) -> HierarchyLevel {
-    if fixture.name.contains(".system.") {
+    // The name is `<operationId>.<variant>.json`; `getRepo.json` has no variant.
+    let parts: Vec<&str> = fixture.name.split('.').collect();
+    if parts.len() == 3 && parts[1].starts_with("system") {
         HierarchyLevel::System
     } else {
         HierarchyLevel::Repo

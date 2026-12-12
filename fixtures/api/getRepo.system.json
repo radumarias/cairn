@@ -131,7 +131,7 @@
       "target": "area:file:cli/src/validate.rs",
       "relation": "calls",
       "count": 1,
-      "confidence": "EXTRACTED"
+      "confidence": "INFERRED"
     },
     {
       "source": "area:file:cli/src/main.rs",
@@ -180,7 +180,7 @@
       "target": "area:file:core/src/validate.rs",
       "relation": "calls",
       "count": 1,
-      "confidence": "EXTRACTED"
+      "confidence": "INFERRED"
     },
     {
       "source": "area:file:core/src/store.rs",

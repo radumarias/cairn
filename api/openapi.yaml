@@ -77,7 +77,8 @@ info:
     together, which the developer declares by name. The same operations serve
     both. `getRepo` says which it is: `repos` is `[]` for one repository and
     lists the repositories of a system. With one repository nothing in this
-    API differs from what it was before systems.
+    API differs from what it was before systems, except that `getDiff`
+    refuses a `repo` parameter, which only a system reads.
 
     In a system:
 
@@ -1629,9 +1630,15 @@ components:
             The name the system gives the repository, as plain text. It is
             unique in the system, it is the label of the repository's
             hierarchy item, and it is the first segment of the path of every
-            file in the repository.
+            file in the repository. It is one plain path segment: 1 to 64
+            characters of `a-z`, `0-9`, `-`, `_` and `.`, starting with a
+            letter or a digit and not ending with `.`, and never a device
+            name Windows reserves (`con`, `prn`, `aux`, `nul`, `com1` to
+            `com9`, `lpt1` to `lpt9`) whole or before its first `.`.
           type: string
           minLength: 1
+          maxLength: 64
+          pattern: "^[a-z0-9]([a-z0-9._-]*[a-z0-9_-])?$"
         item:
           description: |
             The hierarchy item for the repository: a child of the summary's
