@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use cairn_agent::{Detection, Status};
-use cairn_graph::engine;
+use cairn_graph::engine::{self, Member, System, merge};
 
 use super::out_dir;
 
@@ -29,15 +29,22 @@ const UV_TIMEOUT: Duration = Duration::from_secs(5);
 /// `repo` is the explicit path, always checked. With `None`, `.` is checked
 /// only when it looks like a repository Cairn has seen: it holds graphify's
 /// output directory or `.cairn/`.
+///
+/// A directory that declares a system gets one line per member (its
+/// directory, whether its graph exists and is fresh, the graphify version
+/// that wrote it) and one that says whether the merged graph is current.
+/// Those are warnings at worst: as for one repository, only a missing or
+/// unsupported graphify, an unusable directory or a config that does not
+/// load make the report fail.
 pub fn diagnose(repo: Option<&Path>) -> Report {
     let mut text = String::new();
-    let mut ok = machine(&mut text);
+    let (mut ok, version) = machine(&mut text);
     let repo = match repo {
         Some(p) => Some(p),
         None => Some(Path::new(".")).filter(|p| looks_like_repo(p)),
     };
     if let Some(repo) = repo {
-        ok &= repository(repo, &mut text);
+        ok &= repository(repo, version.as_deref(), &mut text);
     }
     Report { text, ok }
 }
@@ -50,9 +57,11 @@ fn looks_like_repo(dir: &Path) -> bool {
     (!renamed_elsewhere && out_dir(dir).is_dir()) || dir.join(".cairn").is_dir()
 }
 
-/// The graphify, uv and agents sections. False when graphify is unusable.
-fn machine(text: &mut String) -> bool {
+/// The graphify, uv and agents sections. False when graphify is unusable;
+/// the version of a usable graphify.
+fn machine(text: &mut String) -> (bool, Option<String>) {
     let mut ok = true;
+    let mut version = None;
     let mut line = |s: String| {
         text.push_str(&s);
         text.push('\n');
@@ -105,6 +114,7 @@ fn machine(text: &mut String) -> bool {
                         e.version,
                         engine::SUPPORTED_RANGE
                     ));
+                    version = Some(e.version.to_string());
                     if let Some(w) = e.warning {
                         line(format!("  [warn] {w}"));
                     }
@@ -131,7 +141,7 @@ fn machine(text: &mut String) -> bool {
         line(l);
     }
     // No agent is not a failure: everything but the prose works without one.
-    ok
+    (ok, version)
 }
 
 /// What `uv tool dir --bin` said.
@@ -199,8 +209,9 @@ fn installed_in_uv(uv: &Uv) -> Option<(&Path, PathBuf)> {
 }
 
 /// The config and graph sections for `repo`. False when `repo` is not a
-/// directory or its config does not load.
-fn repository(repo: &Path, text: &mut String) -> bool {
+/// directory or its config does not load. `graphify` is the version of the
+/// usable graphify, if any.
+fn repository(repo: &Path, graphify: Option<&str>, text: &mut String) -> bool {
     let mut ok = true;
     let mut line = |s: String| {
         text.push_str(&s);
@@ -213,9 +224,18 @@ fn repository(repo: &Path, text: &mut String) -> bool {
         ));
         return false;
     }
-    if let Err(e) = crate::config::Config::load(repo) {
-        ok = false;
-        line(format!("config\n  [fail] {e}"));
+    match crate::config::Config::load(repo) {
+        Err(e) => {
+            ok = false;
+            line(format!("config\n  [fail] {e}"));
+        }
+        Ok(config) => {
+            // `load` has checked the members already.
+            if let Ok(Some(system)) = config.system(repo) {
+                system_lines(&system, graphify, text);
+                return ok;
+            }
+        }
     }
     line(format!("graph for {}", repo.display()));
     let graph = out_dir(repo).join("graph.json");
@@ -233,6 +253,121 @@ fn repository(repo: &Path, text: &mut String) -> bool {
         },
     }
     ok
+}
+
+/// One line per member of `system` and one for its merged graph. Never a
+/// failure: `cairn build` makes what is missing.
+fn system_lines(system: &System, graphify: Option<&str>, text: &mut String) {
+    let mut line = |s: String| {
+        text.push_str(&s);
+        text.push('\n');
+    };
+    let mut members: Vec<&Member> = system.members.iter().collect();
+    members.sort_by(|a, b| a.name.cmp(&b.name));
+    line(format!(
+        "system in {} ({} repositories)",
+        system.home.display(),
+        members.len()
+    ));
+    for m in &members {
+        let dir = m.root.display();
+        let graph = out_dir(&m.root).join(GRAPH_FILE);
+        let Ok(built) = std::fs::metadata(&graph).and_then(|meta| meta.modified()) else {
+            line(format!(
+                "  [warn] {}: {dir}: no graph yet; `cairn build` creates it",
+                m.name
+            ));
+            continue;
+        };
+        let by = graph_version(&graph)
+            .map(|v| format!(", written by graphify {v}"))
+            .unwrap_or_default();
+        line(match newest_source(&m.root) {
+            Some(Newest::Partial) => format!(
+                "  [info] {}: {dir}: graph found{by}; too many files to check freshness",
+                m.name
+            ),
+            Some(Newest::At(src)) if src > built => format!(
+                "  [warn] {}: {dir}: graph stale{by}: source files changed after it; \
+                 run `cairn build`",
+                m.name
+            ),
+            _ => format!("  [ok]   {}: {dir}: graph up to date{by}", m.name),
+        });
+    }
+    line(match merged_state(system, &members, graphify) {
+        Merged::Current => "  [ok]   merged graph is current".into(),
+        Merged::Missing => "  [warn] no merged graph yet; `cairn build` merges the graphs".into(),
+        Merged::Outdated => {
+            "  [warn] merged graph is out of date; `cairn build` merges the graphs again".into()
+        }
+    });
+}
+
+/// graphify's output file in a member, and in its staged copy.
+const GRAPH_FILE: &str = "graph.json";
+
+/// Where the merge stands, as `engine::merge_system` would judge it.
+enum Merged {
+    Current,
+    Missing,
+    Outdated,
+}
+
+/// Current when the merged graph exists and its record (`inputs.json`) names
+/// exactly the declared members, was written by this graphify, and each
+/// member's graph is byte for byte the copy that was merged. Reads only.
+fn merged_state(system: &System, members: &[&Member], graphify: Option<&str>) -> Merged {
+    let derived = system.home.join(merge::DERIVED_DIR);
+    if !derived.join(merge::MERGED_GRAPH).is_file() {
+        return Merged::Missing;
+    }
+    let Some(inputs) = std::fs::read(derived.join(merge::INPUTS))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    else {
+        return Merged::Outdated;
+    };
+    let names: Vec<&str> = inputs["repos"]
+        .as_array()
+        .map(|r| r.iter().filter_map(|e| e["name"].as_str()).collect())
+        .unwrap_or_default();
+    let same_names =
+        names.len() == members.len() && members.iter().all(|m| names.contains(&m.name.as_str()));
+    let same_graphify = graphify.is_some() && inputs["graphify_version"].as_str() == graphify;
+    // The staged copy sits under the declared name, as the merge leaves it.
+    let staged = |name: &str| {
+        derived
+            .join("graphs")
+            .join(name)
+            .join("graphify-out")
+            .join(GRAPH_FILE)
+    };
+    let same_graphs = members.iter().all(|m| {
+        match (
+            std::fs::read(out_dir(&m.root).join(GRAPH_FILE)),
+            std::fs::read(staged(&m.name)),
+        ) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
+    });
+    if same_names && same_graphify && same_graphs {
+        Merged::Current
+    } else {
+        Merged::Outdated
+    }
+}
+
+/// The `graph.graphify_version` of a `graph.json`, if it says.
+fn graph_version(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let v = doc.get("graph")?.get("graphify_version")?.as_str()?;
+    // Shown on a terminal: printable ASCII only.
+    v.chars()
+        .all(|c| c.is_ascii_graphic())
+        .then(|| v.to_owned())
 }
 
 /// Asks every known agent CLI where it stands. Never fails: a runtime that

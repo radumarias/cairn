@@ -21,7 +21,6 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use cairn_core::{Edge, Error, Node, NodeId, Path, PathId, Step, StepId};
-use cairn_graph::load::SourceRoots;
 use cairn_paths::checkpoints::{Generator, Options, grade};
 use cairn_paths::generators::Curriculum;
 use cairn_paths::plans::{Composer, MAX_DIR_ENTRIES, MAX_PLAN_BYTES, MAX_PLAN_FILES, read_plans};
@@ -58,7 +57,7 @@ impl Built {
 }
 
 /// The generated paths of one snapshot, checkpoints attached.
-fn build(snap: &Snapshot, root: &std::path::Path) -> Built {
+fn build(snap: &Snapshot) -> Built {
     let nodes: Nodes = snap
         .graph()
         .nodes()
@@ -68,20 +67,20 @@ fn build(snap: &Snapshot, root: &std::path::Path) -> Built {
         })
         .collect();
     let lookup = |id: &NodeId| snap.node(id);
-    let curriculum = curriculum(snap, root, &lookup);
+    let curriculum = curriculum(snap, &lookup);
     let mut paths: Vec<Path> = curriculum.paths().into_iter().map(|g| g.path).collect();
     attach_checkpoints(snap, &mut paths);
     Built { paths, nodes }
 }
 
+/// The curriculum of `snap`, reading files through its roots.
 fn curriculum<'a>(
     snap: &'a Snapshot,
-    root: &std::path::Path,
     lookup: &'a (dyn Fn(&NodeId) -> Option<&'a Node> + Sync),
 ) -> Curriculum<'a> {
     Curriculum::new(snap.graph(), snap.hierarchy(), snap.areas())
         .with_nodes(lookup)
-        .with_repo(&SourceRoots::single(root))
+        .with_repo(snap.roots())
 }
 
 fn attach_checkpoints(snap: &Snapshot, paths: &mut [Path]) {
@@ -107,7 +106,7 @@ fn with_plans(snap: &Snapshot, root: &std::path::Path, base: &Arc<Built>) -> Arc
     }
     COMPOSED.fetch_add(1, Ordering::Relaxed);
     let lookup = |id: &NodeId| snap.node(id);
-    let curriculum = curriculum(snap, root, &lookup);
+    let curriculum = curriculum(snap, &lookup);
     // `Composer` is not `Sync`: one is built here, on this thread.
     let composer = Composer::new(&curriculum, &base.paths);
     let mut paths: Vec<Path> = composer
@@ -250,7 +249,7 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
             None => {
                 seen.push(Cached {
                     snap: Arc::downgrade(&s),
-                    base: Arc::new(build(&s, &root)),
+                    base: Arc::new(build(&s)),
                     full: None,
                 });
                 seen.len() - 1

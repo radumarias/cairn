@@ -12,7 +12,6 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use cairn_core::{NodeId, Path as CorePath, PlanProblemKind};
 use cairn_graph::engine::Engine;
-use cairn_graph::load::SourceRoots;
 use cairn_paths::generators::{
     CORE_ABSTRACTIONS_ID, Curriculum, ORIENTATION_ID, follow_request::FOLLOW_REQUEST_ID,
 };
@@ -51,7 +50,7 @@ pub fn compose(repo: &Path, snapshot: &Snapshot) -> (Vec<PlanInput>, Vec<Compose
     let lookup = |id: &NodeId| snapshot.node(id);
     let curriculum = Curriculum::new(snapshot.graph(), snapshot.hierarchy(), snapshot.areas())
         .with_nodes(&lookup)
-        .with_repo(&SourceRoots::single(repo));
+        .with_repo(snapshot.roots());
     let generated: Vec<CorePath> = curriculum.paths().into_iter().map(|g| g.path).collect();
     let inputs = read_plans(repo);
     let composed = Composer::new(&curriculum, &generated).compose_all(&inputs);
@@ -157,13 +156,12 @@ pub fn new(engine: &Engine, repo: &Path, name: &str) -> Result<()> {
         .map(cairn_agent::runner::without_verbatim)
         .with_context(|| format!("cannot open repository {}", repo.display()))?;
     check_writable_dirs(&repo_root)?;
-    let prepared = load(engine, &repo_root)?;
-    let snapshot =
-        Snapshot::build(&prepared.repo, prepared.graph).context("cannot build the snapshot")?;
+    let prepared = load(engine, &repo_root)?.into_served()?;
+    let snapshot = &prepared.snapshot;
     let lookup = |id: &NodeId| snapshot.node(id);
     let curriculum = Curriculum::new(snapshot.graph(), snapshot.hierarchy(), snapshot.areas())
         .with_nodes(&lookup)
-        .with_repo(&SourceRoots::single(&prepared.repo));
+        .with_repo(snapshot.roots());
     let generated: Vec<String> = curriculum
         .paths()
         .into_iter()
@@ -235,10 +233,8 @@ fn template(name: &str, generated: &[String]) -> String {
 
 /// `cairn plan check`. Prints the problems; an error when the exit code is 1.
 pub fn check(engine: &Engine, repo: &Path, strict: bool) -> Result<()> {
-    let prepared = load(engine, repo)?;
-    let snapshot =
-        Snapshot::build(&prepared.repo, prepared.graph).context("cannot build the snapshot")?;
-    let (inputs, composed) = compose(&prepared.repo, &snapshot);
+    let prepared = load(engine, repo)?.into_served()?;
+    let (inputs, composed) = compose(&prepared.repo, &prepared.snapshot);
     let root = prepared.repo.to_str();
     let (mut errors, mut warnings, mut private) = (0usize, 0usize, 0usize);
     for (input, plan) in inputs.iter().zip(&composed) {
@@ -323,13 +319,12 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!("there is no plan {rel}"),
         Err(e) => return Err(e).with_context(|| format!("cannot look at {rel}")),
     }
-    let prepared = load(engine, &repo_root)?;
-    let snapshot =
-        Snapshot::build(&prepared.repo, prepared.graph).context("cannot build the snapshot")?;
+    let prepared = load(engine, &repo_root)?.into_served()?;
+    let snapshot = &prepared.snapshot;
     let lookup = |id: &NodeId| snapshot.node(id);
     let curriculum = Curriculum::new(snapshot.graph(), snapshot.hierarchy(), snapshot.areas())
         .with_nodes(&lookup)
-        .with_repo(&SourceRoots::single(&prepared.repo));
+        .with_repo(snapshot.roots());
     let generated: Vec<CorePath> = curriculum.paths().into_iter().map(|g| g.path).collect();
     let input = read_plans(&prepared.repo)
         .into_iter()

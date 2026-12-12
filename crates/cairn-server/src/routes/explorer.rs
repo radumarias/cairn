@@ -106,10 +106,9 @@ struct SourceQuery {
 
 async fn get_source(State(state): State<AppState>, Q(q): Q<SourceQuery>) -> ApiResult<SourceSlice> {
     let snap = state.snapshot();
-    let root = state.repo_root().to_owned();
     // File reads block; keep them off the async workers.
     let slice = tokio::task::spawn_blocking(move || {
-        source::read_slice(&root, snap.files(), &q.file, q.start, q.end)
+        source::read_slice(snap.roots(), snap.files(), &q.file, q.start, q.end)
     })
     .await
     .map_err(|e| Error::Internal(e.to_string()))??;

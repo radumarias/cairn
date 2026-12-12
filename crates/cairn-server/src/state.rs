@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
-use cairn_core::api::{Event, GraphStats, RepoSummary};
+use cairn_core::api::{Event, GraphStats, RepoEntry, RepoSummary};
 use cairn_core::{Error, Node, NodeId, NodeKind, Result};
 use cairn_graph::load::{Graph, SourceRoots};
 use cairn_paths::areas::Areas;
@@ -20,7 +20,8 @@ const REPO_HUBS: usize = 10;
 const README_CHARS: usize = 1500;
 
 /// Everything the M1 endpoints answer from: the graph, the enriched nodes, the
-/// hierarchy and the areas. Built once, never changed.
+/// hierarchy and the areas, and where the graph's files are on disk. Built
+/// once, never changed.
 ///
 /// `cairn_graph::load::Graph` has no way to change a node, so the enriched
 /// nodes live beside it and every response is lifted onto them (see
@@ -28,6 +29,10 @@ const README_CHARS: usize = 1500;
 /// calls graphify misses are added (`Graph::resolve_crate_imports`,
 /// `cairn_enrich::calls::infer`); the hierarchy and the areas are built over
 /// that graph.
+///
+/// A snapshot is of one repository ([`Snapshot::build`]) or of a system, the
+/// merged graph of several ([`Snapshot::build_system`]). The routes do not
+/// tell the two apart: they read files through [`Snapshot::roots`].
 #[derive(Debug)]
 pub struct Snapshot {
     graph: Graph,
@@ -36,6 +41,7 @@ pub struct Snapshot {
     areas: Areas,
     summary: RepoSummary,
     files: HashSet<String>,
+    roots: SourceRoots,
 }
 
 impl Snapshot {
@@ -48,11 +54,56 @@ impl Snapshot {
                 repo_root.display()
             )));
         }
-        // Cairn's additions to graphify's graph (#69): crate-name imports
-        // pointed at the in-repo symbol, then the calls graphify misses,
-        // inferred from the enriched nodes.
-        let mut graph = graph;
         let roots = SourceRoots::single(repo_root);
+        Ok(Self::assemble(roots, graph, readme(repo_root), |graph| {
+            Hierarchy::build(graph, Some(repo_root))
+        }))
+    }
+
+    /// The snapshot of a system: `graph` is its merged graph (loaded with
+    /// `cairn_graph::load::load_system_graph`), `roots` names each member's
+    /// directory, `home` is the directory that holds the system's `.cairn/`
+    /// and `label` names the root of the hierarchy.
+    ///
+    /// Files are `<name>/<path>` and are read from the member `name`. The
+    /// summary's `readme` is that of `home`; each repository's is in `repos`.
+    /// An error names a member, never its directory.
+    pub fn build_system(
+        home: &Path,
+        label: &str,
+        roots: SourceRoots,
+        graph: Graph,
+    ) -> Result<Self> {
+        if !roots.is_system() {
+            return Err(Error::Internal(
+                "a system needs the roots of its repositories".into(),
+            ));
+        }
+        for (name, root) in roots.roots() {
+            if !root.is_dir() {
+                return Err(Error::Internal(format!(
+                    "repository `{}`: its directory is missing",
+                    name.unwrap_or_default()
+                )));
+            }
+        }
+        let tree_roots = roots.clone();
+        Ok(Self::assemble(roots, graph, readme(home), |graph| {
+            Hierarchy::build_system(graph, label, Some(&tree_roots))
+        }))
+    }
+
+    fn assemble(
+        roots: SourceRoots,
+        graph: Graph,
+        readme: Option<String>,
+        tree: impl FnOnce(&Graph) -> Hierarchy,
+    ) -> Self {
+        // Cairn's additions to graphify's graph (#69): crate-name imports
+        // pointed at the symbol they name (in another repository of a system
+        // too, as `INFERRED`), then the calls graphify misses, inferred from
+        // the enriched nodes.
+        let mut graph = graph;
         graph.resolve_crate_imports(&roots);
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
         cairn_enrich::enrich(&roots, &mut nodes);
@@ -63,7 +114,7 @@ impl Snapshot {
         cairn_enrich::summary::summarise_nodes(&mut nodes, sure());
         let nodes: HashMap<NodeId, Node> = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 
-        let hierarchy = Hierarchy::build(&graph, Some(repo_root));
+        let hierarchy = tree(&graph);
         let mut areas = Areas::build(&graph, &hierarchy);
         areas.describe(&nodes);
 
@@ -81,15 +132,16 @@ impl Snapshot {
             .collect();
         files.shrink_to_fit();
 
-        let summary = summarise(repo_root, &graph, &nodes, &hierarchy, &areas);
-        Ok(Self {
+        let summary = summarise(&roots, readme, &graph, &nodes, &hierarchy, &areas);
+        Self {
             graph,
             nodes,
             hierarchy,
             areas,
             summary,
             files,
-        })
+            roots,
+        }
     }
 
     /// The graph as graphify wrote it, nodes not enriched, with Cairn's
@@ -123,6 +175,12 @@ impl Snapshot {
         &self.files
     }
 
+    /// Where the graph's files are on disk: the repository, or each member
+    /// of a system. Every read of a source file goes through it.
+    pub fn roots(&self) -> &SourceRoots {
+        &self.roots
+    }
+
     /// A node of the plain graph replaced by its enriched version.
     pub fn lift(&self, node: Node) -> Node {
         self.nodes.get(&node.id).cloned().unwrap_or(node)
@@ -130,7 +188,8 @@ impl Snapshot {
 }
 
 fn summarise(
-    repo_root: &Path,
+    roots: &SourceRoots,
+    readme_text: Option<String>,
     graph: &Graph,
     nodes: &HashMap<NodeId, Node>,
     hierarchy: &Hierarchy,
@@ -143,31 +202,36 @@ fn summarise(
             .filter_map(|n| nodes.get(&n.id))
             .filter(|n| n.kind != NodeKind::External)
     };
-    let mut entry_points: Vec<&Node> = code()
+    let mains: Vec<&Node> = code()
         .filter(|n| n.file.is_some() && label_name(&n.label) == "main")
         .filter(|n| !matches!(n.kind, NodeKind::File | NodeKind::Module | NodeKind::Test))
         .collect();
-    // A fixture's, example's or build script's `main` is another program
-    // (#114); keep them only when the repository has no other `main`.
-    let beside = |n: &&Node| {
-        n.file
-            .as_deref()
-            .is_some_and(cairn_paths::entry::is_beside_the_program)
-    };
-    if entry_points.iter().any(|n| !beside(n)) {
-        entry_points.retain(|n| !beside(n));
+
+    // In a system each repository's entry points are chosen on their own,
+    // and listed in the order of the repositories.
+    let mut repos = Vec::new();
+    let mut entry_ids: Vec<NodeId> = Vec::new();
+    if hierarchy.is_system() {
+        for item in hierarchy.repos() {
+            let name = item.label.as_str();
+            let own: Vec<&Node> = mains
+                .iter()
+                .copied()
+                .filter(|n| graph.repo_of(&n.id) == Some(name))
+                .collect();
+            let entry_points = entry_points(graph, own);
+            entry_ids.extend(entry_points.iter().cloned());
+            repos.push(RepoEntry {
+                name: name.to_owned(),
+                item: item.id.clone(),
+                readme: roots.root_of(name).and_then(readme),
+                areas: areas.in_repo(&item.id).map(|a| a.id.clone()).collect(),
+                entry_points,
+            });
+        }
+    } else {
+        entry_ids = entry_points(graph, mains);
     }
-    // A package's `src/main.rs` before a `src/bin/` helper, then by place (#73).
-    let key = |n: &Node| {
-        let file = n.file.as_deref().unwrap_or_default();
-        (
-            cairn_paths::entry::main_rank(file),
-            file.to_owned(),
-            n.span.map(|s| s.start),
-            n.id.clone(),
-        )
-    };
-    entry_points.sort_by_cached_key(|n| key(n));
 
     // Degree without containment edges, as the areas count it.
     let mut degree: BTreeMap<&NodeId, u64> = BTreeMap::new();
@@ -197,7 +261,6 @@ fn summarise(
         .map(|(_, id)| id.clone())
         .collect();
 
-    let entry_ids: Vec<NodeId> = entry_points.iter().map(|n| n.id.clone()).collect();
     let mut seen = HashSet::new();
     let named: Vec<Node> = entry_ids
         .iter()
@@ -209,7 +272,7 @@ fn summarise(
 
     RepoSummary {
         name: hierarchy.root().label.clone(),
-        readme: readme(repo_root),
+        readme: readme_text,
         graphify_version: graph
             .graphify_version
             .clone()
@@ -226,13 +289,44 @@ fn summarise(
             ),
         },
         root: hierarchy.root().id.clone(),
-        repos: Vec::new(),
+        repos,
         areas: areas.areas.clone(),
         area_links: areas.links.clone(),
         entry_points: entry_ids,
         hubs,
         nodes: named,
     }
+}
+
+/// The entry points among the `main`s of one repository, surest first.
+///
+/// The rules read the path inside the repository (`Graph::file_in_repo`), so
+/// a member of a system named `fixtures` or `examples` keeps its `main`.
+fn entry_points(graph: &Graph, mut mains: Vec<&Node>) -> Vec<NodeId> {
+    let inner = |n: &Node| -> String {
+        graph
+            .file_in_repo(&n.id)
+            .or(n.file.as_deref())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    // A fixture's, example's or build script's `main` is another program
+    // (#114); keep them only when the repository has no other `main`.
+    let beside = |n: &&Node| cairn_paths::entry::is_beside_the_program(&inner(n));
+    if mains.iter().any(|n| !beside(n)) {
+        mains.retain(|n| !beside(n));
+    }
+    // A package's `src/main.rs` before a `src/bin/` helper, then by place (#73).
+    let key = |n: &Node| {
+        (
+            cairn_paths::entry::main_rank(&inner(n)),
+            n.file.clone().unwrap_or_default(),
+            n.span.map(|s| s.start),
+            n.id.clone(),
+        )
+    };
+    mains.sort_by_cached_key(|n| key(n));
+    mains.into_iter().map(|n| n.id.clone()).collect()
 }
 
 fn clamp(n: usize) -> u32 {
@@ -244,9 +338,11 @@ fn label_name(label: &str) -> &str {
     label.trim_start_matches('.').trim_end_matches("()")
 }
 
-/// The opening of the README at the repository root, read through the same
-/// checks as any source file. The README need not be in the graph.
-fn readme(repo_root: &Path) -> Option<String> {
+/// The opening of the README in `dir` (a repository's root, or a system's
+/// directory), read through the same checks as any source file. The README
+/// need not be in the graph.
+fn readme(dir: &Path) -> Option<String> {
+    let roots = SourceRoots::single(dir);
     for name in [
         "README.md",
         "README.markdown",
@@ -256,7 +352,7 @@ fn readme(repo_root: &Path) -> Option<String> {
         "readme.md",
     ] {
         let allowed = HashSet::from([name.to_owned()]);
-        if let Some(text) = source::read_text(repo_root, &allowed, name) {
+        if let Some(text) = source::read_text(&roots, &allowed, name) {
             let text: String = text.trim().chars().take(README_CHARS).collect();
             if !text.is_empty() {
                 return Some(text);
@@ -282,6 +378,10 @@ struct Inner {
 
 impl AppState {
     /// State over `repo_root` serving `snapshot`.
+    ///
+    /// `repo_root` is the directory that holds `.cairn/` (the database, the
+    /// bundle, the plans): the repository, or for a system the system's own
+    /// directory. The snapshot says where the source files are.
     pub fn new(repo_root: PathBuf, snapshot: Snapshot) -> Self {
         let (events, _) = broadcast::channel(64);
         Self {
@@ -312,9 +412,27 @@ impl AppState {
             .cloned()
     }
 
-    /// The repository root, as given.
+    /// The directory that holds `.cairn/`, as given: the repository root, or
+    /// in a system the system's directory, which is none of its members.
+    /// Files of the code are read through [`Snapshot::roots`], never here.
     pub fn repo_root(&self) -> &Path {
         &self.inner.repo_root
+    }
+
+    /// Every directory an agent call must stay out of: the repository, or
+    /// each member of a system and the system's own directory.
+    pub fn analysed_dirs(&self) -> Vec<PathBuf> {
+        let snap = self.snapshot();
+        let mut dirs: Vec<PathBuf> = snap
+            .roots()
+            .roots()
+            .into_iter()
+            .map(|(_, root)| root.to_owned())
+            .collect();
+        if !dirs.iter().any(|d| d == self.repo_root()) {
+            dirs.push(self.repo_root().to_owned());
+        }
+        dirs
     }
 
     /// The snapshot being served now. A request keeps the one it started with.

@@ -7,9 +7,9 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use cairn_graph::engine::Engine;
 use cairn_server::watch::WatchConfig;
-use cairn_server::{AppState, ServeConfig, Snapshot, bind};
+use cairn_server::{AppState, ServeConfig, bind};
 
-use super::build::{Prepared, load};
+use super::build::{Prepared, Served, load};
 
 /// The options of `cairn serve`.
 #[derive(Debug, Clone, Default)]
@@ -113,17 +113,19 @@ pub fn run(engine: &Engine, path: &Path, options: &ServeOptions) -> Result<()> {
 /// finish on its own, bounded by the configured timeout; it only rewrites
 /// `graphify-out`, which the next run replaces anyway.
 fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Result<()> {
-    let Prepared {
+    super::bake::import_bundle(&prepared.repo);
+    let Served {
         repo,
-        graph,
         config,
-    } = prepared;
-    super::bake::import_bundle(&repo);
-    let snapshot = Snapshot::build(&repo, graph).context("cannot build the server snapshot")?;
+        snapshot,
+    } = prepared
+        .into_served()
+        .context("cannot build the server snapshot")?;
     let (_, plans) = super::plan::compose(&repo, &snapshot);
     for line in super::plan::serve_lines(&plans) {
         eprintln!("{line}");
     }
+    let system = snapshot.roots().is_system();
     let state = AppState::new(repo, snapshot);
     state.set_ollama_model(config.agent.ollama_model.clone());
     let serve_config = ServeConfig {
@@ -142,11 +144,21 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
         let running = bind(serve_config, state.clone()).await?;
         // Live refresh: keep the handle alive for as long as the server runs.
         // Without it the app still works, only without automatic refresh.
-        let _watch = match cairn_server::watch::spawn_with(state.clone(), engine, watch_config) {
-            Ok(w) => Some(w),
-            Err(e) => {
-                eprintln!("warning: live refresh is off: {e}");
-                None
+        // The watcher follows one repository; a system is served without it
+        // until it can refresh one member at a time.
+        let _watch = if system {
+            eprintln!(
+                "warning: live refresh is off for a system of repositories; \
+                 restart `cairn serve` to see changes"
+            );
+            None
+        } else {
+            match cairn_server::watch::spawn_with(state.clone(), engine, watch_config) {
+                Ok(w) => Some(w),
+                Err(e) => {
+                    eprintln!("warning: live refresh is off: {e}");
+                    None
+                }
             }
         };
         say("Cairn is running. Open this address (it contains your access token):");
