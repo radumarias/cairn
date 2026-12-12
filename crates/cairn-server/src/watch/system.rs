@@ -150,7 +150,9 @@ fn names_a_repository(text: &str) -> bool {
 /// `GRAPHIFY_OUT` that is relative and has no `..`, and an output directory
 /// that lies inside its member (a link must not lead it out) and is no other
 /// member's. A directory not created yet is checked through its deepest
-/// existing ancestor, where graphify would create it.
+/// existing ancestor, where graphify would create it. The members' names
+/// and directories were checked when the system was built at start, and
+/// `refresh_member` checks them all again before it runs graphify.
 fn preflight(roots: &SourceRoots, out_env: Option<&OsStr>) -> Result<(), String> {
     let out = Path::new(
         out_env
@@ -176,15 +178,23 @@ fn preflight(roots: &SourceRoots, out_env: Option<&OsStr>) -> Result<(), String>
             .canonicalize()
             .map_err(|e| format!("repository `{name}`: cannot resolve its directory: {e}"))?;
         let wanted = root.join(out);
-        let Ok(dir) = wanted.canonicalize() else {
-            let base = wanted
-                .ancestors()
-                .skip(1)
-                .find_map(|a| a.canonicalize().ok());
-            if !base.is_some_and(|b| b.starts_with(&root)) {
-                return Err(outside());
+        let dir = match wanted.canonicalize() {
+            Ok(dir) => dir,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let base = wanted
+                    .ancestors()
+                    .skip(1)
+                    .find_map(|a| a.canonicalize().ok());
+                if !base.is_some_and(|b| b.starts_with(&root)) {
+                    return Err(outside());
+                }
+                continue;
             }
-            continue;
+            Err(e) => {
+                return Err(format!(
+                    "repository `{name}`: cannot open its graphify output directory: {e}"
+                ));
+            }
         };
         if !dir.starts_with(&root) {
             return Err(outside());
@@ -294,9 +304,13 @@ fn forms(path: &Path) -> Vec<String> {
     if let Ok(c) = path.canonicalize() {
         paths.push(c);
     }
-    let mut out = Vec::new();
+    let mut out: Vec<String> = Vec::new();
     for p in paths {
         let s = p.to_string_lossy().into_owned();
+        // Windows' `\\?\` spelling, whole, and the path without it.
+        if s.starts_with(r"\\?\") {
+            out.push(s.trim_end_matches('\\').to_owned());
+        }
         let s = s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s);
         // `TMPDIR` ends with a separator on macOS; the path is the same.
         let s = match s.trim_end_matches(['/', '\\']) {

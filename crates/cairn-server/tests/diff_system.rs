@@ -59,10 +59,13 @@ async fn repo_compares_that_member_with_its_own_head() {
     assert_eq!(status, StatusCode::OK, "{v}");
     assert!(ids(&v, "changed").contains(&"cli::src_validate".to_owned()));
 
-    // core is no git work tree: answered, not failed.
+    // core has a history of its own, and nothing changed in it.
+    commit_all(s.root("core"));
     let (status, v) = get(&s.router, "/api/diff?repo=core").await;
     assert_eq!(status, StatusCode::OK, "{v}");
-    assert_eq!(v["status"], "git_required");
+    assert_eq!(v["status"], "ready");
+    assert_eq!(v["base"], git(s.root("core"), &["rev-parse", "HEAD"]));
+    assert!(ids(&v, "changed").is_empty(), "{v}");
 }
 
 #[tokio::test]

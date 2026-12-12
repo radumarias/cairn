@@ -228,6 +228,8 @@ async fn run(
         let changed_files: Vec<String> = std::mem::take(&mut files).into_iter().collect();
         touched.append(&mut retry);
         let changed_members: Vec<usize> = std::mem::take(&mut touched).into_iter().collect();
+        // If the task dies, none of them is known to be current.
+        let attempted = changed_members.clone();
         let events = state.events();
         let _ = events.send(Event::UpdateStarted {
             files: changed_files,
@@ -268,9 +270,12 @@ async fn run(
                     message: failure.message,
                 }
             }
-            Err(e) => Event::UpdateFailed {
-                message: format!("the update task failed: {e}"),
-            },
+            Err(e) => {
+                retry.extend(attempted);
+                Event::UpdateFailed {
+                    message: format!("the update task failed: {e}"),
+                }
+            }
         };
         let _ = events.send(event);
     }
