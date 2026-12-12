@@ -7,7 +7,7 @@ use cairn_core::HierarchyLevel;
 use cairn_graph::load::Graph;
 
 use super::{MAX_AREAS, MIN_AREAS, has_code};
-use crate::hierarchy::{Hierarchy, ROOT_PACKAGE_ID};
+use crate::hierarchy::Hierarchy;
 
 /// The most units the cut may hold. Merging is cubic in it, at worst.
 pub(crate) const MAX_UNITS: usize = 64;
@@ -68,16 +68,17 @@ fn openable(tree: &Hierarchy, unit: &Unit) -> Option<usize> {
 
 /// Whether a unit stands on its own rather than folding into the code beside
 /// it: it holds code or test code, it is no small part of the repository (a
-/// large docs tree), or the repository has no code at all.
-fn unit_is_major(tree: &Hierarchy, unit: &[usize]) -> bool {
+/// large docs tree), or the repository has no code at all. `repo` is the item
+/// of the repository being cut: the root for one repository.
+fn unit_is_major(tree: &Hierarchy, unit: &[usize], repo: usize) -> bool {
     unit.iter().any(|&i| has_code(tree.item_at(i)))
         || unit
             .iter()
             .map(|&i| u64::from(tree.size_at(i)))
             .sum::<u64>()
             * SMALL_SHARE
-            >= u64::from(tree.size_at(0))
-        || !has_code(tree.item_at(0))
+            >= u64::from(tree.size_at(repo))
+        || !has_code(tree.item_at(repo))
 }
 
 fn unit_size(tree: &Hierarchy, unit: &Unit) -> u64 {
@@ -128,19 +129,26 @@ fn open(graph: &Graph, tree: &Hierarchy, units: &mut Vec<Unit>, at: usize) {
     units.splice(at..=at, new);
 }
 
-/// Cuts the tree into units that together hold every code node, at most
+/// [`cut_at`] the root: the cut of one repository.
+#[cfg(test)]
+pub(crate) fn cut(graph: &Graph, tree: &Hierarchy) -> Vec<Unit> {
+    cut_at(graph, tree, 0)
+}
+
+/// Cuts the subtree of the repository item `repo` (the root for one
+/// repository) into units that together hold every code node in it, at most
 /// [`MAX_UNITS`] of them.
 ///
 /// The largest openable unit that stands on its own (see [`unit_is_major`])
 /// is opened until there are [`MAX_AREAS`] such units; then the most impure
 /// one (by graphify's communities) while it is impure enough and its children
 /// fit. Files are never opened.
-pub(crate) fn cut(graph: &Graph, tree: &Hierarchy) -> Vec<Unit> {
-    let mut units: Vec<Unit> = vec![vec![0]];
+pub(crate) fn cut_at(graph: &Graph, tree: &Hierarchy, repo: usize) -> Vec<Unit> {
+    let mut units: Vec<Unit> = vec![vec![repo]];
     // Small units with no code (manifests, CI files) fold into code later, so
     // they do not count towards the areas the first openings aim for, and are
     // not opened here.
-    let major = |unit: &[usize]| unit_is_major(tree, unit);
+    let major = |unit: &[usize]| unit_is_major(tree, unit, repo);
     while units.iter().filter(|u| major(u)).count() < MAX_AREAS && units.len() < MAX_UNITS {
         let best = (0..units.len())
             .filter(|&k| major(&units[k]))
@@ -197,7 +205,15 @@ struct Group {
 /// own crate even when that crate is near half. Crates of a workspace call each other everywhere and
 /// would otherwise fold into one area, while small files tied to nothing
 /// (a `tsconfig.json`) would keep areas of their own (#73).
-pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<usize>> {
+///
+/// `units` are the cut of the repository item `repo` (the root for one
+/// repository); an edge with an end outside it ties no two units.
+pub(crate) fn merge(
+    graph: &Graph,
+    tree: &Hierarchy,
+    units: &[Unit],
+    repo: usize,
+) -> Vec<Vec<usize>> {
     let mut unit_of = vec![usize::MAX; tree.len()];
     for (k, unit) in units.iter().enumerate() {
         for &i in unit {
@@ -214,7 +230,7 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<
             continue;
         };
         let (ua, ub) = (unit_of[a], unit_of[b]);
-        if ua != ub {
+        if ua != ub && ua != usize::MAX && ub != usize::MAX {
             edges[ua][ub] += 1;
             edges[ub][ua] += 1;
         }
@@ -226,7 +242,7 @@ pub(crate) fn merge(graph: &Graph, tree: &Hierarchy, units: &[Unit]) -> Vec<Vec<
             units: vec![k],
             size: unit_size(tree, u),
             hist: unit_histogram(graph, tree, u),
-            major: unit_is_major(tree, u),
+            major: unit_is_major(tree, u, repo),
         })
         .collect();
 
@@ -444,10 +460,7 @@ fn nearest_to(
         .clone()
         .find(|&g| key(g) == at)
         .and_then(|g| near(g).1)
-        .is_none_or(|i| {
-            let item = tree.item_at(i);
-            item.level == HierarchyLevel::Repo || item.id.as_str() == ROOT_PACKAGE_ID
-        });
+        .is_none_or(|i| tree.is_top(tree.item_at(i)));
     let other = others
         .filter(|&g| key(g) == at)
         .max_by(|&x, &y| {

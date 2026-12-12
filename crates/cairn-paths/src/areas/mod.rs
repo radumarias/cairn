@@ -32,11 +32,20 @@
 //!
 //! Every code node of the hierarchy lies in exactly one area; external names
 //! lie in none. The output never depends on the order of `graph.json`.
+//!
+//! In a system ([`Hierarchy::build_system`]) the three steps run for each
+//! repository on its own subtree, so each repository has its own five to
+//! nine areas and no area spans two. Names are unique within a repository;
+//! ids, built from member ids, are unique across the system. Cohesion and
+//! hubs are counted over the whole graph, so an edge that leaves the
+//! repository leaves the area.
 
 mod group;
 mod name;
 mod summary;
 
+#[cfg(test)]
+mod system_tests;
 #[cfg(test)]
 mod tests;
 
@@ -59,44 +68,44 @@ pub const HUBS_PER_AREA: usize = 5;
 /// The areas of one graph and the rolled-up edges between them.
 #[derive(Debug, Clone)]
 pub struct Areas {
-    /// The areas in display order: largest first, then by id.
+    /// The areas in display order: largest first, then by id. In a system,
+    /// by repository in the order of the hierarchy root's children, and
+    /// inside each repository largest first, then by id.
     pub areas: Vec<Area>,
     /// The graph edges between areas, rolled up: one link per source area,
-    /// target area and relation, sorted in the order of `areas`, then by relation.
+    /// target area and relation, sorted in the order of `areas`, then by
+    /// relation. In a system, between areas of any two repositories too.
     pub links: Vec<Link<AreaId>>,
     by_node: HashMap<NodeId, AreaId>,
+    /// The repository item of each area, by area id.
+    repo_of: HashMap<AreaId, HierarchyId>,
 }
 
 impl Areas {
-    /// Computes the areas of `graph` over its hierarchy `tree`.
+    /// Computes the areas of `graph` over its hierarchy `tree`: of the one
+    /// repository, or of each repository of a system on its own.
     pub fn build(graph: &Graph, tree: &Hierarchy) -> Self {
-        if tree.size(&tree.root().id) == 0 {
-            return Self {
-                areas: Vec::new(),
-                links: Vec::new(),
-                by_node: HashMap::new(),
-            };
-        }
-        let units = group::cut(graph, tree);
-        let groups = group::merge(graph, tree, &units);
-
-        // Area of every item, by group, from the units down.
-        let mut group_of_item = vec![None; tree.len()];
-        for (g, list) in groups.iter().enumerate() {
-            for &k in list {
-                for &u in &units[k] {
-                    group_of_item[u..tree.subtree_end(u)].fill(Some(g));
-                }
+        let mut drafts: Vec<Draft> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut repos: Vec<HierarchyId> = Vec::new();
+        let subtrees: Vec<usize> = if tree.is_system() {
+            tree.repos()
+                .into_iter()
+                .filter_map(|r| tree.index_of(&r.id))
+                .collect()
+        } else {
+            vec![0]
+        };
+        for r in subtrees {
+            if tree.size_at(r) == 0 {
+                continue;
             }
+            let repo_drafts = drafts_of(graph, tree, r);
+            names.extend(name::names(tree, &repo_drafts));
+            let repo = tree.item_at(r).id.clone();
+            repos.extend(repo_drafts.iter().map(|_| repo.clone()));
+            drafts.extend(repo_drafts);
         }
-        let members = topmost(tree, &group_of_item, groups.len());
-
-        let mut drafts: Vec<Draft> = members
-            .into_iter()
-            .map(|members| Draft::new(tree, members))
-            .collect();
-        drafts.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.id.cmp(&b.id)));
-        let names = name::names(tree, &drafts);
 
         let mut by_node = HashMap::new();
         for (a, d) in drafts.iter().enumerate() {
@@ -125,6 +134,7 @@ impl Areas {
             .into_iter()
             .map(|(n, a)| (n, ids[a].clone()))
             .collect();
+        let repo_of = ids.iter().cloned().zip(repos).collect();
 
         let areas = drafts
             .into_iter()
@@ -145,6 +155,7 @@ impl Areas {
             areas,
             links,
             by_node,
+            repo_of,
         }
     }
 
@@ -157,6 +168,47 @@ impl Areas {
     pub fn get(&self, id: &AreaId) -> Option<&Area> {
         self.areas.iter().find(|a| &a.id == id)
     }
+
+    /// The hierarchy item of the repository an area belongs to: a
+    /// `repo:<name>` item in a system, the root for one repository. `None`
+    /// for an unknown id.
+    pub fn repo_of(&self, id: &AreaId) -> Option<&HierarchyId> {
+        self.repo_of.get(id)
+    }
+
+    /// The areas of one repository, given by its hierarchy item, in display
+    /// order. For one repository, the root's id gives every area.
+    pub fn in_repo<'a>(&'a self, repo: &HierarchyId) -> impl Iterator<Item = &'a Area> + use<'a> {
+        let repo = repo.clone();
+        self.areas
+            .iter()
+            .filter(move |a| self.repo_of.get(&a.id) == Some(&repo))
+    }
+}
+
+/// The areas of the subtree of item `r` (a repository), before they are
+/// named, in display order: largest first, then by id.
+fn drafts_of(graph: &Graph, tree: &Hierarchy, r: usize) -> Vec<Draft> {
+    let units = group::cut_at(graph, tree, r);
+    let groups = group::merge(graph, tree, &units, r);
+
+    // Area of every item, by group, from the units down.
+    let mut group_of_item = vec![None; tree.len()];
+    for (g, list) in groups.iter().enumerate() {
+        for &k in list {
+            for &u in &units[k] {
+                group_of_item[u..tree.subtree_end(u)].fill(Some(g));
+            }
+        }
+    }
+    let members = topmost(tree, &group_of_item, groups.len(), r);
+
+    let mut drafts: Vec<Draft> = members
+        .into_iter()
+        .map(|members| Draft::new(tree, members))
+        .collect();
+    drafts.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.id.cmp(&b.id)));
+    drafts
 }
 
 /// Whether an item holds code or test code, not only config, docs, infra or
@@ -197,17 +249,19 @@ impl Draft {
     }
 }
 
-/// For each group, the topmost items whose code nodes all lie in it, in
-/// pre-order. Groups that end up with no item are dropped.
+/// For each group, the topmost items in the subtree of item `r` whose code
+/// nodes all lie in it, in pre-order. Groups that end up with no item are
+/// dropped.
 fn topmost(
     tree: &Hierarchy,
     group_of_item: &[Option<usize>],
     groups: usize,
+    r: usize,
 ) -> Vec<Vec<HierarchyId>> {
     // Whole[i]: the one group all of item i's subtree lies in, if there is one.
     let mut whole: Vec<Option<usize>> = group_of_item.to_vec();
     let mut mixed = vec![false; tree.len()];
-    for i in (1..tree.len()).rev() {
+    for i in (r + 1..tree.subtree_end(r)).rev() {
         let Some(p) = tree.parent_at(i) else { continue };
         if group_of_item[p].is_some() {
             continue; // inside a unit: whole already
@@ -226,9 +280,9 @@ fn topmost(
         }
     }
     let mut out: Vec<Vec<HierarchyId>> = vec![Vec::new(); groups];
-    for i in 0..tree.len() {
+    for i in r..tree.subtree_end(r) {
         let Some(g) = whole[i] else { continue };
-        let top = tree.parent_at(i).is_none_or(|p| whole[p].is_none());
+        let top = i == r || tree.parent_at(i).is_none_or(|p| whole[p].is_none());
         if top {
             out[g].push(tree.item_at(i).id.clone());
         }

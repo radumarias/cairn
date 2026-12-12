@@ -1,6 +1,8 @@
 //! Test graphs in graphify's `graph.json` shape, read through the real adapter.
 
-use cairn_graph::load::{Graph, parse_graph};
+use std::path::{Path, PathBuf};
+
+use cairn_graph::load::{Graph, SystemMember, load_system_graph, parse_graph};
 use serde_json::{Value, json};
 
 /// A `graph.json` being written by a test.
@@ -377,4 +379,202 @@ pub(crate) fn synthetic_flat(seed: u64) -> GraphJson {
         }
     }
     g
+}
+
+/// The merged graph of a system in the shape `graphify merge-graphs` writes:
+/// each repository's nodes with ids `<repo>::<id>`, a `repo` and a
+/// `local_id`, files relative to their own repository; external names keep
+/// their bare id. Loaded through the real system loader.
+#[derive(Debug, Clone)]
+pub(crate) struct SystemJson {
+    /// Each member's name and graph, in the order they are listed.
+    pub(crate) repos: Vec<(String, GraphJson)>,
+    /// Edges between nodes of different repositories, by merged id.
+    pub(crate) links: Vec<Value>,
+    /// External names, shared by every member.
+    pub(crate) externals: Vec<Value>,
+}
+
+impl SystemJson {
+    pub(crate) fn new(repos: Vec<(&str, GraphJson)>) -> Self {
+        Self {
+            repos: repos.into_iter().map(|(n, g)| (n.to_owned(), g)).collect(),
+            links: Vec::new(),
+            externals: Vec::new(),
+        }
+    }
+
+    /// An edge between two merged ids, such as one between repositories.
+    pub(crate) fn edge(&mut self, source: &str, target: &str, relation: &str, confidence: &str) {
+        self.links.push(json!({
+            "source": source, "target": target, "relation": relation,
+            "confidence": confidence, "confidence_score": 0.85, "weight": 1.0,
+        }));
+    }
+
+    /// An external name every member may point at.
+    pub(crate) fn external(&mut self, id: &str, label: &str) {
+        self.externals.push(json!({
+            "id": id, "label": label, "file_type": "code", "source_file": "", "external": true,
+        }));
+    }
+
+    pub(crate) fn to_json(&self) -> Value {
+        let mut nodes = Vec::new();
+        let mut links = Vec::new();
+        for (name, g) in &self.repos {
+            let ext: Vec<&str> = g
+                .nodes
+                .iter()
+                .filter(|n| n["external"] == true)
+                .filter_map(|n| n["id"].as_str())
+                .collect();
+            let merged = |id: &str| {
+                if ext.contains(&id) {
+                    id.to_owned()
+                } else {
+                    format!("{name}::{id}")
+                }
+            };
+            for n in &g.nodes {
+                let mut n = n.clone();
+                if n["external"] != true {
+                    let local = n["id"].as_str().unwrap_or_default().to_owned();
+                    n["id"] = json!(merged(&local));
+                    n["repo"] = json!(name);
+                    n["local_id"] = json!(local);
+                }
+                nodes.push(n);
+            }
+            for l in &g.links {
+                let mut l = l.clone();
+                for end in ["source", "target"] {
+                    let id = l[end].as_str().unwrap_or_default().to_owned();
+                    l[end] = json!(merged(&id));
+                }
+                links.push(l);
+            }
+        }
+        nodes.extend(self.externals.iter().cloned());
+        links.extend(self.links.iter().cloned());
+        json!({
+            "directed": false, "multigraph": false,
+            "graph": {"schema_version": 1, "graphify_version": "0.9.128"},
+            "nodes": nodes, "links": links, "hyperedges": [],
+        })
+    }
+
+    /// Writes the merged graph under `dir` and loads it, with the members
+    /// listed in the order of `repos`.
+    pub(crate) fn graph_in(&self, dir: &Path) -> Graph {
+        load_merged(
+            dir,
+            &self.to_json(),
+            self.repos.iter().map(|(n, _)| n.as_str()),
+        )
+    }
+
+    /// The same system with its nodes, edges and members in another order.
+    pub(crate) fn shuffled(&self, seed: u64) -> Self {
+        let mut rng = Rng(seed | 1);
+        let mut copy = self.clone();
+        rng.shuffle(&mut copy.repos);
+        for (_, g) in &mut copy.repos {
+            rng.shuffle(&mut g.nodes);
+            rng.shuffle(&mut g.links);
+        }
+        rng.shuffle(&mut copy.links);
+        rng.shuffle(&mut copy.externals);
+        copy
+    }
+
+    /// The merged graph with every node and every edge in another order,
+    /// members interleaved, as one list; loaded with the members in another
+    /// order too.
+    pub(crate) fn interleaved_graph_in(&self, dir: &Path, seed: u64) -> Graph {
+        let mut rng = Rng(seed | 1);
+        let mut doc = self.to_json();
+        for key in ["nodes", "links"] {
+            if let Some(list) = doc[key].as_array_mut() {
+                rng.shuffle(list);
+            }
+        }
+        let mut names: Vec<&str> = self.repos.iter().map(|(n, _)| n.as_str()).collect();
+        rng.shuffle(&mut names);
+        load_merged(dir, &doc, names)
+    }
+}
+
+/// Writes `doc` to `dir/merged-graph.json` and loads it as a system of the
+/// members `names`, whose output directories under `dir` hold no manifest.
+pub(crate) fn load_merged<'a>(
+    dir: &Path,
+    doc: &Value,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Graph {
+    let path = dir.join("merged-graph.json");
+    std::fs::write(&path, doc.to_string()).expect("write the merged graph");
+    let members: Vec<SystemMember> = names
+        .into_iter()
+        .map(|n| SystemMember {
+            name: n.to_owned(),
+            out_dir: dir.join("out").join(n),
+        })
+        .collect();
+    load_system_graph(&path, &members).expect("a valid merged graph")
+}
+
+/// The directory of a fixture under `fixtures/`.
+pub(crate) fn fixture(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(path)
+}
+
+/// The merged graph of `fixtures/graphs/system-notes`, members `cli` and
+/// `core`, listed in the order given.
+pub(crate) fn system_notes(members: &[&str]) -> Graph {
+    let dir = fixture("graphs/system-notes/0.9.128");
+    let members: Vec<SystemMember> = members
+        .iter()
+        .map(|m| SystemMember {
+            name: (*m).to_owned(),
+            out_dir: dir.join(m),
+        })
+        .collect();
+    load_system_graph(&dir.join("merged-graph.json"), &members).expect("the fixture system loads")
+}
+
+/// A system of three members, two of them large workspaces, with edges
+/// between them and an external name all three use.
+pub(crate) fn synthetic_system(seed: u64) -> SystemJson {
+    let mut system = SystemJson::new(vec![
+        ("web", synthetic_workspace(seed)),
+        ("api", synthetic_workspace(seed.wrapping_add(7))),
+        ("notes", rust_notes()),
+    ]);
+    system.external("vec", "Vec");
+    for (s, t, rel) in [
+        (
+            "web::crates_core_src_lib_rs_s0",
+            "api::crates_http_src_lib_rs_s1",
+            "calls",
+        ),
+        (
+            "web::crates_cli_src_lib_rs",
+            "api::crates_core_src_lib_rs",
+            "imports_from",
+        ),
+        (
+            "api::crates_store_src_lib_rs_s2",
+            "notes::store_store",
+            "same_type_as",
+        ),
+        ("notes::main_main", "web::crates_cli_src_lib_rs_s0", "calls"),
+        ("notes::main_main", "vec", "references"),
+        ("api::crates_core_src_lib_rs_s0", "vec", "references"),
+    ] {
+        system.edge(s, t, rel, "INFERRED");
+    }
+    system
 }
