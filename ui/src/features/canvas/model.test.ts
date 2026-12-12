@@ -206,6 +206,8 @@ describe("cards", () => {
     expect(itemCard(item({ id: "file:a.rs", level: "file", children: ["x"] }), node({ kind: "file", file: "src/a.rs" })).detail).toBe("src/a.rs");
     expect(itemCard(item({ id: "mod:src", level: "module", children: ["a", "b"], node: null }), null)).toMatchObject({ kind: "module", detail: "2 items", children: 2 });
     expect(itemCard(item({ id: "pkg", level: "repo", node: null }), null).level).toBe("package");
+    // Until the canvas learns the system level (MR10), the system and its repositories read as packages.
+    expect(itemCard(item({ id: "system", level: "system", node: null }), null).level).toBe("package");
   });
 
   it("sums an area's counts over its members, in category order", () => {

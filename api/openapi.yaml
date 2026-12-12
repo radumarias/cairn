@@ -108,7 +108,10 @@ info:
     the task that serves one has merged, the server serves one repository
     and `repos` is always `[]`; and until the task that compares a
     repository of a system has merged, `getDiff` does not read `repo`, so a
-    request that sends it is answered as if it had not.
+    request that sends it is answered as if it had not. graphify writes
+    `same_type_as` only when it merges the graphs of a system, so no graph
+    served before then has an edge with no direction; the tasks that serve a
+    system make the blast radius, learning order and checkpoints skip it.
     `fixtures/api/getRepo.system.json` and `getHierarchy.system.json` are
     the mocks of a system of two repositories.
 
@@ -521,6 +524,9 @@ paths:
             gets `400`. A value that names no repository of `repos` gets
             `400` as well, and so does any value when one repository is
             served, where `repos` is `[]` and the parameter is left out.
+            Until the server compares a repository of a system it does not
+            read `repo`, and answers as if it had not been sent (see "One
+            repository or a system" above).
           schema:
             type: string
             minLength: 1
