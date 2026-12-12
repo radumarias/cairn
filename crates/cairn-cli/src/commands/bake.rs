@@ -9,7 +9,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use cairn_agent::Provider;
 use cairn_graph::engine::Engine;
-use cairn_graph::load::SourceRoots;
 use cairn_narrate::domain::{self, BuildOptions, DomainError, DomainInput, Kept};
 use cairn_narrate::narration::{
     Content, Context as NarrateContext, FallbackReason, Lookup, Narrator, NarratorOptions,
@@ -70,7 +69,7 @@ fn is_limit(message: &str) -> bool {
 fn missing_lessons(repo: &Path, snapshot: &Snapshot, narrator: &Narrator) -> Vec<SlotInput> {
     let (_, plans) = super::plan::compose(repo, snapshot);
     let nodes = |id: &cairn_core::NodeId| snapshot.node(id).cloned();
-    let source = RepoFiles::new(SourceRoots::single(repo));
+    let source = RepoFiles::new(snapshot.roots().clone());
     let cx = NarrateContext {
         graph: snapshot.graph(),
         nodes: &nodes,
@@ -113,7 +112,7 @@ pub async fn narrate_plans(
         Some(provider),
         cache,
         NarratorOptions {
-            repos: vec![repo.clone()],
+            repos: super::build::analysed_dirs(repo, snapshot.roots()),
             ..NarratorOptions::default()
         },
     );
@@ -158,9 +157,8 @@ pub async fn narrate_plans(
 /// and with `narrate` for the missing lesson of each plan step; without one,
 /// everything else is still baked.
 pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
-    let prepared = load(engine, path)?;
-    let snapshot =
-        Snapshot::build(&prepared.repo, prepared.graph).context("cannot build the snapshot")?;
+    let prepared = load(engine, path)?.into_served()?;
+    let snapshot = &prepared.snapshot;
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
     let baked = runtime.block_on(async {
         let provider: Option<Arc<dyn Provider>> =
@@ -170,7 +168,7 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
         let mut agent = provider.as_deref();
         if narrate {
             match &provider {
-                Some(p) => match narrate_plans(&prepared.repo, &snapshot, Arc::clone(p)).await {
+                Some(p) => match narrate_plans(&prepared.repo, snapshot, Arc::clone(p)).await {
                     // At its limit the agent is not asked for a domain view either.
                     Ok(n) if n.limit => agent = None,
                     Ok(_) => {}
@@ -181,7 +179,7 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
                 None => println!("narrate plans: no agent is ready; baking what the cache holds"),
             }
         }
-        bake(&prepared.repo, &snapshot, agent).await
+        bake(&prepared.repo, snapshot, agent).await
     })?;
     println!(
         "baked {} narrations ({} left out: absolute path or email), {} areas",
@@ -193,13 +191,14 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
         (None, false) => {}
     }
     println!("bundle: {}", baked.dir.display());
-    let (_, plans) = super::plan::compose(&prepared.repo, &snapshot);
+    let (_, plans) = super::plan::compose(&prepared.repo, snapshot);
     println!("{}", super::plan::bake_line(&plans));
     Ok(())
 }
 
 /// Writes the bundle of `repo` from its store, `snapshot` and the kept domain
-/// view (built with `provider` when none is kept for this graph).
+/// view (built with `provider` when none is kept for this graph). For a
+/// system `repo` is the system's directory, and the bundle is the system's.
 pub async fn bake(
     repo: &Path,
     snapshot: &Snapshot,
@@ -216,7 +215,19 @@ pub async fn bake(
     if let Err(e) = bundle::import(&store, &dir) {
         eprintln!("warning: the existing bundle cannot be read and is replaced: {e}");
     }
-    let exported = bundle::export(&store, &dir, Some(repo)).context("cannot export narrations")?;
+    let mut exported =
+        bundle::export(&store, &dir, Some(repo)).context("cannot export narrations")?;
+    let analysed = super::build::analysed_dirs(repo, snapshot.roots());
+    // `export` refuses this directory; in a system a narration must not name
+    // a member's directory either.
+    let members: Vec<&Path> = analysed
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|d| *d != repo.as_path())
+        .collect();
+    let dropped = drop_naming(&dir, &members).context("cannot export narrations")?;
+    exported.narrations -= dropped;
+    exported.skipped += dropped;
     let names: Vec<(String, String)> = snapshot
         .areas()
         .areas
@@ -225,9 +236,13 @@ pub async fn bake(
         .collect();
     let areas = bundle::write_areas(&dir, &names).context("cannot write area names")?;
 
-    let name = repo
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    // A system is named by its label; one repository by its directory.
+    let name = if snapshot.roots().is_system() {
+        snapshot.summary().name.clone()
+    } else {
+        repo.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    };
     let readme = ["README.md", "README"]
         .iter()
         .find_map(|f| std::fs::read_to_string(repo.join(f)).ok());
@@ -237,27 +252,34 @@ pub async fn bake(
         &name,
         readme.as_deref(),
     );
-    let (domains, domain_note) =
-        match domain::ensure(repo, &input, provider, &BuildOptions::default()).await {
-            Ok(ensured) => {
-                let kept = ensured.kept();
-                let json = serde_json::to_string(kept).unwrap_or_default();
-                if bundle::looks_private(&json, repo.to_str()) {
-                    (
-                        false,
-                        Some("it holds an absolute path or an email address".to_owned()),
-                    )
-                } else {
-                    kept.export_to(&dir)?;
-                    (true, None)
-                }
+    let options = BuildOptions {
+        repos: analysed.clone(),
+        ..BuildOptions::default()
+    };
+    let (domains, domain_note) = match domain::ensure(repo, &input, provider, &options).await {
+        Ok(ensured) => {
+            let kept = ensured.kept();
+            let json = serde_json::to_string(kept).unwrap_or_default();
+            // This directory and, in a system, every member's.
+            if analysed
+                .iter()
+                .any(|d| bundle::looks_private(&json, d.to_str()))
+            {
+                (
+                    false,
+                    Some("it holds an absolute path or an email address".to_owned()),
+                )
+            } else {
+                kept.export_to(&dir)?;
+                (true, None)
             }
-            Err(DomainError::NoAgent) => (
-                false,
-                Some("no agent is installed and none was built before".to_owned()),
-            ),
-            Err(e) => (false, Some(e.to_string())),
-        };
+        }
+        Err(DomainError::NoAgent) => (
+            false,
+            Some("no agent is installed and none was built before".to_owned()),
+        ),
+        Err(e) => (false, Some(e.to_string())),
+    };
     // A view from an earlier bake for another graph or prompt describes code
     // that is gone: remove it. One for this graph stays, whatever went wrong.
     let old = dir.join("domains.json");
@@ -278,6 +300,44 @@ pub async fn bake(
         domains,
         domain_note,
     })
+}
+
+/// Removes from the exported narrations of `dir` every entry that names one
+/// of `dirs`, checked as `bundle::export` checks the one root it is given.
+/// Returns how many were removed; the file is rewritten only then.
+fn drop_naming(dir: &Path, dirs: &[&Path]) -> Result<usize> {
+    if dirs.is_empty() {
+        return Ok(0);
+    }
+    let path = dir.join(bundle::NARRATIONS_FILE);
+    let mut file: bundle::Narrations = serde_json::from_slice(&std::fs::read(&path)?)?;
+    let before = file.narrations.len();
+    file.narrations.retain(|e| {
+        let whole = [
+            &e.slot_id,
+            &e.content_hash,
+            &e.prompt_version,
+            &e.provider,
+            &e.model,
+            &e.level,
+            &e.language,
+            &e.text,
+        ]
+        .map(String::as_str)
+        .join("\n");
+        !dirs
+            .iter()
+            .any(|d| bundle::looks_private(&whole, d.to_str()))
+    });
+    let dropped = before - file.narrations.len();
+    if dropped > 0 {
+        let mut json = serde_json::to_vec_pretty(&file)?;
+        json.push(b'\n');
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    Ok(dropped)
 }
 
 /// Fills the cache of `repo` from its bundle, if it has one. Called by `serve`.
@@ -490,5 +550,39 @@ mod tests {
         std::fs::create_dir_all(bundle_dir(dir.path())).unwrap();
         std::fs::write(bundle_dir(dir.path()).join(bundle::NARRATIONS_FILE), "{").unwrap();
         import_bundle(dir.path());
+    }
+
+    #[test]
+    fn a_narration_that_names_a_members_directory_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = |id: &str, text: &str| bundle::Entry {
+            slot_kind: "node".into(),
+            slot_id: id.into(),
+            content_hash: "h".into(),
+            prompt_version: "1".into(),
+            provider: "claude-code".into(),
+            model: "default".into(),
+            level: "intermediate".into(),
+            language: "en".into(),
+            text: text.into(),
+            latest: true,
+        };
+        let file = bundle::Narrations {
+            format: bundle::FORMAT,
+            narrations: vec![
+                entry("cli::a", "see /data/src/app-dir/src/main.rs"),
+                entry("core::b", "a plain lesson"),
+            ],
+        };
+        let path = dir.path().join(bundle::NARRATIONS_FILE);
+        std::fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+        // No member: nothing to check, the file is left as it is.
+        assert_eq!(drop_naming(dir.path(), &[]).unwrap(), 0);
+        let member = Path::new("/data/src/app-dir");
+        assert_eq!(drop_naming(dir.path(), &[member]).unwrap(), 1);
+        let kept: bundle::Narrations =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(kept.narrations, vec![entry("core::b", "a plain lesson")]);
+        assert_eq!(drop_naming(dir.path(), &[member]).unwrap(), 0);
     }
 }

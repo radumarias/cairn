@@ -11,7 +11,6 @@ use axum::routing::post;
 use axum::{Json, Router};
 use cairn_core::api::Subgraph;
 use cairn_core::{Error, Narration, Node, NodeKind};
-use cairn_graph::load::SourceRoots;
 use cairn_graph::query::search;
 use cairn_narrate::ask::{AskOptions, Asker, Budget, CannotTell, Outcome, retrieve};
 use cairn_narrate::narration::{Context, RepoFiles};
@@ -77,10 +76,9 @@ async fn ask_question(State(state): State<AppState>, Body(q): Body<Question>) ->
     let snap = state.snapshot();
     let root = state.repo_root().to_owned();
     let retrieval = {
-        let root = root.clone();
         tokio::task::spawn_blocking(move || {
             let nodes = |id: &cairn_core::NodeId| snap.node(id).cloned();
-            let source = RepoFiles::new(SourceRoots::single(&root));
+            let source = RepoFiles::new(snap.roots().clone());
             let cx = Context {
                 graph: snap.graph(),
                 nodes: &nodes,
@@ -102,7 +100,7 @@ async fn ask_question(State(state): State<AppState>, Body(q): Body<Question>) ->
     let asker = Asker::with_options(
         provider,
         AskOptions {
-            repos: vec![root],
+            repos: state.analysed_dirs(),
             model,
             ..AskOptions::default()
         },

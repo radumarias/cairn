@@ -1,16 +1,22 @@
 //! Reads lines of one source file, and only a file the graph names.
 //!
-//! This is the one place the server opens a file of the repository. The rules:
+//! This is the one place the server opens a file of the repository, or of a
+//! repository of a system. The rules:
 //!
 //! 1. The path must be relative, with no `..` segment, no `\` and no NUL.
 //! 2. Once normalised (`.` and empty segments dropped) it must be a file the
 //!    graph or the manifest names.
-//! 3. With symbolic links resolved it must lie inside the canonical repository
-//!    root, and be a regular file.
+//! 3. With symbolic links resolved it must lie inside the canonical root of
+//!    the file's repository, and be a regular file. In a system a file is
+//!    `<name>/<path>`: the first segment must name a member, and the rest is
+//!    resolved under that member's root alone ([`SourceRoots::locate`]), so a
+//!    link from one member into another is refused like any link that leaves
+//!    its repository.
 //! 4. Reading stops at [`MAX_FILE_BYTES`], and a slice at [`MAX_SLICE_BYTES`].
 //!
-//! Every refusal is `NotFound`, so a probe learns nothing about the file
-//! system. The window between resolving the path and opening the file is the
+//! Every refusal is `NotFound`, and its message names only the file as it was
+//! asked for, so a probe learns nothing about the file system and no
+//! directory of the machine reaches the browser. The window between resolving the path and opening the file is the
 //! one a local attacker who can already write to the repository could use to
 //! swap in a link; the server only ever reads, and never follows a path it
 //! built from anything but a name in the graph.
@@ -22,6 +28,7 @@ use std::path::{Path, PathBuf};
 
 use cairn_core::api::SourceSlice;
 use cairn_core::{Error, Result, Span};
+use cairn_graph::load::SourceRoots;
 
 /// The largest file the server reads, in bytes.
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -71,14 +78,32 @@ pub fn resolve(root: &Path, file: &str) -> Option<PathBuf> {
     Some(canonical)
 }
 
+/// The root a normalised `file` is read under and its path there: the one
+/// root of a repository and `file` itself, or in a system the member its
+/// first segment names and the rest, which must itself be a normalised path
+/// (so no drive letter can start it). `None` for a name that is not a member.
+///
+/// Not `SourceRoots::locate`: that refuses any path that starts with a letter
+/// and a colon, a file name rule 1 lets through (`a:b.md` on Unix).
+fn locate<'a>(roots: &'a SourceRoots, file: &'a str) -> Option<(&'a Path, &'a str)> {
+    if !roots.is_system() {
+        return roots.roots().first().map(|(_, root)| (*root, file));
+    }
+    let (name, rest) = file.split_once('/')?;
+    (normalise(rest).as_deref() == Some(rest)).then_some(())?;
+    Some((roots.root_of(name)?, rest))
+}
+
 /// Reads the whole file (up to the cap) as text, after the checks above.
-/// `None` when it is not allowed, missing, not a regular file or too large.
-pub fn read_text(root: &Path, allowed: &HashSet<String>, file: &str) -> Option<String> {
+/// `None` when it is not allowed, missing, not a regular file or too large,
+/// and in a system when its first segment names no member.
+pub fn read_text(roots: &SourceRoots, allowed: &HashSet<String>, file: &str) -> Option<String> {
     let file = normalise(file)?;
     if !allowed.contains(&file) {
         return None;
     }
-    let path = resolve(root, &file)?;
+    let (root, inner) = locate(roots, &file)?;
+    let path = resolve(root, inner)?;
     let handle = File::open(path).ok()?;
     let meta = handle.metadata().ok()?;
     if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
@@ -97,13 +122,13 @@ pub fn read_text(root: &Path, allowed: &HashSet<String>, file: &str) -> Option<S
 
 /// Lines `start..=end` of `file`, as `getSource` answers.
 pub fn read_slice(
-    root: &Path,
+    roots: &SourceRoots,
     allowed: &HashSet<String>,
     file: &str,
     start: Option<u32>,
     end: Option<u32>,
 ) -> Result<SourceSlice> {
-    let text = read_text(root, allowed, file).ok_or_else(|| not_found(file))?;
+    let text = read_text(roots, allowed, file).ok_or_else(|| not_found(file))?;
     let name = normalise(file).ok_or_else(|| not_found(file))?;
     let mut lines: Vec<&str> = text.split('\n').collect();
     if lines.len() > 1 && lines.last() == Some(&"") {

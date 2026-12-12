@@ -27,6 +27,21 @@ pub fn require_engine() -> Result<Engine, EngineUnavailable> {
     engine::detect().map_err(EngineUnavailable)
 }
 
+/// A path as a terminal line shows it: control characters escaped, so a
+/// directory named in a config cannot drive the terminal; everything else,
+/// a Windows `\` included, as it is.
+pub fn shown_path(path: &Path) -> String {
+    let mut out = String::new();
+    for c in path.display().to_string().chars() {
+        if c.is_control() {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Where graphify writes for `repo`: `GRAPHIFY_OUT` (relative to the repo) or `graphify-out`.
 pub fn out_dir(repo: &Path) -> std::path::PathBuf {
     match std::env::var_os(engine::OUT_ENV).filter(|o| !o.is_empty()) {

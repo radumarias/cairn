@@ -19,7 +19,6 @@ use axum::routing::get;
 use axum::{Json, Router};
 use cairn_agent::{Provider, providers};
 use cairn_core::{AreaId, Error, Narration, NarrationSlot, NodeId, PathId, SlotKind, StepId};
-use cairn_graph::load::SourceRoots;
 use cairn_narrate::narration::{
     Context, DEFAULT_MODEL, Lookup, Narrator, NarratorOptions, ReaderLevel, RepoFiles, SlotInput,
 };
@@ -79,11 +78,10 @@ async fn slot_input(state: &AppState, slot: &NarrationSlot) -> Result<SlotInput,
     } else {
         (state.snapshot(), None)
     };
-    let root = state.repo_root().to_owned();
     let slot = slot.clone();
     tokio::task::spawn_blocking(move || {
         let nodes = |id: &NodeId| snap.node(id).cloned();
-        let source = RepoFiles::new(SourceRoots::single(&root));
+        let source = RepoFiles::new(snap.roots().clone());
         let cx = Context {
             graph: snap.graph(),
             nodes: &nodes,
@@ -254,10 +252,12 @@ async fn get_narration(
     }))
 }
 
-/// One narrator for each repository and provider, so two requests for the same
-/// slot share one agent call.
+/// One narrator for each repository (or system) and provider, so two
+/// requests for the same slot share one agent call. `analysed` are the
+/// directories the agent call stays out of ([`AppState::analysed_dirs`]).
 fn narrator_for(
     root: &Path,
+    analysed: Vec<PathBuf>,
     agent: Arc<dyn Provider>,
     cache: Arc<Store>,
     model: Option<String>,
@@ -272,7 +272,7 @@ fn narrator_for(
                 Some(agent),
                 cache,
                 NarratorOptions {
-                    repos: vec![root.to_owned()],
+                    repos: analysed,
                     model,
                     ..NarratorOptions::default()
                 },
@@ -335,7 +335,7 @@ async fn generate_narration(
             .map_err(internal)??
     };
     let model = state.model_for(agent.id());
-    let content = narrator_for(&root, agent, cache, model)
+    let content = narrator_for(&root, state.analysed_dirs(), agent, cache, model)
         .narrate(&input, level)
         .await;
     match content.narration() {
