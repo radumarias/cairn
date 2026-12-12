@@ -58,9 +58,13 @@ pub const DETECT_TIMEOUT: Duration = Duration::from_secs(20);
 pub const MAX_PROMPT_ARG_BYTES: usize = 100 * 1024;
 /// Largest prompt, in bytes. Windows caps a whole command line near 32 KiB.
 #[cfg(windows)]
-pub const MAX_PROMPT_ARG_BYTES: usize = 24 * 1024;
+pub const MAX_PROMPT_ARG_BYTES: usize = 16 * 1024;
 /// Largest JSON schema, in bytes, for the same reason.
+#[cfg(not(windows))]
 pub const MAX_SCHEMA_BYTES: usize = 16 * 1024;
+/// Largest JSON schema, in bytes; with the prompt cap it stays under 32 KiB.
+#[cfg(windows)]
+pub const MAX_SCHEMA_BYTES: usize = 8 * 1024;
 /// Longest CLI text kept in an error.
 const MAX_MESSAGE_CHARS: usize = 2000;
 
@@ -137,7 +141,7 @@ impl Gemini {
             args: vec!["--version".into()],
             stdin: Vec::new(),
             cwd: scratch.work().to_path_buf(),
-            env: runner::scrub_env(std::env::vars_os()),
+            env: child_env(std::env::vars_os()),
             timeout: DETECT_TIMEOUT,
         };
         match runner::run(inv).await {
@@ -176,6 +180,12 @@ impl Gemini {
             });
         }
         let schema = req.schema.to_string();
+        if prompt.contains('\0') || schema.contains('\0') {
+            return Err(AgentError::Failed {
+                provider: ID,
+                message: "the prompt contains a NUL byte, which a command line cannot carry".into(),
+            });
+        }
         if schema.len() > MAX_SCHEMA_BYTES {
             return Err(AgentError::InputTooLarge {
                 provider: ID,
@@ -206,7 +216,7 @@ impl Gemini {
             args: call_args(&prompt, &schema, req.model.as_deref(), req.effort),
             stdin: Vec::new(),
             cwd: scratch.work().to_path_buf(),
-            env: runner::scrub_env(std::env::vars_os()),
+            env: child_env(std::env::vars_os()),
             timeout: req.timeout.saturating_sub(started.elapsed()),
         };
         let out = runner::run(inv).await.map_err(|e| match e {
@@ -241,6 +251,11 @@ impl Provider for Gemini {
     fn complete(&self, req: Request) -> BoxFuture<'_, Result<Response, AgentError>> {
         Box::pin(self.complete_inner(req))
     }
+}
+
+/// The child's environment: the allowlisted variables only, so no API key.
+fn child_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(OsString, OsString)> {
+    runner::scrub_env(vars)
 }
 
 /// `agy` has no system-prompt flag, so the system text leads the prompt.
@@ -468,6 +483,19 @@ mod tests {
     }
 
     #[test]
+    fn the_child_environment_drops_keys() {
+        let vars = [
+            ("HOME", "/h"),
+            ("GEMINI_API_KEY", "sentinel"),
+            ("GOOGLE_API_KEY", "sentinel"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let env = child_env(vars.into_iter());
+        assert_eq!(env.len(), 1);
+        assert_eq!(env[0].0, "HOME");
+    }
+
+    #[test]
     fn a_prompt_never_reads_as_a_flag() {
         let req = Request::new("--help", serde_json::json!({}));
         assert_eq!(full_prompt(&req), "\n--help");
@@ -614,11 +642,16 @@ mod tests {
 
         #[tokio::test]
         async fn hang_times_out_and_oversized_prompt_is_refused() {
-            let (_dir, p) = fake("sleep 60");
+            let (_dir, p) = fake("exec sleep 60");
             let r = request().timeout(Duration::from_millis(300));
             assert!(matches!(
                 p.complete(r).await,
                 Err(AgentError::Timeout { .. })
+            ));
+            let nul = Request::new("a\0b", serde_json::json!({}));
+            assert!(matches!(
+                p.complete(nul).await,
+                Err(AgentError::Failed { .. })
             ));
             let big = Request::new("x".repeat(MAX_PROMPT_ARG_BYTES + 1), serde_json::json!({}));
             assert!(matches!(
