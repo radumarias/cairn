@@ -135,8 +135,8 @@ pub(super) fn build(graph: &Graph, root_label: &str, packages: &BTreeSet<String>
 ///
 /// `packages` maps a repository's name to its package directories, inside
 /// the repository (`""` for its root). A repository is every name in
-/// `members`, and every repository the graph puts a code node in that
-/// [`placed_repo`] accepts.
+/// `members` that is one plain path segment, and every repository the graph
+/// puts a code node in that [`placed_repo`] accepts.
 pub(super) fn build_system(
     graph: &Graph,
     label: &str,
@@ -146,6 +146,7 @@ pub(super) fn build_system(
     let mut by_repo: BTreeMap<&str, Vec<(&str, &Node)>> = members
         .into_iter()
         .flatten()
+        .filter(|m| is_plain_name(m))
         .map(|m| (m.as_str(), Vec::new()))
         .collect();
     for node in graph.nodes().filter(|n| is_code(n)) {
@@ -192,8 +193,13 @@ pub(crate) fn placed_repo<'g>(
     members: Option<&BTreeSet<String>>,
 ) -> Option<&'g str> {
     let repo = graph.repo_of(id)?;
-    let plain = !matches!(repo, "" | "." | "..") && !repo.contains(['/', '\\']);
-    (plain && members.is_none_or(|m| m.contains(repo))).then_some(repo)
+    (is_plain_name(repo) && members.is_none_or(|m| m.contains(repo))).then_some(repo)
+}
+
+/// Whether a repository name is one plain path segment. The full rule for a
+/// member's name is the config's; this is what keeps ids apart.
+fn is_plain_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\'])
 }
 
 /// A code node's file inside its repository: [`Graph::file_in_repo`], or the

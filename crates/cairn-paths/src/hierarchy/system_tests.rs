@@ -612,7 +612,7 @@ fn a_repository_name_that_is_not_one_plain_member_places_nothing() {
     let g = load_merged(dir.path(), &doc, ["a", "a/b", "ghost", ".."]);
     assert_eq!(g.repo_of(&nid("a/b::x")), Some("a/b"));
 
-    let roots = SourceRoots::system([("a", dir.path())]);
+    let roots = SourceRoots::system([("a", dir.path()), ("a/b", dir.path())]);
     let tree = Hierarchy::build_system(&g, "sys", Some(&roots));
     assert_eq!(tree.root().children, [id("repo:a")]);
     assert_eq!(

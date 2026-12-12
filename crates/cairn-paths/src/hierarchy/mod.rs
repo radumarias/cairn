@@ -123,10 +123,11 @@ impl Hierarchy {
     /// order, each holding what [`Hierarchy::build`] makes for that repository.
     ///
     /// The repositories are the members of `roots`, when it is a system, and
-    /// every repository [`Graph::repo_of`] names for a code node. Package
-    /// manifests are looked up under each member's own root
-    /// ([`detect_packages_in`]). A node with a file that the graph puts in no
-    /// repository gets no item, like an external name. The output does not
+    /// the repositories [`Graph::repo_of`] names for code nodes. A name must be
+    /// one plain path segment and, when `roots` is a system, a member: a code
+    /// node in any other repository, or in none, gets no item, like an
+    /// external name (and so no area). Package manifests are looked up under
+    /// each member's own root ([`detect_packages_in`]). The output does not
     /// depend on the order of the members in `roots`.
     pub fn build_system(graph: &Graph, label: &str, roots: Option<&SourceRoots>) -> Self {
         let members = members_of(roots);

@@ -19,6 +19,9 @@ pub const PACKAGE_MANIFESTS: [&str; 3] = ["Cargo.toml", "pyproject.toml", "packa
 /// holds a code file or one of its ancestors. Nothing else is read: there is no
 /// directory walk, and a path that is absolute, names a drive (`C:`) or climbs
 /// out with `..` is not looked up on disk.
+///
+/// Given a system's merged graph, this is [`detect_packages_in`] with one
+/// root: only the manifests the graph names, with the member's name in front.
 pub fn detect_packages(graph: &Graph, repo_root: Option<&Path>) -> BTreeSet<String> {
     let roots = repo_root.map(SourceRoots::single);
     detect_packages_in(graph, roots.as_ref())
