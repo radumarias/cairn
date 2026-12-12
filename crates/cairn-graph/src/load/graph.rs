@@ -10,6 +10,7 @@ use super::SUPPORTED_SCHEMA_VERSION;
 use super::manifest::Manifest;
 use super::paths::normalize;
 use super::raw::{RawEdge, RawGraph, RawNode, read_edge};
+use super::system::MemberRoots;
 
 /// graphify's graph as petgraph, with lookup by [`NodeId`].
 ///
@@ -66,7 +67,14 @@ pub(super) fn check_schema_version(found: Option<&Value>) -> Result<()> {
 }
 
 impl Graph {
-    pub(super) fn from_raw(raw: RawGraph, roots: &[String]) -> Result<Self> {
+    /// `system` is `None` for one repository. For a system it maps each member's
+    /// name to the roots that make its absolute paths relative; a node's file
+    /// and its edges' files then gain the member's name.
+    pub(super) fn from_raw(
+        raw: RawGraph,
+        roots: &[String],
+        system: Option<&MemberRoots>,
+    ) -> Result<Self> {
         check_schema_version(raw.graph.get("schema_version"))?;
         let graphify_version = raw
             .graph
@@ -84,7 +92,7 @@ impl Graph {
                 duplicate_nodes += 1; // first entry wins
                 continue;
             }
-            let (node, extra) = convert_node(n, roots);
+            let (node, extra) = convert_node(n, roots, system);
             if !extra.is_empty() {
                 node_extra.insert(id.clone(), extra);
             }
@@ -110,7 +118,14 @@ impl Graph {
                 dangling_edges += 1;
                 continue;
             };
-            let (edge, extra) = convert_edge(e, src, tgt, roots);
+            let in_system = system.map(|m| {
+                // The call site is in the source's repository; an external
+                // source has none, so the target's is used.
+                let repo = repo_extra(node_extra.get(&NodeId::new(src.as_str())))
+                    .or_else(|| repo_extra(node_extra.get(&NodeId::new(tgt.as_str()))));
+                (m, repo)
+            });
+            let (edge, extra) = convert_edge(e, src, tgt, roots, in_system);
             let i = graph.add_edge(s, t, edge);
             if !extra.is_empty() {
                 edge_extra.insert(i, extra);
@@ -138,6 +153,25 @@ impl Graph {
             dangling_edges,
             invalid_edges,
         })
+    }
+
+    /// The repository of a node of a system: its `repo` extra. `None` for an
+    /// external node, an unknown id and every node of a single repository.
+    pub fn repo_of(&self, id: &NodeId) -> Option<&str> {
+        if self.node(id)?.kind == NodeKind::External {
+            return None;
+        }
+        repo_extra(self.node_extra.get(id))
+    }
+
+    /// The node's file as a path inside its repository: `src/validate.rs` for
+    /// `core/src/validate.rs`. For one repository this is `Node.file`.
+    pub fn file_in_repo(&self, id: &NodeId) -> Option<&str> {
+        let file = self.node(id)?.file.as_deref()?;
+        match self.repo_of(id) {
+            Some(repo) => file.strip_prefix(repo)?.strip_prefix('/'),
+            None => Some(file),
+        }
     }
 
     /// The underlying petgraph, for traversals.
@@ -199,7 +233,32 @@ fn non_empty(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.is_empty())
 }
 
-fn convert_node(n: RawNode, roots: &[String]) -> (Node, Map<String, Value>) {
+fn repo_extra(extra: Option<&Map<String, Value>>) -> Option<&str> {
+    extra?.get("repo")?.as_str().filter(|r| !r.is_empty())
+}
+
+/// A file of a repository of a system: `<repo>/<normalised path>`.
+fn in_member(file: &str, repo: &str, system: &MemberRoots) -> String {
+    let roots = system.get(repo).map_or(&[][..], Vec::as_slice);
+    format!("{repo}/{}", normalize(file, roots))
+}
+
+fn convert_node(
+    n: RawNode,
+    roots: &[String],
+    system: Option<&MemberRoots>,
+) -> (Node, Map<String, Value>) {
+    // An external node has no repository, and its community is not one of a member's.
+    let repo = if n.external {
+        None
+    } else {
+        repo_extra(Some(&n.extra)).map(str::to_owned)
+    };
+    let community = if system.is_some() && n.external {
+        None
+    } else {
+        n.community
+    };
     let line = n.source_location.as_deref().and_then(parse_line);
     let node = Node {
         label: non_empty(n.label).unwrap_or_else(|| n.id.clone()),
@@ -210,12 +269,15 @@ fn convert_node(n: RawNode, roots: &[String]) -> (Node, Map<String, Value>) {
             NodeKind::Unknown
         },
         file: non_empty(n.source_file)
-            .map(|f| normalize(&f, roots))
+            .map(|f| match (system, &repo) {
+                (Some(m), Some(r)) => in_member(&f, r, m),
+                _ => normalize(&f, roots),
+            })
             .filter(|f| !f.is_empty()),
         span: line.map(|l| Span { start: l, end: l }),
         signature: None,
         doc: None,
-        community: n.community,
+        community,
         content_hash: None,
         category: NodeCategory::default(),
         complexity: None,
@@ -229,6 +291,7 @@ fn convert_edge(
     source: String,
     target: String,
     roots: &[String],
+    system: Option<(&MemberRoots, Option<&str>)>,
 ) -> (Edge, Map<String, Value>) {
     let confidence = match e
         .confidence
@@ -249,7 +312,10 @@ fn convert_edge(
         // A score outside 0..=1 is not a score.
         score: e.confidence_score.filter(|s| (0.0..=1.0).contains(s)),
         file: non_empty(e.source_file)
-            .map(|f| normalize(&f, roots))
+            .map(|f| match system {
+                Some((m, Some(r))) => in_member(&f, r, m),
+                _ => normalize(&f, roots),
+            })
             .filter(|f| !f.is_empty()),
         line: e.source_location.as_deref().and_then(parse_line),
         context: non_empty(e.context),

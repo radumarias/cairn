@@ -11,10 +11,14 @@ mod graph;
 mod manifest;
 mod paths;
 mod raw;
+mod roots;
+mod system;
 
 pub use augment::{CAIRN_ORIGIN, ImportResolution, RESOLVED_FROM};
 pub use graph::Graph;
 pub use manifest::{Manifest, load_manifest};
+pub use roots::SourceRoots;
+pub use system::{SystemMember, load_system_graph};
 
 use std::fs;
 use std::path::Path;
@@ -67,8 +71,10 @@ fn parse(bytes: &[u8], roots: &[String]) -> Result<Graph> {
     let doc: Value = serde_json::from_slice(bytes)
         .map_err(|e| Error::InvalidGraph(format!("graph.json: {e}")))?;
     graph::check_schema_version(doc.get("graph").and_then(|g| g.get("schema_version")))?;
-    Graph::from_raw(raw::read_graph(doc)?, roots)
+    Graph::from_raw(raw::read_graph(doc)?, roots, None)
 }
 
+#[cfg(test)]
+mod system_tests;
 #[cfg(test)]
 pub(crate) mod tests;
