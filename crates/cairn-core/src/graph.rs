@@ -45,7 +45,8 @@ pub enum NodeKind {
     Macro,
     /// A test.
     Test,
-    /// A name defined outside the repository.
+    /// A name defined outside the repository. In a system it belongs to no
+    /// repository, and one node stands for the name in all of them.
     External,
     /// A node enrichment could not match. It is still shown.
     Unknown,
@@ -137,7 +138,8 @@ pub struct Node {
     /// What the node is. [`NodeKind::Unknown`] until enrichment has matched it.
     pub kind: NodeKind,
     /// The file that defines the node, relative to the repository root with `/`
-    /// between segments. `None` for an external name.
+    /// between segments. In a system, the repository's name, `/`, then the
+    /// path in that repository. `None` for an external name.
     pub file: Option<String>,
     /// The lines the node covers in `file`. Before enrichment only the start
     /// line is known and `end` equals `start`. `None` when graphify gave no line.
@@ -205,11 +207,30 @@ impl Relation {
     pub const INHERITS: &'static str = "inherits";
     /// An enum has a variant (the edge leaves the enum).
     pub const CASE_OF: &'static str = "case_of";
+    /// Two type declarations in different repositories of a system have the
+    /// same namespace and name. graphify writes it when it merges graphs. It
+    /// has no direction ([`Relation::is_undirected`]).
+    pub const SAME_TYPE_AS: &'static str = "same_type_as";
+    /// One package depends on another, as its manifest declares (the edge
+    /// leaves the package that depends). graphify's word, from Cargo; it
+    /// joins graphify's package nodes.
+    pub const CRATE_DEPENDS_ON: &'static str = "crate_depends_on";
 
     /// Whether the edge places its target inside its source (`contains`,
     /// `method`, `case_of`), as opposed to linking two separate things.
     pub fn is_containment(&self) -> bool {
         matches!(self.as_str(), Self::CONTAINS | Self::METHOD | Self::CASE_OF)
+    }
+
+    /// Whether the relation has no direction (`same_type_as`): it says that
+    /// its two ends are alike, and which of them is written as the source is
+    /// an accident. Such an edge is shown and is never followed as a
+    /// dependency: learning order, the blast radius and checkpoints skip it.
+    ///
+    /// Every other relation, one Cairn has not seen before included, leads
+    /// from its source to its target.
+    pub fn is_undirected(&self) -> bool {
+        self.as_str() == Self::SAME_TYPE_AS
     }
 }
 
@@ -229,6 +250,10 @@ pub enum Confidence {
 }
 
 /// One directed edge of the graph, as graphify extracted it.
+///
+/// An edge whose relation has no direction ([`Relation::is_undirected`]) is
+/// written with a source and a target all the same; which end is which says
+/// nothing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Edge {
     /// The node the edge leaves.
@@ -237,11 +262,15 @@ pub struct Edge {
     pub target: NodeId,
     /// How the source relates to the target.
     pub relation: Relation,
-    /// How graphify came by the edge.
+    /// How graphify came by the edge. An edge between two repositories of a
+    /// system is never [`Confidence::Extracted`]: the checkout beside a
+    /// repository may not be the version it is built against.
     pub confidence: Confidence,
     /// graphify's confidence score, from 0 to 1. `None` when it gave none.
     pub score: Option<f64>,
-    /// The file where the relation appears. `None` when graphify gave none.
+    /// The file where the relation appears, named as [`Node::file`] names a
+    /// file: in a system, the repository's name, `/`, then the path in that
+    /// repository. `None` when graphify gave none.
     pub file: Option<String>,
     /// The line in `file` where the relation appears. `None` when graphify gave none.
     pub line: Option<u32>,

@@ -1,0 +1,370 @@
+{
+  "name": "notes",
+  "readme": null,
+  "graphify_version": "0.9.128",
+  "stats": {
+    "nodes": 26,
+    "edges": 41,
+    "files": 7
+  },
+  "root": "system",
+  "repos": [
+    {
+      "name": "cli",
+      "item": "repo:cli",
+      "readme": null,
+      "areas": [
+        "area:file:cli/src/main.rs",
+        "area:file:cli/src/validate.rs"
+      ],
+      "entry_points": [
+        "cli::src_main_main"
+      ]
+    },
+    {
+      "name": "core",
+      "item": "repo:core",
+      "readme": "notes-core is the core of the notes system: a note type, a storage trait and a validator.",
+      "areas": [
+        "area:file:core/src/lib.rs",
+        "area:file:core/src/store.rs",
+        "area:file:core/src/validate.rs"
+      ],
+      "entry_points": []
+    }
+  ],
+  "areas": [
+    {
+      "id": "area:file:cli/src/main.rs",
+      "name": "main",
+      "members": [
+        "file:cli/Cargo.toml",
+        "file:cli/src/main.rs"
+      ],
+      "size": 6,
+      "cohesion": 0.47,
+      "hubs": [
+        "cli::src_main_run_app",
+        "cli::src_main_main"
+      ],
+      "summary": {
+        "text": "Holds main.rs and the package manifest; most used: run_app().",
+        "source": "graph"
+      },
+      "complexity": "moderate"
+    },
+    {
+      "id": "area:file:cli/src/validate.rs",
+      "name": "validate",
+      "members": [
+        "file:cli/src/validate.rs"
+      ],
+      "size": 2,
+      "cohesion": 0.5,
+      "hubs": [
+        "cli::src_validate_check_args"
+      ],
+      "summary": {
+        "text": "Holds validate.rs; most used: check_args().",
+        "source": "graph"
+      },
+      "complexity": "simple"
+    },
+    {
+      "id": "area:file:core/src/lib.rs",
+      "name": "lib",
+      "members": [
+        "file:core/Cargo.toml",
+        "file:core/src/lib.rs"
+      ],
+      "size": 6,
+      "cohesion": 0.37,
+      "hubs": [
+        "core::src_lib_note",
+        "core::src_lib_create_note"
+      ],
+      "summary": {
+        "text": "Holds lib.rs and the package manifest; most used: Note and create_note().",
+        "source": "graph"
+      },
+      "complexity": "simple"
+    },
+    {
+      "id": "area:file:core/src/store.rs",
+      "name": "store",
+      "members": [
+        "file:core/src/store.rs"
+      ],
+      "size": 8,
+      "cohesion": 0.4,
+      "hubs": [
+        "core::src_store_memorystore",
+        "core::src_store_store"
+      ],
+      "summary": {
+        "text": "Holds store.rs; most used: MemoryStore and Store.",
+        "source": "graph"
+      },
+      "complexity": "simple"
+    },
+    {
+      "id": "area:file:core/src/validate.rs",
+      "name": "validate",
+      "members": [
+        "file:core/src/validate.rs"
+      ],
+      "size": 2,
+      "cohesion": 0.5,
+      "hubs": [
+        "core::src_validate_check_title"
+      ],
+      "summary": {
+        "text": "Holds validate.rs; most used: check_title().",
+        "source": "graph"
+      },
+      "complexity": "simple"
+    }
+  ],
+  "area_links": [
+    {
+      "source": "area:file:cli/src/main.rs",
+      "target": "area:file:cli/src/validate.rs",
+      "relation": "calls",
+      "count": 1,
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "area:file:cli/src/main.rs",
+      "target": "area:file:core/src/lib.rs",
+      "relation": "calls",
+      "count": 1,
+      "confidence": "INFERRED"
+    },
+    {
+      "source": "area:file:cli/src/main.rs",
+      "target": "area:file:core/src/lib.rs",
+      "relation": "crate_depends_on",
+      "count": 1,
+      "confidence": "INFERRED"
+    },
+    {
+      "source": "area:file:cli/src/main.rs",
+      "target": "area:file:core/src/lib.rs",
+      "relation": "imports_from",
+      "count": 1,
+      "confidence": "INFERRED"
+    },
+    {
+      "source": "area:file:cli/src/main.rs",
+      "target": "area:file:core/src/store.rs",
+      "relation": "calls",
+      "count": 1,
+      "confidence": "INFERRED"
+    },
+    {
+      "source": "area:file:cli/src/main.rs",
+      "target": "area:file:core/src/store.rs",
+      "relation": "imports_from",
+      "count": 2,
+      "confidence": "INFERRED"
+    },
+    {
+      "source": "area:file:core/src/lib.rs",
+      "target": "area:file:core/src/store.rs",
+      "relation": "imports_from",
+      "count": 2,
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "area:file:core/src/lib.rs",
+      "target": "area:file:core/src/validate.rs",
+      "relation": "calls",
+      "count": 1,
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "area:file:core/src/store.rs",
+      "target": "area:file:core/src/lib.rs",
+      "relation": "imports_from",
+      "count": 1,
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "area:file:core/src/store.rs",
+      "target": "area:file:core/src/lib.rs",
+      "relation": "references",
+      "count": 5,
+      "confidence": "EXTRACTED"
+    }
+  ],
+  "entry_points": [
+    "cli::src_main_main"
+  ],
+  "hubs": [
+    "core::src_lib_note",
+    "core::src_lib_create_note",
+    "cli::src_main_run_app"
+  ],
+  "nodes": [
+    {
+      "id": "cli::src_main_main",
+      "label": "main()",
+      "kind": "function",
+      "file": "cli/src/main.rs",
+      "span": {
+        "start": 16,
+        "end": 25
+      },
+      "signature": "fn main()",
+      "doc": null,
+      "community": 1,
+      "content_hash": "5d0c1e7ab3f29a44",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Function in main.rs; calls run_app() in main.rs.",
+        "source": "graph"
+      }
+    },
+    {
+      "id": "core::src_lib_note",
+      "label": "Note",
+      "kind": "struct",
+      "file": "core/src/lib.rs",
+      "span": {
+        "start": 10,
+        "end": 14
+      },
+      "signature": "pub struct Note",
+      "doc": "A saved note.",
+      "community": 6,
+      "content_hash": "9b41f0c27de3a815",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "A saved note.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "core::src_lib_create_note",
+      "label": "create_note()",
+      "kind": "function",
+      "file": "core/src/lib.rs",
+      "span": {
+        "start": 17,
+        "end": 20
+      },
+      "signature": "pub fn create_note<S: Store>(store: &mut S, title: &str, body: &str) -> Result<Note, String>",
+      "doc": "Validates the title, then saves the note in `store`.",
+      "community": 4,
+      "content_hash": "c7e2a90b14f6d358",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Validates the title, then saves the note in `store`.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "cli::src_main_run_app",
+      "label": "run_app()",
+      "kind": "function",
+      "file": "cli/src/main.rs",
+      "span": {
+        "start": 8,
+        "end": 14
+      },
+      "signature": "fn run_app(args: &[String]) -> Result<String, String>",
+      "doc": "Saves the arguments as a note and returns it back with `load`.",
+      "community": 1,
+      "content_hash": "2f8a6c31e0b97d54",
+      "category": "code",
+      "complexity": "moderate",
+      "summary": {
+        "text": "Saves the arguments as a note and returns it back with `load`.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "cli::src_validate_check_args",
+      "label": "check_args()",
+      "kind": "function",
+      "file": "cli/src/validate.rs",
+      "span": {
+        "start": 2,
+        "end": 7
+      },
+      "signature": "pub fn check_args(args: &[String]) -> Result<(), String>",
+      "doc": "The command line needs a title and a body.",
+      "community": 2,
+      "content_hash": "e13b75d9a8c04f26",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "The command line needs a title and a body.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "core::src_store_memorystore",
+      "label": "MemoryStore",
+      "kind": "struct",
+      "file": "core/src/store.rs",
+      "span": {
+        "start": 12,
+        "end": 15
+      },
+      "signature": "pub struct MemoryStore",
+      "doc": null,
+      "community": 6,
+      "content_hash": "7a9d24e6f1c3b805",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Struct in store.rs; implements Store in store.rs.",
+        "source": "graph"
+      }
+    },
+    {
+      "id": "core::src_store_store",
+      "label": "Store",
+      "kind": "trait",
+      "file": "core/src/store.rs",
+      "span": {
+        "start": 6,
+        "end": 9
+      },
+      "signature": "pub trait Store",
+      "doc": "Storage abstraction, implemented by `MemoryStore`.",
+      "community": 5,
+      "content_hash": "40c8e1b7d92a6f3e",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Storage abstraction, implemented by `MemoryStore`.",
+        "source": "doc_comment"
+      }
+    },
+    {
+      "id": "core::src_validate_check_title",
+      "label": "check_title()",
+      "kind": "function",
+      "file": "core/src/validate.rs",
+      "span": {
+        "start": 2,
+        "end": 11
+      },
+      "signature": "pub fn check_title(title: &str) -> Result<(), String>",
+      "doc": "Rejects an empty or over-long title.",
+      "community": 4,
+      "content_hash": "b6f03d8c5e27a419",
+      "category": "code",
+      "complexity": "simple",
+      "summary": {
+        "text": "Rejects an empty or over-long title.",
+        "source": "doc_comment"
+      }
+    }
+  ]
+}

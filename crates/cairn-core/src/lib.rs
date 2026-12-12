@@ -9,6 +9,8 @@
 //! - the opaque ids, such as [`NodeId`]; node ids are graphify's, verbatim;
 //! - [`Node`] and [`Edge`], as graphify extracts and Cairn enriches them;
 //! - [`HierarchyItem`], [`Area`] and [`Link`], the readable tree and the map;
+//!   the tree's root is a repository, or a system of several
+//!   ([`HierarchyLevel::System`]);
 //! - [`Path`], [`Step`], [`Checkpoint`], [`Narration`] and [`Progress`];
 //! - [`PlanProblem`], what a path that is a plan could not resolve, and
 //!   [`ProgressExport`], one person's progress as a file;
@@ -18,7 +20,14 @@
 //! The bodies of the M1 and the workspace HTTP operations are in [`api`].
 //!
 //! Every `Option` serialises as `null` when empty, never as a missing key, and
-//! no type here has a field for a credential or for the address of a service.
+//! no type here has a field for a credential, for the address of a service or
+//! for a directory on the machine.
+//!
+//! A file is named by one string wherever it is named: its path relative to
+//! the repository root, with `/` between segments. In a system it is the
+//! repository's name in the system, `/`, then the path in that repository,
+//! so no type has a field for the repository. Which repositories a system
+//! has is said once, by [`api::RepoSummary::repos`].
 //!
 //! A field added after M1 reads as its empty value when a document leaves it
 //! out, so JSON written by an earlier build still loads. Writing always

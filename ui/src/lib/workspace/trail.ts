@@ -27,7 +27,10 @@ export function buildTrail(repo: TrailRepo, ancestors: readonly HierarchyItem[])
     // A single-package repository names its package after itself: the step adds nothing,
     // unless it is the node asked for.
     if (a.level === "package" && a.label === repo.name && i < rest.length - 1) return;
-    out.push({ id: a.id, level: a.level === "repo" ? "package" : a.level, label: a.label, node: a.node });
+    // A level above the package has no crumb of its own below the root. In a system (level `system`
+    // at the root, `repo` below it) the repository reads as a package until the breadcrumb learns the level.
+    const level = a.level === "repo" || a.level === "system" ? "package" : a.level;
+    out.push({ id: a.id, level, label: a.label, node: a.node });
   });
   return out;
 }

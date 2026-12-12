@@ -53,11 +53,14 @@ info:
       hierarchy items, which carry their own label, so it has none. The
       `nodes` of `exportGraph` are the exception: they are the graph itself,
       whether or not an edge names them.
-    - File paths are relative to the repository root and use `/`. A path that
-      is absolute, has a `..` segment, or reaches outside the repository
-      through a symbolic link is not a file path of this API: the server
-      neither reads nor serves it, even when `graph.json` names it. Line
-      numbers start at 1 and ranges include both ends.
+    - File paths are relative to the repository root and use `/`. In a
+      system (see "One repository or a system") a file path is the
+      repository's name, `/`, then the path in that repository, as in
+      `core/src/lib.rs`. A path that is absolute, has a `..` segment, or
+      reaches outside its repository through a symbolic link is not a file
+      path of this API: the server neither reads nor serves it, even when
+      `graph.json` names it. Line numbers start at 1 and ranges include both
+      ends.
     - Text taken from the repository or from an agent (labels, signatures, doc
       comments, source, narration, summaries, and the names and sentences of
       the domain view) is plain text. A client must never render it as HTML.
@@ -67,6 +70,44 @@ info:
       cloned repository and an export from another person.
     - An error is an `ErrorBody` with a stable `code`; the HTTP status follows
       from the code.
+
+    ## One repository or a system
+
+    Cairn serves one repository, or a system: several repositories learned
+    together, which the developer declares by name. The same operations serve
+    both. `getRepo` says which it is: `repos` is `[]` for one repository and
+    lists the repositories of a system. With one repository nothing in this
+    API differs from what it was before systems.
+
+    In a system:
+
+    - Node ids are the ids of graphify's merged graph, verbatim, and stay
+      opaque. Nothing reads a repository out of an id.
+    - The hierarchy has one more level. Its root is the system (level
+      `system`) and the children of the root are the repositories (level
+      `repo`). `getHierarchy` of the root gives the repositories and, as
+      `links`, the edges between them.
+    - A file is named `<repository name>/<path in that repository>` wherever
+      a file is named: `Node.file`, `Edge.file`, `SourceSlice.file`,
+      `SourceSpan.file`, `Citation.file`, the `files` of `update_started` and
+      the `file` parameter of `getSource`. No schema has a property for the
+      repository; the first segment of a file path is the `name` of one of
+      `getRepo`'s `repos`.
+    - Each repository has areas of its own. `getRepo` lists all of them and
+      says in `repos` which are whose.
+    - An external name belongs to no repository, and one node stands for it
+      in all of them.
+    - An edge between two repositories is never `EXTRACTED`. The checkout
+      beside a repository may not be the version it is built against, so
+      such an edge is `INFERRED` at most and carries a score.
+    - `getDiff` compares one repository, named by its `repo` parameter.
+    - Nothing says where a repository is on the machine: no response, error
+      message or event carries a directory.
+
+    The system level was settled before the code that serves a system. Until
+    the task that serves one has merged, the server serves one repository
+    and `repos` is always `[]`. `fixtures/api/getRepo.system.json` and
+    `getHierarchy.system.json` are the mocks of a system of two repositories.
 
     ## Unstable operations
 
@@ -140,10 +181,13 @@ paths:
       operationId: getRepo
       tags: [explorer]
       summary: Repository summary
-      description: Everything the Start here page and the top level of the map need, in one call.
+      description: |
+        Everything the Start here page and the top level of the map need, in
+        one call. It is also what says whether one repository or a system is
+        served: `repos` is `[]` for one repository.
       responses:
         "200":
-          description: The summary of the analysed repository.
+          description: The summary of the analysed repository, or of the system.
           content:
             application/json:
               schema:
@@ -164,7 +208,9 @@ paths:
         - name: id
           in: query
           required: false
-          description: The hierarchy item to open. Omitted, the repository root is used.
+          description: |
+            The hierarchy item to open. Omitted, the root of the tree is used:
+            the repository, or in a system the system.
           schema:
             $ref: "#/components/schemas/HierarchyId"
       responses:
@@ -214,14 +260,20 @@ paths:
         Lines of one source file. Only files named in the graph or in graphify's
         manifest are served, and only when the path, once normalised and with
         symbolic links resolved, lies inside the repository; any other path
-        gets `404`, whatever the graph says. A file with no text counts as one
-        empty line. A `start` after the last line of the file, or an `end`
-        before `start`, gets `400`.
+        gets `404`, whatever the graph says. In a system the first segment of
+        the path names the repository and the rest must lie inside that
+        repository: a first segment that names none, and a path that reaches
+        from one repository into another, get `404` too. A file with no text
+        counts as one empty line. A `start` after the last line of the file,
+        or an `end` before `start`, gets `400`.
       parameters:
         - name: file
           in: query
           required: true
-          description: The file, relative to the repository root, as written in `Node.file`.
+          description: |
+            The file, relative to the repository root, as written in
+            `Node.file`. In a system, the repository's name, `/`, then the
+            path in that repository, again as `Node.file` writes it.
           schema:
             type: string
         - name: start
@@ -451,7 +503,24 @@ paths:
         in whole. A changed line belongs to every node whose `span` holds it;
         lines that were removed belong to every node whose `span` holds the
         place they were removed from. No agent is involved.
+
+        In a system each repository has a git history of its own, so one
+        request compares one repository: `repo` names it and is required
+        there. `changed` then lies in that repository, and `affected` can
+        reach into the others. With one repository `repo` is not sent.
       parameters:
+        - name: repo
+          in: query
+          required: false
+          description: |
+            In a system, the repository to compare: the `name` of one of
+            `getRepo`'s `repos`. A system needs it, and a request without it
+            gets `400`. A value that names no repository of `repos` gets
+            `400` as well, and so does any value when one repository is
+            served, where `repos` is `[]` and the parameter is left out.
+          schema:
+            type: string
+            minLength: 1
         - name: base
           in: query
           required: false
@@ -459,7 +528,8 @@ paths:
             The git revision to compare with: a branch, a tag or a commit.
             Omitted, the merge base of `HEAD` and the repository's default
             branch is used, or `HEAD` itself when no default branch is found,
-            so that only uncommitted edits count. The server hands the value
+            so that only uncommitted edits count. In a system it is a
+            revision of the repository `repo` names. The server hands the value
             to git as a revision and never as an option: one that starts with
             `-`, or that git cannot resolve to a commit, gets `400`.
           schema:
@@ -1003,7 +1073,10 @@ components:
             $ref: "#/components/schemas/ErrorBody"
   schemas:
     NodeId:
-      description: The id of a graph node, exactly as graphify wrote it. Opaque.
+      description: |
+        The id of a graph node, exactly as graphify wrote it. Opaque. In a
+        system it is the id in graphify's merged graph, and still opaque: a
+        client never reads a repository out of it.
       type: string
       minLength: 1
       examples:
@@ -1070,8 +1143,10 @@ components:
     NodeKind:
       description: |
         What a node is. graphify does not say; enrichment works it out from the
-        source. `external` is a name defined outside the repository. `unknown`
-        is a node enrichment could not match; it is still shown.
+        source. `external` is a name defined outside the repository; in a
+        system it belongs to no repository, and one node stands for the name
+        in all of them. `unknown` is a node enrichment could not match; it is
+        still shown.
       type: string
       enum:
         - file
@@ -1161,7 +1236,10 @@ components:
           description: What the node is.
           $ref: "#/components/schemas/NodeKind"
         file:
-          description: The file that defines the node. `null` for an external name.
+          description: |
+            The file that defines the node, relative to the repository root.
+            In a system, the repository's name, `/`, then the path in that
+            repository. `null` for an external name.
           type: [string, "null"]
         span:
           description: |
@@ -1238,8 +1316,17 @@ components:
       description: |
         How an edge relates its source to its target, in graphify's own word.
         The set is open: `contains`, `method`, `calls`, `imports_from`,
-        `references`, `implements`, `inherits` and `case_of` are known today, and
-        a relation Cairn has not seen before is passed through unchanged.
+        `references`, `implements`, `inherits`, `case_of`, `same_type_as` and
+        `crate_depends_on` are known today, and a relation Cairn has not seen
+        before is passed through unchanged.
+
+        `crate_depends_on` leads from a package to a package its manifest
+        declares as a dependency. `same_type_as` joins two type declarations
+        of the same namespace and name in different repositories of a system.
+        It is the one relation with no direction: which end is written as
+        the source says nothing, so it is drawn without an arrow and is never
+        followed as a dependency. Every other relation leads from its source
+        to its target.
       type: string
       minLength: 1
       examples:
@@ -1255,7 +1342,10 @@ components:
       examples:
         - EXTRACTED
     Edge:
-      description: One directed edge of the graph, as graphify extracted it.
+      description: |
+        One directed edge of the graph, as graphify extracted it. An edge
+        whose relation has no direction (`same_type_as`) is written with a
+        `source` and a `target` all the same.
       type: object
       additionalProperties: false
       required: [source, target, relation, confidence, score, file, line, context]
@@ -1270,7 +1360,9 @@ components:
           description: How the source relates to the target.
           $ref: "#/components/schemas/Relation"
         confidence:
-          description: How graphify came by the edge.
+          description: |
+            How graphify came by the edge. An edge between two repositories
+            of a system is never `EXTRACTED`.
           $ref: "#/components/schemas/Confidence"
         score:
           description: graphify's confidence score, from 0 to 1. `null` when it gave none.
@@ -1278,7 +1370,10 @@ components:
           minimum: 0
           maximum: 1
         file:
-          description: The file where the relation appears. `null` when graphify gave none.
+          description: |
+            The file where the relation appears, named as `Node.file` names a
+            file: in a system, the repository's name, `/`, then the path in
+            that repository. `null` when graphify gave none.
           type: [string, "null"]
         line:
           description: The line in `file` where the relation appears. `null` when graphify gave none.
@@ -1298,12 +1393,17 @@ components:
           context: null
     HierarchyLevel:
       description: |
-        How deep a hierarchy item sits, from the top down: the repository, a
-        package in it, a module or directory, a file, or a symbol inside a
-        file. A child sits at its parent's level or below it; a method is a
-        symbol under a symbol.
+        How deep a hierarchy item sits, from the top down: a system of
+        several repositories, a repository, a package in it, a module or
+        directory, a file, or a symbol inside a file. A child sits at its
+        parent's level or below it; a method is a symbol under a symbol.
+
+        The root of the tree is the one item at the topmost level present.
+        With one repository that is the `repo` item, and no item has the
+        level `system`. In a system it is the `system` item, and its children
+        are the `repo` items.
       type: string
-      enum: [repo, package, module, file, symbol]
+      enum: [system, repo, package, module, file, symbol]
       examples:
         - file
     CategoryCount:
@@ -1345,7 +1445,7 @@ components:
           description: The name to show, for example a directory name or a symbol name.
           type: string
         parent:
-          description: The item above this one. `null` for the repository root.
+          description: The item above this one. `null` for the root of the tree.
           oneOf:
             - $ref: "#/components/schemas/HierarchyId"
             - type: "null"
@@ -1357,7 +1457,7 @@ components:
         node:
           description: |
             The graph node this item stands for. `null` for an item with no node
-            of its own, such as a directory.
+            of its own, such as a directory, a repository or a system.
           oneOf:
             - $ref: "#/components/schemas/NodeId"
             - type: "null"
@@ -1385,6 +1485,8 @@ components:
       description: |
         A named part of the codebase: graphify's communities rolled up along the
         module tree. A repository has five to nine areas where its size allows.
+        In a system each repository has areas of its own, and an area never
+        holds items of two repositories.
       type: object
       additionalProperties: false
       required: [id, name, members, size, cohesion, hubs, summary, complexity]
@@ -1393,7 +1495,10 @@ components:
           description: The area's id.
           $ref: "#/components/schemas/AreaId"
         name:
-          description: A readable name built from the module paths the area covers.
+          description: |
+            A readable name built from the module paths the area covers. No
+            two areas of one repository share a name; in a system two
+            repositories can each have an area of the same name.
           type: string
         members:
           description: |
@@ -1445,7 +1550,9 @@ components:
     Link:
       description: |
         The graph edges between two items shown side by side on the map, rolled
-        up. There is one link for each source, target and relation.
+        up. There is one link for each source, target and relation. A link
+        whose relation has no direction (`same_type_as`) still has a `source`
+        and a `target`; the two say nothing then.
       type: object
       additionalProperties: false
       required: [source, target, relation, count, confidence]
@@ -1494,39 +1601,111 @@ components:
         - nodes: 17
           edges: 24
           files: 6
-    RepoSummary:
-      description: What the analysed repository is, for the Start here page and the top of the map.
+    RepoEntry:
+      description: |
+        One repository of a system. It says what belongs to the repository
+        and nothing about where the repository is on the machine. Its size is
+        in the `counts` of its hierarchy item.
       type: object
       additionalProperties: false
-      required: [name, readme, graphify_version, stats, root, areas, area_links, entry_points, hubs, nodes]
+      required: [name, item, readme, areas, entry_points]
       properties:
         name:
-          description: The repository's name, taken from its directory.
+          description: |
+            The name the system gives the repository, as plain text. It is
+            unique in the system, it is the label of the repository's
+            hierarchy item, and it is the first segment of the path of every
+            file in the repository.
           type: string
+          minLength: 1
+        item:
+          description: |
+            The hierarchy item for the repository: a child of the summary's
+            `root`, at level `repo`.
+          $ref: "#/components/schemas/HierarchyId"
         readme:
           description: The opening of the repository's README, as plain text. `null` when there is none.
           type: [string, "null"]
+        areas:
+          description: |
+            The repository's areas, in display order. Each is one of the
+            summary's `areas`, and each of those is in one repository.
+          type: array
+          items:
+            $ref: "#/components/schemas/AreaId"
+        entry_points:
+          description: |
+            The nodes of the repository where execution starts. Each is one
+            of the summary's `entry_points`, and each of those is in one
+            repository.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+      examples:
+        - name: core
+          item: repo:core
+          readme: The core of the notes system.
+          areas: ["area:file:core/src/store.rs"]
+          entry_points: []
+    RepoSummary:
+      description: |
+        What is being served, for the Start here page and the top of the map:
+        one repository, or a system of several. With one repository `repos`
+        is `[]` and everything here is about that repository. In a system
+        `repos` lists the repositories and the other properties are about
+        the system as a whole.
+      type: object
+      additionalProperties: false
+      required: [name, readme, graphify_version, stats, root, repos, areas, area_links, entry_points, hubs, nodes]
+      properties:
+        name:
+          description: The repository's name, taken from its directory. In a system, the system's name.
+          type: string
+        readme:
+          description: |
+            The opening of the repository's README, as plain text. `null`
+            when there is none. In a system, the README of the system's own
+            directory; each repository's is in `repos`.
+          type: [string, "null"]
         graphify_version:
-          description: The version of the local graphify CLI that wrote the graph.
+          description: |
+            The version of the local graphify CLI that wrote the graph. In a
+            system, of the one that merged the graphs of the repositories.
           type: string
         stats:
-          description: The size of the graph.
+          description: The size of the graph. In a system, of the one graph that holds every repository.
           $ref: "#/components/schemas/GraphStats"
         root:
-          description: The hierarchy item for the repository itself.
+          description: |
+            The root of the hierarchy: the item for the repository itself, or
+            in a system the item for the system.
           $ref: "#/components/schemas/HierarchyId"
+        repos:
+          description: |
+            The repositories of the system, in the order of the children of
+            `root`. `[]` when one repository is served: that is how a client
+            tells the two apart.
+          type: array
+          items:
+            $ref: "#/components/schemas/RepoEntry"
         areas:
-          description: The areas, in display order.
+          description: |
+            The areas, in display order. In a system, the areas of every
+            repository; `repos` says which are whose.
           type: array
           items:
             $ref: "#/components/schemas/Area"
         area_links:
-          description: The edges between areas, rolled up. `source` and `target` are area ids.
+          description: |
+            The edges between areas, rolled up. `source` and `target` are
+            area ids. In a system, between the areas of two repositories too.
           type: array
           items:
             $ref: "#/components/schemas/Link"
         entry_points:
-          description: The nodes where execution starts, such as `main`.
+          description: |
+            The nodes where execution starts, such as `main`. In a system,
+            those of every repository.
           type: array
           items:
             $ref: "#/components/schemas/NodeId"
@@ -1536,7 +1715,9 @@ components:
           items:
             $ref: "#/components/schemas/NodeId"
         nodes:
-          description: Each node named by `entry_points`, `hubs` and the areas' `hubs`, once.
+          description: |
+            Each node named by `entry_points`, `hubs` and the areas' `hubs`,
+            once. The entry points in `repos` are among them.
           type: array
           items:
             $ref: "#/components/schemas/Node"
@@ -1549,6 +1730,31 @@ components:
             edges: 24
             files: 6
           root: repo
+          repos: []
+          areas: []
+          area_links: []
+          entry_points: []
+          hubs: []
+          nodes: []
+        - name: notes
+          readme: null
+          graphify_version: "0.9.128"
+          stats:
+            nodes: 26
+            edges: 41
+            files: 7
+          root: system
+          repos:
+            - name: cli
+              item: repo:cli
+              readme: null
+              areas: []
+              entry_points: []
+            - name: core
+              item: repo:core
+              readme: The core of the notes system.
+              areas: []
+              entry_points: []
           areas: []
           area_links: []
           entry_points: []
@@ -1571,7 +1777,9 @@ components:
         links:
           description: |
             The edges between the children, rolled up. `source` and `target` are
-            hierarchy ids from `children`.
+            hierarchy ids from `children`. For the root of a system the
+            children are the repositories, so these are the edges between
+            repositories.
           type: array
           items:
             $ref: "#/components/schemas/Link"
@@ -1622,9 +1830,10 @@ components:
           $ref: "#/components/schemas/Node"
         ancestors:
           description: |
-            The hierarchy items from the repository root down to the item that
-            stands for this node, which comes last. Empty for a node outside the
-            hierarchy, such as an external name.
+            The hierarchy items from the root of the tree down to the item that
+            stands for this node, which comes last. In a system the first is
+            the system and the second the node's repository. Empty for a node
+            outside the hierarchy, such as an external name.
           type: array
           items:
             $ref: "#/components/schemas/HierarchyItem"
@@ -1650,7 +1859,10 @@ components:
       required: [file, span, total_lines, text]
       properties:
         file:
-          description: The file the lines come from.
+          description: |
+            The file the lines come from, relative to the repository root. In
+            a system, the repository's name, `/`, then the path in that
+            repository.
           type: string
         span:
           description: The lines actually returned.
@@ -1887,7 +2099,8 @@ components:
         Whether the repository could be compared with a commit. `ready`: the
         comparison was made. `git_required`: the repository is not a git work
         tree with a commit in it, or git is not installed, so there is
-        nothing to compare with.
+        nothing to compare with. In a system the repository is the one the
+        request named.
       type: string
       enum: [ready, git_required]
       examples:
@@ -1895,7 +2108,9 @@ components:
     DiffOverlay:
       description: |
         What changed in the repository since a commit, and what the change
-        touches, for the canvas to mark.
+        touches, for the canvas to mark. In a system it is about the one
+        repository the request named: `changed` lies in that repository, and
+        `affected` can reach into the others.
       type: object
       additionalProperties: false
       required: [status, base, changed, affected, changed_items, affected_items, nodes]
@@ -1923,8 +2138,9 @@ components:
             or through other nodes, nearest first. A node depends on another
             when an edge leads from it to the other and the edge is not one of
             containment (`contains`, `method`, `case_of`), so callers,
-            importers and implementers count, the tests among them. A changed
-            node is not repeated here.
+            importers and implementers count, the tests among them. An edge
+            with no direction (`same_type_as`) is not followed either way. A
+            changed node is not repeated here.
           type: array
           items:
             $ref: "#/components/schemas/NodeId"
@@ -2017,7 +2233,7 @@ components:
           type: integer
           minimum: 1
         name:
-          description: The repository's name, taken from its directory.
+          description: The repository's name, taken from its directory. In a system, the system's name.
           type: string
         graphify_version:
           description: The version of the local graphify CLI that wrote the graph.
@@ -2074,7 +2290,10 @@ components:
           description: Always `update_started`.
           const: update_started
         files:
-          description: The files that changed.
+          description: |
+            The files that changed, relative to the repository root. In a
+            system, each is the repository's name, `/`, then the path in
+            that repository.
           type: array
           items:
             type: string
@@ -2108,7 +2327,10 @@ components:
           description: Always `update_failed`.
           const: update_failed
         message:
-          description: What went wrong, for the reader.
+          description: |
+            What went wrong, for the reader. In a system it names the
+            repository whose update failed by its name in the system, never
+            by its directory.
           type: string
       examples:
         - type: update_failed
@@ -2176,7 +2398,9 @@ components:
       required: [file, span]
       properties:
         file:
-          description: The file.
+          description: |
+            The file, relative to the repository root. In a system, the
+            repository's name, `/`, then the path in that repository.
           type: string
         span:
           description: The lines.
@@ -2438,7 +2662,9 @@ components:
       required: [file, line]
       properties:
         file:
-          description: The file.
+          description: |
+            The file, relative to the repository root. In a system, the
+            repository's name, `/`, then the path in that repository.
           type: string
         line:
           description: The line in that file.

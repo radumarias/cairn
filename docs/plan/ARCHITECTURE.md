@@ -70,7 +70,7 @@ run in parallel own different files and never edit the same `lib.rs` or `mod.rs`
 A task that needs a new module adds it to this list in the same pull request.
 
 ```
-cairn-graph     engine  load  query
+cairn-graph     engine::{merge}  load::{system}  query
 cairn-enrich    lang::{rust, python, typescript}  concepts  calls
 cairn-paths     hierarchy  areas  order  generators::{follow_request}  entry
                 checkpoints  progress  change  plans
@@ -135,7 +135,7 @@ documentation of the Rust types and of the schemas.
 | `Node` | `id`, `label`, `kind` (file, module, struct, enum, variant, trait, impl, function, method, const, type, macro, test, external, unknown), `file`, `span` (start and end line), `signature`, `doc`, `community`, `content_hash`, `category` (code, config, docs, infra, data, test), `complexity` (simple, moderate, complex, or none), `summary` (a `Summary`, or none) |
 | `Summary` | `text` (one line), `source` (doc_comment, graph, agent) |
 | `Edge` | `source`, `target`, `relation`, `confidence` (`EXTRACTED`, `INFERRED`, `AMBIGUOUS`), `score`, `file`, `line`, `context` |
-| `HierarchyItem` | `id`, `level` (repo, package, module, file, symbol), `label`, `parent`, `children`, `node`, `counts` (a `CategoryCount` for each category in the subtree: `category`, `files`, `symbols`) |
+| `HierarchyItem` | `id`, `level` (system, repo, package, module, file, symbol), `label`, `parent`, `children`, `node`, `counts` (a `CategoryCount` for each category in the subtree: `category`, `files`, `symbols`) |
 | `Area` | `id`, `name`, `members`, `size`, `cohesion`, `hubs`, `summary`, `complexity` |
 | `Link` | `source`, `target`, `relation`, `count`, `confidence`: the edges between two areas, or between two hierarchy items, rolled up for the map |
 | `Path` | `id`, `kind` (orientation, core_abstractions, follow_request, area_deep_dive, task, plan), `title`, `steps`, `problems` (a list of `PlanProblem`, empty unless the path is a plan with something wrong) |
@@ -177,7 +177,7 @@ Taken in T03 on 2026-12-09. Each one is a rule for the tasks that follow.
 | `Progress.learner` is `local` (`LOCAL_LEARNER`) in a single-user build. | The store and the progress logic write the same value until team features exist. |
 | A crate may keep a richer error of its own. What crosses a crate boundary towards the HTTP API is `cairn_core::Error`, which maps to one `ErrorCode` and one HTTP status. | One error enum, and one table of codes in the spec. |
 | The too-old error names `uv tool install --force "graphifyy>=0.9.128,<0.10"` (`GRAPHIFY_UPGRADE_COMMAND`); the missing error names `uv tool install "graphifyy>=0.9.128,<0.10"` (`GRAPHIFY_INSTALL_COMMAND`). | `uv tool upgrade` keeps the constraint given at install, so it cannot reach a new minimum; re-installing with `--force` and the current range replaces it (checked with uv 0.11.32). This refines the "Missing or too old" row of the graphify table above. |
-| No type has a field for a credential or for the address of a service. A test fails on such a field name. | R2 and R3. |
+| No type has a field for a credential or for the address of a service. A test fails on such a field name. | R2 and R3. (Extended in MR0: nor for a directory of the machine; see "Decisions for several repositories".) |
 
 ### Decisions for the workspace
 
@@ -199,7 +199,7 @@ issue and this repository, without reading Understand-Anything's code or files
 | A kept domain view outlives a change of the graph: what cited a node that is gone is dropped, a step is dropped with its domain, and `status` is `stale` until an agent builds the view again. | With live refresh the graph changes on every save; a view that vanished each time would be useless, and one shown as current would mislead. |
 | `getDiff` compares the files on disk with a commit, and answers `git_required` outside a git work tree instead of failing. It lists hierarchy items as well as nodes (`changed_items`, `affected_items`). | The graph describes the files on disk. A directory or an area stands for no node, so its card can only be marked through the items; an area is marked when one of its `members` is listed. |
 | `base` of `getDiff` goes to git as a revision, never as an option. A value that starts with `-`, or that git cannot resolve to a commit, gets `400`, not `404`. | A request must not be able to add an option to a git command. `404` is what a build that does not serve the operation answers, so a client can tell the two apart. |
-| `affected` in `getDiff` follows every edge backwards except containment (`Relation::is_containment`). | Callers, importers, implementers and tests depend on a node; the file or type that merely holds it does not. |
+| `affected` in `getDiff` follows every edge backwards except containment (`Relation::is_containment`). | Callers, importers, implementers and tests depend on a node; the file or type that merely holds it does not. (Narrowed in MR0: an edge with no direction, `Relation::is_undirected`, is not followed either.) |
 | `exportGraph` is a `POST` whose body is a `GraphFilter`, and the export records that filter and a `schema_version`. | The filter holds area ids, which can contain any character, so it travels in a JSON body like every other id. A file that says what was left out cannot be mistaken for the whole graph. |
 | `GraphFilter` is read strictly: every list must be written and an unknown field is refused. It is the one type that does not default what is missing. | It is a request, not stored data. A misspelt list read as "no filter" would answer with the whole graph where a `400` is due. |
 | A graph export is for other tools. Cairn has no code path that loads one. | R1: the graph Cairn serves always comes from the local graphify CLI. (Narrowed in TM0 from "an export": a progress export is read back, by Import and by the team view. No graph is loaded from either.) |
@@ -256,6 +256,61 @@ contract:
 | No error code is added and `cairn-store` does not change. A team operation that is not served yet answers `404`. | A body that is not an export is an `invalid_request`; the store already keeps `(learner, step, state, content_hash)`. |
 | Plans have mock variants, not a changed main mock: `listPaths.plan.json`, `getPath.plan.json` and `getTeam.plan.json`. The main mocks of the team operations name only steps of `listPaths.json`. `getTeam` also has `getTeam.empty.json` and `getTeam.unusable.json`; a learner with a wrong answer is `getProgress.failed.json`, exported without it (`exportProgress.failed.json`) and with it (`exportProgress.wrong-answers.json`). | The UI tests of M2 read `listPaths.json`, `getPath.json` and `getProgress.json` as they are; TM5, TM6 and TM9 need each state of a plan, of an export and of the team view to build against, and mocks that are served together must agree. |
 
+### Decisions for several repositories
+
+For the multi-repository work of M4
+([#43](https://github.com/radumarias/cairn/issues/43)). The design is in
+[docs/design/multi-repo.md](../design/multi-repo.md); the rows below are its
+decisions, recorded here in MR0
+([#140](https://github.com/radumarias/cairn/issues/140)) for the tasks MR1 to
+MR14. The owner answered the six open questions of the note on 2026-12-12 and
+took each default; the rows that rested on a question carry the answer. The
+design was made from the issue, graphify's CLI and this repository, without
+reading Understand-Anything's code or files (R5).
+
+| Decision | Reason |
+| --- | --- |
+| A set of repositories served together is a system, declared in `[system]` of `.cairn/config.toml` of a directory that is not itself a member. One repository is not a system of one. The word is "system" in the config, the contract and the UI; decided by the owner on 2026-12-12. | Every repository's own ids, database and bundle stay valid and it can still be served alone; "workspace" keeps its one meaning. |
+| The merged graph is always written by `graphify merge-graphs`. Cairn has no merge of its own and does not read or write graphify's global graph. | R1; ids stay graphify's; Cairn writes only inside `.cairn/`. |
+| Cairn stages each member's graph under a directory named after its declared name before merging. | graphify takes the repository tag from the directory name and widens colliding tags, which would change ids when a repository joins. |
+| In a system a file is `<name>/<path>`, and no type has a field for the repository. | One string names a file everywhere; the contract grows by a level and a list. |
+| Functions that open source files take `SourceRoots`, and check the canonical path against the root of that file's repository. | One rule for one repository and for several; no path can leave its repository. |
+| Areas are computed for each repository. An area never spans repositories. | The repository boundary is the first thing to learn. |
+| No edge between repositories is `EXTRACTED`. Cairn's own carry 0.8 with a declared dependency and a unique path match, 0.5 without the declaration. | The checkout on disk may not be the version the code is built against. |
+| In a system no walk passes through an external node. | graphify shares one stub among all members, so it would join unrelated repositories with `EXTRACTED` hops. |
+| An import is resolved across repositories per edge, on the path recorded on that edge. | graphify shares one external stub among all repositories that use the same last name. |
+| `same_type_as` is shown and is never followed as a dependency. | It has no direction. |
+| A checkpoint may rest on an edge between repositories when the edge's score is 0.8 or more, and it shows the edge's confidence with its answer. Decided by the owner on 2026-12-12. | The rule of [#71](https://github.com/radumarias/cairn/issues/71) was decided for one repository; the owner extended it. Such an edge is `INFERRED` at most, so the score is what separates one resolved on a declared dependency (0.8, and graphify's own 0.85) from a match on the path alone (0.5). |
+| A member's directory path is never in a response, a bundle or a prompt. | Nothing machine-specific leaves the server. |
+
+The other answers of 2026-12-12, each the default of the note:
+
+| Question | Answer |
+| --- | --- |
+| Which systems come first | Repositories that depend on each other in code: a library and the programs that use it. Links between services over HTTP, a queue or a database are not inferred. |
+| How a system is declared | `[system]` in `.cairn/config.toml` is the only way. No `cairn serve a b c`, no declaration inside a member, nothing read from `graphify global list`. |
+| What size the gate proves (MR12) | Five repositories and 50,000 nodes in all, on a developer laptop. |
+| Whether work done in one repository follows it into a system | No. Progress and notes start fresh in a system; only bundled lessons are reused (MR14). |
+
+Taken in MR0 on 2026-12-12, where the design note left the shape to the
+contract:
+
+| Decision | Reason |
+| --- | --- |
+| `HierarchyLevel::System` is the first level. With one repository no item has it and the `repo` item is the root, as before. In a system the root is the system item and its children are the repository items. A client finds the root in `RepoSummary.root` and never infers it from a level. | One tree and one `getHierarchy` serve both, and a tree of one repository is byte for byte what it was. |
+| `RepoSummary.repos` is required in the spec and reads as an empty list from a document without it. Empty means one repository; it is the one way a client tells the two apart. | The rule of the workspace fields. A second signal, such as the level of the root, could disagree with the first. |
+| `RepoEntry` is a body type in `cairn_core::api` with `name`, `item`, `readme`, `areas` (area ids) and `entry_points` (node ids). It has no size and no directory. | The size of a repository is the `counts` of its hierarchy item, which `getHierarchy` of the root already returns; an entry holds only what no other response says. |
+| `repos` follows the order of the children of `root`. Every area and every entry point of the summary is in exactly one entry, and an entry names no other. `RepoSummary.nodes` resolves the entries' ids because they are among the summary's own. | A client can lay out the top of the map from `getRepo` alone and index areas by repository without a leftover. A test holds the mocks to it. |
+| A `RepoEntry.name` is the label of its hierarchy item and the first segment of every file path of that repository. A client finds the repository of a file from that segment and of an area from `repos`, and never reads one out of an id. | Ids stay opaque. The name is declared, so it does not move with a checkout. |
+| Area names are unique inside one repository, not across a system. | Areas are named per repository; the UI shows an area under its repository. The system mock has two areas called `validate`. |
+| The predicate is `Relation::is_undirected`, true for `same_type_as` alone. A relation Cairn has not seen is directed. It is separate from `is_containment`; the blast radius leaves out both. An `Edge` and a `Link` of such a relation keep a `source` and a `target`, which say nothing. | It names what the relation is, so each caller says what it skips and why. No shape changes for one relation, and the UI draws it without an arrow from the relation alone. |
+| `Relation::CRATE_DEPENDS_ON` is graphify's word and is directed: the edge leaves the package that depends. | It is a dependency like any other for whoever orders repositories (MR9). |
+| `getDiff` takes an optional `repo`, the `name` of one of `repos`. A system needs it. A value that names no repository of `repos` is `400`, which with one repository is every value. `DiffOverlay` keeps its shape: `changed` lies in the named repository and `affected` can reach into the others. | One git history per repository. One rule covers the missing name, the unknown name and the name sent to a single repository. |
+| The spec states that no edge between repositories is `EXTRACTED`, on `Edge.confidence`. | A client shows confidence; the rule is a promise of the server, not only of the tasks that write the edges. |
+| The test that guards field names for R2 and R3 also refuses the words `dir`, `directory`, `folder` and `cwd`, with their plurals. | "No directory in a response" starts with no field to put one in. |
+| The system level, `repos`, `RepoEntry` and the `repo` parameter are settled, not `x-unstable`, although nothing serves a system before MR7. Until then the server serves one repository and writes `repos` as `[]`. | They extend settled M1 and workspace shapes, and MR10 and MR11 build against the Rust types and the mocks. |
+| A system has mock variants, not a changed main mock: `getRepo.system.json` and `getHierarchy.system.json` describe `fixtures/repos/system-notes` staged as `cli` and `core`, linked as MR6 will link them (three imports, two calls and one package dependency, all `INFERRED`). The main `getRepo.json` gains only `"repos": []`. The system mocks show no `same_type_as` link. | The UI tests of M1 to M3 read the main mocks as they are. graphify writes no `same_type_as` for these two crates, and a mock that invented one would misstate what graphify does for Rust; a UI test that needs one adds it. |
+
 ### HTTP contract (`api/openapi.yaml`)
 
 The spec is OpenAPI 3.1, so its schemas are JSON Schema and the test validates
@@ -276,6 +331,10 @@ with them directly. Its opening description is the reference; in short:
 - **A `nodes` list resolves ids.** `getRepo`, `getHierarchy`, `getNeighbours` and
   `getTrace` name nodes by id and carry each of those nodes once in `nodes`.
 - **A trace is a path between two nodes.** "Path" alone always means a learning path.
+- **One repository or a system.** The same operations serve both. `getRepo`
+  lists the repositories of a system in `repos`, which is `[]` for one
+  repository; the root of the hierarchy is then the system, a file is
+  `<name>/<path>`, and `getDiff` names the repository to compare.
 - **Errors** are an `ErrorBody` with a stable `code` and a message for the reader.
 - **`x-unstable: true`** marks the M2 and M3 operations and the schemas only they
   use. They are sketches: the server does not implement them yet, and T24 (M2) and
@@ -322,8 +381,9 @@ and is still shown.
 All of this is computed from the graph with no model.
 
 1. Hierarchy from paths and `contains` edges: repo, package, module, file, symbol.
+   In a system the root is the system and each repository is a subtree of it.
 2. Areas: roll Leiden communities up along the module tree into 5 to 9 areas, named
-   from the module paths they cover.
+   from the module paths they cover. In a system each repository gets its own.
 3. Learning order: condense cycles into strongly connected components, sort the
    condensation topologically, rank inside a layer by PageRank.
 4. Path generators: Orientation, Core abstractions, Follow a request, Area deep
@@ -334,7 +394,11 @@ All of this is computed from the graph with no model.
    confidence with its answer. No question uses an `AMBIGUOUS` edge. Decided by
    the owner on 2026-12-09 ([#71](https://github.com/radumarias/cairn/issues/71)):
    graphify 0.9.128 marks every Rust `calls` edge `INFERRED` (score 0.85), while
-   its Python and TypeScript `calls` edges are `EXTRACTED`.
+   its Python and TypeScript `calls` edges are `EXTRACTED`. In a system the same
+   threshold lets a question rest on an edge between repositories, which is
+   never `EXTRACTED`; decided by the owner on 2026-12-12
+   ([#140](https://github.com/radumarias/cairn/issues/140)). No question
+   follows `same_type_as`.
 6. Calls graphify misses (a method called on a value) are resolved by Cairn from
    the Rust source enrichment already parses
    ([#69](https://github.com/radumarias/cairn/issues/69)) and added to the loaded
@@ -476,6 +540,48 @@ account and no sync (see "Decisions for teams" and
 - **No links.** `.cairn/plans`, `.cairn/team` and the files in them are read
   and written only when they are real directories and files inside the
   repository; a symbolic link is not followed.
+
+## Several repositories
+
+A system is a set of repositories learned together in one map. The design, the
+facts it rests on (checked against graphify 0.9.128) and the tasks MR0 to MR14
+are in [docs/design/multi-repo.md](../design/multi-repo.md); its decisions are
+under "Decisions for several repositories" above. In short:
+
+- **Declared** in a `[system]` table of `.cairn/config.toml`, in a directory
+  that is not itself one of the repositories: an optional `name` and two or
+  more `[[system.repos]]`, each with a `name` and a `path`. `cairn serve`,
+  `build`, `doctor` and `bake` take that directory as they take a repository.
+  With no `[system]` table a directory is one repository and nothing changes:
+  no prefix, no system level, the same ids.
+- **Built per repository.** Each member keeps its own `graphify-out/`, built
+  and refreshed as for one repository. Cairn copies each graph to
+  `.cairn/system/graphs/<name>/graphify-out/`, has `graphify merge-graphs`
+  write `.cairn/system/merged-graph.json`, and records what it was made from
+  in `inputs.json` beside it (`cairn-graph`, `engine::merge`). `.cairn/system/`
+  is derived and can be deleted. Only the member that changed runs
+  `graphify update`.
+- **Loaded as one graph** (`cairn-graph`, `load::system`). Node ids are
+  graphify's merged ids, `<name>::<id in that repository>`, verbatim; an
+  external name keeps its bare id and belongs to no repository. A file is
+  `<name>/<path in that repository>` wherever a file is named, and
+  `SourceRoots` maps it to its place on disk.
+- **One tree.** The root is the system, its children are the repositories,
+  and below each the tree is what one repository has today. Each repository
+  has its own areas.
+- **Edges between repositories** are graphify's own (`calls` for member calls
+  in the languages it links, and `same_type_as`) and what Cairn infers where
+  graphify leaves an external stub, Rust first: imports, the calls that
+  follow them, and the dependency between packages. None is `EXTRACTED`.
+- **State** lives in the system directory's `.cairn/`: its database and its
+  bundle, keyed by the system's ids. A member's own `.cairn/` is never
+  written and its config is not read, so a member is still served alone
+  exactly as before. One repository and a system are different id spaces.
+
+The contract for all of this was settled in MR0: the level `system`,
+`RepoSummary.repos` and `RepoEntry`, the file naming, `Relation::SAME_TYPE_AS`,
+`Relation::CRATE_DEPENDS_ON` and `Relation::is_undirected`, and the `repo`
+parameter of `getDiff`.
 
 ## Testing
 
