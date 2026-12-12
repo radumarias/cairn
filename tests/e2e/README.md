@@ -1,6 +1,6 @@
 # End-to-end tests
 
-The milestone 1, UX, milestone 2, milestone 3 and teams gates: the real `cairn` binary with the embedded UI, graphify, a
+The milestone 1, UX, milestone 2, milestone 3, teams and system gates: the real `cairn` binary with the embedded UI, graphify, a
 browser and no agent (the M3 gate adds `fake-agent` in place of Claude Code). `global-setup.ts` copies `fixtures/repos/rust-notes` to a
 temporary directory, starts `cairn serve <copy> --no-open --port 0`, and passes
 the printed URL to the tests. `m1.spec.ts` walks Start here, search, the node
@@ -96,6 +96,43 @@ under `.cairn/team/` of the first checkout, `#/progress?view=team` shows the
 member, "changed since" for the edited steps, and the plan's steps against the
 member; reading the stale step again shows the outdated note's notice; and
 `git status` lists nothing under `.cairn/team/`.
+
+## System gate
+
+`system-gate.spec.ts` proves "a system of two repositories works end to end with
+real graphify and no agent" (#152, `docs/design/multi-repo.md`). It copies
+`fixtures/repos/system-notes` into a system directory: `notes-core` as `core` and
+`notes-cli` as `cli`, each a scratch git repository, declared in the directory's
+`.cairn/config.toml`. First, on a separate copy, `cairn serve` with no graphify
+on `PATH` must exit 3, print the install command and write nothing under
+`.cairn/system/` (R1). Then one server runs with no agent, a scratch `HOME`,
+canary values in key-like variables (`ANTHROPIC_API_KEY`, `GRAPHIFY_API_KEY`,
+`GRAPHIFY_BACKEND` and the like) and `CAIRN_GRAPHIFY_BIN` pointing at a wrapper
+that logs every graphify call (arguments, working directory, environment; each
+record appended in one write, since members run in parallel) and then runs the
+real graphify. In order: the top of the canvas
+shows both repositories and the crossing link between them; each repository
+drills into its own areas; a file of each opens in the code view; a trace from
+`cli`'s `main` to `core`'s `check_title` marks the one hop that crosses; a
+function added to `core/src/validate.rs` shows on that file's canvas, after
+`update` of `core` alone and one `merge-graphs`. Last, the log must hold only
+`--version`, `extract`, `update` and `merge-graphs`, no key-like variable, no
+`GRAPHIFY_*` but `GRAPHIFY_OUT`, no canary value, and nothing may exist under the
+scratch `HOME`'s `.graphify/` (R2, R3). It is skipped with the stand-in graphify.
+The time to first serve and from the save to the refreshed map go to
+`test-results/system-timing.json` (CI adds it to the job summary).
+
+`system-timing.mjs` takes the same two timings on any system directory, for the
+gate's large system (five repositories, about 50,000 nodes):
+
+```bash
+node system-timing.mjs <system dir> <member>/<file> --runs 3 --bin ../../target/release/cairn
+```
+
+It serves the system with no agent, opens the browser on the file's canvas,
+appends a function to the file, and times the save to `update_started`, to
+`graph_updated` and to the new card on the map; then it takes the function out
+again. Pick a Rust file with few symbols, so the new one gets its own card.
 
 ## Demo video
 

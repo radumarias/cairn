@@ -1,6 +1,6 @@
 # Cairn implementation plan
 
-Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). [#71](https://github.com/radumarias/cairn/issues/71) is decided: checkpoints may use `INFERRED` calls above a score threshold, and [#69](https://github.com/radumarias/cairn/issues/69) (Cairn's own call resolution) now blocks T21. The UX explorer workspace (UX0 to UX11, [milestone 5](https://github.com/radumarias/cairn/milestone/5)) is built and passed its gate on 2026-12-09, with notes: see [UX gate review](#ux-gate-review). M2 (paths and progress) passed its gate on 2026-12-11, with notes: see [M2 gate review](#m2-gate-review). M3 (narration and Ask via local agents) passed its gate on 2026-12-11, with notes; the manual run with a real Claude Code login is pending ([#137](https://github.com/radumarias/cairn/issues/137)): see [M3 gate review](#m3-gate-review). The team features of M4 (TM0 to TM7 and TM9, epic [#45](https://github.com/radumarias/cairn/issues/45)) passed their gate on 2026-12-11, with notes: see [Teams gate review](#teams-gate-review). Written on 2026-12-09, M2, M3 and teams status on 2026-12-11.
+Status: M1 (read-only explorer) is built and passed its gate on 2026-12-09, with notes: see [M1 gate review](#m1-gate-review). [#71](https://github.com/radumarias/cairn/issues/71) is decided: checkpoints may use `INFERRED` calls above a score threshold, and [#69](https://github.com/radumarias/cairn/issues/69) (Cairn's own call resolution) now blocks T21. The UX explorer workspace (UX0 to UX11, [milestone 5](https://github.com/radumarias/cairn/milestone/5)) is built and passed its gate on 2026-12-09, with notes: see [UX gate review](#ux-gate-review). M2 (paths and progress) passed its gate on 2026-12-11, with notes: see [M2 gate review](#m2-gate-review). M3 (narration and Ask via local agents) passed its gate on 2026-12-11, with notes; the manual run with a real Claude Code login is pending ([#137](https://github.com/radumarias/cairn/issues/137)): see [M3 gate review](#m3-gate-review). The team features of M4 (TM0 to TM7 and TM9, epic [#45](https://github.com/radumarias/cairn/issues/45)) passed their gate on 2026-12-11, with notes: see [Teams gate review](#teams-gate-review). Several repositories in one map (MR0 to MR12, epic [#43](https://github.com/radumarias/cairn/issues/43)) passed its gate on 2026-12-12, with notes: a save takes 19 to 26 s to reach the map at the agreed size ([#226](https://github.com/radumarias/cairn/issues/226)); see [System gate review](#system-gate-review). Written on 2026-12-09, M2, M3 and teams status on 2026-12-11, systems on 2026-12-12.
 Tasks live as GitHub issues; this file is the map of how they fit together.
 
 Companion files: [ARCHITECTURE.md](ARCHITECTURE.md) (design and hard requirements),
@@ -451,6 +451,7 @@ Gate tasks record their outcome here.
 | M2 Paths and progress | T27 | pass with notes ([#130](https://github.com/radumarias/cairn/pull/130), [review](#m2-gate-review)) | 2026-12-11 |
 | M3 Narration and Ask via local agents | T40 | pass with notes; manual run with Claude Code pending ([#136](https://github.com/radumarias/cairn/pull/136), [review](#m3-gate-review)) | 2026-12-11 |
 | M4 Reach: team features ([#45](https://github.com/radumarias/cairn/issues/45)) | [TM7](https://github.com/radumarias/cairn/issues/170) | pass with notes ([#186](https://github.com/radumarias/cairn/pull/186), [review](#teams-gate-review)) | 2026-12-11 |
+| M4 Reach: several repositories ([#43](https://github.com/radumarias/cairn/issues/43)) | [MR12](https://github.com/radumarias/cairn/issues/152) | pass with notes ([#230](https://github.com/radumarias/cairn/pull/230), [review](#system-gate-review)) | 2026-12-12 |
 | UX explorer workspace | [#86](https://github.com/radumarias/cairn/issues/86) (UX11) | pass with notes ([#111](https://github.com/radumarias/cairn/pull/111), [review](#ux-gate-review)) | 2026-12-09 |
 
 ### M1 gate review
@@ -761,6 +762,103 @@ The spec passes with the real graphify 0.9.128 and with the stand-in
 - [TM8](https://github.com/radumarias/cairn/issues/171) (`cairn bake
   --narrate-plans`) is open; the gate does not depend on it, since R4 holds
   without lessons.
+
+### System gate review
+
+Reviewed on 2026-12-12 at `claude-opus-5-5`, effort high, on
+[#230](https://github.com/radumarias/cairn/pull/230), against R1 to R5 and the
+outcome of [MR12](https://github.com/radumarias/cairn/issues/152). Result: **pass
+with notes**. No hard requirement is violated, and the two-repository system works
+end to end with the real graphify and no agent. At the size the owner agreed
+(question 5 of [the design note](../design/multi-repo.md): five repositories and
+50,000 nodes) the system serves and draws quickly, but a saved file takes 19 to
+26 s to reach the map, ten times the two-second line the gate set. As the issue
+asks, [#226](https://github.com/radumarias/cairn/issues/226) is filed for
+rebuilding only the changed repository's part of the snapshot. Three more findings
+are filed; nothing was fixed in the gate.
+
+**Gate statement.** "A system of two repositories works end to end with real
+graphify and no agent, the hard requirements hold, and the cost at the agreed
+size is measured."
+
+| Part | Holds | Evidence |
+| --- | --- | --- |
+| The top shows two repositories and the link between them | yes | `tests/e2e/system-gate.spec.ts` on a scratch system directory holding copies of `fixtures/repos/system-notes` (`notes-core` as `core`, `notes-cli` as `cli`, each a git repository), declared in its `.cairn/config.toml`. The canvas reads "notes 2 repositories", with one container each for `repo:cli` and `repo:core`; the one edge between them is marked crossing, and its label ("across repositories", `calls 3`) matches `getHierarchy` of the root (`calls`, `imports_from` and `crate_depends_on` from cli to core, nothing back). |
+| Drilling into each shows its areas | yes | Each container's Open goes to `#/explore?in=repo:<name>`, which reads "<name> N areas" and holds exactly that repository's `RepoEntry.areas` (cli 3, core 4) and none of the other's. |
+| A file of each opens in the code view | yes | Down from the area that holds the file, card by card, to `cli/src/main.rs` and `core/src/store.rs`: the node panel names the prefixed path and its CodeMirror view shows the file's code (`fn run_app(args: &[String])`, `pub trait Store`); the breadcrumb reads notes, then the repository, and on down. |
+| A trace crosses from `cli` to `core` | yes | Trace with `main` (cli/src/main.rs) to `check_title` (core/src/validate.rs): main, run_app, create_note, check_title. Exactly one hop, run_app to create_note (`calls`, INFERRED 0.80, Cairn's own), is marked "Crosses repositories". |
+| A saved change in one repository refreshes the map | yes | With the canvas on `core/src/validate.rs`, a new `check_body` function is appended on disk; its card appears by itself after the live refresh, and the notice reads "Graph updated, N nodes changed.". graphify ran exactly `update` of `core` and one `merge-graphs`, and nothing for `cli`. |
+| CI runs it in `e2e (graphify, no agent)` | yes | The job runs every spec with graphify 0.9.128 and fails if an agent CLI is on `PATH`; the new step "Summarise the system gate's timings" adds `test-results/system-timing.json` to the job summary. |
+| R1 to R4 on the system | yes | See below. |
+| Measured at the fixture and at the agreed size | yes, above two seconds at the agreed size | See below; [#226](https://github.com/radumarias/cairn/issues/226). |
+| The single-repository suite passes unchanged | yes | No existing spec was edited. The whole suite (81 tests, the M1, UX, M2, M3, teams, tour and tools specs plus the 7 new ones) passes with the real graphify: 80 passed, 1 skipped as before (a rust-notes-only check in the UX gate's Cairn run). The new spec passed five runs in a row, three with the release build. |
+
+**Hard requirements.**
+
+| Id | Result | Evidence |
+| --- | --- | --- |
+| R1 | pass | `cairn serve <system dir>` with every `PATH` entry that holds a `graphify` removed and `CAIRN_GRAPHIFY_BIN` unset exits 3, prints `uv tool install "graphifyy>=0.9.128,<0.10"`, and leaves no `.cairn/system/` and no member `graphify-out/` (the spec's first test, on its own copy). The merged graph is always `merge-graphs` output: the spec finds `.cairn/system/merged-graph.json` and the wrapper's record of each merge. |
+| R2 | pass | `CAIRN_GRAPHIFY_BIN` points at a wrapper that logs each call (arguments, working directory, environment; each record appended in one write, since members run in parallel) and then runs the real graphify. The whole run, start and live refresh, called only `--version`, `extract` (each member, in its own directory), `update` and `merge-graphs` (in `.cairn/system/`): no `global`, `clone`, MCP or other command. The spec aborts every request off `127.0.0.1` and none was made. |
+| R3 | pass | The server ran with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GRAPHIFY_API_KEY` and `GRAPHIFY_BACKEND` set to canaries and with a scratch `HOME`. No graphify call saw a variable whose name looks like a key or token, any `GRAPHIFY_*` but `GRAPHIFY_OUT`, or a canary value in its environment or arguments; every call saw the scratch `HOME`, and nothing exists under its `.graphify/` afterwards. |
+| R4 | pass | Every server in the spec runs with every agent binary variable pointing at nothing and Ollama at a closed port; `GET /api/agents` lists none installed. Everything above, and the large system, ran with no agent. |
+| R5 | pass | The spec, the wrapper and the timing script are Cairn's own. The name still appears only in `AGENTS.md`, `README.md`, `ARCHITECTURE.md`, `PLAN.md` and the two design notes that state it is not used; a search of the repository, not a comparison against that project's code. |
+
+**Measurements.** On the 4-core, 15 GB cloud container the gate ran in, which
+stands in for a developer laptop; graphify 0.9.128, no agent. "First serve" is
+from starting `cairn serve` to its printed address; "save to map" is from writing
+the file to the new function's card on that file's canvas in Chromium
+(`tests/e2e/system-timing.mjs` for the large system, the spec for the fixture).
+
+| System | Build | First serve | Save to map |
+| --- | --- | --- | --- |
+| `system-notes`: 2 repositories, 26 nodes, 48 edges, 7 between repositories | debug (as in CI) | 0.75 s, cold (both extracted, merged) | 1.33 s |
+| the same | release | 0.70 s, cold | 1.32 s |
+| 5 repositories, 52,055 nodes, 179,055 edges, 740 between repositories | release | 35.5 s cold; 19 to 25 s warm | 19.4 s (edit in `tracing`), 22.1 s (`tokio`), 25.4 s (`cargo`), medians of 3 |
+
+The large system: `tokio` (12,614 nodes), `tonic` (13,787), `axum` (4,220),
+`tracing` (4,762) and `cargo` (15,280), cloned shallow from their public
+repositories on 2026-12-12 and deleted after measuring; the first four depend on
+each other in code, so the links are real (`tonic` to `tokio`: 138 calls, 130
+imports). `merged-graph.json` is 62 MB, `.cairn/` 112 MB, the members'
+`graphify-out/` 157 MB. Once served it is quick: `getRepo` 8 ms, `getHierarchy` 6
+ms, and the top of the canvas (five containers of their areas) drawn about 1 s
+after the page opens; the Overview graph shows the five repositories and their
+links. The exception is the first `getPaths` (10.3 s, [#227](https://github.com/radumarias/cairn/issues/227)).
+The server holds 590 MB after start and levels off at about 1.5 GB after a few
+refreshes (peak 1.54 GB over six). One save in `tracing` broke down as 0.5 s debounce, 1.9 s
+`graphify update tracing`, 3.6 s `merge-graphs` of all five, and about 13 s for
+Cairn to load the merged graph and rebuild the whole snapshot; for `cargo`, 7.9 s
+of update, 3.4 s of merge and about 14 s of snapshot. A warm start pays an update
+of each member (0.4 to 4 s each), one merge (every start re-merges, because
+`update` rewrites the member graphs, as MR7 found) and a full snapshot. An earlier
+set of runs on the same system gave 12 s for `tracing`, so the times vary between
+runs, but never came near two seconds.
+
+**Closed in the gate.** Nothing outside `tests/e2e/`, the CI job and this file:
+no integration gap between MR0 and MR11 showed on the fixture system.
+
+**Follow-ups.** None blocks the epic; the first is the owner's call on the target.
+
+- [#226](https://github.com/radumarias/cairn/issues/226): a save takes 19 to 26 s
+  to reach the map at 52,055 nodes. Rebuild only the changed repository's part of
+  the snapshot (enrichment, inferred calls, hierarchy, areas and the edges that
+  cross into it). graphify's own share, `update` of the member plus a
+  `merge-graphs` of all, was 5.5 to 11.3 s here and Cairn may not merge by
+  itself (R1), so two seconds at this size also needs a graphify-side answer or a
+  longer target for systems.
+- [#227](https://github.com/radumarias/cairn/issues/227): the first
+  `GET /api/paths` after start takes 10.3 s at that size (later calls 8 to 15
+  ms), so the Tour tab says "Loading tours..." that long.
+- [#228](https://github.com/radumarias/cairn/issues/228): `graph_updated.changed`
+  counts nodes whose only difference is graphify's community number, so one added
+  function reports 812 to 20,295 nodes changed and the open view reloads. Not
+  specific to systems.
+- [#229](https://github.com/radumarias/cairn/issues/229): a member whose graph has
+  no nodes is merged and served as an empty repository; `build` exits 0. Seen
+  when graphify 0.9.128 `update` emptied `cargo`'s graph after a manual graphify
+  call from the system directory; Cairn's own calls did not cause it.
+- The getDiff `repo` wording fix in `api/openapi.yaml` is being done by the owner
+  separately; the gate did not touch the contract.
 
 ## Keeping this plan current
 
