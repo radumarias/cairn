@@ -1,18 +1,34 @@
 //! The default detectors.
 
-use cairn_core::{Node, NodeCategory, NodeKind, Relation};
+use cairn_core::{Node, NodeCategory, NodeId, NodeKind, Relation};
+use cairn_graph::load::Graph;
 
 use super::{Context, Detector, EntryKind, EntryPoint};
 
+/// The node's file as a path inside its repository, which is what the path
+/// rules read: `src/main.rs` for `cli/src/main.rs` in a system
+/// ([`Graph::file_in_repo`]), `Node.file` for one repository. A node the
+/// graph does not hold keeps its own file.
+pub(crate) fn repo_file<'a>(graph: &'a Graph, node: &'a Node) -> Option<&'a str> {
+    if graph.node(&node.id).is_some() {
+        graph.file_in_repo(&node.id).or(node.file.as_deref())
+    } else {
+        node.file.as_deref()
+    }
+}
+
+/// [`repo_file`] of the graph's node with this id.
+pub(crate) fn repo_file_of<'a>(graph: &'a Graph, id: &NodeId) -> Option<&'a str> {
+    repo_file(graph, graph.node(id)?)
+}
+
 /// Whether a node is test code: a test, or in a test file. The file is
-/// classified from its path, so this holds before enrichment too.
-pub(crate) fn is_test_node(node: &Node) -> bool {
+/// classified from its path inside its repository, so this holds before
+/// enrichment too, and a member of a system named `tests` is not all tests.
+pub(crate) fn is_test_node(graph: &Graph, node: &Node) -> bool {
     node.kind == NodeKind::Test
         || node.category == NodeCategory::Test
-        || node
-            .file
-            .as_deref()
-            .is_some_and(|f| cairn_enrich::classify(f) == NodeCategory::Test)
+        || repo_file(graph, node).is_some_and(|f| cairn_enrich::classify(f) == NodeCategory::Test)
 }
 
 /// The name of a callable node: its label without a leading `.` (graphify
@@ -154,8 +170,8 @@ fn is_public(node: &Node) -> bool {
 }
 
 /// A candidate entry: a callable, in-repository node that is not test code.
-fn production_callable(node: &Node) -> bool {
-    in_repo(node) && is_callable(node) && !is_test_node(node)
+fn production_callable(graph: &Graph, node: &Node) -> bool {
+    in_repo(node) && is_callable(node) && !is_test_node(graph, node)
 }
 
 /// The `main` of a binary target, or the function a binary root that has
@@ -169,12 +185,13 @@ impl Detector for BinaryTargets {
     }
 
     fn detect(&self, cx: &Context<'_>) -> Vec<EntryPoint> {
+        let graph = cx.graph();
         let nodes = cx.nodes();
         let mut out = Vec::new();
         let roots = nodes
             .iter()
-            .filter(|n| n.file.as_deref().is_some_and(is_binary_root))
-            .filter(|n| !is_test_node(n));
+            .filter(|n| repo_file(graph, n).is_some_and(is_binary_root))
+            .filter(|n| !is_test_node(graph, n));
         let mut files: Vec<&str> = roots.filter_map(|n| n.file.as_deref()).collect();
         files.sort_unstable();
         files.dedup();
@@ -183,7 +200,9 @@ impl Detector for BinaryTargets {
                 .iter()
                 .copied()
                 .filter(|n| n.file.as_deref() == Some(file))
-                .filter(|n| production_callable(n) && !is_method(n) && bare_name(n) == "main")
+                .filter(|n| {
+                    production_callable(graph, n) && !is_method(n) && bare_name(n) == "main"
+                })
                 .collect();
             if !mains.is_empty() {
                 out.extend(mains.into_iter().map(|n| EntryPoint {
@@ -219,7 +238,7 @@ impl Detector for BinaryTargets {
                         _ => return None,
                     };
                     let n = cx.node(&e.target)?;
-                    (production_callable(n) && !is_method(n)).then_some((
+                    (production_callable(graph, n) && !is_method(n)).then_some((
                         !calls,
                         bare_name(n) != "main",
                         n,
@@ -266,10 +285,11 @@ impl Detector for MainFunctions {
     }
 
     fn detect(&self, cx: &Context<'_>) -> Vec<EntryPoint> {
+        let graph = cx.graph();
         cx.nodes()
             .into_iter()
-            .filter(|n| production_callable(n) && !is_method(n) && bare_name(n) == "main")
-            .filter(|n| !n.file.as_deref().is_some_and(is_tooling))
+            .filter(|n| production_callable(graph, n) && !is_method(n) && bare_name(n) == "main")
+            .filter(|n| !repo_file(graph, n).is_some_and(is_tooling))
             .map(|n| EntryPoint {
                 node: n.id.clone(),
                 kind: EntryKind::Main,
@@ -292,10 +312,11 @@ impl Detector for LibraryRoots {
     }
 
     fn detect(&self, cx: &Context<'_>) -> Vec<EntryPoint> {
+        let graph = cx.graph();
         cx.nodes()
             .into_iter()
-            .filter(|n| n.file.as_deref().is_some_and(is_library_root))
-            .filter(|n| production_callable(n) && !is_method(n) && is_public(n))
+            .filter(|n| repo_file(graph, n).is_some_and(is_library_root))
+            .filter(|n| production_callable(graph, n) && !is_method(n) && is_public(n))
             .map(|n| EntryPoint {
                 node: n.id.clone(),
                 kind: EntryKind::LibraryApi,
@@ -313,11 +334,13 @@ impl Detector for LibraryRoots {
 /// node enrichment found to be a plain function or method named like a test
 /// (`test_x`, `testX`, `TestX`); or, before enrichment, any callable in a
 /// test file. Other functions in test files are helpers.
-fn is_test_fn(node: &Node) -> bool {
+fn is_test_fn(graph: &Graph, node: &Node) -> bool {
     match node.kind {
         NodeKind::Test => true,
-        NodeKind::Function | NodeKind::Method => is_test_node(node) && test_name(bare_name(node)),
-        _ => is_test_node(node),
+        NodeKind::Function | NodeKind::Method => {
+            is_test_node(graph, node) && test_name(bare_name(node))
+        }
+        _ => is_test_node(graph, node),
     }
 }
 
@@ -339,9 +362,10 @@ impl Detector for Tests {
     }
 
     fn detect(&self, cx: &Context<'_>) -> Vec<EntryPoint> {
+        let graph = cx.graph();
         cx.nodes()
             .into_iter()
-            .filter(|n| in_repo(n) && is_callable(n) && is_test_fn(n))
+            .filter(|n| in_repo(n) && is_callable(n) && is_test_fn(graph, n))
             .map(|n| EntryPoint {
                 node: n.id.clone(),
                 kind: EntryKind::Test,
@@ -423,7 +447,11 @@ mod tests {
 
     #[test]
     fn helpers_in_test_files_are_not_tests() {
-        let t = |label: &str, kind| is_test_fn(&node(label, "tests/helpers.py", kind, None));
+        let g = cairn_graph::load::parse_graph(
+            br#"{"graph": {"schema_version": 1}, "nodes": [], "links": []}"#,
+        )
+        .unwrap();
+        let t = |label: &str, kind| is_test_fn(&g, &node(label, "tests/helpers.py", kind, None));
         assert!(t("test_store()", NodeKind::Function));
         assert!(t("TestStore()", NodeKind::Method));
         assert!(t("check()", NodeKind::Test));

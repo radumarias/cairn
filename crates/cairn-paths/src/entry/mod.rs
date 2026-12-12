@@ -27,6 +27,13 @@
 //! and test data, examples, benchmarks, build scripts; see
 //! [`is_beside_the_program`]) gives no entry point, unless the repository has
 //! nothing else.
+//!
+//! Every rule that reads a file's path reads it inside its repository
+//! ([`Graph::file_in_repo`]): in a system, `cli/src/main.rs` is read as
+//! `src/main.rs`, so a member named `fixtures` or `tests` is not taken for
+//! fixtures or tests. The reasons still name the file as the graph does,
+//! with its repository. [`Detectors::detect_in`] keeps one repository's
+//! entry points.
 
 mod detect;
 
@@ -44,7 +51,7 @@ use crate::generators::NodeLookup;
 pub use detect::{
     BinaryTargets, LibraryRoots, MainFunctions, Tests, is_beside_the_program, main_rank,
 };
-pub(crate) use detect::{bare_name, is_test_node};
+pub(crate) use detect::{bare_name, is_test_node, repo_file_of};
 
 /// What kind of entry point a node is. Kinds are ordered from the one that
 /// most surely means "execution starts here" to the one that least does.
@@ -197,11 +204,23 @@ impl Detectors {
     /// found more than once keeps its strongest kind and that finding's
     /// reason; a node that is not in the graph is dropped, and so is one in a
     /// file [beside the program](is_beside_the_program) when any entry point
-    /// is not.
+    /// is not. The files are read as paths inside their repository
+    /// ([`Graph::file_in_repo`]).
     pub fn detect(&self, cx: &Context<'_>) -> Vec<EntryPoint> {
+        self.detect_in(cx, None)
+    }
+
+    /// The entry points of one repository of a system, named as
+    /// [`Graph::repo_of`] names it, as [`Detectors::detect`] finds them
+    /// when only that repository's nodes count: whether its files beside the
+    /// program are dropped depends on its own other entry points. `None`
+    /// is every entry point, as [`Detectors::detect`].
+    pub fn detect_in(&self, cx: &Context<'_>, repo: Option<&str>) -> Vec<EntryPoint> {
         let mut best: BTreeMap<NodeId, EntryPoint> = BTreeMap::new();
         for found in self.list.iter().flat_map(|d| d.detect(cx)) {
-            if cx.graph.node(&found.node).is_none() {
+            if cx.graph.node(&found.node).is_none()
+                || repo.is_some_and(|r| cx.graph.repo_of(&found.node) != Some(r))
+            {
                 continue;
             }
             match best.get(&found.node) {
@@ -211,21 +230,15 @@ impl Detectors {
                 }
             }
         }
-        let (beside, program): (Vec<EntryPoint>, Vec<EntryPoint>) =
-            best.into_values().partition(|e| {
-                cx.graph
-                    .node(&e.node)
-                    .and_then(|n| n.file.as_deref())
-                    .is_some_and(is_beside_the_program)
-            });
+        let (beside, program): (Vec<EntryPoint>, Vec<EntryPoint>) = best
+            .into_values()
+            .partition(|e| repo_file_of(cx.graph, &e.node).is_some_and(is_beside_the_program));
         let mut out = if program.is_empty() { beside } else { program };
         // Only a `main` is ranked by its file; other kinds keep the id order.
         let rank = |e: &EntryPoint| match e.kind {
-            EntryKind::Binary | EntryKind::Main => cx
-                .graph
-                .node(&e.node)
-                .and_then(|n| n.file.as_deref())
-                .map_or(u8::MAX, main_rank),
+            EntryKind::Binary | EntryKind::Main => {
+                repo_file_of(cx.graph, &e.node).map_or(u8::MAX, main_rank)
+            }
             _ => 0,
         };
         out.sort_by(|a, b| {

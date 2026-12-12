@@ -11,6 +11,17 @@
 //! [`weakest_confidence`] says which is the weakest, so a UI can show it with
 //! the answer. `Implements` and `DefinedIn` use `EXTRACTED` edges only.
 //!
+//! In a system, an edge whose two ends lie in different repositories may back
+//! a question only while [`Options::across_repositories`] is on (the owner's
+//! answer of 2026-12-12, #140: it is, by default), and then only as an
+//! `INFERRED` `calls` edge may: for `WhoCalls` or `AffectedByChange`, at a
+//! score of at least [`Options::min_inferred_score`]. Such an edge is never
+//! taken as `EXTRACTED`, whatever it says, and its copy in the checkpoint is
+//! at most `INFERRED`, so its confidence is shown with the answer. An edge
+//! with no direction ([`cairn_core::Relation::is_undirected`],
+//! `same_type_as`) never backs a question; the nodes it joins to the subject
+//! are still never offered as wrong choices.
+//!
 //! Generation is deterministic for a given graph, subject, template and seed.
 //! [`grade`] checks an answer against the checkpoint alone, with no graph.
 
@@ -55,6 +66,12 @@ pub struct Options {
     /// How far `AffectedByChange` follows callers (at least 1). If the answer is too large
     /// at this depth, shallower depths are tried. Default 2.
     pub max_depth: u32,
+    /// Whether an edge between two repositories of a system may back a
+    /// question, as an `INFERRED` `calls` edge at [`Options::min_inferred_score`]
+    /// or more. When off, a caller in another repository is left out of the
+    /// answer, and is still never a wrong choice. Default `true`, the owner's
+    /// answer to question 3 of `docs/design/multi-repo.md`.
+    pub across_repositories: bool,
 }
 
 impl Default for Options {
@@ -64,6 +81,7 @@ impl Default for Options {
             max_expected: 3,
             distractors: 3,
             max_depth: 2,
+            across_repositories: true,
         }
     }
 }

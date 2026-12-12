@@ -8,6 +8,10 @@
 //! About half of the symbols, between 3 and [`MAX_CORE_STEPS`], are
 //! picked, then read in learning order. A step shows the symbol with
 //! everything nested in it in the same file, such as a type's methods.
+//!
+//! For one repository of a system only its own symbols are picked and
+//! counted, ranked by PageRank over the merged graph: what the other
+//! repositories use of it makes it more central, not less.
 
 use std::collections::HashSet;
 
@@ -19,7 +23,7 @@ use cairn_core::{
 use super::step::{
     is_test, lines, minutes_for_lines, name, placement, source_of, step_id, well_formed,
 };
-use super::{CORE_ABSTRACTIONS_ID, Curriculum, GeneratedPath};
+use super::{CORE_ABSTRACTIONS_ID, Curriculum, GeneratedPath, Scope};
 use crate::order::Order;
 
 /// The most steps the Core abstractions path has.
@@ -66,15 +70,16 @@ fn reachable<'o>(order: &'o Order<HierarchyId>, from: &HierarchyId) -> Vec<&'o H
     out
 }
 
-pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
+pub(super) fn generate(c: &Curriculum<'_>, scope: Scope<'_>) -> GeneratedPath {
     let order = c.symbol_order().order();
+    let in_scope = |id: &HierarchyId| c.in_scope(id, scope);
     let mut candidates: Vec<_> = order
         .entries()
         .iter()
-        .filter(|e| !order.dependents(&e.id).is_empty())
+        .filter(|e| in_scope(&e.id) && !order.dependents(&e.id).is_empty())
         .filter_map(|e| {
             let node = c.node(c.tree.get(&e.id)?.node.as_ref()?)?;
-            let eligible = !is_test(node)
+            let eligible = !is_test(c.graph, node)
                 && !matches!(
                     node.kind,
                     NodeKind::External | NodeKind::File | NodeKind::Module
@@ -82,11 +87,11 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
             eligible.then_some((e, node))
         })
         .collect();
-    let want = (order.len() / 2).clamp(MIN_CORE_STEPS, MAX_CORE_STEPS);
+    // Rank of each pick among the symbols in scope, for the explanation.
+    let mut by_rank: Vec<_> = order.entries().iter().filter(|e| in_scope(&e.id)).collect();
+    let want = (by_rank.len() / 2).clamp(MIN_CORE_STEPS, MAX_CORE_STEPS);
     candidates.sort_by(|(a, _), (b, _)| b.rank.total_cmp(&a.rank).then_with(|| a.id.cmp(&b.id)));
     candidates.truncate(want);
-    // Rank of each pick among all symbols, for the explanation.
-    let mut by_rank: Vec<_> = order.entries().iter().collect();
     by_rank.sort_by(|a, b| b.rank.total_cmp(&a.rank).then_with(|| a.id.cmp(&b.id)));
     let place_of = |id| {
         by_rank
@@ -153,7 +158,7 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
         let line = format!(
             "Used directly by {used_by} symbol{plural}, #{} of {} by PageRank; {place}.",
             place_of(&entry.id),
-            order.len(),
+            by_rank.len(),
         );
         why.push(line);
     }

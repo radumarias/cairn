@@ -310,7 +310,15 @@ fn grader_accepts_expected_and_rejects_distractors() {
 fn check_all(g: &Graph, min: f64) -> usize {
     let tree = crate::hierarchy::Hierarchy::build(g, None);
     let areas = Areas::build(g, &tree);
-    let gen_ = Generator::new(g, Some(&areas), Options::default());
+    check_all_in(g, &areas, Options::default(), min)
+}
+
+/// [`check_all`] with these areas and options. An edge between two
+/// repositories of a system is checked to be at most `INFERRED`, a `calls`
+/// edge at `min` or more, and there only while the options allow it.
+fn check_all_in(g: &Graph, areas: &Areas, opts: Options, min: f64) -> usize {
+    let across = opts.across_repositories;
+    let gen_ = Generator::new(g, Some(areas), opts);
     let mut made = 0;
     for n in g.nodes() {
         for t in TEMPLATES {
@@ -346,6 +354,15 @@ fn check_all(g: &Graph, min: f64) -> usize {
             assert_eq!(uniq.len(), c.choices.len());
             for e in &c.edges {
                 assert_ne!(e.confidence, Confidence::Ambiguous);
+                assert!(!e.relation.is_undirected(), "{e:?}");
+                let crosses = matches!(
+                    (g.repo_of(&e.source), g.repo_of(&e.target)),
+                    (Some(a), Some(b)) if a != b
+                );
+                if crosses {
+                    assert!(across, "{t:?} {e:?}");
+                    assert_eq!(e.confidence, Confidence::Inferred, "{e:?}");
+                }
                 if e.confidence == Confidence::Inferred {
                     assert!(matches!(t, T::WhoCalls | T::AffectedByChange));
                     assert_eq!(e.relation.as_str(), Relation::CALLS);
@@ -419,4 +436,159 @@ fn distractors_prefer_the_subjects_area() {
         .count();
     // The in-area candidates fill the choices before any other area does.
     assert_eq!(same, pool.min(3));
+}
+
+/// A system loaded as the server loads one.
+fn system_notes() -> crate::generators::system_tests::SystemFixture {
+    use crate::generators::system_tests::{NOTES, SystemFixture};
+    SystemFixture::notes(&NOTES)
+}
+
+#[test]
+fn fixture_systems_give_sound_questions() {
+    use crate::generators::system_tests::SystemFixture;
+    for s in [system_notes(), SystemFixture::shapes()] {
+        for across in [true, false] {
+            let opts = Options {
+                across_repositories: across,
+                ..Options::default()
+            };
+            assert!(check_all_in(&s.graph, &s.areas, opts, 0.8) > 0);
+        }
+    }
+}
+
+#[test]
+fn a_caller_in_another_repository_is_asked_about_with_its_confidence() {
+    let s = system_notes();
+    let subject = id("core::src_lib_create_note");
+    let run_app = id("cli::src_main_run_app");
+    let c = Generator::new(&s.graph, Some(&s.areas), Options::default())
+        .generate(&subject, T::WhoCalls, 1)
+        .expect("three callers");
+    assert!(c.expected.contains(&run_app), "{:?}", c.expected);
+    let edge = c.edges.iter().find(|e| e.source == run_app).unwrap();
+    assert_eq!(edge.confidence, Confidence::Inferred);
+    assert_eq!(edge.score, Some(0.8));
+    // The weakest edge is the one between repositories: shown with it.
+    assert_eq!(
+        weakest_confidence(&c.edges),
+        Some((Confidence::Inferred, Some(0.8)))
+    );
+    assert_eq!(
+        grade(&c, &c.expected).confidence,
+        Some((Confidence::Inferred, Some(0.8)))
+    );
+
+    // The setting off: the caller in `cli` is no answer, and no wrong
+    // choice either.
+    let off = Options {
+        across_repositories: false,
+        ..Options::default()
+    };
+    let c = Generator::new(&s.graph, Some(&s.areas), off)
+        .generate(&subject, T::WhoCalls, 1)
+        .expect("the callers in core");
+    assert!(!c.choices.contains(&run_app), "{:?}", c.choices);
+    assert!(
+        c.expected
+            .iter()
+            .all(|n| s.graph.repo_of(n) == Some("core"))
+    );
+    assert!(
+        c.edges
+            .iter()
+            .all(|e| s.graph.repo_of(&e.source) == Some("core"))
+    );
+}
+
+/// Two repositories, `a` calling into `b` over edges written as `EXTRACTED`
+/// and scored `score`, and a `same_type_as` edge between their types.
+fn crossing(score: f64) -> Graph {
+    use crate::hierarchy::testing::{GraphJson, SystemJson};
+    let mut a = GraphJson::new();
+    let fa = a.file("src/main.rs", Some(0));
+    for f in ["caller", "x1", "x2", "x3"] {
+        let n = a.sym(
+            &format!("src_main_{f}"),
+            &format!("{f}()"),
+            "src/main.rs",
+            2,
+            Some(0),
+        );
+        a.edge(&fa, &n, "contains", "EXTRACTED");
+    }
+    a.edge("src_main_x1", "src_main_x2", "calls", "EXTRACTED");
+    a.edge("src_main_x3", "src_main_x2", "calls", "EXTRACTED");
+    let mut b = GraphJson::new();
+    let fb = b.file("src/lib.rs", Some(0));
+    for f in ["target", "y1", "y2"] {
+        let n = b.sym(
+            &format!("src_lib_{f}"),
+            &format!("{f}()"),
+            "src/lib.rs",
+            2,
+            Some(0),
+        );
+        b.edge(&fb, &n, "contains", "EXTRACTED");
+    }
+    b.edge("src_lib_y1", "src_lib_y2", "calls", "EXTRACTED");
+    let mut sys = SystemJson::new(vec![("a", a), ("b", b)]);
+    sys.edge(
+        "a::src_main_caller",
+        "b::src_lib_target",
+        "calls",
+        "EXTRACTED",
+    );
+    sys.edge(
+        "a::src_main_x1",
+        "b::src_lib_target",
+        "same_type_as",
+        "INFERRED",
+    );
+    for l in &mut sys.links {
+        if l["relation"] == "calls" {
+            l["confidence_score"] = json!(score);
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    sys.graph_in(dir.path())
+}
+
+#[test]
+fn an_edge_between_repositories_is_never_taken_as_extracted() {
+    let strong = crossing(1.0);
+    let gen_ = Generator::new(&strong, None, Options::default());
+    let c = gen_
+        .generate(&id("b::src_lib_target"), T::WhoCalls, 1)
+        .expect("one caller");
+    assert_eq!(c.expected, [id("a::src_main_caller")]);
+    // Written `EXTRACTED`, shown as what it is: inferred.
+    assert_eq!(
+        weakest_confidence(&c.edges),
+        Some((Confidence::Inferred, Some(1.0)))
+    );
+    // `same_type_as` backs nothing, and the type it joins is no wrong choice.
+    assert!(
+        !c.choices.contains(&id("a::src_main_x1")),
+        "{:?}",
+        c.choices
+    );
+    assert!(
+        c.edges
+            .iter()
+            .all(|e| e.relation.as_str() == Relation::CALLS)
+    );
+
+    // Below the threshold it backs no question, whatever it says.
+    let weak = crossing(0.5);
+    let gen_ = Generator::new(&weak, None, Options::default());
+    assert!(
+        gen_.generate(&id("b::src_lib_target"), T::WhoCalls, 1)
+            .is_none()
+    );
+    assert!(
+        gen_.generate(&id("b::src_lib_target"), T::AffectedByChange, 1)
+            .is_none()
+    );
 }

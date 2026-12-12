@@ -6,11 +6,17 @@
 //! are shared out by area size, at least one each, so the total is exactly
 //! that while there are no more areas than minutes (areas are capped at
 //! [`MAX_AREAS`](crate::areas::MAX_AREAS), well below it).
+//!
+//! For one repository of a system the tour holds that repository's areas,
+//! in the order of the merged graph. An area it builds on in another
+//! repository is not on the tour; the line names that repository instead.
 
-use cairn_core::{NarrationSlot, NodeId, Path, PathId, PathKind, SlotKind, Step, StepId};
+use std::collections::BTreeSet;
 
-use super::step::{dedup, placement, source_of, step_id};
-use super::{Curriculum, GeneratedPath, ORIENTATION_ID};
+use cairn_core::{AreaId, NarrationSlot, NodeId, Path, PathId, PathKind, SlotKind, Step, StepId};
+
+use super::step::{dedup, list, placement, source_of, step_id};
+use super::{Curriculum, GeneratedPath, ORIENTATION_ID, Scope};
 
 /// The length the Orientation tour aims for, in minutes: inside the ten to
 /// fifteen minutes the plan asks for, with room for reading the lesson.
@@ -19,11 +25,13 @@ pub const ORIENTATION_MINUTES: u32 = 12;
 /// How many hubs one Orientation step names.
 const FOCUS_PER_AREA: usize = 3;
 
-pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
+pub(super) fn generate(c: &Curriculum<'_>, scope: Scope<'_>) -> GeneratedPath {
     let order = c.area_order();
+    // Whether an area is on this tour: every area, or the repository's own.
+    let here = |a: &AreaId| scope.is_none_or(|r| c.areas.repo_of(a) == Some(&r.id));
     let mut picked = Vec::new();
     for entry in order.entries() {
-        let Some(area) = c.areas.get(&entry.id) else {
+        let Some(area) = c.areas.get(&entry.id).filter(|a| here(&a.id)) else {
             continue;
         };
         // The area's hubs; an area with none (no edges at all) shows its
@@ -71,24 +79,53 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
             minutes,
             note: None,
         });
-        let builds_on: Vec<String> = order
+        let deps: Vec<&AreaId> = order
             .depends_on(&area.id)
             .into_iter()
             .filter(|d| !order.same_component(d, &area.id))
-            .filter_map(|d| c.areas.get(d).map(|a| format!("\"{}\"", a.name)))
             .collect();
-        let cycle: Vec<String> = order
+        let tied: Vec<&AreaId> = order
             .entries()
             .iter()
             .filter(|e| e.id != area.id && order.same_component(&e.id, &area.id))
-            .filter_map(|e| c.areas.get(&e.id).map(|a| format!("\"{}\"", a.name)))
+            .map(|e| &e.id)
             .collect();
-        let place = placement(
-            "builds on",
-            &builds_on,
-            &cycle,
-            "builds on no other area, so it can come first",
-        );
+        let named = |ids: &[&AreaId]| -> Vec<String> {
+            ids.iter()
+                .filter(|d| here(d))
+                .filter_map(|d| c.areas.get(d).map(|a| format!("\"{}\"", a.name)))
+                .collect()
+        };
+        // Areas of other repositories, named by their repository: those it
+        // builds on, and those it is in a cycle with.
+        let repos_of = |ids: &[&AreaId]| -> Vec<String> {
+            let names: BTreeSet<&str> = ids
+                .iter()
+                .filter(|d| !here(d))
+                .filter_map(|d| c.tree.get(c.areas.repo_of(d)?))
+                .map(|r| r.label.as_str())
+                .collect();
+            names.into_iter().map(str::to_owned).collect()
+        };
+        let (uses, with) = (repos_of(&deps), repos_of(&tied));
+        let alone = if uses.is_empty() && with.is_empty() {
+            "builds on no other area, so it can come first"
+        } else {
+            "builds on no other area of this repository"
+        };
+        let mut place = placement("builds on", &named(&deps), &named(&tied), alone);
+        if !uses.is_empty() {
+            place.push_str(&format!(
+                "; outside this repository it builds on {}",
+                list(&uses)
+            ));
+        }
+        if !with.is_empty() {
+            place.push_str(&format!(
+                "; it is in a cycle with code in {}, read together",
+                list(&with)
+            ));
+        }
         let plural = if area.size == 1 { "" } else { "s" };
         let line = format!("{} node{plural}; {place}.", area.size);
         why.push(line);
@@ -109,7 +146,7 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
 /// Shares `total` minutes out by `sizes`: one each first, the rest in
 /// proportion by largest remainder, ties to the earlier step. Every share is
 /// at least 1, so past `total` steps the sum is the number of steps.
-fn share(sizes: &[u32], total: u32) -> Vec<u32> {
+pub(super) fn share(sizes: &[u32], total: u32) -> Vec<u32> {
     let n = sizes.len() as u32;
     let mut out = vec![1u32; sizes.len()];
     if n == 0 || n >= total {
