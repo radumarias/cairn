@@ -98,10 +98,12 @@ async fn ask_question(State(state): State<AppState>, Body(q): Body<Question>) ->
     } else {
         provider(&root).await
     };
+    let model = provider.as_ref().and_then(|p| state.model_for(p.id()));
     let asker = Asker::with_options(
         provider,
         AskOptions {
             repos: vec![root],
+            model,
             ..AskOptions::default()
         },
     );

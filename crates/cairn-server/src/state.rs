@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use cairn_core::api::{Event, GraphStats, RepoSummary};
 use cairn_core::{Error, Node, NodeId, NodeKind, Result};
@@ -277,6 +277,7 @@ struct Inner {
     repo_root: PathBuf,
     snapshot: RwLock<Arc<Snapshot>>,
     events: broadcast::Sender<Event>,
+    ollama_model: OnceLock<String>,
 }
 
 impl AppState {
@@ -288,8 +289,27 @@ impl AppState {
                 repo_root,
                 snapshot: RwLock::new(Arc::new(snapshot)),
                 events,
+                ollama_model: OnceLock::new(),
             }),
         }
+    }
+
+    /// Names the model Ollama is asked for (`[agent] ollama_model` of the
+    /// config). Only requests to Ollama carry it. Set once, at start; a later
+    /// call is ignored.
+    pub fn set_ollama_model(&self, model: Option<String>) {
+        if let Some(m) = model {
+            let _ = self.inner.ollama_model.set(m);
+        }
+    }
+
+    /// The model to ask `provider` for, when the config names one for it.
+    pub fn model_for(&self, provider: &str) -> Option<String> {
+        self.inner
+            .ollama_model
+            .get()
+            .filter(|_| provider == "ollama")
+            .cloned()
     }
 
     /// The repository root, as given.
