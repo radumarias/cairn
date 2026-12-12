@@ -3,10 +3,10 @@
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use cairn_core::{
-    HierarchyItem, HierarchyLevel, NarrationSlot, NodeId, Path, PathKind, PlanProblem,
+    HierarchyId, HierarchyItem, HierarchyLevel, NarrationSlot, NodeId, Path, PathKind, PlanProblem,
     PlanProblemKind, SlotKind, SourceSpan, Span, Step, StepId,
 };
 
@@ -17,7 +17,7 @@ use super::{placeholder_id, plan_id, plan_step_id};
 use crate::generators::follow_request::FOLLOW_REQUEST_ID;
 use crate::generators::{
     CORE_ABSTRACTIONS_ID, Curriculum, MAX_STEP_MINUTES, ORIENTATION_ID, area_deep_dive_id,
-    deep_dive_step_id, minutes_for_lines, unit_source,
+    deep_dive_step_id, in_repo_id, minutes_for_lines, unit_source,
 };
 use crate::progress::{Nodes, step_hash};
 
@@ -320,16 +320,14 @@ impl<'c, 'a> Composer<'c, 'a> {
 
     fn include(&self, inc: &IncludeEntry, b: &mut Builder) {
         let id = match inc.include {
-            Include::Orientation => ORIENTATION_ID.to_owned(),
-            Include::CoreAbstractions => CORE_ABSTRACTIONS_ID.to_owned(),
-            Include::FollowRequest => FOLLOW_REQUEST_ID.to_owned(),
-            Include::AreaDeepDive => match self.deep_dive_of(inc, b) {
-                Some(id) => id,
-                None => return,
-            },
+            Include::Orientation => self.path_id(inc, ORIENTATION_ID, b),
+            Include::CoreAbstractions => self.path_id(inc, CORE_ABSTRACTIONS_ID, b),
+            Include::FollowRequest => self.path_id(inc, FOLLOW_REQUEST_ID, b),
+            Include::AreaDeepDive => self.deep_dive_of(inc, b),
         };
+        let Some(id) = id else { return };
         let Some(path) = self.generated.iter().find(|p| p.id.as_str() == id) else {
-            let message = match inc.include {
+            let mut message = match inc.include {
                 Include::Orientation => "there is no Orientation path for this code".to_owned(),
                 Include::CoreAbstractions => {
                     "there is no Core abstractions path for this code".to_owned()
@@ -342,6 +340,12 @@ impl<'c, 'a> Composer<'c, 'a> {
                     inc.file.as_ref().map_or("", |f| f.text.as_str())
                 ),
             };
+            if let Some(repo) = &inc.repo {
+                let _ = write!(message, " in `{repo}`");
+                if !self.c.tree().is_system() {
+                    message.push_str(": this is one repository, not a system");
+                }
+            }
             b.missing(None, message, at(inc.line));
             return;
         };
@@ -349,7 +353,11 @@ impl<'c, 'a> Composer<'c, 'a> {
             && let Some(item) =
                 resolve::normalise(&file.text).and_then(|p| resolve::file_item(self.c, &p))
         {
-            let step = StepId::new(deep_dive_step_id(&item.id));
+            let step = deep_dive_step_id(&item.id);
+            let step = StepId::new(match self.repo_name_of(&item.id) {
+                Some(repo) => in_repo_id(repo, &step),
+                None => step,
+            });
             if !path.steps.iter().any(|s| s.id == step) {
                 b.remarks.push(Remark {
                     line: file.line,
@@ -364,6 +372,57 @@ impl<'c, 'a> Composer<'c, 'a> {
         for step in &path.steps {
             if b.ids.insert(step.id.clone()) {
                 b.steps.push(step.clone());
+            }
+        }
+    }
+
+    /// The name of the repository of a system that holds the item `id`.
+    fn repo_name_of(&self, id: &HierarchyId) -> Option<&'a str> {
+        let repo = self.c.tree().repo_of(id)?;
+        self.c.repo_name(Some(&repo.id))
+    }
+
+    /// The id of the generated path an `include` names. `base` is the id the
+    /// generator has for one repository. `<repo>/<generator>` names the
+    /// repository's path ([`in_repo_id`]). A bare name in a system is the
+    /// system's own path where there is one (Orientation), else the one
+    /// repository that has it; where several do, it is ambiguous and `None`
+    /// is returned after recording the qualified names to choose from.
+    fn path_id(&self, inc: &IncludeEntry, base: &str, b: &mut Builder) -> Option<String> {
+        if let Some(repo) = &inc.repo {
+            return Some(in_repo_id(repo, base));
+        }
+        if !self.c.tree().is_system() || self.generated.iter().any(|p| p.id.as_str() == base) {
+            return Some(base.to_owned());
+        }
+        let mut have: Vec<String> = self
+            .c
+            .tree()
+            .repos()
+            .into_iter()
+            .map(|r| in_repo_id(&r.label, base))
+            .filter(|id| self.generated.iter().any(|p| p.id.as_str() == id))
+            .collect();
+        have.sort();
+        match have.len() {
+            0 => Some(base.to_owned()),
+            1 => have.pop(),
+            n => {
+                let shown: Vec<String> = have
+                    .iter()
+                    .take(MAX_ELSEWHERE)
+                    .map(|id| format!("`{id}`"))
+                    .collect();
+                let more = if n > MAX_ELSEWHERE { ", ..." } else { "" };
+                b.missing(
+                    None,
+                    format!(
+                        "`{base}` is in more than one repository; name one: {}{more}",
+                        shown.join(", ")
+                    ),
+                    at(inc.line),
+                );
+                None
             }
         }
     }
@@ -394,8 +453,25 @@ impl<'c, 'a> Composer<'c, 'a> {
             .iter()
             .chain(tree.nodes_under(&item.id))
             .find_map(|n| self.c.areas().area_of(n));
+        // In a system the deep dive is named after the area's repository,
+        // and a plan that names another one has the wrong file.
+        let repo = area.and_then(|a| self.c.repo_name(self.c.areas().repo_of(&a.id)));
+        if let Some(want) = &inc.repo
+            && area.is_some()
+            && repo != Some(want.as_str())
+        {
+            let message = match repo {
+                Some(have) => format!("`{}` lies in `{have}`, not in `{want}`", file.text),
+                None => format!("`{}`: this is one repository, not a system", file.text),
+            };
+            b.missing(None, message, at(file.line));
+            return None;
+        }
         match area {
-            Some(area) => Some(area_deep_dive_id(&area.id)),
+            Some(area) => Some(match repo {
+                Some(repo) => in_repo_id(repo, &area_deep_dive_id(&area.id)),
+                None => area_deep_dive_id(&area.id),
+            }),
             None => {
                 b.missing(
                     None,

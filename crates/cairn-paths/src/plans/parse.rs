@@ -98,6 +98,9 @@ pub struct IncludeEntry {
     pub line: u32,
     /// The generator.
     pub include: Include,
+    /// The repository of a system the path is named after, from
+    /// `include = "<repo>/<generator>"`. `None` for a bare generator name.
+    pub repo: Option<String>,
     /// For [`Include::AreaDeepDive`], the file that picks the area, as
     /// written. `None` for every other generator.
     pub file: Option<Text>,
@@ -266,7 +269,7 @@ impl fmt::Display for Reason {
             Self::NoIncludeNorId => f.write_str("a step needs `include` or `id`"),
             Self::UnknownInclude => f.write_str(
                 "`include` must be `orientation`, `core-abstractions`, `follow-request` \
-                 or `area-deep-dive`",
+                 or `area-deep-dive`; in a system, put `<repository>/` before it",
             ),
             Self::NotWithInclude(key) => write!(f, "`{key}` does not go with `include`"),
             Self::DeepDiveNeedsFile => {
@@ -541,9 +544,16 @@ impl Reader<'_> {
         line: u32,
     ) -> Result<Entry, PlanError> {
         let name = self.string("include", include)?;
-        let Some(generator) = Include::from_name(&name) else {
+        let (repo, generator_name) = match name.split_once('/') {
+            Some((repo, rest)) => (Some(repo), rest),
+            None => (None, name.as_str()),
+        };
+        let generator = Include::from_name(generator_name)
+            .filter(|_| repo.is_none_or(cairn_graph::engine::is_member_name));
+        let Some(generator) = generator else {
             return Err(self.err(include.span(), Reason::UnknownInclude));
         };
+        let repo = repo.map(str::to_owned);
         let mut file = None;
         for (key, at, v) in fields {
             match *key {
@@ -565,6 +575,7 @@ impl Reader<'_> {
         Ok(Entry::Include(IncludeEntry {
             line,
             include: generator,
+            repo,
             file,
         }))
     }

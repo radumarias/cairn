@@ -171,7 +171,7 @@ file = "src/service.rs"
 | `format` | top | The version of this format, `1`. Required. A file with a larger number is shown as a plan this build cannot read. |
 | `title` | top | The plan's name in the list and the player. Required. |
 | `[[step]]` | top | The entries, in reading order. An entry has either `include` or `id`, never both. |
-| `include` | entry | A generated path to put here, whole: `orientation`, `core-abstractions`, `follow-request` or `area-deep-dive`. |
+| `include` | entry | A generated path to put here, whole: `orientation`, `core-abstractions`, `follow-request` or `area-deep-dive`. In a system of repositories, `<repo>/<generator>` (`core/core-abstractions`) names that repository's path; see [A system of repositories](#a-system-of-repositories). |
 | `file` | entry | With `include = "area-deep-dive"`: a file inside the area meant. In a step of the lead's own: the file the step shows. Relative to the repository root, with `/`. |
 | `id` | own step | The step's name inside this plan: lower-case letters, digits and `-`, unique in the file. Required. |
 | `title` | own step | The step's heading. Required for a step with no `file`; otherwise it defaults to the symbol's label or the file path. |
@@ -190,6 +190,32 @@ step reads as one), trimming an included path to some of its steps, notes on the
 steps of an included path, reading-time overrides, questions written by the lead
 (a question must be gradable from the graph), and line ranges (they move with
 every edit).
+
+### A system of repositories
+
+In a system ([multi-repo](multi-repo.md)) a generated path of a repository has
+the id `<repo>/<id it has alone>` (`generators::in_repo_id`), and its Orientation
+over all of them is `orientation`. A plan names them so:
+
+- `include = "<repo>/<generator>"`, with `<repo>` a member's declared name:
+  `core/core-abstractions`, `cli/follow-request`, `core/orientation`. It is
+  resolved with `in_repo_id`, so it is the id of the path the generator gave.
+- A bare `orientation` is the system's Orientation. A bare `core-abstractions`
+  or `follow-request` is the path of the one repository that has it. Where more
+  than one repository has it, the name is ambiguous: the entry is a
+  `target_missing` problem that lists the qualified names to choose from, and
+  `cairn plan check` reports it.
+- `area-deep-dive` takes no repository: the `file` (written as the system names
+  files, `<repo>/<path>`) picks the area and so the repository. A qualified
+  `<repo>/area-deep-dive` is accepted and is a `target_missing` problem when the
+  file lies in another repository.
+- With one repository nothing changes: ids have no prefix, and a qualified
+  `include` is a `target_missing` problem ("this is one repository, not a
+  system").
+- `cairn plan new` writes an `include` for each Orientation, Core abstractions
+  and Follow a request path, qualified as the system names it (a repository's own Orientation is left out: the system's covers it).
+
+The format version stays `1`: a file that was valid is read as before.
 
 ### Names that survive a change of the code
 

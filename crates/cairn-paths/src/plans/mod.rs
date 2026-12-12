@@ -61,7 +61,9 @@ mod read;
 mod resolve;
 
 #[cfg(test)]
-mod tests;
+mod system_tests;
+#[cfg(test)]
+pub(super) mod tests;
 
 pub use compose::{ComposedPlan, Composer, Diagnostic, Elsewhere, Pin, Remark, Unpinnable};
 pub use parse::{Entry, Include, IncludeEntry, OwnStep, PlanError, PlanFile, Reason, Text, parse};

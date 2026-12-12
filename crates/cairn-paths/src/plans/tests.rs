@@ -17,7 +17,7 @@ use crate::order::testing::{TREES, graph, graph_json, repo};
 use crate::progress::step_hash;
 
 /// A fixture tree: its graph, hierarchy, areas and enriched nodes.
-struct Fx {
+pub(super) struct Fx {
     root: PathBuf,
     graph: Graph,
     tree: Hierarchy,
@@ -26,7 +26,7 @@ struct Fx {
 }
 
 impl Fx {
-    fn load(name: &str) -> Self {
+    pub(super) fn load(name: &str) -> Self {
         Self::at(repo(name), graph(name))
     }
 
@@ -56,7 +56,7 @@ impl Fx {
         f(&Composer::new(&c, &generated), &generated)
     }
 
-    fn compose(&self, name: &str, text: &str) -> ComposedPlan {
+    pub(super) fn compose(&self, name: &str, text: &str) -> ComposedPlan {
         let plan = parse(text).unwrap_or_else(|e| panic!("{name}: {e}"));
         self.with(|c, _| c.compose(&format!(".cairn/plans/{name}.toml"), name, &plan))
     }
@@ -1239,6 +1239,7 @@ fn a_plan_built_by_hand_loses_no_entry_silently() {
         entries: vec![Entry::Include(IncludeEntry {
             line: 3,
             include: Include::AreaDeepDive,
+            repo: None,
             file: None,
         })],
     };
