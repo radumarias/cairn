@@ -186,6 +186,7 @@ fn lookup(
     };
     let mut keys: Vec<Key> = Vec::new();
     let default = |p: String| (p, DEFAULT_MODEL.to_owned(), "en".to_owned());
+    let has_ollama_model = ollama_model.is_some();
     keys.extend(chosen.map(default));
     keys.extend(ollama_model.map(|m| ("ollama".to_owned(), m, "en".to_owned())));
     keys.extend(bundle_keys(root));
@@ -193,7 +194,10 @@ fn lookup(
     let mut stale = None;
     let mut tried: Vec<Key> = Vec::new();
     for key in keys {
-        if tried.contains(&key) {
+        // With a model named for Ollama, an older Ollama narration written
+        // under the default model is not the one the config asks for.
+        let old_ollama = key.0 == "ollama" && key.1 == DEFAULT_MODEL;
+        if tried.contains(&key) || (old_ollama && has_ollama_model) {
             continue;
         }
         let (provider, model, language) = key.clone();

@@ -245,11 +245,11 @@ impl Config {
             .agent
             .ollama_model
             .as_deref()
-            .is_some_and(|m| m.trim().is_empty())
+            .is_some_and(|m| m.trim().is_empty() || m.trim() != m)
         {
             return Err(ConfigError::Parse {
                 path: path.to_string(),
-                message: "agent.ollama_model must not be empty".into(),
+                message: "agent.ollama_model must be a model name, with no spaces around it".into(),
             });
         }
         if let Some(system) = &mut config.system {
