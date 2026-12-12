@@ -350,7 +350,8 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 
 /** The card for a hierarchy item; `node` is the node it stands for, when the response named it. */
 export function itemCard(item: HierarchyItem, node?: Node | null): Card {
-  const level = item.level === "repo" ? "package" : item.level;
+  // A repository inside a system (and the system itself) has no card level of its own yet: it reads as a package.
+  const level = item.level === "repo" || item.level === "system" ? "package" : item.level;
   const kids = item.children.length;
   let detail: string | null;
   if (level === "symbol") {

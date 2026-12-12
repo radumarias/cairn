@@ -176,6 +176,7 @@ export function synthetic(shape: Shape = DEFAULT_SHAPE): Synthetic {
     graphify_version: "0.9.128",
     stats: { nodes: nodes.size, edges: edges.length, files: MODULES * FILES },
     root: "repo",
+    repos: [],
     areas: areaMembers.map((members, a) => ({
       id: `area:a${pad(a)}`,
       name: members.map((m) => m.slice(4)).join(" and "),

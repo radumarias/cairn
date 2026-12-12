@@ -174,6 +174,7 @@ fn enums_match_spec() {
         spec,
         "HierarchyLevel",
         HierarchyLevel {
+            System,
             Repo,
             Package,
             Module,
@@ -261,6 +262,17 @@ fn confidence_orders_from_weakest_to_strongest() {
     assert!(Confidence::Inferred < Confidence::Extracted);
 }
 
+/// The root of a tree is its topmost item, so the level of a system comes
+/// before that of a repository, and the spec lists the levels in that order.
+#[test]
+fn levels_order_from_the_top_down() {
+    use HierarchyLevel::{File, Module, Package, Repo, Symbol, System};
+    let levels = [System, Repo, Package, Module, File, Symbol];
+    assert!(levels.is_sorted(), "{levels:?}");
+    assert_eq!(json!(System), json!("system"));
+    assert_eq!(json!(levels), schemas(&spec())["HierarchyLevel"]["enum"]);
+}
+
 #[test]
 fn complexity_orders_from_least_to_most() {
     assert!(Complexity::Simple < Complexity::Moderate);
@@ -340,6 +352,46 @@ fn a_document_without_the_workspace_fields_still_reads() {
         "cohesion": 0.0, "hubs": [],
     }));
     assert_eq!((area.summary, area.complexity), (None, None));
+}
+
+/// JSON written before systems existed still reads, as the summary of one
+/// repository: it lists no repositories. Writing always includes the list,
+/// so the spec keeps the property required.
+#[test]
+fn a_document_without_the_system_fields_still_reads() {
+    let spec = spec();
+    let schema = &schemas(&spec)["RepoSummary"];
+    assert!(
+        schema["required"]
+            .as_array()
+            .is_some_and(|required| required.contains(&json!("repos"))),
+        "`RepoSummary.repos` is always written"
+    );
+    let examples = schema["examples"].as_array().expect("examples is a list");
+    assert!(
+        examples.iter().any(|example| example["repos"] != json!([])),
+        "an example of `RepoSummary` shows a system"
+    );
+    for (i, example) in examples.iter().enumerate() {
+        let mut old = example.clone();
+        let shown = old
+            .as_object_mut()
+            .expect("an example of an object schema is an object")
+            .remove("repos");
+        assert!(
+            shown.is_some(),
+            "example {i} of `RepoSummary` shows `repos`"
+        );
+        let back = rust_type("RepoSummary").expect("the schema has a Rust type")(&old)
+            .unwrap_or_else(|e| panic!("`RepoSummary` without `repos` does not read: {e}"));
+        assert_eq!(back["repos"], json!([]), "`repos` when it is missing");
+        validate(
+            &spec,
+            &schema_ref("RepoSummary"),
+            &back,
+            "`RepoSummary` read without `repos` and written back",
+        );
+    }
 }
 
 /// JSON written before plans existed still reads: a step has no note and a
@@ -688,15 +740,130 @@ fn engine_errors_say_how_to_get_a_supported_graphify() {
 
 #[test]
 fn containment_relations_are_contains_method_and_case_of() {
-    use cairn_core::Relation;
     for (r, want) in [
         (Relation::CONTAINS, true),
         (Relation::METHOD, true),
         (Relation::CASE_OF, true),
         (Relation::CALLS, false),
         (Relation::REFERENCES, false),
+        (Relation::SAME_TYPE_AS, false),
+        (Relation::CRATE_DEPENDS_ON, false),
         ("something_new", false),
     ] {
         assert_eq!(Relation::new(r).is_containment(), want, "{r}");
     }
+}
+
+/// Each relation Cairn knows by name, in graphify's spelling.
+const KNOWN_RELATIONS: [&str; 10] = [
+    Relation::CONTAINS,
+    Relation::METHOD,
+    Relation::CALLS,
+    Relation::IMPORTS_FROM,
+    Relation::REFERENCES,
+    Relation::IMPLEMENTS,
+    Relation::INHERITS,
+    Relation::CASE_OF,
+    Relation::SAME_TYPE_AS,
+    Relation::CRATE_DEPENDS_ON,
+];
+
+/// `same_type_as` says that two types are alike, so it has no direction and
+/// is never followed as a dependency. Every other relation leads from its
+/// source to its target: a dependency between packages, and a relation Cairn
+/// has not seen before, too.
+#[test]
+fn same_type_as_is_the_one_relation_with_no_direction() {
+    assert_eq!(Relation::SAME_TYPE_AS, "same_type_as");
+    assert_eq!(Relation::CRATE_DEPENDS_ON, "crate_depends_on");
+    for relation in KNOWN_RELATIONS.into_iter().chain(["something_new"]) {
+        assert_eq!(
+            Relation::new(relation).is_undirected(),
+            relation == Relation::SAME_TYPE_AS,
+            "{relation}"
+        );
+    }
+    // It is read from JSON like any other relation, and is not containment:
+    // the two predicates name different edges to leave out.
+    let read: Relation = read(&json!("same_type_as"));
+    assert!(read.is_undirected() && !read.is_containment());
+}
+
+/// The spec names each relation that has a constant, so a reader of the spec
+/// alone knows the words a client can meet.
+#[test]
+fn the_spec_names_every_known_relation() {
+    let spec = spec();
+    let said = schemas(&spec)["Relation"]["description"]
+        .as_str()
+        .expect("Relation is described");
+    for relation in KNOWN_RELATIONS {
+        assert!(
+            said.contains(&format!("`{relation}`")),
+            "the description of `Relation` does not name `{relation}`"
+        );
+    }
+}
+
+/// A repository's name is the first segment of every file path of it, so the
+/// spec admits only one plain segment: no `/`, no `..`, nothing that differs
+/// by case alone.
+#[test]
+fn a_repository_name_is_one_plain_path_segment() {
+    let spec = spec();
+    let name_schema = &schemas(&spec)["RepoEntry"]["properties"]["name"];
+    let admits = |name: &str| violations(&spec, name_schema, &json!(name), name).is_empty();
+    for good in [
+        "core",
+        "cli",
+        "notes-core",
+        "a",
+        "v2.api",
+        "x_y",
+        "9lives",
+        "console",
+        "com10",
+        "nul-x",
+    ] {
+        assert!(admits(good), "`{good}` is a repository name");
+    }
+    let too_long = "a".repeat(65);
+    for bad in [
+        "",
+        ".",
+        "..",
+        "libs/core",
+        "a\\b",
+        "Core",
+        "-x",
+        "_x",
+        ".x",
+        "x.",
+        "a b",
+        "con",
+        "nul.txt",
+        "com1",
+        "lpt9.x",
+        too_long.as_str(),
+    ] {
+        assert!(!admits(bad), "`{bad}` is not a repository name");
+    }
+}
+
+/// A repository entry says what belongs to the repository and nothing about
+/// where it is: a new field is a decision, not an accident (R2, R3).
+#[test]
+fn a_repository_entry_has_no_field_for_where_it_is() {
+    let spec = spec();
+    let fields: BTreeSet<&str> = schemas(&spec)["RepoEntry"]["properties"]
+        .as_object()
+        .expect("RepoEntry has properties")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        fields,
+        BTreeSet::from(["name", "item", "readme", "areas", "entry_points"]),
+        "RepoEntry changed its fields: no field may say where a repository is on the machine"
+    );
 }

@@ -1,4 +1,5 @@
-//! Requirements R2 and R3: no field for a key or for a hosted service.
+//! Requirements R2 and R3: no field for a key or for a hosted service. And
+//! nothing machine-specific: no field for a directory.
 
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
@@ -35,6 +36,20 @@ const FORBIDDEN_WORDS: &[&str] = &[
     "domains",
 ];
 
+/// Words that would make a field a place on the developer's machine. A
+/// repository is named by the name its system gives it and a file by its
+/// path inside its repository; where either lies on disk never leaves the
+/// server.
+const MACHINE_WORDS: &[&str] = &[
+    "dir",
+    "dirs",
+    "directory",
+    "directories",
+    "folder",
+    "folders",
+    "cwd",
+];
+
 /// The one field that carries a forbidden word: the list of `Domain` objects
 /// in the domain view, which are parts of the product, not host names. The
 /// allowance holds only while the field is exactly that list, and only once.
@@ -55,6 +70,10 @@ fn assert_field_is_allowed(owner: &str, field: &str) {
         assert!(
             !FORBIDDEN_WORDS.contains(&word),
             "{owner}.{field}: no field may hold a credential or the address of a service (`{word}`)"
+        );
+        assert!(
+            !MACHINE_WORDS.contains(&word),
+            "{owner}.{field}: no field may hold a directory of the machine (`{word}`)"
         );
     }
 }

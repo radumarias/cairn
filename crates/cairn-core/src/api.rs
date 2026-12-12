@@ -26,30 +26,83 @@ pub struct GraphStats {
     pub files: u32,
 }
 
-/// `getRepo`: what the analysed repository is, for the Start here page and the
-/// top of the map.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RepoSummary {
-    /// The repository's name, taken from its directory.
+/// One repository of a system, in [`RepoSummary::repos`].
+///
+/// It says what belongs to the repository and nothing about where the
+/// repository is on the machine. Its size is in the `counts` of its
+/// hierarchy item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoEntry {
+    /// The name the system gives the repository. It is unique in the system,
+    /// it is the label of the repository's hierarchy item, and it is the
+    /// first segment of the path of every file in the repository.
+    ///
+    /// It is one plain path segment: 1 to 64 characters of `a-z`, `0-9`,
+    /// `-`, `_` and `.`, starting with a letter or a digit and not ending
+    /// with `.`, and never a device name Windows reserves (`con`, `prn`,
+    /// `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) whole or before its
+    /// first `.`.
     pub name: String,
+    /// The hierarchy item for the repository: a child of
+    /// [`RepoSummary::root`], at level
+    /// [`HierarchyLevel::Repo`](crate::HierarchyLevel::Repo).
+    pub item: HierarchyId,
     /// The opening of the repository's README, as plain text. `None` when
     /// there is none.
     pub readme: Option<String>,
-    /// The version of the local graphify CLI that wrote the graph.
+    /// The repository's areas, in display order. Each is one of
+    /// [`RepoSummary::areas`], and each of those is in one repository.
+    pub areas: Vec<AreaId>,
+    /// The nodes of the repository where execution starts. Each is one of
+    /// [`RepoSummary::entry_points`], and each of those is in one repository.
+    pub entry_points: Vec<NodeId>,
+}
+
+/// `getRepo`: what is being served, for the Start here page and the top of
+/// the map: one repository, or a system of several.
+///
+/// With one repository `repos` is empty and everything here is about that
+/// repository. In a system `repos` lists the repositories, and the other
+/// fields are about the system as a whole.
+///
+/// `repos` came with systems. A summary written before it still reads, as
+/// that of one repository.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RepoSummary {
+    /// The repository's name, taken from its directory. In a system, the
+    /// system's name.
+    pub name: String,
+    /// The opening of the repository's README, as plain text. `None` when
+    /// there is none. In a system, the README of the system's own directory;
+    /// each repository's is in `repos`.
+    pub readme: Option<String>,
+    /// The version of the local graphify CLI that wrote the graph. In a
+    /// system, of the one that merged the graphs of the repositories.
     pub graphify_version: String,
-    /// The size of the graph.
+    /// The size of the graph. In a system, of the one graph that holds every
+    /// repository.
     pub stats: GraphStats,
-    /// The hierarchy item for the repository itself.
+    /// The root of the hierarchy: the item for the repository itself, or in
+    /// a system the item for the system.
     pub root: HierarchyId,
-    /// The areas, in display order.
+    /// The repositories of the system, in the order of the children of
+    /// `root`. Empty when one repository is served: that is how a client
+    /// tells the two apart.
+    #[serde(default)]
+    pub repos: Vec<RepoEntry>,
+    /// The areas, in display order. In a system, the areas of every
+    /// repository; `repos` says which are whose.
     pub areas: Vec<Area>,
-    /// The edges between areas, rolled up.
+    /// The edges between areas, rolled up. In a system, between the areas of
+    /// two repositories too.
     pub area_links: Vec<Link<AreaId>>,
-    /// The nodes where execution starts, such as `main`.
+    /// The nodes where execution starts, such as `main`. In a system, those
+    /// of every repository.
     pub entry_points: Vec<NodeId>,
     /// The most connected nodes of the whole graph, most connected first.
     pub hubs: Vec<NodeId>,
     /// Each node named by `entry_points`, `hubs` and the areas' `hubs`, once.
+    /// The entry points in `repos` are among them.
     pub nodes: Vec<Node>,
 }
 
@@ -71,16 +124,18 @@ pub struct HierarchyView {
 pub struct NodeDetail {
     /// The node.
     pub node: Node,
-    /// The hierarchy items from the repository root down to the item that
-    /// stands for this node, which comes last. Empty for a node outside the
-    /// hierarchy, such as an external name.
+    /// The hierarchy items from the root of the tree down to the item that
+    /// stands for this node, which comes last. In a system the first is the
+    /// system and the second the node's repository. Empty for a node outside
+    /// the hierarchy, such as an external name.
     pub ancestors: Vec<HierarchyItem>,
 }
 
 /// `getSource`: lines of one source file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceSlice {
-    /// The file the lines come from, relative to the repository root.
+    /// The file the lines come from, relative to the repository root. In a
+    /// system, the repository's name, `/`, then the path in that repository.
     pub file: String,
     /// The lines actually returned. The server caps the size of a slice, so
     /// this can end before the line that was asked for.
@@ -154,7 +209,9 @@ pub enum Direction {
 pub enum Event {
     /// Files changed on disk and `graphify update` is running.
     UpdateStarted {
-        /// The files that changed, relative to the repository root.
+        /// The files that changed, relative to the repository root. In a
+        /// system, each is the repository's name, `/`, then the path in
+        /// that repository.
         files: Vec<String>,
     },
     /// A new graph is being served. Open views should load their data again.
@@ -164,7 +221,9 @@ pub enum Event {
     },
     /// The update failed. The previous graph is still being served.
     UpdateFailed {
-        /// What went wrong, for the reader.
+        /// What went wrong, for the reader. In a system it names the
+        /// repository whose update failed by its name in the system, never
+        /// by its directory.
         message: String,
     },
 }
@@ -212,7 +271,8 @@ pub struct DomainView {
     pub nodes: Vec<Node>,
 }
 
-/// Whether the repository could be compared with a commit.
+/// Whether the repository could be compared with a commit. In a system, the
+/// one repository the request named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiffStatus {
@@ -225,6 +285,10 @@ pub enum DiffStatus {
 
 /// `getDiff`: what changed in the repository since a commit, and what the
 /// change touches, for the canvas to mark.
+///
+/// In a system each repository has a history of its own, so one request
+/// compares one repository, the one it names. `changed` then lies in that
+/// repository; `affected` can reach into the others.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffOverlay {
     /// Whether the comparison was made. With [`DiffStatus::GitRequired`]
@@ -241,8 +305,10 @@ pub struct DiffOverlay {
     /// through other nodes, nearest first. A node depends on another when an
     /// edge leads from it to the other and the edge is not one of containment
     /// ([`Relation::is_containment`](crate::Relation::is_containment)), so
-    /// callers, importers and implementers count, the tests among them. A
-    /// changed node is not repeated here.
+    /// callers, importers and implementers count, the tests among them. An
+    /// edge with no direction
+    /// ([`Relation::is_undirected`](crate::Relation::is_undirected)) is not
+    /// followed either way. A changed node is not repeated here.
     pub affected: Vec<NodeId>,
     /// Every hierarchy item with a changed node in its subtree, the item of
     /// the node itself included, a parent before its children. It is what
@@ -287,13 +353,16 @@ pub const EXPORT_SCHEMA_VERSION: u32 = 1;
 
 /// `exportGraph`: the graph, or the part of it a filter keeps, as a file of
 /// Cairn's own to hand to another tool. It is not graphify's `graph.json`
-/// and Cairn does not read it back.
+/// and Cairn does not read it back. An export of a system is one graph like
+/// any other: its ids and files are those of the system, and it does not list
+/// the repositories.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphExport {
     /// The version of this format, [`EXPORT_SCHEMA_VERSION`]. It goes up when
     /// a reader of the previous version would misread the file.
     pub schema_version: u32,
-    /// The repository's name, taken from its directory.
+    /// The repository's name, taken from its directory. In a system, the
+    /// system's name.
     pub name: String,
     /// The version of the local graphify CLI that wrote the graph.
     pub graphify_version: String,

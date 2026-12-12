@@ -7,8 +7,8 @@ use std::path::{Path as FsPath, PathBuf};
 
 use cairn_core::api::{
     DiffOverlay, DiffStatus, Direction, DomainStatus, DomainView, Event, GraphExport, GraphFilter,
-    GraphStats, HierarchyView, NodeDetail, RepoSummary, SearchResults, SourceSlice, Subgraph,
-    Trace,
+    GraphStats, HierarchyView, NodeDetail, RepoEntry, RepoSummary, SearchResults, SourceSlice,
+    Subgraph, Trace,
 };
 use cairn_core::{
     Area, AreaId, CategoryCount, Checkpoint, Citation, Complexity, Confidence, Domain, DomainFlow,
@@ -381,6 +381,7 @@ pub(crate) const RUST_TYPES: &[(&str, RoundTrip)] = &[
     ("Area", through::<Area>),
     ("Link", through::<Link<String>>),
     ("GraphStats", through::<GraphStats>),
+    ("RepoEntry", through::<RepoEntry>),
     ("RepoSummary", through::<RepoSummary>),
     ("HierarchyView", through::<HierarchyView>),
     ("NodeDetail", through::<NodeDetail>),

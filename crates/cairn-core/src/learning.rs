@@ -111,7 +111,8 @@ pub struct PlanProblem {
 /// A range of lines in a named file.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SourceSpan {
-    /// The file, relative to the repository root.
+    /// The file, relative to the repository root. In a system, the
+    /// repository's name, `/`, then the path in that repository.
     pub file: String,
     /// The lines.
     pub span: Span,
@@ -194,7 +195,8 @@ pub struct Sentence {
 /// A pointer from a sentence to the code that supports it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Citation {
-    /// The file, relative to the repository root.
+    /// The file, relative to the repository root. In a system, the
+    /// repository's name, `/`, then the path in that repository.
     pub file: String,
     /// The line in that file, counted from 1.
     pub line: u32,

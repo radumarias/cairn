@@ -5,13 +5,13 @@ use std::collections::BTreeSet;
 use crate::support::*;
 use cairn_core::api::{
     DiffOverlay, DiffStatus, DomainStatus, DomainView, EXPORT_SCHEMA_VERSION, Event, GraphExport,
-    GraphFilter, HierarchyView, NodeDetail, RepoSummary, SourceSlice, Subgraph, Trace,
+    GraphFilter, HierarchyView, NodeDetail, RepoEntry, RepoSummary, SourceSlice, Subgraph, Trace,
 };
 use cairn_core::{
-    AreaId, CategoryCount, DomainId, Edge, ErrorBody, HierarchyId, HierarchyItem, HierarchyLevel,
-    LOCAL_LEARNER, Link, Narration, Node, NodeCategory, NodeId, NodeKind,
+    Area, AreaId, CategoryCount, Confidence, DomainId, Edge, ErrorBody, HierarchyId, HierarchyItem,
+    HierarchyLevel, LOCAL_LEARNER, Link, Narration, Node, NodeCategory, NodeId, NodeKind,
     PROGRESS_EXPORT_SCHEMA_VERSION, Path, PathKind, PlanProblemKind, Progress, ProgressExport,
-    ProgressState, Step, StepId, Summary, SummarySource,
+    ProgressState, Relation, Step, StepId, Summary, SummarySource,
 };
 use serde_json::{Value, json};
 
@@ -152,6 +152,107 @@ fn assert_links_join<Id: Ord + std::fmt::Display>(
     }
 }
 
+/// What the spec says of the repositories of a summary. With one repository
+/// the list is empty. In a system every area and every entry point is in one
+/// repository, and a file of a repository starts with the repository's name.
+fn assert_repos_divide_the_summary(repo: &RepoSummary, what: &str) {
+    let mut names = BTreeSet::new();
+    let mut items = BTreeSet::new();
+    let mut areas = BTreeSet::new();
+    let mut entry_points = BTreeSet::new();
+    for entry in &repo.repos {
+        let name = &entry.name;
+        assert!(
+            names.insert(name),
+            "{what}: two repositories are called `{name}`"
+        );
+        assert!(
+            items.insert(&entry.item),
+            "{what}: `{name}` shares its item with another repository"
+        );
+        assert_ne!(
+            entry.item, repo.root,
+            "{what}: the item of `{name}` is the root"
+        );
+        for area in &entry.areas {
+            assert!(
+                areas.insert(area),
+                "{what}: `{area}` is in two repositories"
+            );
+        }
+        for node in &entry.entry_points {
+            assert!(
+                entry_points.insert(node),
+                "{what}: `{node}` starts two repositories"
+            );
+        }
+    }
+    let area_names = |ids: &mut dyn Iterator<Item = &Area>| {
+        let mut seen = BTreeSet::new();
+        for area in ids {
+            assert!(
+                seen.insert(&area.name),
+                "{what}: two areas of one repository are called `{}`",
+                area.name
+            );
+        }
+    };
+    if repo.repos.is_empty() {
+        area_names(&mut repo.areas.iter());
+        return;
+    }
+    assert_eq!(
+        areas,
+        repo.areas.iter().map(|area| &area.id).collect(),
+        "{what}: each area is in one repository, and `repos` names no other area"
+    );
+    assert_eq!(
+        entry_points,
+        repo.entry_points.iter().collect(),
+        "{what}: each entry point is in one repository, and `repos` names no other"
+    );
+    for entry in &repo.repos {
+        let own = || {
+            repo.areas
+                .iter()
+                .filter(|area| entry.areas.contains(&area.id))
+        };
+        area_names(&mut own());
+        // Each node the summary resolves for this repository lies in a file
+        // of it: `<name>/<path in the repository>`.
+        let prefix = format!("{}/", entry.name);
+        let named = own().flat_map(|area| &area.hubs).chain(&entry.entry_points);
+        for id in named {
+            let file = repo
+                .nodes
+                .iter()
+                .find(|node| &node.id == id)
+                .and_then(|node| node.file.as_deref())
+                .unwrap_or_else(|| panic!("{what}: `{id}` is in `nodes`, with a file"));
+            assert!(
+                file.starts_with(&prefix) && file.len() > prefix.len(),
+                "{what}: `{id}` is in `{}`, so its file starts with `{prefix}`: `{file}`",
+                entry.name
+            );
+        }
+    }
+}
+
+/// The level of the root in a mock: the system in the variant `system` of an
+/// operation and in a variant `system-<name>` (for instance
+/// `getHierarchy.system-core.json`, a repository opened inside a system), the
+/// repository in every other mock.
+fn root_level(fixture: &Fixture) -> HierarchyLevel {
+    // The name is `<operationId>.<variant>.json`; `getRepo.json` has no variant.
+    let parts: Vec<&str> = fixture.name.split('.').collect();
+    let system = |variant: &str| variant == "system" || variant.starts_with("system-");
+    if parts.len() == 3 && system(parts[1]) {
+        HierarchyLevel::System
+    } else {
+        HierarchyLevel::Repo
+    }
+}
+
 /// The promises the spec makes in prose, checked on the M1 mock responses, so
 /// that a UI built against the mocks meets the same data the server will send.
 #[test]
@@ -190,6 +291,7 @@ fn m1_fixtures_keep_the_promises_of_the_spec() {
                     in_areas <= repo.stats.nodes,
                     "{what}: areas hold more nodes than the graph"
                 );
+                assert_repos_divide_the_summary(&repo, &what);
             }
             "HierarchyView" => {
                 let view: HierarchyView = read(&body);
@@ -227,7 +329,7 @@ fn m1_fixtures_keep_the_promises_of_the_spec() {
                 if let Some(root) = detail.ancestors.first() {
                     assert_eq!(
                         root.level,
-                        HierarchyLevel::Repo,
+                        root_level(&fixture),
                         "{what}: ancestors start at the root"
                     );
                     assert_eq!(root.parent, None, "{what}: the root has no parent");
@@ -321,6 +423,130 @@ fn m1_fixtures_keep_the_promises_of_the_spec() {
             _ => {}
         }
     }
+}
+
+/// The mocks of one variant are served together, so they describe the same
+/// thing: `getRepo` names the root that `getHierarchy` opens when no id is
+/// given. The main mocks show one repository and the `system` mocks a system
+/// of two with a link between them, which is what the UI tasks build against.
+#[test]
+fn repo_and_hierarchy_fixtures_agree_on_what_is_served() {
+    let one: RepoSummary = read(&fixture("getRepo.json").json());
+    let tree: HierarchyView = read(&fixture("getHierarchy.json").json());
+    assert!(
+        one.repos.is_empty(),
+        "getRepo.json shows one repository, so it lists none"
+    );
+    assert_eq!(tree.item.id, one.root, "getHierarchy.json opens the root");
+    assert_eq!(
+        (tree.item.level, &tree.item.parent, &tree.item.label),
+        (HierarchyLevel::Repo, &None, &one.name),
+        "getHierarchy.json: the root of one repository"
+    );
+
+    let what = "fixtures/api/getRepo.system.json and getHierarchy.system.json";
+    let system: RepoSummary = read(&fixture("getRepo.system.json").json());
+    let tree: HierarchyView = read(&fixture("getHierarchy.system.json").json());
+    assert_eq!(tree.item.id, system.root, "{what}: the root");
+    assert_eq!(
+        (tree.item.level, &tree.item.parent, &tree.item.label),
+        (HierarchyLevel::System, &None, &system.name),
+        "{what}: the root of a system is the system"
+    );
+    assert_eq!(system.repos.len(), 2, "{what}: two repositories");
+    // The repositories are the children of the root, in the same order, and
+    // each item carries the repository's name.
+    let shown: Vec<(&HierarchyId, &str, HierarchyLevel)> = tree
+        .children
+        .iter()
+        .map(|child| (&child.id, child.label.as_str(), child.level))
+        .collect();
+    let listed: Vec<(&HierarchyId, &str, HierarchyLevel)> = system
+        .repos
+        .iter()
+        .map(|entry| (&entry.item, entry.name.as_str(), HierarchyLevel::Repo))
+        .collect();
+    assert_eq!(
+        shown, listed,
+        "{what}: `repos` and the children of the root"
+    );
+    assert!(
+        tree.children.iter().all(|child| child.node.is_none()),
+        "{what}: a repository stands for no graph node"
+    );
+
+    // The links between the repositories are the links between their areas,
+    // rolled up once more.
+    let repo_of = |area: &AreaId| -> &RepoEntry {
+        system
+            .repos
+            .iter()
+            .find(|entry| entry.areas.contains(area))
+            .expect("each area is in one repository")
+    };
+    let mut crossing: std::collections::BTreeMap<_, (u32, Confidence)> = Default::default();
+    for link in &system.area_links {
+        let (from, to) = (repo_of(&link.source), repo_of(&link.target));
+        if from.item == to.item {
+            continue;
+        }
+        let sum = crossing
+            .entry((&from.item, &to.item, &link.relation))
+            .or_insert((0, link.confidence));
+        sum.0 += link.count;
+        sum.1 = sum.1.min(link.confidence);
+    }
+    let between: std::collections::BTreeMap<_, _> = tree
+        .links
+        .iter()
+        .map(|link| {
+            (
+                (&link.source, &link.target, &link.relation),
+                (link.count, link.confidence),
+            )
+        })
+        .collect();
+    assert!(!between.is_empty(), "{what}: a link between the two");
+    assert_eq!(
+        between, crossing,
+        "{what}: the links of the root and the area links that cross"
+    );
+    // The checkout beside a repository may not be the version it is built
+    // against, so nothing between two repositories is read as certain.
+    assert!(
+        between
+            .values()
+            .all(|(_, confidence)| *confidence < Confidence::Extracted),
+        "{what}: no edge between repositories is `EXTRACTED`"
+    );
+    let dependency = Relation::new(Relation::CRATE_DEPENDS_ON);
+    assert!(
+        between
+            .keys()
+            .any(|(_, _, relation)| **relation == dependency),
+        "{what}: the mocks show that one repository depends on the other"
+    );
+
+    // Area names are unique inside a repository only; the mock shows two
+    // repositories that each have an area of the same name.
+    let names: BTreeSet<&str> = system.areas.iter().map(|a| a.name.as_str()).collect();
+    assert!(
+        names.len() < system.areas.len(),
+        "{what}: two repositories each have an area of the same name"
+    );
+    // One repository has a README and one has none; one has an entry point
+    // and one, a library, has none.
+    let with = |has: fn(&RepoEntry) -> bool| system.repos.iter().filter(|e| has(e)).count();
+    assert_eq!(
+        with(|entry| entry.readme.is_some()),
+        1,
+        "{what}: one repository with a README, one without"
+    );
+    assert_eq!(
+        with(|entry| !entry.entry_points.is_empty()),
+        1,
+        "{what}: one repository with an entry point, one without"
+    );
 }
 
 /// The one file or symbol an item adds to its own counts, under the category
@@ -434,6 +660,16 @@ fn items_in_fixtures_keep_the_promises_of_the_spec() {
                 item.counts.iter().all(|c| c.files + c.symbols > 0),
                 "{what}: a category with nothing in it is listed"
             );
+            // The root is the one item with no parent, at the topmost level
+            // of its tree. With one repository no item is a system, and a
+            // repository below a root is the child of a system.
+            let top = root_level(&fixture);
+            assert_eq!(
+                item.parent.is_none(),
+                item.level == top,
+                "{what}: the root, and only the root, is at level {top:?}"
+            );
+            assert!(item.level >= top, "{what}: no item sits above the root");
             let first = seen.entry(item.id.clone()).or_insert_with(|| item.clone());
             assert_eq!(
                 &item, first,

@@ -1,0 +1,95 @@
+{
+  "item": {
+    "id": "system",
+    "level": "system",
+    "label": "notes",
+    "parent": null,
+    "children": [
+      "repo:cli",
+      "repo:core"
+    ],
+    "node": null,
+    "counts": [
+      {
+        "category": "code",
+        "files": 5,
+        "symbols": 17
+      },
+      {
+        "category": "config",
+        "files": 2,
+        "symbols": 2
+      }
+    ]
+  },
+  "children": [
+    {
+      "id": "repo:cli",
+      "level": "repo",
+      "label": "cli",
+      "parent": "system",
+      "children": [
+        "pkg:cli"
+      ],
+      "node": null,
+      "counts": [
+        {
+          "category": "code",
+          "files": 2,
+          "symbols": 5
+        },
+        {
+          "category": "config",
+          "files": 1,
+          "symbols": 1
+        }
+      ]
+    },
+    {
+      "id": "repo:core",
+      "level": "repo",
+      "label": "core",
+      "parent": "system",
+      "children": [
+        "pkg:core"
+      ],
+      "node": null,
+      "counts": [
+        {
+          "category": "code",
+          "files": 3,
+          "symbols": 12
+        },
+        {
+          "category": "config",
+          "files": 1,
+          "symbols": 1
+        }
+      ]
+    }
+  ],
+  "links": [
+    {
+      "source": "repo:cli",
+      "target": "repo:core",
+      "relation": "calls",
+      "count": 2,
+      "confidence": "INFERRED"
+    },
+    {
+      "source": "repo:cli",
+      "target": "repo:core",
+      "relation": "crate_depends_on",
+      "count": 1,
+      "confidence": "INFERRED"
+    },
+    {
+      "source": "repo:cli",
+      "target": "repo:core",
+      "relation": "imports_from",
+      "count": 3,
+      "confidence": "INFERRED"
+    }
+  ],
+  "nodes": []
+}

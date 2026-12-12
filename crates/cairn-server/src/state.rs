@@ -225,6 +225,7 @@ fn summarise(
             ),
         },
         root: hierarchy.root().id.clone(),
+        repos: Vec::new(),
         areas: areas.areas.clone(),
         area_links: areas.links.clone(),
         entry_points: entry_ids,

@@ -40,3 +40,25 @@ it("keeps the package step when the package is the node asked for", () => {
   const trail = buildTrail(repo as Schemas["RepoSummary"], pkg);
   expect(trail.map((c) => c.level)).toEqual(["repo", "package"]);
 });
+
+it("reads a repository under a system root as a package until the breadcrumb learns the level", () => {
+  const at = (id: string, level: Schemas["HierarchyLevel"], label: string, parent: string | null): Schemas["HierarchyItem"] => ({
+    id,
+    level,
+    label,
+    parent,
+    node: null,
+    children: [],
+    counts: [],
+  });
+  const trail = buildTrail({ name: "notes", areas: [] }, [
+    at("system", "system", "notes", null),
+    at("repo:core", "repo", "core", "system"),
+    at("file:core/src/lib.rs", "file", "lib.rs", "repo:core"),
+  ]);
+  expect(trail.map((c) => [c.level, c.label])).toEqual([
+    ["repo", "notes"],
+    ["package", "core"],
+    ["file", "lib.rs"],
+  ]);
+});
