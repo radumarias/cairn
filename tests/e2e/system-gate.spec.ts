@@ -18,8 +18,8 @@
 // wrapper's log is checked for R2 and R3. Timings go to
 // test-results/system-timing.json.
 import { execFileSync, spawnSync } from "node:child_process";
-import { accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, delimiter, join } from "node:path";
+import { accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, delimiter, join, resolve, sep } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { cairnBin, cleanup, commitAll, fakeGraphify, here, noAgentEnv, root, scratchDir, serve, type Running } from "./serve";
 
@@ -63,16 +63,20 @@ const LEFTOVERS = new Set(["graphify-out", ".cairn", "target"]);
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const level = (page: Page) => page.getByTestId("canvas-level");
 
-/** The real graphify: `CAIRN_GRAPHIFY_BIN`, else `graphify` on `PATH`. */
+/**
+ * The real graphify, as an absolute path (the wrapper runs it from each member's
+ * directory): `CAIRN_GRAPHIFY_BIN`, else `graphify` on `PATH`.
+ */
 function realGraphify(): string {
   const set = process.env.CAIRN_GRAPHIFY_BIN;
-  if (set) return set;
-  return execFileSync("sh", ["-c", "command -v graphify"], { encoding: "utf8" }).trim();
+  if (set && (set.includes("/") || set.includes(sep))) return resolve(set);
+  return execFileSync("sh", ["-c", 'command -v "$0"', set || "graphify"], { encoding: "utf8" }).trim();
 }
 
 /** Writes the system directory `dir/notes`: the two members (each a git repository) and the config. */
 function makeSystem(dir: string): { system: string; members: Record<string, string> } {
-  const system = join(dir, "notes");
+  // Cairn records the real paths (macOS's temporary directory is behind a link).
+  const system = join(realpathSync(dir), "notes");
   mkdirSync(join(system, ".cairn"), { recursive: true });
   const members: Record<string, string> = {};
   let config = '[system]\nname = "notes"\n';
@@ -94,16 +98,12 @@ interface Call {
   env: Map<string, string>;
 }
 
-/** Every call the wrapper logged, oldest first: one file per call, named by the time it started. */
-function readCalls(logDir: string): Call[] {
-  if (!existsSync(logDir)) return [];
-  const text = readdirSync(logDir)
-    .sort()
-    .map((f) => readFileSync(join(logDir, f), "utf8"))
-    .join("\n");
+/** Every call the wrapper logged, in the order the calls started. */
+function readCalls(log: string): Call[] {
+  if (!existsSync(log)) return [];
   const calls: Call[] = [];
   let cur: Call | null = null;
-  for (const line of text.split("\n")) {
+  for (const line of readFileSync(log, "utf8").split("\n")) {
     const [tag, ...rest] = line.split("\t");
     if (tag === "argv") cur = { argv: rest, cwd: "", env: new Map() };
     else if (tag === "cwd" && cur) cur.cwd = rest.join("\t");
@@ -166,7 +166,7 @@ test.describe("a system end to end", () => {
   let system = "";
   let members: Record<string, string> = {};
   let home = "";
-  let callDir = "";
+  let log = "";
   let offHost: string[] = [];
   const timing: Record<string, number> = {};
 
@@ -178,18 +178,20 @@ test.describe("a system end to end", () => {
     mkdirSync(home);
     const tools = join(scratch, "tools");
     mkdirSync(tools);
-    callDir = join(tools, "calls");
-    mkdirSync(callDir);
+    log = join(tools, "graphify.log");
     // Logs the call, then runs the real graphify with the same arguments and
-    // environment. Members run in parallel, so each call gets its own file.
+    // environment. Members run in parallel: each record is written to a file of
+    // its own first and appended in one write, so records never interleave.
     const wrapper = join(tools, "graphify");
     const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
     writeFileSync(
       wrapper,
       [
         "#!/bin/sh",
-        `log=${q(callDir)}/$(date +%s%N)-$$`,
-        `{ printf 'argv'; for a in "$@"; do printf '\\t%s' "$a"; done; printf '\\ncwd\\t%s\\n' "$(pwd)"; env | sed 's/^/env\\t/'; echo end; } > "$log"`,
+        `log=${q(log)}`,
+        'rec=$(mktemp "$log.XXXXXX")',
+        `{ printf 'argv'; for a in "$@"; do printf '\\t%s' "$a"; done; printf '\\ncwd\\t%s\\n' "$(pwd)"; env | sed 's/^/env\\t/'; echo end; } > "$rec"`,
+        'cat "$rec" >> "$log"; rm -f "$rec"',
         `exec ${q(realGraphify())} "$@"`,
         "",
       ].join("\n"),
@@ -238,13 +240,15 @@ test.describe("a system end to end", () => {
     expect(agents.agents.length).toBeGreaterThan(0);
     for (const a of agents.agents) expect(a.installed, `${a.id} installed`).toBe(false);
     const repo = await page.evaluate(async () => (await fetch("api/repo")).json());
-    expect(repo.graphify_version).toBe("0.9.128");
+    // CI pins 0.9.128; Cairn accepts any 0.9 from 0.9.128 on.
+    expect(repo.graphify_version).toMatch(/^0\.9\.\d+$/);
     expect(repo.name).toBe("notes");
     expect(repo.root).toBe("system");
     expect(repo.repos.map((r: { name: string }) => r.name).sort()).toEqual(["cli", "core"]);
     expect(existsSync(join(system, ".cairn/system/merged-graph.json"))).toBe(true);
     // No member's directory reaches the browser.
     expect(JSON.stringify(repo)).not.toContain(scratch!);
+    expect(JSON.stringify(repo)).not.toContain(system);
   });
 
   test("the top shows two repositories and the link between them", async ({ page }) => {
@@ -345,7 +349,7 @@ test.describe("a system end to end", () => {
     await page.goto(base + `#/explore?in=${encodeURIComponent(`file:${EDIT.shown}`)}`);
     await expect(page.locator(`[data-card="${EDIT.before}"]`)).toBeVisible();
     await expect(page.locator(`[data-card="${EDIT.card}"]`)).toHaveCount(0);
-    const before = readCalls(callDir).length;
+    const before = readCalls(log).length;
     const file = join(members.core!, EDIT.file);
     const t0 = performance.now();
     writeFileSync(file, readFileSync(file, "utf8") + EDIT.add);
@@ -354,7 +358,7 @@ test.describe("a system end to end", () => {
     test.info().annotations.push({ type: "save to refreshed map", description: `${timing.saveToMapMs} ms` });
     await expect(page.getByRole("status")).toContainText(/Graph updated, \d+ nodes? changed\./);
     // Only the repository that changed ran graphify, then one merge.
-    const after = readCalls(callDir).slice(before);
+    const after = readCalls(log).slice(before);
     expect(after.map((c) => [c.argv[0], c.argv[0] === "update" ? c.argv[1] : ""])).toEqual([
       ["update", members.core],
       ["merge-graphs", ""],
@@ -362,7 +366,7 @@ test.describe("a system end to end", () => {
   });
 
   test("R2 and R3: graphify ran only extract, update and merge-graphs, with no key and no GRAPHIFY_* but GRAPHIFY_OUT, and wrote nothing under HOME", () => {
-    const calls = readCalls(callDir);
+    const calls = readCalls(log);
     expect(calls.length).toBeGreaterThan(0);
     const commands = new Set(calls.map((c) => c.argv[0]));
     for (const c of commands) expect(ALLOWED.has(c ?? ""), `graphify ${c}`).toBe(true);

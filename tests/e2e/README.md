@@ -108,8 +108,9 @@ on `PATH` must exit 3, print the install command and write nothing under
 `.cairn/system/` (R1). Then one server runs with no agent, a scratch `HOME`,
 canary values in key-like variables (`ANTHROPIC_API_KEY`, `GRAPHIFY_API_KEY`,
 `GRAPHIFY_BACKEND` and the like) and `CAIRN_GRAPHIFY_BIN` pointing at a wrapper
-that logs every graphify call (arguments, working directory, environment, one
-file per call) and then runs the real graphify. In order: the top of the canvas
+that logs every graphify call (arguments, working directory, environment; each
+record appended in one write, since members run in parallel) and then runs the
+real graphify. In order: the top of the canvas
 shows both repositories and the crossing link between them; each repository
 drills into its own areas; a file of each opens in the code view; a trace from
 `cli`'s `main` to `core`'s `check_title` marks the one hop that crosses; a

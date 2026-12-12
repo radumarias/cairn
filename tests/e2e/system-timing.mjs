@@ -40,13 +40,20 @@ if (!systemDir || !target || !target.includes("/") || !(runs > 0)) {
 }
 const member = target.slice(0, target.indexOf("/"));
 const config = readFileSync(join(systemDir, ".cairn/config.toml"), "utf8");
-// The member's directory, read from the config: `name` then `path` on the next line, as in the design note.
-const entry = [...config.matchAll(/name\s*=\s*"([^"]+)"\s*\npath\s*=\s*"([^"]+)"/g)].find((m) => m[1] === member);
-if (!entry) {
+/** A `key = "value"` (or single-quoted) line of one `[[system.repos]]` table. */
+const field = (block, key) => block.match(new RegExp(`^\\s*${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "m"))?.slice(1).find((v) => v !== undefined);
+// The member's directory, from its `[[system.repos]]` table; cairn checks the rest.
+const dir = config
+  .split(/^\s*\[\[system\.repos\]\]\s*$/m)
+  .slice(1)
+  .map((block) => block.split(/^\s*\[/m)[0])
+  .find((block) => field(block, "name") === member);
+const memberPath = dir && field(dir, "path");
+if (!memberPath) {
   console.error(`no repository named ${member} in ${systemDir}/.cairn/config.toml`);
   process.exit(2);
 }
-const file = resolve(systemDir, entry[2], target.slice(member.length + 1));
+const file = resolve(systemDir, memberPath, target.slice(member.length + 1));
 const original = readFileSync(file, "utf8");
 
 const env = { ...process.env };
@@ -60,6 +67,7 @@ const ms = (t0) => Math.round(performance.now() - t0);
 const t0 = performance.now();
 const child = spawn(bin, ["serve", systemDir, "--no-open", "--port", "0"], { env, stdio: ["ignore", "pipe", "inherit"] });
 const url = await new Promise((ok, fail) => {
+  child.once("error", (e) => fail(new Error(`cannot start ${bin}: ${e.message}`)));
   child.once("exit", (code) => fail(new Error(`cairn serve exited early (code ${code})`)));
   createInterface({ input: child.stdout }).on("line", (line) => {
     if (line.startsWith("http://")) ok(line.trim());
@@ -89,12 +97,25 @@ const events = await fetch(url + "api/events");
     }
   }
 })().catch(() => {});
-const next = (type, timeout = 600_000) =>
-  new Promise((ok, fail) => {
-    const w = { type, ok };
+/** Resolves with the next event of `type`; it is armed when called, so call it before the save. */
+const next = (type, timeout = 600_000) => {
+  const p = new Promise((ok, fail) => {
+    const w = { type };
+    const timer = setTimeout(() => {
+      waiting.splice(waiting.indexOf(w), 1);
+      fail(new Error(`no ${type} event in ${timeout} ms`));
+    }, timeout);
+    timer.unref();
+    w.ok = (v) => {
+      clearTimeout(timer);
+      ok(v);
+    };
     waiting.push(w);
-    setTimeout(() => fail(new Error(`no ${type} event in ${timeout} ms`)), timeout).unref();
   });
+  // A run that fails before awaiting it must not leave an unhandled rejection behind.
+  p.catch(() => {});
+  return p;
+};
 
 const browser = await chromium.launch(process.env.CAIRN_CHROMIUM ? { executablePath: process.env.CAIRN_CHROMIUM } : {});
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
