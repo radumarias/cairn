@@ -198,9 +198,81 @@ fn which_relations_are_dependencies() {
         "case_of",
         "rationale_for",
         "something_new",
+        Relation::SAME_TYPE_AS,
+        Relation::CRATE_DEPENDS_ON,
     ] {
         assert!(!is_dependency(&edge(r, Confidence::Extracted)), "{r}");
     }
+    // No direction, so never a dependency, at any confidence.
+    for c in [Confidence::Extracted, Confidence::Inferred] {
+        assert!(!is_dependency(&edge(Relation::SAME_TYPE_AS, c)));
+        assert!(!is_repo_dependency(&edge(Relation::SAME_TYPE_AS, c)));
+    }
+    // A package dependency orders repositories when it is trusted.
+    let pkg = |score| {
+        scored(
+            Relation::CRATE_DEPENDS_ON,
+            Confidence::Inferred,
+            Some(score),
+        )
+    };
+    assert!(is_repo_dependency(&pkg(0.8)));
+    assert!(!is_repo_dependency(&pkg(0.5)));
+    assert!(!is_repo_dependency(&edge(
+        Relation::CRATE_DEPENDS_ON,
+        Confidence::Ambiguous
+    )));
+    assert!(is_repo_dependency(&edge("calls", Confidence::Extracted)));
+    assert!(!is_repo_dependency(&edge(
+        "contains",
+        Confidence::Extracted
+    )));
+}
+
+#[test]
+fn repositories_are_ordered_by_the_edges_between_them() {
+    use crate::hierarchy::testing::{GraphJson, SystemJson};
+    let member = || {
+        let mut g = GraphJson::new();
+        let f = g.file("src/lib.rs", Some(0));
+        let s = g.sym("src_lib_f", "f()", "src/lib.rs", 2, Some(0));
+        g.edge(&f, &s, "contains", "EXTRACTED");
+        g
+    };
+    let order_of = |links: &[(&str, &str, &str, f64)]| {
+        let mut sys = SystemJson::new(vec![("web", member()), ("api", member()), ("db", member())]);
+        for &(s, t, rel, score) in links {
+            sys.edge(s, t, rel, "INFERRED");
+            sys.links.last_mut().unwrap()["confidence_score"] = serde_json::json!(score);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let g = sys.graph_in(dir.path());
+        let tree = Hierarchy::build_system(&g, "sys", None);
+        let order = repo_order(&g, &tree);
+        order
+            .entries()
+            .iter()
+            .map(|e| tree.get(&e.id).unwrap().label.clone())
+            .collect::<Vec<_>>()
+    };
+    // With no edge, by rank then id: the names in order.
+    assert_eq!(order_of(&[]), ["api", "db", "web"]);
+    // `db` <- `api` <- `web`, through a call and a package dependency.
+    let chain = [
+        ("web::src_lib_f", "api::src_lib_f", "calls", 0.85),
+        ("api::src_lib_f", "db::src_lib_f", "crate_depends_on", 0.8),
+    ];
+    assert_eq!(order_of(&chain), ["db", "api", "web"]);
+    // A guess below the threshold, or `same_type_as`, orders nothing.
+    let weak = [
+        ("web::src_lib_f", "api::src_lib_f", "calls", 0.5),
+        ("api::src_lib_f", "db::src_lib_f", "same_type_as", 0.85),
+    ];
+    assert_eq!(order_of(&weak), ["api", "db", "web"]);
+    // One repository: nothing to order.
+    let g = graph("rust-notes");
+    let tree = Hierarchy::build(&g, None);
+    assert!(repo_order(&g, &tree).is_empty());
 }
 
 #[test]

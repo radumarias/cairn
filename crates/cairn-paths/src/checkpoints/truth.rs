@@ -19,19 +19,54 @@ pub(super) struct Truth {
 pub(super) use cairn_enrich::complexity::is_file_node;
 
 impl Generator<'_> {
-    /// Whether `e` may back a question of `template`.
+    /// Whether `e` may back a question of `template`. An edge between two
+    /// repositories counts as `INFERRED` at most, and only while
+    /// [`Options::across_repositories`](super::Options::across_repositories)
+    /// is on; an undirected edge never counts.
     fn usable(&self, e: &Edge, template: QuestionTemplate) -> bool {
+        if e.relation.is_undirected() {
+            return false;
+        }
+        let crosses = self.crosses(e);
+        if crosses && !self.opts.across_repositories {
+            return false;
+        }
+        let inferred_ok = || {
+            matches!(
+                template,
+                QuestionTemplate::WhoCalls | QuestionTemplate::AffectedByChange
+            ) && e.relation.as_str() == Relation::CALLS
+                && e.score.is_some_and(|s| s >= self.opts.min_inferred_score)
+        };
         match e.confidence {
+            Confidence::Extracted if crosses => inferred_ok(),
             Confidence::Extracted => true,
-            Confidence::Inferred => {
-                matches!(
-                    template,
-                    QuestionTemplate::WhoCalls | QuestionTemplate::AffectedByChange
-                ) && e.relation.as_str() == Relation::CALLS
-                    && e.score.is_some_and(|s| s >= self.opts.min_inferred_score)
-            }
+            Confidence::Inferred => inferred_ok(),
             Confidence::Ambiguous => false,
         }
+    }
+
+    /// Whether `e` joins two repositories of a system.
+    fn crosses(&self, e: &Edge) -> bool {
+        match (self.graph.repo_of(&e.source), self.graph.repo_of(&e.target)) {
+            (Some(a), Some(b)) => a != b,
+            _ => false,
+        }
+    }
+
+    /// The edges kept to back an answer, an edge between repositories
+    /// stated no stronger than `INFERRED`.
+    fn kept(&self, edges: Vec<Edge>, template: QuestionTemplate) -> Vec<Edge> {
+        edges
+            .into_iter()
+            .filter(|e| self.usable(e, template))
+            .map(|mut e| {
+                if self.crosses(&e) {
+                    e.confidence = e.confidence.min(Confidence::Inferred);
+                }
+                e
+            })
+            .collect()
     }
 
     pub(super) fn truth(&self, subject: &Node, template: QuestionTemplate) -> Option<Truth> {
@@ -48,19 +83,13 @@ impl Generator<'_> {
             QuestionTemplate::WhoCalls => {
                 let all = of(&self.incoming, &[Relation::CALLS]);
                 let excluded = all.iter().map(|e| e.source.clone()).collect();
-                let edges: Vec<Edge> = all
-                    .into_iter()
-                    .filter(|e| self.usable(e, template))
-                    .collect();
+                let edges = self.kept(all, template);
                 Some(pack(edges, excluded, |e| &e.source))
             }
             QuestionTemplate::Implements => {
                 let all = of(&self.outgoing, &[Relation::IMPLEMENTS, Relation::INHERITS]);
                 let excluded = all.iter().map(|e| e.target.clone()).collect();
-                let edges: Vec<Edge> = all
-                    .into_iter()
-                    .filter(|e| self.usable(e, template))
-                    .collect();
+                let edges = self.kept(all, template);
                 Some(pack(edges, excluded, |e| &e.target))
             }
             QuestionTemplate::DefinedIn => {
@@ -73,10 +102,7 @@ impl Generator<'_> {
                     .filter(|e| self.graph.node(&e.source).is_some_and(is_file_node))
                     .collect();
                 let excluded = all.iter().map(|e| e.source.clone()).collect();
-                let edges: Vec<Edge> = all
-                    .into_iter()
-                    .filter(|e| self.usable(e, template))
-                    .collect();
+                let edges = self.kept(all, template);
                 Some(pack(edges, excluded, |e| &e.source))
             }
             QuestionTemplate::AffectedByChange => self.affected(id),
@@ -109,7 +135,9 @@ impl Generator<'_> {
                             && self.usable(e, QuestionTemplate::AffectedByChange)
                             && seen.insert(e.source.clone())
                         {
-                            edges.push((*e).clone());
+                            edges.extend(
+                                self.kept(vec![(*e).clone()], QuestionTemplate::AffectedByChange),
+                            );
                             next.push(&e.source);
                         }
                     }

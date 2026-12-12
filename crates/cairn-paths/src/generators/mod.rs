@@ -30,12 +30,39 @@
 //! | Area deep dive | `deep_dive` | here |
 //! | Follow a request | [`follow_request`] | here |
 //! | Task | `crate::change` | T35, not implemented yet |
+//!
+//! ## A system of several repositories
+//!
+//! In a system ([`Hierarchy::is_system`]) the orders run over the merged
+//! graph, and [`Curriculum::paths`] gives the system's Orientation first:
+//! one step per repository, in the [order of the
+//! repositories](crate::order::repo_order), so a repository others depend on
+//! comes before the ones that depend on it. Its id is `orientation`, a step's
+//! `orientation/<repository item id>`. Then come each repository's own paths
+//! ([`Curriculum::repo_paths`]), repositories in the same order: the
+//! generators above, kept to that repository, and named after it. The path
+//! id is `<name>/<id it has alone>`, every step id `<name>/<step id it has
+//! alone>`, and the title ends with ` (<name>)` ([`in_repo_id`]). A path's
+//! ids so depend on the member's declared name and on what the step is
+//! about, never on the other members or the order they are listed in. Two
+//! repositories' Follow a request paths can cite the same node, which is why
+//! the step ids carry the name too.
+//!
+//! Kept to a repository: Orientation tours its areas, Core abstractions picks
+//! among its symbols, Follow a request starts at one of its entry points
+//! ([`crate::entry::Detectors::detect_in`]) but follows a trusted call into
+//! another repository, and a deep dive is about one of its areas. With one
+//! repository nothing of this applies: no prefix, the same paths as before.
 
 mod core_abstractions;
 mod deep_dive;
 pub mod follow_request;
 mod orientation;
 mod step;
+mod system;
+
+#[cfg(test)]
+pub(crate) mod system_tests;
 
 #[cfg(test)]
 mod tests;
@@ -43,12 +70,15 @@ mod tests;
 use std::collections::HashMap;
 use std::fmt;
 
-use cairn_core::{AreaId, HierarchyId, Node, NodeId, Path, PathKind};
+use cairn_core::{
+    AreaId, HierarchyId, HierarchyItem, Node, NodeId, Path, PathId, PathKind, SlotKind, StepId,
+};
 use cairn_graph::load::Graph;
 
 use crate::areas::Areas;
+use crate::entry;
 use crate::hierarchy::Hierarchy;
-use crate::order::{Granularity, LearningOrder, Order, area_order};
+use crate::order::{Granularity, LearningOrder, Order, area_order, repo_order};
 
 pub use core_abstractions::MAX_CORE_STEPS;
 pub(crate) use core_abstractions::unit_source;
@@ -107,6 +137,12 @@ pub fn deep_dive_step_id(file: &HierarchyId) -> String {
     format!("area-deep-dive/{file}")
 }
 
+/// The id a path or step of a repository of a system has: `<repo>/<id>`,
+/// with `id` the one it has when the repository is served alone.
+pub fn in_repo_id(repo: &str, id: &str) -> String {
+    format!("{repo}/{id}")
+}
+
 /// A generated path and, for each step, one line that says why the step is
 /// in the path and why it stands where it does.
 #[derive(Debug, Clone, PartialEq)]
@@ -130,7 +166,12 @@ pub struct Curriculum<'a> {
     symbols: LearningOrder,
     files: LearningOrder,
     area_order: Order<AreaId>,
+    repo_order: Order<HierarchyId>,
 }
+
+/// The repository a generator keeps to: its item in a system; `None` for
+/// the whole graph.
+pub(crate) type Scope<'t> = Option<&'t HierarchyItem>;
 
 impl fmt::Debug for Curriculum<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -155,6 +196,7 @@ impl<'a> Curriculum<'a> {
             symbols: LearningOrder::build_within(graph, tree, Granularity::Symbol, |_| false),
             files: LearningOrder::build(graph, tree, Granularity::File),
             area_order: area_order(graph, areas),
+            repo_order: repo_order(graph, tree),
         };
         c.symbols = c.production_symbols();
         c
@@ -168,7 +210,7 @@ impl<'a> Curriculum<'a> {
             item.node
                 .as_ref()
                 .and_then(|n| self.node(n))
-                .is_some_and(|n| !step::is_test(n))
+                .is_some_and(|n| !step::is_test(self.graph, n))
         })
     }
 
@@ -209,13 +251,61 @@ impl<'a> Curriculum<'a> {
     /// Every path Cairn can generate today, in the order they are suggested:
     /// Orientation, Core abstractions, Follow a request, then an Area deep
     /// dive per area in Orientation's order. A path with no step is left out.
+    ///
+    /// In a system: the system's Orientation, then each repository's own
+    /// paths ([`Curriculum::repo_paths`]), in the order of the repositories.
     pub fn paths(&self) -> Vec<GeneratedPath> {
-        let mut out = vec![self.orientation(), self.core_abstractions()];
-        out.extend(self.follow_request().map(|f| f.path));
+        if !self.tree.is_system() {
+            return self.paths_in(None);
+        }
+        let mut out = vec![self.orientation()];
+        for entry in self.repo_order.entries() {
+            out.extend(self.repo_paths(&entry.id));
+        }
+        out.retain(|g| !g.path.steps.is_empty());
+        out
+    }
+
+    /// The paths of one repository, named after it in a system (see the
+    /// module documentation). For one repository its id is the root's, and
+    /// the paths are [`Curriculum::paths`]. Empty for any other id.
+    pub fn repo_paths(&self, repo: &HierarchyId) -> Vec<GeneratedPath> {
+        if !self.tree.is_system() {
+            return if *repo == self.tree.root().id {
+                self.paths_in(None)
+            } else {
+                Vec::new()
+            };
+        }
+        match self.tree.repos().into_iter().find(|r| r.id == *repo) {
+            Some(r) => self.paths_in(Some(r)),
+            None => Vec::new(),
+        }
+    }
+
+    /// The paths of the whole graph (`None`) or of one repository of a
+    /// system, which are named after it.
+    fn paths_in(&self, scope: Scope<'a>) -> Vec<GeneratedPath> {
+        let mut out: Vec<GeneratedPath> = [
+            orientation::generate(self, scope),
+            core_abstractions::generate(self, scope),
+        ]
+        .into_iter()
+        .map(|g| match scope {
+            Some(r) => in_repo(g, &r.label),
+            None => g,
+        })
+        .collect();
+        // Follow a request and the deep dives name themselves.
+        out.extend(
+            self.follow_request_with_in(&entry::Detectors::default(), scope)
+                .map(|f| f.path),
+        );
         out.extend(
             self.area_order
                 .entries()
                 .iter()
+                .filter(|e| scope.is_none_or(|r| self.areas.repo_of(&e.id) == Some(&r.id)))
                 .filter_map(|e| self.area_deep_dive(&e.id)),
         );
         out.retain(|g| !g.path.steps.is_empty());
@@ -223,22 +313,65 @@ impl<'a> Curriculum<'a> {
     }
 
     /// The Orientation path: one step per area, in dependency order, sized
-    /// for [`ORIENTATION_MINUTES`].
+    /// for [`ORIENTATION_MINUTES`]. In a system, the top level of the map is
+    /// the repositories: one step per repository, in the order of the
+    /// repositories (each repository's own tour of its areas is among
+    /// [`Curriculum::repo_paths`]).
     pub fn orientation(&self) -> GeneratedPath {
-        orientation::generate(self)
+        if self.tree.is_system() {
+            system::generate(self)
+        } else {
+            orientation::generate(self, None)
+        }
     }
 
     /// The Core abstractions path: the most depended-on symbols, at most
-    /// [`MAX_CORE_STEPS`], in dependency order.
+    /// [`MAX_CORE_STEPS`], in dependency order. In a system this ranks the
+    /// symbols of every repository together; each repository's own is among
+    /// [`Curriculum::repo_paths`].
     pub fn core_abstractions(&self) -> GeneratedPath {
-        core_abstractions::generate(self)
+        core_abstractions::generate(self, None)
     }
 
     /// The Area deep dive path for one area: its files in the order of the
     /// dependencies between them, at most [`MAX_DEEP_DIVE_STEPS`] (the most
     /// connected ones) when the area is bigger. `None` for an unknown area.
+    /// In a system the path is named after the area's repository.
     pub fn area_deep_dive(&self, area: &AreaId) -> Option<GeneratedPath> {
-        deep_dive::generate(self, area)
+        let g = deep_dive::generate(self, area)?;
+        Some(match self.repo_name(self.areas.repo_of(area)) {
+            Some(name) => in_repo(g, name),
+            None => g,
+        })
+    }
+
+    /// The order of the repositories of a system, by their hierarchy items.
+    /// Empty for one repository.
+    pub fn repo_order(&self) -> &Order<HierarchyId> {
+        &self.repo_order
+    }
+
+    /// The name of a repository of a system, by its item: the item's label.
+    /// `None` for one repository, where nothing is named after it.
+    pub(crate) fn repo_name(&self, repo: Option<&HierarchyId>) -> Option<&'a str> {
+        if !self.tree.is_system() {
+            return None;
+        }
+        self.tree
+            .repos()
+            .into_iter()
+            .find(|r| Some(&r.id) == repo)
+            .map(|r| r.label.as_str())
+    }
+
+    /// Whether the item `id` lies in the repository item `repo`.
+    pub(crate) fn in_repo(&self, id: &HierarchyId, repo: &HierarchyId) -> bool {
+        self.tree.repo_of(id).is_some_and(|r| r.id == *repo)
+    }
+
+    /// Whether the item `id` lies in `scope`: always for the whole graph.
+    pub(crate) fn in_scope(&self, id: &HierarchyId, scope: Scope<'_>) -> bool {
+        scope.is_none_or(|r| self.in_repo(id, &r.id))
     }
 
     /// The learning order of the top-level symbols outside test code.
@@ -277,4 +410,20 @@ impl<'a> Curriculum<'a> {
     pub(crate) fn areas(&self) -> &'a Areas {
         self.areas
     }
+}
+
+/// `g` named after the repository `name`: `<name>/` before its id and every
+/// step id (and a step slot, which names the step), ` (<name>)` after its
+/// title.
+pub(crate) fn in_repo(mut g: GeneratedPath, name: &str) -> GeneratedPath {
+    g.path.id = PathId::new(in_repo_id(name, g.path.id.as_str()));
+    g.path.title = format!("{} ({name})", g.path.title);
+    for s in &mut g.path.steps {
+        let id = in_repo_id(name, s.id.as_str());
+        if s.slot.kind == SlotKind::Step && s.slot.id == s.id.as_str() {
+            s.slot.id = id.clone();
+        }
+        s.id = StepId::new(id);
+    }
+    g
 }

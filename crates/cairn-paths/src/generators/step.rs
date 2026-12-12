@@ -1,6 +1,7 @@
 //! Shared pieces of a step: ids, source spans, reading time, wording.
 
-use cairn_core::{Node, NodeCategory, NodeId, NodeKind, SourceSpan, Span};
+use cairn_core::{Node, NodeId, SourceSpan, Span};
+use cairn_graph::load::Graph;
 
 /// No single step is estimated at more than this many minutes.
 pub const MAX_STEP_MINUTES: u32 = 15;
@@ -47,14 +48,11 @@ pub(super) fn lines(span: Span) -> u32 {
 }
 
 /// Whether a node is test code: a test, or in a test file. The file is
-/// classified from its path, so this holds before enrichment too.
-pub(super) fn is_test(node: &Node) -> bool {
-    node.kind == NodeKind::Test
-        || node.category == NodeCategory::Test
-        || node
-            .file
-            .as_deref()
-            .is_some_and(|f| cairn_enrich::classify(f) == NodeCategory::Test)
+/// classified from its path inside its repository
+/// ([`Graph::file_in_repo`]), so this holds before enrichment too, and in a
+/// system a member named `tests` is not all tests.
+pub(super) fn is_test(graph: &Graph, node: &Node) -> bool {
+    crate::entry::is_test_node(graph, node)
 }
 
 /// Files larger than this are not read to count their lines.
@@ -215,6 +213,12 @@ mod tests {
 
     #[test]
     fn test_code_is_known_from_its_path() {
+        use cairn_core::{NodeCategory, NodeKind};
+        let g = cairn_graph::load::parse_graph(
+            br#"{"graph": {"schema_version": 1}, "nodes": [], "links": []}"#,
+        )
+        .unwrap();
+        let is_test = |n: &Node| is_test(&g, n);
         let node = |file: &str| Node {
             id: NodeId::new("n"),
             label: "helper()".into(),

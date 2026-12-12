@@ -24,9 +24,11 @@ use cairn_core::{
     Area, AreaId, HierarchyId, HierarchyLevel, NarrationSlot, NodeCategory, NodeId, Path, PathId,
     PathKind, SlotKind, SourceSpan, Span, Step, StepId,
 };
+use cairn_graph::load::Graph;
 
 use super::step::{dedup, is_test, minutes_for_lines, placement, well_formed};
 use super::{Curriculum, GeneratedPath, area_deep_dive_id, deep_dive_step_id};
+use crate::hierarchy::Hierarchy;
 use crate::order::{Entry, Order};
 
 /// How many symbols one step names after its file.
@@ -113,9 +115,16 @@ pub(super) fn area_files_order(c: &Curriculum<'_>, area: &Area) -> Order<Hierarc
     Order::new(files.into_iter().cloned(), deps)
 }
 
-/// The repository path of a file item: its id without the `file:` prefix.
-fn file_path(id: &HierarchyId) -> &str {
-    id.as_str().strip_prefix("file:").unwrap_or(id.as_str())
+/// The file a file item stands for, as the graph names it (`core/src/lib.rs`
+/// in a system), and the same file inside its repository (`src/lib.rs`):
+/// read from the item's node, or else from the first node under it that
+/// has a file. Nothing is read out of the id.
+fn file_of<'g>(graph: &'g Graph, tree: &Hierarchy, id: &HierarchyId) -> Option<(&'g str, &'g str)> {
+    let item = tree.get(id)?;
+    item.node.iter().chain(tree.nodes_under(id)).find_map(|n| {
+        let node = graph.node(n)?;
+        Some((node.file.as_deref()?, graph.file_in_repo(n)?))
+    })
 }
 
 pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPath> {
@@ -132,8 +141,11 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
             .and_then(|i| i.node.as_ref())
             .and_then(|n| c.node(n))
             .map_or_else(
-                || cairn_enrich::classify(file_path(id)) == NodeCategory::Test,
-                is_test,
+                || {
+                    file_of(c.graph, c.tree, id)
+                        .is_some_and(|(_, f)| cairn_enrich::classify(f) == NodeCategory::Test)
+                },
+                |n| is_test(c.graph, n),
             )
     };
     let chosen = chosen(order, is_test_file);
@@ -153,7 +165,7 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
             .filter(|i| i.level == HierarchyLevel::Symbol)
             .filter_map(|i| {
                 let node = c.node(i.node.as_ref()?)?;
-                let wanted = !is_test(node) && !symbols.dependents(&i.id).is_empty();
+                let wanted = !is_test(c.graph, node) && !symbols.dependents(&i.id).is_empty();
                 Some((&i.id, node.id.clone(), wanted))
             })
             .collect();
@@ -234,7 +246,16 @@ pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPat
 
         // Only files the tour shows are named as shown before it or read
         // together with it; the others are counted as left to the canvas.
-        let label = |id: &HierarchyId| file_path(id).to_owned();
+        let label = |id: &HierarchyId| {
+            file_of(c.graph, c.tree, id).map_or_else(
+                || {
+                    c.tree
+                        .get(id)
+                        .map_or_else(|| id.to_string(), |i| i.label.clone())
+                },
+                |(f, _)| f.to_owned(),
+            )
+        };
         let deps: Vec<&HierarchyId> = order
             .depends_on(&entry.id)
             .into_iter()
