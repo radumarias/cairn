@@ -8,9 +8,16 @@
 //! ([`NodeKind::File`]). It never changes a node's id, label, file or
 //! community.
 //!
+//! Files are read through [`SourceRoots`]: one repository, or a system where a
+//! file is `<name>/<path>` and is read from the root of the member `name`,
+//! never from another member's. The rules that read a path (the category,
+//! whether a label names its file) see the path inside the repository, so a
+//! member called `tests` does not make its files tests.
+//!
 //! ```no_run
 //! # let mut nodes: Vec<cairn_core::Node> = Vec::new();
-//! let report = cairn_enrich::enrich(std::path::Path::new("."), &mut nodes);
+//! let roots = cairn_graph::load::SourceRoots::single(".");
+//! let report = cairn_enrich::enrich(&roots, &mut nodes);
 //! println!("{} of {} code nodes matched", report.matched, report.code_nodes);
 //! ```
 //!
@@ -22,10 +29,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use cairn_core::{Node, NodeId, NodeKind, Span};
+pub use cairn_graph::load::SourceRoots;
 use rayon::prelude::*;
 
 pub mod calls;
@@ -33,18 +41,21 @@ pub mod category;
 pub mod complexity;
 pub mod concepts;
 pub mod lang;
+mod roots;
 pub mod summary;
 
 pub use category::classify;
 pub use lang::{Language, Outline, OutlineError, Symbol};
 
+use roots::Roots;
+
 /// Files larger than this are not read; their nodes stay unmatched.
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Enriches `nodes` in place from the source files under `repo`, with a fresh
-/// cache. See [`Enricher::enrich`].
-pub fn enrich(repo: &Path, nodes: &mut [Node]) -> EnrichReport {
-    Enricher::new().enrich(repo, nodes)
+/// Enriches `nodes` in place from the source files under `roots`, with a
+/// fresh cache. See [`Enricher::enrich`].
+pub fn enrich(roots: &SourceRoots, nodes: &mut [Node]) -> EnrichReport {
+    Enricher::new().enrich(roots, nodes)
 }
 
 /// Enriches nodes and keeps parsed files between runs.
@@ -140,7 +151,8 @@ pub struct Unmatched {
 /// Why a code node was not matched.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UnmatchedReason {
-    /// The file path is absolute, has `..`, or leads outside the repository.
+    /// The file path is absolute, has `..`, leads outside its repository, or
+    /// (in a system) does not start with the name of a member.
     #[error("the file is outside the repository")]
     OutsideRepo,
     /// The file does not exist.
@@ -198,17 +210,19 @@ struct FileOutcome {
 
 /// Sets the category of a node from its file, and names a file graphify lists
 /// without a kind. An external node or one without a file stays as it is.
-fn categorise(node: &mut Node) {
+/// Both rules read the path inside the node's repository.
+fn categorise(roots: &Roots, node: &mut Node) {
     if node.kind == NodeKind::External {
         return;
     }
     let Some(file) = node.file.as_deref() else {
         return;
     };
-    node.category = category::classify(file);
+    let in_repo = roots.in_repo(file);
+    node.category = category::classify(in_repo);
     if node.kind == NodeKind::Unknown
         && lang::for_path(file).is_none()
-        && cairn_core::labels_file(&node.label, file)
+        && cairn_core::labels_file(&node.label, in_repo)
     {
         node.kind = NodeKind::File;
     }
@@ -220,7 +234,7 @@ impl Enricher {
         Self::default()
     }
 
-    /// Enriches `nodes` in place from the source files under `repo`.
+    /// Enriches `nodes` in place from the source files under `roots`.
     ///
     /// For each node in a registered language this sets `kind`, `span`,
     /// `signature`, `doc` and `content_hash` when the node matches a
@@ -230,10 +244,11 @@ impl Enricher {
     /// nodes without a file and nodes in files of no registered language are
     /// skipped. Files are read in parallel. The run never fails as a whole:
     /// every problem is a per-node entry in [`EnrichReport::unmatched`].
-    pub fn enrich(&self, repo: &Path, nodes: &mut [Node]) -> EnrichReport {
+    pub fn enrich(&self, roots: &SourceRoots, nodes: &mut [Node]) -> EnrichReport {
         let mut report = EnrichReport::default();
+        let roots = Roots::new(roots);
         for node in nodes.iter_mut() {
-            categorise(node);
+            categorise(&roots, node);
         }
         let mut by_file: BTreeMap<&str, (&'static dyn Language, Vec<usize>)> = BTreeMap::new();
         for (i, node) in nodes.iter().enumerate() {
@@ -251,11 +266,10 @@ impl Enricher {
             }
         }
 
-        let root = repo.canonicalize();
         let view: &[Node] = nodes;
         let outcomes: Vec<FileOutcome> = by_file
             .into_par_iter()
-            .map(|(file, (lang, indices))| self.enrich_file(&root, file, lang, &indices, view))
+            .map(|(file, (lang, indices))| self.enrich_file(&roots, file, lang, &indices, view))
             .collect();
 
         let mut used = HashSet::new();
@@ -307,7 +321,7 @@ impl Enricher {
 
     fn enrich_file(
         &self,
-        root: &io::Result<PathBuf>,
+        roots: &Roots,
         file: &str,
         lang: &'static dyn Language,
         indices: &[usize],
@@ -317,7 +331,7 @@ impl Enricher {
             nodes: indices.iter().map(|&i| (i, Err(reason.clone()))).collect(),
             ..FileOutcome::default()
         };
-        let bytes = match read_inside(root, file) {
+        let bytes = match read_inside(roots, file) {
             Ok(bytes) => bytes,
             Err(reason) => return fail(reason),
         };
@@ -349,31 +363,33 @@ impl Enricher {
 
         let lines = LineIndex::new(&source);
         let index = SymbolIndex::new(outline);
+        let in_repo = roots.in_repo(file);
         outcome.nodes = indices
             .iter()
-            .map(|&i| (i, match_node(&nodes[i], file, &index, &lines)))
+            .map(|&i| (i, match_node(&nodes[i], in_repo, &index, &lines)))
             .collect();
         outcome
     }
 }
 
-/// Reads `file` under `root`, refusing anything that leads outside it and
-/// anything that is not a regular file.
-pub(crate) fn read_inside(
-    root: &io::Result<PathBuf>,
-    file: &str,
-) -> Result<Vec<u8>, UnmatchedReason> {
+/// Reads `file` under the root of its own repository, refusing a file of a
+/// system whose first segment names no member, anything that leads outside
+/// that root (in a system, into another member too) and anything that is not
+/// a regular file.
+pub(crate) fn read_inside(roots: &Roots, file: &str) -> Result<Vec<u8>, UnmatchedReason> {
+    let (root, rel) = roots.locate(file).ok_or(UnmatchedReason::OutsideRepo)?;
     let root = root
         .as_ref()
         .map_err(|e| UnmatchedReason::Unreadable(format!("repository root: {e}")))?;
-    let rel = Path::new(file);
-    let plain = rel
+    let plain = Path::new(rel)
         .components()
         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-    if file.is_empty() || !plain {
+    if rel.is_empty() || !plain {
         return Err(UnmatchedReason::OutsideRepo);
     }
     let path = root.join(rel).canonicalize().map_err(io_reason)?;
+    // The canonical root of this file's repository: a link or a name that
+    // leads into another member is outside it.
     if !path.starts_with(root) {
         return Err(UnmatchedReason::OutsideRepo);
     }

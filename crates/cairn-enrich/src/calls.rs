@@ -27,14 +27,13 @@
 //! checkpoint rule of #71) admits a typed Cairn call and refuses a name-only one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io;
-use std::path::{Path, PathBuf};
 
 use cairn_core::{Confidence, Edge, Node, NodeId, NodeKind, Relation};
 use rayon::prelude::*;
 
 use crate::lang::rust::{CallSite, FileCalls, Receiver, declared_modules, file_calls};
-use crate::{match_keys, read_inside};
+use crate::roots::Roots;
+use crate::{SourceRoots, match_keys, read_inside};
 
 /// The start of the `context` of every edge [`infer`] returns.
 pub const CONTEXT_PREFIX: &str = "cairn:";
@@ -185,21 +184,21 @@ pub fn is_guess(edge: &Edge) -> bool {
 }
 
 /// The `calls` edges graphify left out, resolved from the Rust files under
-/// `repo`.
+/// `roots`.
 ///
 /// `nodes` must be enriched (see [`crate::enrich`]): a call's caller is the
 /// innermost function, method or test node whose span holds the call's line,
 /// and a trait is told from a type by its kind. `edges` are the graph's edges;
 /// a call graphify already records is not returned again. Files are read with
-/// the same confinement to `repo` as enrichment, and a file that cannot be
+/// the same confinement to each file's repository as enrichment, and a file that cannot be
 /// read or parsed adds nothing. The result is sorted by file, line and target
 /// and holds at most one edge per caller and target.
 pub fn infer<'a>(
-    repo: &Path,
+    roots: &SourceRoots,
     nodes: &[Node],
     edges: impl IntoIterator<Item = &'a Edge>,
 ) -> Vec<Edge> {
-    let root = repo.canonicalize();
+    let root = Roots::new(roots);
     let mut index = Index::build(&root, nodes, edges);
     let files: BTreeSet<&str> = nodes
         .iter()
@@ -298,7 +297,7 @@ struct Index<'n> {
 /// code writes it (`cairn_graph` for `cairn-graph`, or the `[lib]` table's
 /// `name`) with the path of its root file (`src/lib.rs`, or the `[lib]`
 /// table's `path`). Two packages may give the same name.
-fn packages(root: &io::Result<PathBuf>, nodes: &[Node]) -> (Vec<String>, Vec<(String, String)>) {
+fn packages(root: &Roots, nodes: &[Node]) -> (Vec<String>, Vec<(String, String)>) {
     let manifests: BTreeSet<&str> = nodes
         .iter()
         .filter_map(|n| n.file.as_deref())
@@ -447,7 +446,7 @@ fn cut_where(signature: &str) -> &str {
 
 impl<'n> Index<'n> {
     fn build<'a>(
-        root: &io::Result<PathBuf>,
+        root: &Roots,
         nodes: &'n [Node],
         edges: impl IntoIterator<Item = &'a Edge>,
     ) -> Self {
@@ -1029,7 +1028,7 @@ fn guess(x: Thing) -> u32 { x.len(); y().area() }
     fn resolves_by_type_by_bound_and_by_name() {
         let dir = repo(&[("src/lib.rs", SRC)]);
         let (nodes, edges) = shapes();
-        let got = infer(dir.path(), &nodes, &edges);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &edges);
         assert_eq!(
             found(&got),
             [
@@ -1146,7 +1145,7 @@ fn local() {}
                 (1, 1),
             ),
         ];
-        let got = infer(dir.path(), &nodes, &[]);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &[]);
         let mut pairs: Vec<_> = found(&got);
         pairs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         assert_eq!(
@@ -1225,7 +1224,7 @@ mod tests {
             node("ab_h", "h()", f, "src/a/b.rs", (1, 1)),
             node("b_h", "h()", f, "src/b.rs", (1, 1)),
         ];
-        let got = infer(dir.path(), &nodes, &[]);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &[]);
         let mut pairs = found(&got);
         pairs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         assert_eq!(
@@ -1301,7 +1300,7 @@ mod tests {
             node("g", "g()", f, "tests/common/mod.rs", (2, 4)),
             node("h", "h()", f, "tests/common/util.rs", (1, 1)),
         ];
-        let got = infer(dir.path(), &nodes, &[]);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &[]);
         let mut pairs = found(&got);
         pairs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         assert_eq!(
@@ -1319,7 +1318,7 @@ mod tests {
         let dir = repo(&[("src/lib.rs", SRC)]);
         let (nodes, mut edges) = shapes();
         edges.push(edge("one", "sq_area", "calls"));
-        let got = infer(dir.path(), &nodes, &edges);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &edges);
         assert!(
             !found(&got)
                 .iter()
@@ -1354,7 +1353,7 @@ mod tests {
             edges.push(edge(&t, &m, "method"));
         }
         let dir = repo(&[("src/lib.rs", &src)]);
-        assert!(infer(dir.path(), &nodes, &edges).is_empty());
+        assert!(infer(&SourceRoots::single(dir.path()), &nodes, &edges).is_empty());
     }
 
     #[test]
@@ -1362,7 +1361,7 @@ mod tests {
         let dir = repo(&[]);
         let mut nodes = shapes().0;
         nodes[7].file = Some("../escape.rs".into());
-        assert!(infer(dir.path(), &nodes, &shapes().1).is_empty());
+        assert!(infer(&SourceRoots::single(dir.path()), &nodes, &shapes().1).is_empty());
     }
 
     #[test]
@@ -1410,7 +1409,7 @@ mod tests {
             ("b/src/lib.rs", b),
         ]);
         assert_eq!(
-            found(&infer(dir.path(), &nodes, &edges)),
+            found(&infer(&SourceRoots::single(dir.path()), &nodes, &edges)),
             [("guess", "a_area", SCORE_BY_NAME)]
         );
     }
@@ -1428,7 +1427,7 @@ mod tests {
         let edges = vec![edge("sq", "sq_area", "method")];
         let dir = repo(&[(f, src)]);
         assert_eq!(
-            found(&infer(dir.path(), &nodes, &edges)),
+            found(&infer(&SourceRoots::single(dir.path()), &nodes, &edges)),
             [("inner", "sq_area", SCORE_TYPED)]
         );
     }
@@ -1468,7 +1467,7 @@ mod tests {
             ("c/src/lib.rs", c),
         ]);
         assert_eq!(
-            found(&infer(dir.path(), &nodes, &edges)),
+            found(&infer(&SourceRoots::single(dir.path()), &nodes, &edges)),
             [("go", "cmd_new", SCORE_TYPED)]
         );
     }
@@ -1500,7 +1499,7 @@ fn many<T: Shape>(t: T) { t.twice() }
         ];
         let dir = repo(&[(f, src)]);
         assert_eq!(
-            found(&infer(dir.path(), &nodes, &edges)),
+            found(&infer(&SourceRoots::single(dir.path()), &nodes, &edges)),
             [
                 ("many", "shape_twice", SCORE_BY_NAME),
                 ("many", "sq_twice", SCORE_BY_NAME)
@@ -1533,7 +1532,7 @@ fn b() { let k = Client::builder(); k.timeout(); }
             edge("client", "timeout", "method"),
         ];
         let dir = repo(&[(f, src)]);
-        let got = infer(dir.path(), &nodes, &edges);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &edges);
         let typed: Vec<_> = got
             .iter()
             .filter(|e| e.context.as_deref() == Some(CONTEXT_TYPED))

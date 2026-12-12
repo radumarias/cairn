@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use cairn_enrich::SourceRoots;
 use cairn_enrich::calls::{self, CONTEXT_PATH, SCORE_TYPED};
 use cairn_graph::engine::{DEFAULT_TIMEOUT, detect, ensure_graph};
 use cairn_graph::load::load_graph;
@@ -41,8 +42,8 @@ fn main_run_calls_the_commands_through_their_module_path() {
     let mut graph = load_graph(&repo.path().join("graphify-out")).unwrap();
     graph.resolve_crate_imports();
     let mut nodes: Vec<_> = graph.nodes().cloned().collect();
-    cairn_enrich::enrich(repo.path(), &mut nodes);
-    let inferred = calls::infer(repo.path(), &nodes, graph.edges());
+    cairn_enrich::enrich(&SourceRoots::single(repo.path()), &mut nodes);
+    let inferred = calls::infer(&SourceRoots::single(repo.path()), &nodes, graph.edges());
 
     let run = "crates_cairn_cli_src_main_run";
     for target in [

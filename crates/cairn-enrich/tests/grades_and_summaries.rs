@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use cairn_core::{Complexity, Node, SummarySource};
+use cairn_enrich::SourceRoots;
 use cairn_enrich::{complexity::grade_nodes, enrich, summary::summarise_nodes};
 
 fn root() -> PathBuf {
@@ -15,8 +16,8 @@ fn run(tree: &str) -> Vec<Node> {
             .unwrap();
     let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
     let repo = root().join("fixtures/repos").join(tree);
-    enrich(&repo, &mut nodes);
-    grade_nodes(&repo, &mut nodes, graph.edges());
+    enrich(&SourceRoots::single(&repo), &mut nodes);
+    grade_nodes(&SourceRoots::single(&repo), &mut nodes, graph.edges());
     summarise_nodes(&mut nodes, graph.edges());
     nodes
 }
@@ -80,12 +81,12 @@ fn the_output_does_not_depend_on_edge_order() {
     let repo = root().join("fixtures/repos/rust-notes");
     let mut edges: Vec<_> = graph.edges().cloned().collect();
     let mut a: Vec<Node> = graph.nodes().cloned().collect();
-    enrich(&repo, &mut a);
+    enrich(&SourceRoots::single(&repo), &mut a);
     let mut b = a.clone();
-    grade_nodes(&repo, &mut a, &edges);
+    grade_nodes(&SourceRoots::single(&repo), &mut a, &edges);
     summarise_nodes(&mut a, &edges);
     edges.reverse();
-    grade_nodes(&repo, &mut b, &edges);
+    grade_nodes(&SourceRoots::single(&repo), &mut b, &edges);
     summarise_nodes(&mut b, &edges);
     assert_eq!(a, b);
 }
@@ -137,7 +138,7 @@ fn a_branchy_function_is_complex_and_a_stale_grade_is_cleared() {
         node("ext", NodeKind::External, None),
     ];
     nodes[2].file = None;
-    grade_nodes(dir.path(), &mut nodes, []);
+    grade_nodes(&SourceRoots::single(dir.path()), &mut nodes, []);
     assert_eq!(nodes[1].complexity, Some(Complexity::Complex));
     assert_eq!(
         nodes[0].complexity,
