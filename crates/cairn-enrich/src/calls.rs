@@ -943,6 +943,14 @@ impl<'n> Index<'n> {
             .collect()
     }
 
+    /// Whether `file` defines a function called `name`, at any depth.
+    fn defines_function(&self, file: &str, name: &str) -> bool {
+        self.callers.get(file).is_some_and(|ns| {
+            ns.iter()
+                .any(|n| n.kind == NodeKind::Function && key(&n.label).as_deref() == Some(name))
+        })
+    }
+
     /// The root files of the crates called `name` that a path in `file` can
     /// mean. In a system: the caller's own repository's when it has one, else
     /// the one crate of that name in another repository, else none.
@@ -1009,6 +1017,11 @@ impl<'n> Index<'n> {
                 }
             }
             Receiver::Module(path) => (self.through_module(file, path, name), CONTEXT_PATH),
+            // A `use` is read file-wide, so one in `mod tests` must not take
+            // a call to the file's own function of that name.
+            Receiver::Imported(_) if self.defines_function(file, name) => {
+                (Vec::new(), CONTEXT_PATH)
+            }
             Receiver::Imported(path) => {
                 let mut found = self.through_module(file, path, name);
                 found.retain(|t| self.file_of(t).is_some_and(|f| !self.same_repo(f, file)));

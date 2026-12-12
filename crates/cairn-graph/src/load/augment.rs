@@ -41,13 +41,14 @@ const SCORE_PATH_ONLY: f64 = 0.5;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
 /// The tables of a manifest that declare dependencies, at the top level and
-/// under each `[target.'..']`.
-const DEPENDENCY_TABLES: &[&str] = &[
-    "dependencies",
-    "dev-dependencies",
-    "build-dependencies",
-    "dev_dependencies",
-    "build_dependencies",
+/// under each `[target.'..']`, and whether the package's own code (not only
+/// its tests, examples or build script) may use them.
+const DEPENDENCY_TABLES: &[(&str, bool)] = &[
+    ("dependencies", true),
+    ("dev-dependencies", false),
+    ("build-dependencies", false),
+    ("dev_dependencies", false),
+    ("build_dependencies", false),
 ];
 
 /// What [`Graph::resolve_crate_imports`] did.
@@ -137,9 +138,10 @@ impl Graph {
     ///   with `cairn:` and names the repository it was resolved in, and
     ///   `_origin: "cairn"` in its extras besides [`RESOLVED_FROM`].
     ///
-    /// Each package of a member whose manifest declares a dependency on a
-    /// package that exactly one other member has, and its own repository
-    /// none, gains a `crate_depends_on` edge to that package's node,
+    /// Each package of a member whose manifest declares a dependency in
+    /// `[dependencies]` (not only for its tests or build script) on a package
+    /// that exactly one other member has, and its own repository none, gains
+    /// a `crate_depends_on` edge to that package's node,
     /// [`Confidence::Inferred`] 0.8 (see [`Graph::add_inferred_edges`]).
     ///
     /// For one repository nothing is read from disk, and a second run changes
@@ -259,7 +261,8 @@ impl Graph {
         let declared = importer.and_then(|p| {
             manifests
                 .dependencies(self, p)
-                .and_then(|d| d.get(root).cloned())
+                .and_then(|d| d.get(root))
+                .map(|d| d.package.clone())
         });
         let wanted = declared.as_deref().unwrap_or(root);
         let target = only_other(packages, repo, wanted)?;
@@ -298,7 +301,13 @@ impl Graph {
             let Some(deps) = manifests.dependencies(self, p) else {
                 continue;
             };
-            let wanted: BTreeSet<&str> = deps.values().map(String::as_str).collect();
+            // A dependency of the tests or the build script alone does not
+            // make the package depend on another.
+            let wanted: BTreeSet<&str> = deps
+                .values()
+                .filter(|d| d.normal)
+                .map(|d| d.package.as_str())
+                .collect();
             for name in wanted {
                 let Some(target) = only_other(packages, repo, name) else {
                     continue;
@@ -579,7 +588,7 @@ fn crate_name(name: &str) -> String {
 /// The manifests of a system's packages, each read once.
 struct Manifests<'r> {
     roots: &'r SourceRoots,
-    read: HashMap<NodeId, Option<HashMap<String, String>>>,
+    read: HashMap<NodeId, Option<HashMap<String, Dependency>>>,
 }
 
 impl<'r> Manifests<'r> {
@@ -592,7 +601,7 @@ impl<'r> Manifests<'r> {
 
     /// The dependencies the manifest of `p` declares (see
     /// [`declared_dependencies`]); `None` when it cannot be read.
-    fn dependencies(&mut self, g: &Graph, p: &Package) -> Option<&HashMap<String, String>> {
+    fn dependencies(&mut self, g: &Graph, p: &Package) -> Option<&HashMap<String, Dependency>> {
         let node = &g.graph[p.node];
         self.read
             .entry(node.id.clone())
@@ -622,13 +631,24 @@ fn read_manifest(roots: &SourceRoots, file: &str) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
+/// A dependency a manifest declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Dependency {
+    /// The package's name, `_` for `-`: its `package`, else its key.
+    package: String,
+    /// Declared in `[dependencies]` (or a `[target.'..']` form of it), not
+    /// only for tests, examples or the build script.
+    normal: bool,
+}
+
 /// The dependencies a manifest declares, in `[dependencies]`,
 /// `[dev-dependencies]`, `[build-dependencies]` and their
-/// `[target.'..']` forms: the name code writes (the key) to the package's
-/// name (its `package`, else the key), both with `_` for `-`. A manifest that
-/// does not parse declares none.
-fn declared_dependencies(manifest: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
+/// `[target.'..']` forms, by the name code writes (the key, `_` for `-`).
+/// A key that two tables give different packages is left out, and so is
+/// every dependency of a manifest that does not parse.
+fn declared_dependencies(manifest: &str) -> HashMap<String, Dependency> {
+    let mut out: HashMap<String, Dependency> = HashMap::new();
+    let mut clashes = HashSet::new();
     let Ok(doc) = manifest.parse::<toml::Table>() else {
         return out;
     };
@@ -638,18 +658,98 @@ fn declared_dependencies(manifest: &str) -> HashMap<String, String> {
             .into_iter()
             .flat_map(|t| t.values().filter_map(toml::Value::as_table)),
     ) {
-        for name in DEPENDENCY_TABLES {
-            if let Some(t) = scope.get(*name).and_then(toml::Value::as_table) {
-                for (key, spec) in t {
-                    let package = spec
-                        .as_table()
+        for &(name, normal) in DEPENDENCY_TABLES {
+            let Some(t) = scope.get(name).and_then(toml::Value::as_table) else {
+                continue;
+            };
+            for (key, spec) in t {
+                let package = crate_name(
+                    spec.as_table()
                         .and_then(|s| s.get("package"))
                         .and_then(toml::Value::as_str)
-                        .unwrap_or(key);
-                    out.insert(crate_name(key), crate_name(package));
+                        .unwrap_or(key),
+                );
+                let key = crate_name(key);
+                match out.get_mut(&key) {
+                    Some(d) if d.package != package => {
+                        clashes.insert(key);
+                    }
+                    Some(d) => d.normal |= normal,
+                    None => {
+                        out.insert(key, Dependency { package, normal });
+                    }
                 }
             }
         }
     }
+    out.retain(|k, _| !clashes.contains(k));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dep(package: &str, normal: bool) -> Dependency {
+        Dependency {
+            package: package.into(),
+            normal,
+        }
+    }
+
+    #[test]
+    fn declared_dependencies_read_every_table_form() {
+        let deps = declared_dependencies(
+            r#"
+[package]
+name = "notes-cli"
+
+[dependencies]
+notes-core = { path = "../notes-core" }
+ncore = { package = "notes-store", version = "1" }
+serde.workspace = true
+
+[dependencies.kv]
+package = "kv-store"
+path = "../kv"
+
+[dev-dependencies]
+notes-core = { path = "../notes-core" }
+fixture-kit = "0.1"
+
+[build-dependencies]
+cc = "1"
+
+[target.'cfg(unix)'.dependencies]
+nix = "0.29"
+"#,
+        );
+        assert_eq!(deps["notes_core"], dep("notes_core", true));
+        assert_eq!(deps["ncore"], dep("notes_store", true));
+        assert_eq!(deps["serde"], dep("serde", true));
+        assert_eq!(deps["kv"], dep("kv_store", true));
+        assert_eq!(deps["fixture_kit"], dep("fixture_kit", false));
+        assert_eq!(deps["cc"], dep("cc", false));
+        assert_eq!(deps["nix"], dep("nix", true));
+        assert_eq!(deps.len(), 7);
+    }
+
+    #[test]
+    fn a_name_two_tables_give_different_packages_is_left_out() {
+        let deps = declared_dependencies(
+            r#"
+[dependencies]
+notes-core = { path = "../notes-core" }
+
+[target.'cfg(windows)'.dependencies]
+notes_core = { package = "notes-core-win", path = "../win" }
+"#,
+        );
+        assert!(deps.is_empty(), "{deps:?}");
+    }
+
+    #[test]
+    fn a_manifest_that_does_not_parse_declares_nothing() {
+        assert!(declared_dependencies("[dependencies\nnotes-core = 1").is_empty());
+    }
 }

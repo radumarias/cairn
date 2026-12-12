@@ -254,6 +254,25 @@ fn without_the_declared_dependency_the_imports_resolve_at_half() {
 }
 
 #[test]
+fn a_dependency_of_the_tests_alone_links_no_package() {
+    let mut s = notes(|t| t.replace("[dependencies]", "[dev-dependencies]"));
+    assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 3);
+    // The import is declared (a test may use it) ...
+    for (_, target) in IMPORTS {
+        assert_eq!(
+            import_to(&s.graph, "cli::src_main", target).0.score,
+            Some(0.8)
+        );
+    }
+    // ... but the package does not depend on `core`.
+    assert!(
+        !s.graph
+            .edges()
+            .any(|e| e.relation.as_str() == Relation::CRATE_DEPENDS_ON)
+    );
+}
+
+#[test]
 fn a_renamed_dependency_resolves_through_its_package_name() {
     let tmp = tempfile::tempdir().unwrap();
     copy_repos(tmp.path());
