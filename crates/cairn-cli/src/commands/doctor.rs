@@ -311,7 +311,7 @@ fn system_lines(system: &System, graphify: Option<&str>, text: &mut String) {
     });
 }
 
-/// graphify's output file in a member, and in its staged copy.
+/// graphify's output file in a member.
 const GRAPH_FILE: &str = "graph.json";
 
 /// The `graph.graphify_version` of a `graph.json`, if it says.

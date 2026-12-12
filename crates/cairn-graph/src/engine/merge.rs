@@ -339,10 +339,15 @@ pub fn merge_state(system: &System, graphify_version: Option<&str>) -> MergeStat
         return MergeState::Outdated;
     };
     let out_env = std::env::var_os(OUT_ENV);
-    let mut members: Vec<&Member> = system.members.iter().collect();
-    members.sort_by(|a, b| a.name.cmp(&b.name));
+    // What the merge refuses before it looks at the record is never current.
+    let Ok(members) = checked_members(system) else {
+        return MergeState::Outdated;
+    };
+    if check_out_env(out_env.as_deref()).is_err() {
+        return MergeState::Outdated;
+    }
     let mut repos = Vec::with_capacity(members.len());
-    for m in members {
+    for m in &members {
         let graph = out_dir(&m.root, out_env.as_deref()).join(GRAPH_FILE);
         let Ok(bytes) = std::fs::read(graph) else {
             return MergeState::Outdated;

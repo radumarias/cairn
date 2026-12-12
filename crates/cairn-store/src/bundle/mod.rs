@@ -285,7 +285,12 @@ pub fn export(store: &Store, dir: &Path, roots: &[&Path]) -> Result<Exported, Bu
             e.language,
             e.text
         );
-        if looks_private(&whole, None) || roots.iter().any(|r| looks_private(&whole, Some(r))) {
+        let private = if roots.is_empty() {
+            looks_private(&whole, None)
+        } else {
+            roots.iter().any(|r| looks_private(&whole, Some(r)))
+        };
+        if private {
             out.skipped += 1;
             continue;
         }
