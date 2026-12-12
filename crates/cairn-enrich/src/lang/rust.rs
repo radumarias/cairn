@@ -277,6 +277,7 @@ impl Walker<'_> {
                 "impl_item" | "trait_item" => {
                     let mut scope = Scope {
                         externals: Rc::clone(&self.scopes[s].externals),
+                        items: Rc::clone(&self.scopes[s].items),
                         mod_depth: self.scopes[s].mod_depth,
                         ..Scope::default()
                     };
@@ -297,6 +298,7 @@ impl Walker<'_> {
                         bounds: self.scopes[s].bounds.clone(),
                         vars: HashMap::new(),
                         externals: Rc::clone(&self.scopes[s].externals),
+                        items: Rc::clone(&self.scopes[s].items),
                         mod_depth: self.scopes[s].mod_depth,
                     };
                     add_bounds(node, src, &mut scope.bounds);
@@ -304,6 +306,12 @@ impl Walker<'_> {
                     if let Some(body) = node.child_by_field_name("body") {
                         self.nested.push(rows(body, row_offset));
                         bind_lets(body, &mut scope, src);
+                        let own = block_items(body, src);
+                        if !own.is_empty() {
+                            let mut all = (*scope.items).clone();
+                            all.extend(own);
+                            scope.items = Rc::new(all);
+                        }
                     }
                     self.scopes.push(scope);
                     s = self.scopes.len() - 1;
@@ -390,8 +398,44 @@ struct Scope {
     /// Names the file imports from `std`, `core` or `alloc` (`Command` after
     /// `use std::process::Command`, `io` after `use std::io`).
     externals: Rc<HashSet<String>>,
+    /// Names a `fn` item or a `use` inside the function's body (or an
+    /// enclosing function's) may bind, which hide a `use` at the top of the
+    /// file. Every identifier of such a `use` is taken, which can only hide
+    /// too much.
+    items: Rc<HashSet<String>>,
     /// How many inline modules (`mod tests { .. }`) hold the code.
     mod_depth: usize,
+}
+
+/// The names `fn` items and `use` declarations anywhere under a function's
+/// `body` may bind (every identifier of a `use`, path segments too).
+fn block_items(body: SyntaxNode<'_>, src: &[u8]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut stack = vec![body];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "function_item" => {
+                if let Some(name) = node.child_by_field_name("name") {
+                    out.insert(text(name, src).to_owned());
+                }
+            }
+            "use_declaration" => {
+                let mut inner = vec![node];
+                while let Some(n) = inner.pop() {
+                    if n.kind() == "identifier" {
+                        out.insert(text(n, src).to_owned());
+                    }
+                    let mut cursor = n.walk();
+                    inner.extend(n.named_children(&mut cursor));
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
+    }
+    out
 }
 
 /// A struct's generic bounds and its named fields' type nodes.
@@ -449,10 +493,15 @@ impl Cx<'_, '_> {
     /// A plain call `f()` whose `f` a `use` at the top of the file binds
     /// from a crate by its name, and no parameter or `let` of the function
     /// shadows. A `use` inside a function or an inline module is not read: it
-    /// may not be in scope at the call.
+    /// may not be in scope at the call. Nor is a call inside an inline module
+    /// (the name may be the module's own), or one whose name a `fn` item or a
+    /// `use` in the function's body may bind.
     fn imported_call(&self, f: SyntaxNode<'_>) -> Option<CallSite> {
         let written = text(f, self.src);
-        if self.scope.vars.contains_key(written) {
+        if self.scope.mod_depth > 0
+            || self.scope.vars.contains_key(written)
+            || self.scope.items.contains(written)
+        {
             return None;
         }
         let path = self.top_uses.get(written)?;
@@ -511,6 +560,7 @@ impl Cx<'_, '_> {
                     bounds,
                     vars: HashMap::new(),
                     externals: Rc::clone(&self.scope.externals),
+                    items: Rc::clone(&self.scope.items),
                     mod_depth: self.scope.mod_depth,
                 };
                 type_receiver(ty, &scope, self.file_src)
@@ -2179,6 +2229,26 @@ mod tests {
         validate();
     }
 }
+mod helpers {
+    fn create_note() {}
+    pub fn t() {
+        create_note();
+    }
+}
+fn h() {
+    fn create_note() {}
+    create_note();
+}
+fn k() {
+    use crate::other::open_store;
+    open_store();
+    fn inner() {
+        create_note();
+    }
+    {
+        fn create_note() {}
+    }
+}
 ";
         let got = sites(src);
         let imported = |p: &[&str], w: &str| Receiver::Imported {
@@ -2202,10 +2272,12 @@ mod tests {
             )),
             "{got:#?}"
         );
-        // `crate`, `super`, std, an unbound name, a shadowing `let` and a
-        // `use` inside an inline module are not: graphify links those plain
-        // calls itself, they are no function of another crate, or the `use`
-        // may not be in scope at a call.
+        // `crate`, `super`, std, an unbound name, a shadowing `let`, a `use`
+        // inside an inline module, a call inside an inline module, and a name
+        // a `fn` item or a `use` in the body (or the enclosing function's)
+        // binds are not: graphify links those plain calls itself, they are no
+        // function of another crate, or the name may be another one at the
+        // call.
         assert_eq!(
             got.iter()
                 .filter(|(_, _, r)| matches!(r, Receiver::Imported { .. }))

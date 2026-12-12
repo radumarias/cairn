@@ -586,6 +586,33 @@ fn an_alias_is_not_blocked_by_a_function_of_the_original_name() {
 }
 
 #[test]
+fn a_plain_call_of_a_re_exported_function_follows_its_resolved_import() {
+    // `core` re-exports `store::open` from its root (`pub use store::open;`),
+    // so `notes_core::open` names no function of `lib.rs`; the import that
+    // `resolve_crate_imports` moved to `store.rs` leads the call there.
+    let main = "use notes_core::open;\n\nfn main() {\n    open();\n}\n";
+    let mut s = synthetic(&["core"], main, true);
+    let store = s.roots.root_of("core").unwrap().join("src/store.rs");
+    fs::write(&store, "pub fn open() {}\n").unwrap();
+    let mut open = node("core::open", "open()", Some("core/src/store.rs"), Some(1));
+    enrich(&s.roots, std::slice::from_mut(&mut open));
+    s.nodes.push(open);
+    let inferred = calls::infer(&s.roots, &s.nodes, &s.edges);
+    assert!(
+        call(&inferred, "cli::main", "core::open").is_none(),
+        "no import into store.rs, no call: {inferred:#?}"
+    );
+    s.edges
+        .push(edge("cli::main", "core::open", "imports_from", 0.8));
+    let inferred = calls::infer(&s.roots, &s.nodes, &s.edges);
+    assert_eq!(
+        call(&inferred, "cli::main", "core::open").and_then(|e| e.score),
+        Some(0.8),
+        "{inferred:#?}"
+    );
+}
+
+#[test]
 fn a_call_into_another_repository_without_evidence_is_left_out() {
     // No package edge and no import resolved into `core`.
     let s = synthetic(&["core"], CALLS_CREATE, false);

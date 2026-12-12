@@ -311,6 +311,45 @@ fn a_renamed_dependency_resolves_through_its_package_name() {
 }
 
 #[test]
+fn a_rename_wins_over_a_package_of_the_same_name_in_the_importers_repository() {
+    // `cli` has a package `utils` of its own, and its manifest names
+    // `notes-core` `utils`: `use utils::create_note` means `core`.
+    let tmp = tempfile::tempdir().unwrap();
+    copy_repos(tmp.path());
+    let manifest = tmp.path().join("notes-cli/Cargo.toml");
+    let text = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("notes-core = {", "utils = { package = \"notes-core\",");
+    fs::write(&manifest, text).unwrap();
+    let mut doc = merged();
+    for l in doc["links"].as_array_mut().unwrap() {
+        let path = &mut l["_rust_use_module_path"];
+        if path["root"] == "notes_core" {
+            path["root"] = "utils".into();
+            path["segments"][0] = "utils".into();
+        }
+    }
+    doc["nodes"].as_array_mut().unwrap().push(json!({
+        "_origin": "ast", "ecosystem": "cargo", "file_type": "code",
+        "id": "cli::pkg_utils", "label": "utils", "local_id": "pkg_utils",
+        "norm_label": "utils", "repo": "cli", "source_file": "utils/Cargo.toml",
+        "source_location": "L1", "type": "package", "version": "0.1.0"
+    }));
+    let mut s = load(
+        &doc,
+        tmp,
+        &[("core", "notes-core", "core"), ("cli", "notes-cli", "cli")],
+    );
+    assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 3);
+    for (stub, target) in IMPORTS {
+        let (e, extra) = import_to(&s.graph, "cli::src_main", target);
+        assert_eq!(e.confidence, Confidence::Inferred);
+        assert_eq!(e.score, Some(0.8));
+        assert_eq!(extra[RESOLVED_FROM], stub);
+    }
+}
+
+#[test]
 fn a_dependency_renamed_to_another_package_does_not_cross() {
     // `notes_core` in the code names a package that is not a member.
     let mut s = notes(|t| {

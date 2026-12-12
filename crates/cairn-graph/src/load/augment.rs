@@ -120,8 +120,10 @@ impl Graph {
     /// share loses only the edges that were moved.
     ///
     /// In a system each edge is resolved in the importer's own repository
-    /// first, as above, when the root names one of its packages; `roots` is
-    /// then not read. Otherwise the edge may cross into another member:
+    /// first, as above, when the root names one of its packages (or, when
+    /// the importer's manifest renames the root, `utils = { package = ".." }`,
+    /// when that package is one of its own). Otherwise the edge may cross
+    /// into another member:
     ///
     /// - The importer's package manifest is read from disk through `roots`
     ///   (the graph's package node lists no dependencies). A dependency it
@@ -189,7 +191,21 @@ impl Graph {
                 continue;
             }
             let repo = self.repo_of(&self.graph[e.source()].id);
-            if let Some(dir) = own.get(&(repo, root)) {
+            let importer = repo.and_then(|r| {
+                self.graph[e.source()]
+                    .file
+                    .as_deref()
+                    .and_then(|f| package_of(&packages, r, f))
+            });
+            // In a system a dependency the importer renames
+            // (`utils = { package = "notes-core" }`) names that package, not
+            // a package of the root's name in its own repository.
+            let renamed = importer
+                .and_then(|p| manifests.dependencies(self, p))
+                .and_then(|d| d.get(root))
+                .map(|d| d.package.clone())
+                .filter(|p| p != root);
+            if let Some(dir) = own.get(&(repo, renamed.as_deref().unwrap_or(root))) {
                 if let Some(target) = self.resolve_path(dir, rest, &by_file, false) {
                     moves.insert(e.id(), Move::inside(target));
                 }
@@ -198,10 +214,6 @@ impl Graph {
             let Some(repo) = repo else {
                 continue;
             };
-            let importer = self.graph[e.source()]
-                .file
-                .as_deref()
-                .and_then(|f| package_of(&packages, repo, f));
             if let Some(m) = self.resolve_across(
                 repo,
                 importer,

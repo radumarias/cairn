@@ -943,6 +943,27 @@ impl<'n> Index<'n> {
             .collect()
     }
 
+    /// The free functions called `name` that `file`'s imports point at in
+    /// another repository: a function a crate re-exports
+    /// (`pub use store::open;` in its `lib.rs`), whose import
+    /// [`Receiver::Imported`] names through the crate root, once
+    /// `resolve_crate_imports` has moved that import to it.
+    fn imported_functions(&self, file: &str, name: &str) -> Vec<&'n NodeId> {
+        self.imports
+            .get(file)
+            .into_iter()
+            .flatten()
+            .filter(|(to, n)| n == name && !self.same_repo(to, file))
+            .flat_map(|(to, _)| {
+                self.functions
+                    .get(&(*to, name.to_owned()))
+                    .into_iter()
+                    .flatten()
+                    .copied()
+            })
+            .collect()
+    }
+
     /// Whether `file`'s module has a free function called `name` (not one
     /// nested in a function or an inline module, see [`Self::drop_nested`]).
     fn defines_function(&self, file: &str, name: &str) -> bool {
@@ -1022,6 +1043,9 @@ impl<'n> Index<'n> {
             }
             Receiver::Imported { path, .. } => {
                 let mut found = self.through_module(file, path, name);
+                if found.is_empty() {
+                    found = self.imported_functions(file, name);
+                }
                 found.retain(|t| self.file_of(t).is_some_and(|f| !self.same_repo(f, file)));
                 (found, CONTEXT_PATH)
             }
