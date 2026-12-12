@@ -28,7 +28,10 @@
 //!   `structured_output`.
 //! - Tools: headless mode has no approval prompt, and an action that needs one
 //!   is soft-denied, so with no allow rules in the developer's settings the
-//!   model cannot run anything. Cairn never writes those settings.
+//!   model cannot run anything; `--sandbox` adds the CLI's terminal sandbox.
+//!   There is no documented way to turn tools off, so allow rules the
+//!   developer set in `agy` apply to Cairn's calls too. Cairn never writes
+//!   those settings.
 //! - Never the API-key mode: it needs a setting plus a key in the environment,
 //!   and the runner scrubs the environment, so the CLI's own login is used.
 
@@ -51,7 +54,11 @@ pub const BIN_ENV: &str = "CAIRN_AGY_BIN";
 pub const DETECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Largest prompt (system prompt included), in bytes. It travels as one
 /// command-line argument, and Linux caps one argument at 128 KiB.
+#[cfg(not(windows))]
 pub const MAX_PROMPT_ARG_BYTES: usize = 100 * 1024;
+/// Largest prompt, in bytes. Windows caps a whole command line near 32 KiB.
+#[cfg(windows)]
+pub const MAX_PROMPT_ARG_BYTES: usize = 24 * 1024;
 /// Largest JSON schema, in bytes, for the same reason.
 pub const MAX_SCHEMA_BYTES: usize = 16 * 1024;
 /// Longest CLI text kept in an error.
@@ -135,7 +142,11 @@ impl Gemini {
         };
         match runner::run(inv).await {
             Ok(out) if out.success() => {
-                found.version = out.stdout.split_whitespace().last().map(str::to_owned);
+                found.version = out
+                    .stdout
+                    .split_whitespace()
+                    .find(|w| w.starts_with(|c: char| c.is_ascii_digit()))
+                    .map(str::to_owned);
                 found.status = Status::Ready;
                 found.detail = Some(
                     "`agy` has no sign-in check; if a call says authentication is required, run `agy` once and sign in."
@@ -234,9 +245,15 @@ impl Provider for Gemini {
 
 /// `agy` has no system-prompt flag, so the system text leads the prompt.
 fn full_prompt(req: &Request) -> String {
-    match &req.system {
+    let prompt = match &req.system {
         Some(system) => format!("{system}\n\n{}", req.prompt),
         None => req.prompt.clone(),
+    };
+    // The prompt is the value of `-p`; never let it read as a flag.
+    if prompt.starts_with('-') {
+        format!("\n{prompt}")
+    } else {
+        prompt
     }
 }
 
@@ -254,6 +271,8 @@ pub fn call_args(
         "json".into(),
         "--json-schema".into(),
         schema.into(),
+        // Documented: "run with terminal sandbox restrictions enabled".
+        "--sandbox".into(),
     ];
     if let Some(model) = model {
         args.push("--model".into());
@@ -362,16 +381,21 @@ enum Failure {
 /// and exit code 1, so the text is read, with narrow phrases, limits first.
 fn classify(text: &str) -> Failure {
     let text = text.to_ascii_lowercase();
-    if ["quota", "rate limit", "resource exhausted", "usage limit"]
-        .iter()
-        .any(|p| text.contains(p))
-    {
-        Failure::Limit
-    } else if ["authentication required", "not logged in", "sign in"]
+    if ["authentication required", "not logged in"]
         .iter()
         .any(|p| text.contains(p))
     {
         Failure::NotSignedIn
+    } else if [
+        "quota exceeded",
+        "rate limit",
+        "resource exhausted",
+        "usage limit",
+    ]
+    .iter()
+    .any(|p| text.contains(p))
+    {
+        Failure::Limit
     } else {
         Failure::Other
     }
@@ -428,18 +452,35 @@ mod tests {
                 "--output-format",
                 "json",
                 "--json-schema",
-                r#"{"type":"object"}"#
+                r#"{"type":"object"}"#,
+                "--sandbox"
             ]
         );
         let args = call_args("hi", "{}", Some("m"), Some(crate::Effort::High));
         let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap()).collect();
-        assert_eq!(args[6..], ["--model", "m", "--effort", "high"]);
+        assert_eq!(args[7..], ["--model", "m", "--effort", "high"]);
     }
 
     #[test]
     fn system_prompt_leads_the_prompt() {
         let req = Request::new("q", serde_json::json!({})).system("rules");
         assert_eq!(full_prompt(&req), "rules\n\nq");
+    }
+
+    #[test]
+    fn a_prompt_never_reads_as_a_flag() {
+        let req = Request::new("--help", serde_json::json!({}));
+        assert_eq!(full_prompt(&req), "\n--help");
+    }
+
+    #[test]
+    fn classify_checks_sign_in_first() {
+        assert_eq!(
+            classify("authentication required: check your quota exceeded page"),
+            Failure::NotSignedIn
+        );
+        assert_eq!(classify("Quota exceeded"), Failure::Limit);
+        assert_eq!(classify("model not found"), Failure::Other);
     }
 
     #[test]

@@ -400,7 +400,7 @@ adapter targets `agy` and does not look for the old `gemini` binary. Verified
 [headless](https://antigravity.google/docs/cli/headless) and
 [sign-in](https://antigravity.google/docs/install?tab=cli) pages:
 
-- Call: `agy -p <prompt> --output-format json --json-schema <schema> [--model <m>]
+- Call: `agy -p <prompt> --output-format json --json-schema <schema> --sandbox [--model <m>]
   [--effort <e>]`. `-p` takes the prompt as its value (stdin is not documented), so
   the prompt is capped near 100 KiB; a system prompt is prepended to it.
 - Output: one JSON envelope with `status` (`SUCCESS` or `ERROR`), `response`,
