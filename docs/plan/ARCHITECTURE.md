@@ -389,10 +389,19 @@ with a recorded fixture before relying on it, and must confirm the smallest
 
 ### Other adapters
 
-Codex CLI ([non-interactive mode](https://developers.openai.com/codex/noninteractive)),
+Codex CLI ([non-interactive mode](https://developers.openai.com/codex/noninteractive),
+[command reference](https://learn.chatgpt.com/docs/developer-commands?surface=cli)),
 Gemini CLI ([headless mode](https://geminicli.com/docs/cli/headless/)) and Ollama
-(local HTTP on `127.0.0.1:11434`) follow the same trait. Their flags are not yet
-verified; each adapter task starts by reading the linked page.
+(local HTTP on `127.0.0.1:11434`) follow the same trait. Only the Codex flags are
+verified so far; the other adapter tasks start by reading their linked page.
+
+Codex, verified 2026-12-12: the login check is `codex login status`, which exits 0
+when logged in. A call is `codex exec --json --ephemeral --skip-git-repo-check
+--sandbox=read-only --output-schema=<file> [--model=<m>] [-c
+model_reasoning_effort="<e>"] -` with the prompt on stdin. `--json` prints JSON
+Lines; the answer is the last `agent_message` item. Codex has no system-prompt
+flag, so the system prompt is put before the prompt. No API key variable is read
+or set; the CLI's own login is used.
 
 Tests use a `fake-agent` binary that replays recorded envelopes, so CI needs no
 agent and no account.

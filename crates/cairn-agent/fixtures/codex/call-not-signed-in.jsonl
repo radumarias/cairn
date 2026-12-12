@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"t"}
+{"type":"turn.started"}
+{"type":"error","message":"401 Unauthorized: not logged in. Run `codex login`."}
+{"type":"turn.failed","error":{"message":"401 Unauthorized: not logged in. Run `codex login`."}}
