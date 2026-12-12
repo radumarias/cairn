@@ -9,6 +9,7 @@ import {
   itemCard,
   keepMostConnected,
   moreId,
+  repoCard,
   rollUp,
   sumCounts,
   type Card,
@@ -66,6 +67,18 @@ describe("rollUp", () => {
       ["calls", 2],
     ]);
     expect(edgeLabel(ab)).toBe("imports_from 3 · calls 2");
+  });
+
+  it("marks an edge that crosses repositories, and one that is only same_type_as", () => {
+    const repo = (id: string) => (id.startsWith("x") ? "x" : "y");
+    const crosses = (l: Link) => repo(l.source) !== repo(l.target);
+    const edges = rollUp([link("x1", "y1"), link("x1", "x2"), link("x1", "y2", 1, "same_type_as")], (id) => id, crosses);
+    expect(edges.find((e) => e.target === "y1")).toMatchObject({ crossing: true });
+    expect(edges.find((e) => e.target === "y1")!.association).toBeUndefined();
+    expect(edges.find((e) => e.target === "x2")!.crossing).toBeUndefined();
+    expect(edges.find((e) => e.target === "y2")).toMatchObject({ crossing: true, association: true });
+    // The mark is only set where the level asks for it.
+    expect(rollUp([link("x1", "y1")], (id) => id)[0]!.crossing).toBeUndefined();
   });
 
   it("routes links to an alias, and drops what the alias makes a loop", () => {
@@ -206,7 +219,7 @@ describe("cards", () => {
     expect(itemCard(item({ id: "file:a.rs", level: "file", children: ["x"] }), node({ kind: "file", file: "src/a.rs" })).detail).toBe("src/a.rs");
     expect(itemCard(item({ id: "mod:src", level: "module", children: ["a", "b"], node: null }), null)).toMatchObject({ kind: "module", detail: "2 items", children: 2 });
     expect(itemCard(item({ id: "pkg", level: "repo", node: null }), null).level).toBe("package");
-    // Until the canvas learns the system level (MR10), the system and its repositories read as packages.
+    // A repository of a system has its own card (`repoCard`); the generic item card still reads it as a package.
     expect(itemCard(item({ id: "system", level: "system", node: null }), null).level).toBe("package");
   });
 
@@ -222,5 +235,20 @@ describe("cards", () => {
     ]);
     expect(a).toMatchObject({ kind: "area", level: "area", detail: "1,200 nodes in 2 parts", complexity: "complex" });
     expect(sumCounts([])).toEqual([]);
+  });
+});
+
+describe("repoCard", () => {
+  it("is a repository card: README opening as the summary, its areas as the children", () => {
+    const it: HierarchyItem = { id: "repo:core", level: "repo", label: "core", parent: "system", children: ["pkg:core"], node: null, counts: [{ category: "code", files: 3, symbols: 12 }] };
+    expect(repoCard(it, "\n\nnotes-core is the core.\nMore.", 3)).toMatchObject({
+      id: "repo:core",
+      level: "repo",
+      kind: "repository",
+      summary: "notes-core is the core.",
+      detail: "3 areas",
+      children: 3,
+    });
+    expect(repoCard(it, null, 1)).toMatchObject({ summary: null, detail: "1 area" });
   });
 });

@@ -9,6 +9,7 @@
   let { trail, onjump }: Props = $props();
 
   const LEVEL: Record<CrumbLevel, string> = {
+    system: "System",
     repo: "Repository",
     area: "Area",
     package: "Package",

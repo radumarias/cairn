@@ -18,8 +18,8 @@ export type Tool = "select" | "path";
 export type PanelTab = "info" | "files" | "tour";
 export const PANEL_TABS: readonly PanelTab[] = ["info", "files", "tour"];
 
-/** The levels of the breadcrumb, root first. */
-export type CrumbLevel = "repo" | "area" | "package" | "module" | "file" | "symbol";
+/** The levels of the breadcrumb, root first. `system` is the root of a system of repositories; `repo` is then its first step. */
+export type CrumbLevel = "system" | "repo" | "area" | "package" | "module" | "file" | "symbol";
 
 /** One step of the breadcrumb. */
 export interface Crumb {

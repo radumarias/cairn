@@ -14,22 +14,27 @@
   const lit = $derived(ui.hover !== null && (ui.hover === e.source || ui.hover === e.target));
   const dim = $derived((ui.hover !== null && !lit) || !!data.mark?.dim);
   const conf = $derived(e.confidence.toLowerCase());
-  const text = $derived(data.full ? `${edgeLabel(e)} · ${conf}` : edgeLabel(e));
+  const base = $derived(data.full ? `${edgeLabel(e)} · ${conf}` : edgeLabel(e));
+  // A link between two repositories says so; `same_type_as` has no direction.
+  const text = $derived(e.crossing ? `across repositories · ${base}` : base);
   const title = $derived(
-    `${e.relations.map((r) => `${r.relation} ${r.count} (${r.confidence.toLowerCase()})`).join(", ")}`,
+    `${e.crossing ? "Across repositories: " : ""}${e.relations.map((r) => `${r.relation} ${r.count} (${r.confidence.toLowerCase()})`).join(", ")}`,
+  );
+  const marker = $derived(
+    e.association ? undefined : lit ? "url(#cairn-arrow-lit)" : conf === "ambiguous" ? "url(#cairn-arrow-warn)" : "url(#cairn-arrow)",
   );
 </script>
 
 <BaseEdge
   {id}
   path={geo[0]}
-  class="cairn-edge {conf} {lit ? 'lit' : ''} {dim ? 'dim' : ''} {data.mark?.tone ? `tone-${data.mark.tone}` : ''}"
+  class="cairn-edge {conf} {e.crossing ? 'crossing' : ''} {e.association ? 'association' : ''} {lit ? 'lit' : ''} {dim ? 'dim' : ''} {data.mark?.tone ? `tone-${data.mark.tone}` : ''}"
   style="stroke-width: {lit ? data.width + 0.75 : data.width}px"
-  markerEnd={lit ? "url(#cairn-arrow-lit)" : conf === "ambiguous" ? "url(#cairn-arrow-warn)" : "url(#cairn-arrow)"}
+  markerEnd={marker}
   interactionWidth={0}
 />
 {#if data.label || lit}
-  <EdgeLabel x={geo[1]} y={geo[2]} class="cairn-edge-label {conf} {lit ? 'lit' : ''} {dim ? 'dim' : ''}" title={title}>
+  <EdgeLabel x={geo[1]} y={geo[2]} class="cairn-edge-label {conf} {e.crossing ? 'crossing' : ''} {lit ? 'lit' : ''} {dim ? 'dim' : ''}" title={title}>
     {text}
   </EdgeLabel>
 {/if}

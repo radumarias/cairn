@@ -6,6 +6,7 @@
   import { firstParagraph } from "./readme";
   import { startCard } from "./continue";
   import { pathHref } from "../paths/url";
+  import { crumbHash } from "../canvas/url";
 
   const repo = api.getRepo();
   // The way into the paths; with no paths or no progress service, the card is left out.
@@ -58,36 +59,63 @@
       {/if}
     {/await}
 
-    <h4>Areas</h4>
-    {#if r.areas.length}
-      <ul class="areas">
-        {#each r.areas as a (a.id)}
-          <li>
-            <a href={mapHash({ frame: null, node: null, item: a.id })}>{a.name}</a>
-            <span class="muted">{a.size} nodes</span>
-          </li>
-        {/each}
-      </ul>
+    {#if r.repos.length}
+      <!-- A system: one section per repository, its README opening and entry points. -->
+      {#each r.repos as entry (entry.item)}
+        {@const text = entry.readme ? firstParagraph(entry.readme) : ""}
+        {@const eps = pick(r, entry.entry_points)}
+        <section class="repo" aria-label="Repository {entry.name}">
+          <h4><a href={crumbHash({ id: entry.item, node: null })}>{entry.name}</a></h4>
+          {#if text}<p class="readme">{text}</p>{/if}
+          <p class="muted">{entry.areas.length} {entry.areas.length === 1 ? "area" : "areas"}</p>
+          <h5>Entry points</h5>
+          {#if eps.length}
+            <ul class="symbols">
+              {#each eps as n (n.id)}
+                <li>
+                  <a href={nodeHref(n.id)}>{n.label}</a>
+                  <span class="muted">{n.kind} in {n.file}</span>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="muted">None found.</p>
+          {/if}
+        </section>
+      {/each}
     {:else}
-      <p class="muted">No areas found.</p>
-    {/if}
-
-    {#each [["Entry points", r.entry_points], ["Top hubs", r.hubs]] as const as [title, ids] (title)}
-      <h4>{title}</h4>
-      {@const nodes = pick(r, ids)}
-      {#if nodes.length}
-        <ul class="symbols">
-          {#each nodes as n (n.id)}
+      <h4>Areas</h4>
+      {#if r.areas.length}
+        <ul class="areas">
+          {#each r.areas as a (a.id)}
             <li>
-              <a href={nodeHref(n.id)}>{n.label}</a>
-              <span class="muted">{n.kind} in {n.file}</span>
+              <a href={mapHash({ frame: null, node: null, item: a.id })}>{a.name}</a>
+              <span class="muted">{a.size} nodes</span>
             </li>
           {/each}
         </ul>
       {:else}
-        <p class="muted">None found.</p>
+        <p class="muted">No areas found.</p>
       {/if}
-    {/each}
+
+      {#each [["Entry points", r.entry_points], ["Top hubs", r.hubs]] as const as [title, ids] (title)}
+        <h4>{title}</h4>
+        {@const nodes = pick(r, ids)}
+        {#if nodes.length}
+          <ul class="symbols">
+            {#each nodes as n (n.id)}
+              <li>
+                <a href={nodeHref(n.id)}>{n.label}</a>
+                <span class="muted">{n.kind} in {n.file}</span>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="muted">None found.</p>
+        {/if}
+      {/each}
+
+    {/if}
 
     <h4>Suggested paths</h4>
     <div class="cards">
@@ -104,6 +132,8 @@
   .cards { display: flex; gap: 0.75rem; flex-wrap: wrap; }
   .card { border: 1px dashed var(--border); border-radius: 0.5rem; padding: 0.5rem 0.75rem; min-width: 12rem; }
   .readme { max-width: 70ch; }
+  .repo { margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+  h5 { margin: var(--space-2) 0 var(--space-1); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
   .plan { margin: var(--space-3) 0; }
   .go { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--accent-line); background: var(--accent-soft); border-radius: var(--radius); }
   .primary { padding: var(--space-2) var(--space-4); border-radius: var(--radius); background: var(--accent); color: var(--accent-text); text-decoration: none; font-weight: 600; }

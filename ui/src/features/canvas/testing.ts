@@ -3,6 +3,8 @@ import repoJson from "../../../../fixtures/api/getRepo.json?raw";
 import rootJson from "../../../../fixtures/api/getHierarchy.json?raw";
 import fileJson from "../../../../fixtures/api/getHierarchy.file.json?raw";
 import moduleJson from "../../../../fixtures/api/getHierarchy.module.json?raw";
+import systemRepoJson from "../../../../fixtures/api/getRepo.system.json?raw";
+import systemRootJson from "../../../../fixtures/api/getHierarchy.system.json?raw";
 import type { CanvasApi } from "./data";
 import type { HierarchyView, RepoSummary } from "./model";
 
@@ -41,3 +43,18 @@ export function fixtureApi(extra: HierarchyView[] = []): CanvasApi & { calls: st
   };
 }
 
+
+/** The system mocks: the root view and its repositories; every other item cannot be read (the canvas then draws it plain). */
+export function systemApi(): CanvasApi {
+  const repo = JSON.parse(systemRepoJson) as RepoSummary;
+  const root = JSON.parse(systemRootJson) as HierarchyView;
+  return {
+    repo: async () => repo,
+    hierarchy: async (id) => {
+      if (!id || id === root.item.id) return structuredClone(root);
+      const item = root.children.find((c) => c.id === id);
+      if (!item) throw new Error(`no view ${id}`);
+      return { item: structuredClone(item), children: [], links: [], nodes: [] };
+    },
+  };
+}

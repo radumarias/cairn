@@ -31,10 +31,10 @@
 
   /** The rows at the top of the tree for a scope; the repository root skips a lone package. */
   async function rootsFor(scope: Crumb | null): Promise<Row[]> {
-    if (!scope || scope.level === "repo") {
-      const top = await data.hierarchy();
-      const only = top.children.length === 1 ? top.children[0]! : null;
-      return only && only.level === "package" ? rowsOf(await data.hierarchy(only.id)) : rowsOf(top);
+    // In a system the repositories are the top folders; one repository opens like a lone package.
+    if (scope?.level === "repo" && inSystem) return rowsOf(await loneIn(await data.hierarchy(scope.id)));
+    if (!scope || scope.level === "system" || scope.level === "repo") {
+      return rowsOf(await loneIn(await data.hierarchy()));
     }
     if (scope.level === "area") {
       const repo = await data.repo();
@@ -48,6 +48,17 @@
     }
     return rowsOf(await data.hierarchy(scope.id));
   }
+
+  /** The root's only package, opened in its place; the view itself otherwise. */
+  async function loneIn(top: View): Promise<View> {
+    const only = top.children.length === 1 ? top.children[0]! : null;
+    return only && only.level === "package" ? data.hierarchy(only.id) : top;
+  }
+
+  /** The root of the breadcrumb is a system: its first step below it is a repository. */
+  const inSystem = $derived(ws.trail[0]?.level === "system");
+  /** The step stands for everything: the system, or the only repository. */
+  const isTop = (c: Crumb | null) => c !== null && (c.level === "system" || (c.level === "repo" && !inSystem));
 
   /** The container the tree starts from: the scope, or the folder around a file, so its neighbours show. */
   const container = $derived.by(() => {
@@ -81,7 +92,7 @@
   // Open the folders on the way to the selection.
   $effect(() => {
     const ids = ws.trail
-      .filter((c, i, all) => c.level !== "repo" && c.level !== "area" && !(c.level === "symbol" && i === all.length - 1))
+      .filter((c, i, all) => c.level !== "system" && !isTop(c) && c.level !== "area" && !(c.level === "symbol" && i === all.length - 1))
       .map((c) => c.id);
     untrack(() => ids.forEach(open));
   });
@@ -107,6 +118,7 @@
   }
 
   const ICON: Record<string, string> = {
+    repo: "M2.5 5.5L8 2.5l5.5 3v5L8 13.5l-5.5-3zM2.5 5.5L8 8.5l5.5-3M8 8.5v5",
     package: "M2.5 5.5L8 2.5l5.5 3v5L8 13.5l-5.5-3zM2.5 5.5L8 8.5l5.5-3M8 8.5v5",
     module: "M2 4.5h4l1.2 1.5H14v6.5H2z",
     file: "M4 1.8h5l3 3v9.4H4zM9 1.8v3h3",
@@ -120,10 +132,10 @@
 
 <div class="files">
   <div class="head">
-    <span class="title">{shownScope && shownScope.level !== "repo" ? shownScope.label : "Repository"}</span>
-    {#if container && container.level !== "repo"}
+    <span class="title">{shownScope && !isTop(shownScope) ? shownScope.label : inSystem ? "System" : "Repository"}</span>
+    {#if container && !isTop(container)}
       <button type="button" class="ghost small" aria-pressed={whole} onclick={() => (whole = !whole)}>
-        {whole ? `Only ${container.label}` : "Whole repository"}
+        {whole ? `Only ${container.label}` : inSystem ? "Whole system" : "Whole repository"}
       </button>
     {/if}
   </div>
@@ -216,7 +228,7 @@
   .twisty svg { width: 0.8rem; height: 0.8rem; fill: none; stroke: currentColor; stroke-width: 1.8; transition: transform 120ms var(--ease); }
   .twisty[aria-expanded="true"] svg { transform: rotate(90deg); }
   .ico { width: 0.95rem; height: 0.95rem; fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linejoin: round; flex: none; }
-  .ico.module, .ico.package { stroke: var(--accent); }
+  .ico.module, .ico.package, .ico.repo { stroke: var(--accent); }
   .kind {
     font-family: var(--mono);
     font-size: 0.625rem;

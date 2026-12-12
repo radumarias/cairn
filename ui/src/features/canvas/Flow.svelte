@@ -117,7 +117,7 @@
       placed = result;
       // Before the breadcrumb is known (a selection still resolving, or one outside the
       // hierarchy) the top is on screen: its step is the root, whose id is the level's key.
-      shownTrail = i >= 0 ? trail.slice(0, i + 1) : [{ id: src.key, level: "repo", label: src.title, node: null }];
+      shownTrail = i >= 0 ? trail.slice(0, i + 1) : [{ id: src.key, level: src.system ? "system" : "repo", label: src.title, node: null }];
       ui.near = neighbours([...lv.edges, ...lv.blocks.flatMap((b) => b.innerEdges)]);
       ui.hover = null;
       await fit(changed);
@@ -510,6 +510,8 @@
     stroke-opacity: 0.7;
     transition: stroke-opacity 160ms var(--ease), stroke 120ms var(--ease);
   }
+  /* A link between two repositories: the accent, with the confidence dash kept. */
+  .canvas :global(.cairn-edge.crossing) { stroke: var(--accent); stroke-opacity: 0.85; }
   .canvas :global(.cairn-edge.inferred) { stroke-dasharray: 7 5; }
   .canvas :global(.cairn-edge.ambiguous) { stroke-dasharray: 2 5; stroke-linecap: round; stroke: var(--warn); }
   .canvas :global(.cairn-edge.lit) { stroke: var(--accent); stroke-opacity: 1; }
@@ -534,6 +536,7 @@
   }
   /* A lit label sits above the cards (its inline z-index is the edge's, under them). */
   .canvas :global(.cairn-edge-label.lit) { color: var(--accent); border-color: var(--accent-line); z-index: 1000 !important; }
+  .canvas :global(.cairn-edge-label.crossing) { color: var(--accent); }
   .canvas :global(.cairn-edge-label.ambiguous) { color: var(--warn); }
   .canvas :global(.cairn-edge-label.dim) { opacity: 0.2; }
   .defs {

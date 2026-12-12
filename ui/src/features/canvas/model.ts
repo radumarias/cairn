@@ -10,6 +10,7 @@ export type Link = Schemas["Link"];
 export type HierarchyItem = Schemas["HierarchyItem"];
 export type HierarchyView = Schemas["HierarchyView"];
 export type RepoSummary = Schemas["RepoSummary"];
+export type RepoEntry = Schemas["RepoEntry"];
 export type Confidence = Schemas["Confidence"];
 export type Complexity = Schemas["Complexity"];
 export type CategoryCount = Schemas["CategoryCount"];
@@ -17,12 +18,12 @@ export type CategoryCount = Schemas["CategoryCount"];
 /** At most this many cards on one screen, `+N more` cards included. */
 export const MAX_CARDS = 60;
 
-/** One card: an area, a package, a module, a file or a symbol. */
+/** One card: a repository of a system, an area, a package, a module, a file or a symbol. */
 export interface Card {
   /** The hierarchy id or area id; unique on a screen. */
   id: string;
   /** The breadcrumb level a drill into this card adds. */
-  level: Exclude<CrumbLevel, "repo">;
+  level: Exclude<CrumbLevel, "system">;
   /** What the badge says: `area`, `package`, `module`, `file`, or the node kind (`function`, `struct`). */
   kind: string;
   label: string;
@@ -60,7 +61,14 @@ export interface CanvasEdge {
   confidence: Confidence;
   /** By relation name. */
   relations: RelationCount[];
+  /** Its ends are in different repositories of a system. Set only when true. */
+  crossing?: true;
+  /** Every relation in it is `same_type_as`: an association, drawn without an arrow. Set only when true. */
+  association?: true;
 }
+
+/** The relation that says two things have the same shape: it has no direction. */
+export const SAME_TYPE = "same_type_as";
 
 /** An item of a level as loaded: its card, and for a container what it holds. */
 export interface SourceItem {
@@ -78,6 +86,10 @@ export interface LevelSource {
   noun: string;
   items: SourceItem[];
   links: Link[];
+  /** The top of a system: its repositories as containers of their areas. The level's step is the system. */
+  system?: boolean;
+  /** Whether a link joins two repositories (its ends are in different ones); links of one repository are never crossing. */
+  crosses?: (link: Link) => boolean;
 }
 
 /** One top-level box: a card, or a container with cards inside. */
@@ -134,7 +146,7 @@ export function isMore(card: Pick<Card, "id" | "folded">): boolean {
  * stands for it (a folded item to its `+N more` card); links that leave or reach
  * an id with no card, and links from a card to itself, are dropped.
  */
-export function rollUp(links: readonly Link[], alias: (id: string) => string | null): CanvasEdge[] {
+export function rollUp(links: readonly Link[], alias: (id: string) => string | null, crosses?: (link: Link) => boolean): CanvasEdge[] {
   const byPair = new Map<string, CanvasEdge>();
   for (const l of links) {
     const source = alias(l.source);
@@ -146,6 +158,7 @@ export function rollUp(links: readonly Link[], alias: (id: string) => string | n
       e = { id, source, target, count: 0, confidence: l.confidence, relations: [] };
       byPair.set(id, e);
     }
+    if (crosses?.(l)) e.crossing = true;
     e.count += l.count;
     e.confidence = weakest(e.confidence, l.confidence);
     const r = e.relations.find((x) => x.relation === l.relation);
@@ -155,7 +168,10 @@ export function rollUp(links: readonly Link[], alias: (id: string) => string | n
     } else e.relations.push({ relation: l.relation, count: l.count, confidence: l.confidence });
   }
   const edges = [...byPair.values()];
-  for (const e of edges) e.relations.sort((a, b) => b.count - a.count || a.relation.localeCompare(b.relation));
+  for (const e of edges) {
+    e.relations.sort((a, b) => b.count - a.count || a.relation.localeCompare(b.relation));
+    if (e.relations.every((r) => r.relation === SAME_TYPE)) e.association = true;
+  }
   return edges;
 }
 
@@ -315,7 +331,7 @@ export function foldLevel(src: LevelSource, opts: FoldOptions = {}): Level {
     title: src.title,
     noun: src.noun,
     blocks,
-    edges: rollUp(src.links, (id) => alias.get(id) ?? null),
+    edges: rollUp(src.links, (id) => alias.get(id) ?? null, src.crosses),
     total: items.length,
     cards,
     folded: foldedTop.length > 0 || blocks.some((b) => b.inner.some(isMore)),
@@ -375,6 +391,26 @@ export function itemCard(item: HierarchyItem, node?: Node | null): Card {
     category: node ? (node.category as Category) : null,
     counts: item.counts ?? [],
     children: kids,
+  };
+}
+
+/**
+ * The card for a repository of a system: its README's opening for the summary, its
+ * areas as the children. `item` is its hierarchy item (counts); `areas` how many areas it has.
+ */
+export function repoCard(item: HierarchyItem, readme: string | null, areas: number): Card {
+  return {
+    id: item.id,
+    level: "repo",
+    kind: "repository",
+    label: item.label,
+    node: null,
+    summary: firstLine(readme),
+    detail: areas ? plural(areas, "area") : null,
+    complexity: null,
+    category: null,
+    counts: item.counts ?? [],
+    children: areas,
   };
 }
 
