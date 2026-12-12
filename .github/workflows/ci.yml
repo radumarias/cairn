@@ -67,8 +67,10 @@ jobs:
       - run: cargo test --workspace --no-fail-fast -- --include-ignored
 
   e2e:
-    # The M1 gate: the real cairn binary with the embedded UI, the real
-    # graphify, a browser, and no agent CLI.
+    # The gates: the real cairn binary with the embedded UI, the real
+    # graphify, a browser, and no agent CLI. system-gate.spec.ts (MR12) serves
+    # fixtures/repos/system-notes as a system of two repositories and checks
+    # R1 to R4 on it; its timings go to the job summary.
     name: e2e (graphify, no agent)
     runs-on: ubuntu-latest
     steps:
@@ -141,6 +143,12 @@ jobs:
           node tests/e2e/graph-summary.mjs "$repo/graphify-out/graph.json" | tee -a "$GITHUB_STEP_SUMMARY"
           # What cairn makes of it: node, edge, enrichment and area counts.
           { echo '```'; target/debug/cairn build "$repo"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Summarise the system gate's timings
+        if: always()
+        run: |
+          t=tests/e2e/test-results/system-timing.json
+          if [ ! -f "$t" ]; then echo "The system gate wrote no timings."; exit 0; fi
+          { echo '### System gate (two repositories), debug build'; echo '```json'; cat "$t"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
