@@ -301,6 +301,11 @@ fn system_lines(system: &System, graphify: Option<&str>, text: &mut String) {
         Merged::Outdated => {
             "  [warn] merged graph is out of date; `cairn build` merges the graphs again".into()
         }
+        Merged::Unknown => {
+            "  [info] merged graph found; whether it is current depends on the graphify \
+             that merges, and none is usable"
+                .into()
+        }
     });
 }
 
@@ -312,6 +317,8 @@ enum Merged {
     Current,
     Missing,
     Outdated,
+    /// No usable graphify to compare the record with.
+    Unknown,
 }
 
 /// Current when the merged graph exists and its record (`inputs.json`) names
@@ -322,6 +329,9 @@ fn merged_state(system: &System, members: &[&Member], graphify: Option<&str>) ->
     if !derived.join(merge::MERGED_GRAPH).is_file() {
         return Merged::Missing;
     }
+    let Some(graphify) = graphify else {
+        return Merged::Unknown;
+    };
     let Some(inputs) = std::fs::read(derived.join(merge::INPUTS))
         .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
@@ -334,7 +344,7 @@ fn merged_state(system: &System, members: &[&Member], graphify: Option<&str>) ->
         .unwrap_or_default();
     let same_names =
         names.len() == members.len() && members.iter().all(|m| names.contains(&m.name.as_str()));
-    let same_graphify = graphify.is_some() && inputs["graphify_version"].as_str() == graphify;
+    let same_graphify = inputs["graphify_version"].as_str() == Some(graphify);
     // The staged copy sits under the declared name, as the merge leaves it.
     let staged = |name: &str| {
         derived

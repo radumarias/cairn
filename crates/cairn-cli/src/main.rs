@@ -22,6 +22,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 ///
 /// Exit codes: 0 success; 1 the command failed; 2 usage error;
 /// 3 graphify missing or unsupported (also `doctor` when graphify is not usable).
+///
+/// Every command that takes a repository also takes a directory whose
+/// `.cairn/config.toml` declares a system (`[system]` with two or more
+/// `[[system.repos]]`): the repositories are then built, merged and served as one map.
 #[derive(Parser, Debug)]
 #[command(name = "cairn", version)]
 struct Cli {
@@ -36,22 +40,25 @@ enum Command {
     /// Prints what is found and exits non-zero (3) when something required,
     /// graphify, is missing or unsupported. A missing or stale graph is only a warning.
     Doctor {
-        /// Repository to check. Without it, only the machine is checked, plus `.`
-        /// when it holds graphify's output or `.cairn/`.
+        /// Repository (or system directory) to check. Without it, only the machine
+        /// is checked, plus `.` when it holds graphify's output or `.cairn/`. For a
+        /// system: one line per repository and whether the merged graph is current.
         path: Option<PathBuf>,
     },
     /// Build the graph, enrich it and print counts.
     ///
     /// Reuses an existing graph (graphify update); extracts only when there is none.
-    /// Prints nodes, edges, enriched coverage and areas.
+    /// Prints nodes, edges, enriched coverage and areas. For a system: each
+    /// repository's name and directory first, then its graph is made current,
+    /// the graphs are merged, and the counts are printed per repository.
     Build {
-        /// Repository to build.
+        /// Repository (or system directory) to build.
         #[arg(default_value = ".")]
         path: PathBuf,
     },
     /// Build if needed, then serve the UI on localhost.
     Serve {
-        /// Repository to serve.
+        /// Repository (or system directory) to serve.
         #[arg(default_value = ".")]
         path: PathBuf,
         /// Port to listen on (default: a free port, or `[serve] port` in .cairn/config.toml).
@@ -71,7 +78,7 @@ enum Command {
     /// already in the bundle are kept. If no domain view is kept for this graph,
     /// the local agent is asked to build one; with no agent it is left out.
     Bake {
-        /// Repository to bake.
+        /// Repository (or system directory) to bake.
         #[arg(default_value = ".")]
         path: PathBuf,
         /// First ask the local agent for the missing lesson of every plan step
