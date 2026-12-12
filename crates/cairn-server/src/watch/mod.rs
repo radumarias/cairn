@@ -204,10 +204,10 @@ async fn run(
     };
     let mut files: BTreeSet<String> = BTreeSet::new();
     let mut touched: BTreeSet<usize> = BTreeSet::new();
-    // The members of a refresh that failed. Their graphs may still be old on
-    // disk, so they are refreshed again with the next change, wherever it
-    // is: otherwise a change elsewhere would merge their old graphs and
-    // report success.
+    // The members whose graphify run failed or did not happen in a refresh
+    // that failed. Their graphs may still be old on disk, so they run again
+    // with the next change, wherever it is: otherwise a change elsewhere
+    // would merge their old graphs and report success.
     let mut retry: BTreeSet<usize> = BTreeSet::new();
     while let Some(first) = rx.recv().await {
         let Some((i, f)) = accept(first) else {
@@ -228,13 +228,12 @@ async fn run(
         let changed_files: Vec<String> = std::mem::take(&mut files).into_iter().collect();
         touched.append(&mut retry);
         let changed_members: Vec<usize> = std::mem::take(&mut touched).into_iter().collect();
-        let attempted = changed_members.clone();
         let events = state.events();
         let _ = events.send(Event::UpdateStarted {
             files: changed_files,
         });
 
-        let (st, eng, members, timeout) = (
+        let (st, eng, watched, timeout) = (
             state.clone(),
             Arc::clone(&engine),
             Arc::clone(&members),
@@ -243,11 +242,16 @@ async fn run(
         let result = tokio::task::spawn_blocking(move || {
             let names: Vec<&str> = changed_members
                 .iter()
-                .filter_map(|&i| members[i].name.as_deref())
+                .filter_map(|&i| watched[i].name.as_deref())
                 .collect();
             if names.is_empty() {
-                let m = &members[0];
-                refresh(&st, &eng, &m.root, &m.out_dir, timeout)
+                let m = &watched[0];
+                refresh(&st, &eng, &m.root, &m.out_dir, timeout).map_err(|message| {
+                    system::Failure {
+                        message,
+                        stale: Vec::new(),
+                    }
+                })
             } else {
                 system::refresh(&st, &eng, &names, timeout)
             }
@@ -255,14 +259,19 @@ async fn run(
         .await;
         let event = match result {
             Ok(Ok(changed)) => Event::GraphUpdated { changed },
-            Ok(Err(message)) => Event::UpdateFailed { message },
+            Ok(Err(failure)) => {
+                retry.extend(members.iter().enumerate().filter_map(|(i, m)| {
+                    let name = m.name.as_ref()?;
+                    failure.stale.contains(name).then_some(i)
+                }));
+                Event::UpdateFailed {
+                    message: failure.message,
+                }
+            }
             Err(e) => Event::UpdateFailed {
                 message: format!("the update task failed: {e}"),
             },
         };
-        if matches!(event, Event::UpdateFailed { .. }) {
-            retry.extend(attempted);
-        }
         let _ = events.send(event);
     }
 }

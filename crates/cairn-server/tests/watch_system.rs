@@ -91,9 +91,10 @@ fn next_merged() -> Value {
 async fn start(debounce_ms: u64, fail: Option<&str>) -> Bench {
     let sys = multi::notes();
     let bin = TempDir::new().unwrap();
-    if let Some(flag) = fail {
-        fs::write(bin.path().join(flag), "").unwrap();
-    }
+    // Outside the watched roots. Until the test starts, a merge writes the
+    // served graph again.
+    let next = bin.path().join("next-merged.json");
+    fs::write(&next, multi::notes_merged_graph().to_string()).unwrap();
     let engine = Engine {
         bin: multi::write_script(bin.path(), "graphify", FAKE),
         version: Version(0, 9, 128),
@@ -113,17 +114,24 @@ async fn start(debounce_ms: u64, fail: Option<&str>) -> Bench {
         _watch: watch,
     };
     // FSEvents on macOS can report the fixture's copy, made just before the
-    // watcher started. Let any such refresh run out (with no next merged
-    // graph it fails and the served graph stays), then forget it.
+    // watcher started. Let any such refresh run out (it succeeds and serves
+    // the same graph, so no member is left to run again), then forget it.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    while let Ok(Ok(_)) = tokio::time::timeout(Duration::from_millis(500), b.rx.recv()).await {}
+    loop {
+        match tokio::time::timeout(Duration::from_millis(500), b.rx.recv()).await {
+            Ok(Ok(Event::UpdateStarted { .. })) => {
+                let done = b.next().await;
+                assert!(matches!(done, Event::GraphUpdated { .. }), "{done:?}");
+            }
+            Ok(Ok(_)) => {}
+            _ => break,
+        }
+    }
     let _ = fs::remove_file(b.bin.path().join("calls.log"));
-    // Outside the watched roots.
-    fs::write(
-        b.bin.path().join("next-merged.json"),
-        next_merged().to_string(),
-    )
-    .unwrap();
+    fs::write(&next, next_merged().to_string()).unwrap();
+    if let Some(flag) = fail {
+        fs::write(b.bin.path().join(flag), "").unwrap();
+    }
     b
 }
 

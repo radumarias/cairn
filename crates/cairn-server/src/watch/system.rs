@@ -24,48 +24,64 @@ use cairn_graph::load::{SourceRoots, SystemMember, load_system_graph};
 
 use crate::state::{AppState, Snapshot};
 
+/// Why a refresh of a system failed.
+#[derive(Debug)]
+pub(super) struct Failure {
+    /// The `UpdateFailed` message: it names the repository and carries no
+    /// directory path (a member's directory reads as its name, the system's
+    /// as `<system>`).
+    pub(super) message: String,
+    /// The members whose graph may not be current on disk: graphify failed
+    /// for them, or did not run. A failed merge or load needs no member run
+    /// again: the next refresh merges every graph that differs from its
+    /// staged copy.
+    pub(super) stale: Vec<String>,
+}
+
 /// Brings the members named in `changed` (sorted, at least one) up to date,
 /// merges, loads, swaps the snapshot and returns the merged ids of the nodes
 /// that were added, changed or removed.
-///
-/// An error names the repository and carries no directory path: every
-/// member's directory reads as its name, the system's as `<system>`.
 pub(super) fn refresh(
     state: &AppState,
     engine: &Engine,
     changed: &[&str],
     timeout: Duration,
-) -> Result<Vec<NodeId>, String> {
+) -> Result<Vec<NodeId>, Failure> {
     let old = state.snapshot();
     let home = state.repo_root().to_path_buf();
     let hide = Hide::new(&old, &home, engine);
-    let fail = |names: &[&str], e: &dyn std::fmt::Display| hide.message(names, &e.to_string());
-    let fail_with = |names: &[&str], e: &Error| hide.message(names, &said(e));
+    let failure = |names: &[&str], text: &str, stale: &[&str]| Failure {
+        message: hide.message(names, text),
+        stale: stale.iter().map(|s| (*s).to_owned()).collect(),
+    };
     let Some((last, first)) = changed.split_last() else {
         return Ok(Vec::new());
     };
 
     preflight(old.roots(), std::env::var_os(engine::OUT_ENV).as_deref())
-        .map_err(|e| fail(changed, &e))?;
-    let mut failed: Vec<String> = Vec::new();
+        .map_err(|e| failure(changed, &e, changed))?;
+    let mut failed: Vec<(String, &str)> = Vec::new();
     for &name in first {
         let Some(root) = old.roots().root_of(name) else {
-            failed.push(fail(&[name], &"it is not a repository of this system"));
             continue;
         };
         if let Err(e) = engine::ensure_graph(engine, root, timeout) {
-            failed.push(fail_with(&[name], &e));
+            failed.push((hide.message(&[name], &said(&e)), name));
         }
     }
     if !failed.is_empty() {
         // No merge: bring the last one's graph up to date as well, so the
-        // next refresh finds every changed graph current.
+        // next refresh finds every graph that ran current.
         if let Some(root) = old.roots().root_of(last)
             && let Err(e) = engine::ensure_graph(engine, root, timeout)
         {
-            failed.push(fail_with(&[last], &e));
+            failed.push((hide.message(&[last], &said(&e)), last));
         }
-        return Err(failed.join("; "));
+        let message: Vec<&str> = failed.iter().map(|(m, _)| m.as_str()).collect();
+        return Err(Failure {
+            message: message.join("; "),
+            stale: failed.iter().map(|(_, n)| (*n).to_owned()).collect(),
+        });
     }
     let system = System {
         home: home.clone(),
@@ -81,8 +97,9 @@ pub(super) fn refresh(
             })
             .collect(),
     };
+    // A failure here may be graphify's for `last`: it runs again next time.
     let merged = engine::refresh_member(engine, &system, last, timeout)
-        .map_err(|e| fail_with(changed, &e))?;
+        .map_err(|e| failure(changed, &said(&e), &[last]))?;
 
     let loaded: Vec<SystemMember> = merged
         .members
@@ -92,7 +109,8 @@ pub(super) fn refresh(
             out_dir: m.out_dir.clone(),
         })
         .collect();
-    let graph = load_system_graph(&merged.graph, &loaded).map_err(|e| fail_with(changed, &e))?;
+    let graph =
+        load_system_graph(&merged.graph, &loaded).map_err(|e| failure(changed, &said(&e), &[]))?;
     let roots = SourceRoots::system(
         merged
             .members
@@ -100,21 +118,32 @@ pub(super) fn refresh(
             .map(|m| (m.name.clone(), m.root.clone())),
     );
     let label = old.hierarchy().root().label.clone();
-    let new =
-        Snapshot::build_system(&home, &label, roots, graph).map_err(|e| fail_with(changed, &e))?;
+    let new = Snapshot::build_system(&home, &label, roots, graph)
+        .map_err(|e| failure(changed, &said(&e), &[]))?;
     let ids = super::diff(&old, &new);
     state.replace_snapshot(new);
     Ok(ids)
 }
 
-/// What an error says, without the "internal error: " its display adds, so
-/// that a message the engine already began with the repository's name keeps
-/// it at the front.
+/// What an error says, with the repository first when the engine named one:
+/// `repository `core`: invalid graph: ...`, not `invalid graph: repository
+/// `core`: ...`. An internal error's "internal error: " is dropped.
 fn said(e: &Error) -> String {
-    match e {
-        Error::Internal(m) => m.clone(),
+    let text = match e {
+        Error::Internal(m) => return m.clone(),
         other => other.to_string(),
+    };
+    if let Some((kind, rest)) = text.split_once(": ")
+        && names_a_repository(rest)
+        && let Some((who, what)) = rest.split_once("`: ")
+    {
+        return format!("{who}`: {kind}: {what}");
     }
+    text
+}
+
+fn names_a_repository(text: &str) -> bool {
+    text.starts_with("repository `") || text.starts_with("repositories `")
 }
 
 /// What `engine::merge` checks before graphify writes in a member: a
@@ -208,7 +237,7 @@ impl Hide {
 
     /// `repository `<name>`: <text>`, unless the text already names one.
     fn message(&self, names: &[&str], text: &str) -> String {
-        let text = if text.starts_with("repository `") {
+        let text = if names_a_repository(text) {
             text.to_owned()
         } else {
             let list: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
@@ -269,6 +298,11 @@ fn forms(path: &Path) -> Vec<String> {
     for p in paths {
         let s = p.to_string_lossy().into_owned();
         let s = s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s);
+        // `TMPDIR` ends with a separator on macOS; the path is the same.
+        let s = match s.trim_end_matches(['/', '\\']) {
+            "" => s,
+            trimmed => trimmed.to_owned(),
+        };
         out.push(s.replace('\\', "/"));
         out.push(s);
     }
@@ -310,6 +344,25 @@ mod tests {
                 "no /w/home/cli. Also /w/home/cli-old and /x/w/home/cli"
             ),
             "repository `cli`: no cli. Also <system>/cli-old and /x/w/home/cli"
+        );
+    }
+
+    #[test]
+    fn the_repository_comes_first_and_a_trailing_separator_is_no_part_of_a_path() {
+        let hide = Hide { swaps: vec![] };
+        let bad = Error::InvalidGraph("repository `core`: bad".into());
+        assert_eq!(
+            hide.message(&["cli"], &said(&bad)),
+            "repository `core`: invalid graph: bad"
+        );
+        let shared = "repositories `a` and `b` share one directory";
+        assert_eq!(hide.message(&["cli"], shared), shared);
+        let dir = tempfile::tempdir().unwrap();
+        let with_slash = format!("{}/", dir.path().display());
+        assert!(
+            forms(Path::new(&with_slash))
+                .iter()
+                .all(|f| !f.ends_with('/'))
         );
     }
 
