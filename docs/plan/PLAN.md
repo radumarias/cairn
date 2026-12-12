@@ -451,7 +451,7 @@ Gate tasks record their outcome here.
 | M2 Paths and progress | T27 | pass with notes ([#130](https://github.com/radumarias/cairn/pull/130), [review](#m2-gate-review)) | 2026-12-11 |
 | M3 Narration and Ask via local agents | T40 | pass with notes; manual run with Claude Code pending ([#136](https://github.com/radumarias/cairn/pull/136), [review](#m3-gate-review)) | 2026-12-11 |
 | M4 Reach: team features ([#45](https://github.com/radumarias/cairn/issues/45)) | [TM7](https://github.com/radumarias/cairn/issues/170) | pass with notes ([#186](https://github.com/radumarias/cairn/pull/186), [review](#teams-gate-review)) | 2026-12-11 |
-| M4 Reach: several repositories ([#43](https://github.com/radumarias/cairn/issues/43)) | [MR12](https://github.com/radumarias/cairn/issues/152) | pass with notes ([#PRNUM](https://github.com/radumarias/cairn/pull/PRNUM), [review](#system-gate-review)) | 2026-12-12 |
+| M4 Reach: several repositories ([#43](https://github.com/radumarias/cairn/issues/43)) | [MR12](https://github.com/radumarias/cairn/issues/152) | pass with notes ([#230](https://github.com/radumarias/cairn/pull/230), [review](#system-gate-review)) | 2026-12-12 |
 | UX explorer workspace | [#86](https://github.com/radumarias/cairn/issues/86) (UX11) | pass with notes ([#111](https://github.com/radumarias/cairn/pull/111), [review](#ux-gate-review)) | 2026-12-09 |
 
 ### M1 gate review
@@ -766,7 +766,7 @@ The spec passes with the real graphify 0.9.128 and with the stand-in
 ### System gate review
 
 Reviewed on 2026-12-12 at `claude-opus-5-5`, effort high, on
-[#PRNUM](https://github.com/radumarias/cairn/pull/PRNUM), against R1 to R5 and the
+[#230](https://github.com/radumarias/cairn/pull/230), against R1 to R5 and the
 outcome of [MR12](https://github.com/radumarias/cairn/issues/152). Result: **pass
 with notes**. No hard requirement is violated, and the two-repository system works
 end to end with the real graphify and no agent. At the size the owner agreed
