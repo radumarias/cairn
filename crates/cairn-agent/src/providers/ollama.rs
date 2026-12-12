@@ -17,7 +17,6 @@
 //! - Effort and the repository are ignored: nothing runs in a directory.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -35,6 +34,8 @@ pub const NAME: &str = "Ollama";
 pub const ADDR_ENV: &str = "CAIRN_OLLAMA_ADDR";
 /// Default server address.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:11434";
+/// Largest context window Cairn asks Ollama for, in tokens.
+pub const MAX_NUM_CTX: usize = 131_072;
 /// Time allowed for listing models.
 pub const DETECT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -45,34 +46,38 @@ pub fn provider() -> Box<dyn Provider> {
         Ok(v) => Ollama::at(&v),
         Err(_) => Ollama::at(DEFAULT_ADDR),
     };
-    Box::new(addr.unwrap_or_else(|e| Ollama {
-        addr: Err(e),
-        gate: Arc::default(),
-    }))
+    Box::new(addr.unwrap_or_else(|e| Ollama { addr: Err(e) }))
+}
+
+/// Calls to Ollama run one at a time across the process.
+static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Why an Ollama address was refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AddrError {
+    /// Not an IP address and port.
+    #[error("the Ollama address must be an IP address and port")]
+    NotIpPort,
+    /// An address that is not on this machine.
+    #[error("Cairn only talks to Ollama on a loopback address")]
+    NotLoopback,
 }
 
 /// The Ollama provider. Calls run one at a time.
 #[derive(Debug, Clone)]
 pub struct Ollama {
-    addr: Result<SocketAddr, String>,
-    gate: Arc<tokio::sync::Mutex<()>>,
+    addr: Result<SocketAddr, AddrError>,
 }
 
 impl Ollama {
     /// A provider at `addr`, an `ip:port` whose IP is a loopback address.
     /// Host names are refused so that no lookup can lead off the machine.
-    pub fn at(addr: &str) -> Result<Self, String> {
-        let sock: SocketAddr = addr
-            .trim()
-            .parse()
-            .map_err(|_| "the Ollama address must be an IP address and port".to_string())?;
+    pub fn at(addr: &str) -> Result<Self, AddrError> {
+        let sock: SocketAddr = addr.trim().parse().map_err(|_| AddrError::NotIpPort)?;
         if !is_loopback(sock.ip()) {
-            return Err("Cairn only talks to Ollama on a loopback address".to_string());
+            return Err(AddrError::NotLoopback);
         }
-        Ok(Ollama {
-            addr: Ok(sock),
-            gate: Arc::default(),
-        })
+        Ok(Ollama { addr: Ok(sock) })
     }
 }
 
@@ -126,21 +131,21 @@ fn exchange(
     }
     .map_err(classify)?;
     let status = resp.status().as_u16();
-    let text = resp
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| HttpError::Other(e.to_string()))?;
+    let text = resp.body_mut().read_to_string().map_err(classify)?;
     let value = serde_json::from_str(&text).unwrap_or(Value::Null);
     Ok((status, value))
 }
 
-/// Names from a `/api/tags` body.
+/// Chat-capable names from a `/api/tags` body: embedding-only models are
+/// left out.
 fn model_names(v: &Value) -> Vec<String> {
     v["models"]
         .as_array()
         .map(|a| {
             a.iter()
-                .filter_map(|m| m["name"].as_str().map(str::to_string))
+                .filter_map(|m| m["name"].as_str())
+                .filter(|n| !n.to_lowercase().contains("embed"))
+                .map(str::to_string)
                 .collect()
         })
         .unwrap_or_default()
@@ -167,7 +172,7 @@ fn check_schema(schema: &Value, v: &Value) -> Result<(), AgentError> {
         Some("array") => v.is_array(),
         Some("string") => v.is_string(),
         Some("number") => v.is_number(),
-        Some("integer") => v.is_i64() || v.is_u64(),
+        Some("integer") => v.is_i64() || v.is_u64() || v.as_f64().is_some_and(|f| f.fract() == 0.0),
         Some("boolean") => v.is_boolean(),
         _ => true,
     };
@@ -198,7 +203,7 @@ impl Provider for Ollama {
             let d = |s| Detection::new(ID, NAME, s);
             let addr = match &self.addr {
                 Ok(a) => *a,
-                Err(m) => return d(Status::Error).with_detail(m.clone()),
+                Err(m) => return d(Status::Error).with_detail(m.to_string()),
             };
             let res = blocking(move || exchange(addr, "/api/tags", None, DETECT_TIMEOUT)).await;
             match res {
@@ -212,8 +217,9 @@ impl Provider for Ollama {
                 Ok(Ok((200, v))) => {
                     let names = model_names(&v);
                     if names.is_empty() {
-                        d(Status::Error)
-                            .with_detail("Ollama has no model installed; run `ollama pull <model>`")
+                        d(Status::Error).with_detail(
+                            "Ollama has no chat model installed; run `ollama pull <model>`",
+                        )
                     } else {
                         d(Status::Ready)
                     }
@@ -227,18 +233,29 @@ impl Provider for Ollama {
 
     fn complete(&self, req: Request) -> BoxFuture<'_, Result<Response, AgentError>> {
         Box::pin(async move {
-            let addr = self.addr.clone().map_err(|message| AgentError::Io {
+            let addr = self.addr.clone().map_err(|e| AgentError::Io {
                 provider: ID,
-                message,
+                message: e.to_string(),
             })?;
-            if req.prompt.len() > MAX_PROMPT_BYTES {
+            let bytes = req.prompt.len() + req.system.as_ref().map_or(0, String::len);
+            if bytes > MAX_PROMPT_BYTES {
                 return Err(AgentError::InputTooLarge {
                     provider: ID,
-                    bytes: req.prompt.len(),
+                    bytes,
                     limit: MAX_PROMPT_BYTES,
                 });
             }
-            let _turn = self.gate.lock().await;
+            // Ollama cuts a prompt that exceeds `num_ctx` without an error, so
+            // ask for a window that holds it (about 3 bytes a token).
+            let num_ctx = (bytes / 3 + 2048).max(4096);
+            if num_ctx > MAX_NUM_CTX {
+                return Err(AgentError::InputTooLarge {
+                    provider: ID,
+                    bytes,
+                    limit: (MAX_NUM_CTX - 2048) * 3,
+                });
+            }
+            let _turn = GATE.lock().await;
             let io = |message: String| AgentError::Io {
                 provider: ID,
                 message,
@@ -284,6 +301,7 @@ impl Provider for Ollama {
                 "messages": messages,
                 "stream": false,
                 "format": req.schema,
+                "options": {"num_ctx": num_ctx},
             });
             let timeout = req.timeout;
             let (code, v) = blocking(move || exchange(addr, "/api/chat", Some(&body), timeout))
@@ -318,7 +336,7 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
@@ -410,8 +428,7 @@ mod tests {
     #[tokio::test]
     async fn non_loopback_provider_never_connects() {
         let p = Ollama {
-            addr: Ollama::at("10.0.0.5:11434").map(|o| o.addr.unwrap()),
-            gate: Arc::default(),
+            addr: Err(Ollama::at("10.0.0.5:11434").unwrap_err()),
         };
         assert_eq!(p.detect().await.status, Status::Error);
         let r = p.complete(Request::new("hi", schema())).await;
@@ -421,6 +438,14 @@ mod tests {
     #[tokio::test]
     async fn detect_ready_with_a_model() {
         let (addr, _) = stub(vec![("/api/tags", 200, tags(&["m1", "m2"]))]);
+        assert_eq!(at(addr).detect().await.status, Status::Ready);
+    }
+
+    #[tokio::test]
+    async fn embedding_only_models_do_not_count() {
+        let (addr, _) = stub(vec![("/api/tags", 200, tags(&["nomic-embed-text:latest"]))]);
+        assert_eq!(at(addr).detect().await.status, Status::Error);
+        let (addr, _) = stub(vec![("/api/tags", 200, tags(&["nomic-embed-text", "m1"]))]);
         assert_eq!(at(addr).detect().await.status, Status::Ready);
     }
 
@@ -463,6 +488,7 @@ mod tests {
         let b: Value = serde_json::from_str(body).unwrap();
         assert_eq!(b["model"], "m1");
         assert_eq!(b["stream"], false);
+        assert_eq!(b["options"]["num_ctx"], 4096);
         assert_eq!(b["format"], schema());
         assert_eq!(b["messages"][0], json!({"role":"system","content":"sys"}));
         assert_eq!(
