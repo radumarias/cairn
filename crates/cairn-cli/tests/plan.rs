@@ -5,14 +5,15 @@
 
 use std::path::{Path, PathBuf};
 
-use assert_cmd::Command;
 #[cfg(unix)]
 use std::os::unix::fs::symlink as symlink_dir;
 // Windows: creating a link needs Developer Mode or an administrator, which
 // CI runners have.
-use cairn_core::GRAPHIFY_INSTALL_COMMAND;
 #[cfg(windows)]
 use std::os::windows::fs::symlink_dir;
+
+use assert_cmd::Command;
+use cairn_core::GRAPHIFY_INSTALL_COMMAND;
 use tempfile::TempDir;
 
 fn fixtures() -> PathBuf {
@@ -250,7 +251,8 @@ fn escape_characters_are_not_printed() {
     assert_eq!(o.status.code(), Some(1));
     assert!(!text.contains('\u{1b}'), "{text:?}");
     assert!(text.contains("\\u{1b}"), "{text}");
-    // bake prints the file name; check its line.
+    // bake prints the file name; check its line. (On Windows there is no
+    // such file, so this checks only that bake runs.)
     let o = fx.cairn(&["bake"]);
     assert_eq!(o.status.code(), Some(0), "{}", out(&o));
     assert!(!out(&o).contains('\u{1b}'), "{:?}", out(&o));

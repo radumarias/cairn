@@ -223,7 +223,8 @@ esac"#;
         let pid = std::fs::read_to_string(repo.path().join("pid.txt")).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         // A killed process nobody reaped is a zombie ("Z"); that counts as dead.
-        // Only Linux has /proc; on Windows proc.rs's own test checks the pids.
+        // Only Linux has /proc, so elsewhere this checks the timeout alone; on
+        // Windows proc.rs's own test checks the pids.
         let alive = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()))
             .is_ok_and(|stat| !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'));
         assert!(!alive, "grandchild {pid} survived");

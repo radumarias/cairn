@@ -184,16 +184,21 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
                 Err(_) => std::future::pending::<()>().await,
             }
         };
-        // Windows: Ctrl-Break, the console's other stop key, does the same.
-        // A closed console or a shutdown needs nothing here: the job object
-        // each agent call runs in dies with Cairn.
+        // Windows: Ctrl-Break, a closed console and a system shutdown do the
+        // same, as far as Windows leaves time for it. Whatever is cut short,
+        // the job object each agent call runs in dies with Cairn.
         #[cfg(windows)]
         let sigterm = async {
-            match tokio::signal::windows::ctrl_break() {
-                Ok(mut s) => {
-                    s.recv().await;
-                }
-                Err(_) => std::future::pending::<()>().await,
+            use tokio::signal::windows::{ctrl_break, ctrl_close, ctrl_shutdown};
+            let (Ok(mut brk), Ok(mut close), Ok(mut down)) =
+                (ctrl_break(), ctrl_close(), ctrl_shutdown())
+            else {
+                return std::future::pending::<()>().await;
+            };
+            tokio::select! {
+                _ = brk.recv() => {}
+                _ = close.recv() => {}
+                _ = down.recv() => {}
             }
         };
         #[cfg(not(any(unix, windows)))]

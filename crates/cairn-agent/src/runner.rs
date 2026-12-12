@@ -329,9 +329,13 @@ pub async fn run(inv: Invocation) -> Result<Output, RunError> {
         _ => RunError::Io(e),
     })?;
     // On error the suspended child is dropped, and `kill_on_drop` ends it.
+    // Windows: the guard holds the job's own id, never the pid, which is free
+    // for reuse once the child has been waited for.
     #[cfg(windows)]
-    contain(&child).map_err(RunError::Io)?;
-    let guard = GroupGuard::new(child.id());
+    let group = Some(contain(&child).map_err(RunError::Io)?);
+    #[cfg(not(windows))]
+    let group = child.id();
+    let guard = GroupGuard::new(group);
     if let Some(mut pipe) = child.stdin.take() {
         let input = inv.stdin;
         tokio::spawn(async move {
@@ -347,8 +351,8 @@ pub async fn run(inv: Invocation) -> Result<Output, RunError> {
         if let Some(pid) = child.id() {
             leader_exited(pid).await.map_err(RunError::Io)?;
         }
-        // Windows: the job is held by handle, so no id can be reused; wait
-        // for the child, then end what it left in the job.
+        // Windows: the guard names the job by its own id, not the pid, so
+        // waiting is safe; then end what the child left in the job.
         #[cfg(windows)]
         child.wait().await.map_err(RunError::Io)?;
         // The child has exited but is not reaped yet, so its process group id
@@ -498,30 +502,32 @@ fn kill_group(pgid: u32) {
     }
 }
 
-/// Job objects of calls still running, by the pid of the child that started
-/// each. A job is removed when it is terminated, so no pid outlives its job.
+/// Job objects of calls still running, by an id of their own (see
+/// [`contain`]). A job is removed when it is terminated.
 #[cfg(windows)]
 static JOBS: std::sync::Mutex<Vec<(u32, crate::job::Job)>> = std::sync::Mutex::new(Vec::new());
 
-/// Puts the suspended `child` in a new job object, then lets it run.
+/// Puts the suspended `child` in a new job object, lets it run, and returns
+/// the job's id: a counter, unique while any call could still be running.
 #[cfg(windows)]
-fn contain(child: &tokio::process::Child) -> std::io::Result<()> {
+fn contain(child: &tokio::process::Child) -> std::io::Result<u32> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(2);
     let (Some(pid), Some(handle)) = (child.id(), child.raw_handle()) else {
         return Err(std::io::Error::other("the agent exited before it started"));
     };
     let job = crate::job::Job::contain(handle, pid)?;
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     JOBS.lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push((pid, job));
-    Ok(())
+        .push((id, job));
+    Ok(id)
 }
 
-/// Terminates the job of the child whose pid is `pid`: the child and every
-/// process it started.
+/// Terminates the job with this id: the child and every process it started.
 #[cfg(windows)]
-fn kill_group(pid: u32) {
+fn kill_group(id: u32) {
     let mut jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(i) = jobs.iter().position(|(p, _)| *p == pid) {
+    if let Some(i) = jobs.iter().position(|(j, _)| *j == id) {
         let (_, job) = jobs.swap_remove(i);
         drop(jobs);
         job.terminate();
