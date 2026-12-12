@@ -389,10 +389,27 @@ with a recorded fixture before relying on it, and must confirm the smallest
 
 ### Other adapters
 
-Codex CLI ([non-interactive mode](https://developers.openai.com/codex/noninteractive)),
-Gemini CLI ([headless mode](https://geminicli.com/docs/cli/headless/)) and Ollama
-(local HTTP on `127.0.0.1:11434`) follow the same trait. Their flags are not yet
-verified; each adapter task starts by reading the linked page.
+Codex CLI ([non-interactive mode](https://developers.openai.com/codex/noninteractive))
+and Ollama (local HTTP on `127.0.0.1:11434`) follow the same trait; their flags are
+not yet verified, and each adapter task starts by reading the linked page.
+
+The `gemini` provider id is the Antigravity CLI (`agy`). Google replaced Gemini CLI
+with it on 2026-06-18 ([notice](https://geminicli.com/docs/cli/headless/)), so the
+adapter targets `agy` and does not look for the old `gemini` binary. Verified
+2026-12-12 against the [CLI](https://antigravity.google/docs/cli),
+[headless](https://antigravity.google/docs/cli/headless) and
+[sign-in](https://antigravity.google/docs/install?tab=cli) pages:
+
+- Call: `agy -p <prompt> --output-format json --json-schema <schema> --sandbox [--model <m>]
+  [--effort <e>]`. `-p` takes the prompt as its value (stdin is not documented), so
+  the prompt is capped near 100 KiB; a system prompt is prepended to it.
+- Output: one JSON envelope with `status` (`SUCCESS` or `ERROR`), `response`,
+  `error` and, with `--json-schema`, `structured_output`.
+- Login: the CLI's own cached login; `authentication required` when missing. There
+  is no status command, so detection checks `agy --version` only and the first call
+  reports `NotSignedIn`. The API-key mode is never used.
+- Tools: headless mode soft-denies any action needing approval, so no tool runs
+  unless the developer allowed it in their own settings.
 
 Tests use a `fake-agent` binary that replays recorded envelopes, so CI needs no
 agent and no account.
