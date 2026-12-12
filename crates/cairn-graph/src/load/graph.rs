@@ -247,7 +247,13 @@ fn repo_extra(extra: Option<&Map<String, Value>>) -> Option<&str> {
 /// A file of a repository of a system: `<repo>/<normalised path>`.
 fn in_member(file: &str, repo: &str, system: &MemberRoots) -> String {
     let roots = system.get(repo).map_or(&[][..], Vec::as_slice);
-    format!("{repo}/{}", normalize(file, roots))
+    let file = normalize(file, roots);
+    // No path (the member's root itself) stays empty, so the caller drops it.
+    if file.is_empty() {
+        file
+    } else {
+        format!("{repo}/{file}")
+    }
 }
 
 fn convert_node(

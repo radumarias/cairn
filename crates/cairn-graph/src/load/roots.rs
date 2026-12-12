@@ -82,7 +82,8 @@ impl SourceRoots {
 }
 
 /// A non-empty path that stays below where it starts: no root, drive, `..` or
-/// backslash (which is a separator on Windows).
+/// backslash (a separator on Windows). The check is the same on every platform, so
+/// a Unix file name with a backslash or a letter and a colon is not located.
 fn relative(p: &str) -> bool {
     let drive = p.as_bytes().get(1) == Some(&b':') && p.as_bytes()[0].is_ascii_alphabetic();
     !p.is_empty()
