@@ -456,7 +456,7 @@ with a recorded fixture before relying on it, and must confirm the smallest
 ### Other adapters
 
 Codex CLI, the Antigravity CLI (provider id `gemini`) and Ollama (local HTTP on
-`127.0.0.1:11434`) follow the same trait. Their flags were read against their
+`127.0.0.1:11434`) follow the same trait. The CLI flags were read against their
 documentation, not yet run against real binaries.
 
 Codex, checked against the documentation on 2026-12-12 (no real binary yet, so the
@@ -486,6 +486,18 @@ adapter targets `agy` and does not look for the old `gemini` binary. Verified
   reports `NotSignedIn`. The API-key mode is never used.
 - Tools: headless mode soft-denies any action needing approval, so no tool runs
   unless the developer allowed it in their own settings.
+
+Ollama is verified (2026-12-12) against its [chat](https://docs.ollama.com/api/chat) and
+[list models](https://docs.ollama.com/api/tags) pages. It is plain local HTTP, no CLI:
+
+- Server `http://127.0.0.1:11434`. Cairn contacts only a loopback IP address (`CAIRN_OLLAMA_ADDR`
+  may change the port or loopback IP; host names and other IPs are refused), follows no redirect
+  and uses no proxy.
+- `GET /api/tags` lists installed models (`models[].name`). Detect is ready when it answers with
+  at least one model; a refused connection is "not installed".
+- `POST /api/chat` with `{"model", "messages", "stream": false, "format": <JSON Schema>}`; the
+  answer is the JSON text in `message.content`, checked against the schema's `type` and `required`.
+- Model: `Request::model`, else the first installed model. Effort is ignored.
 
 Tests use a `fake-agent` binary that replays recorded envelopes, so CI needs no
 agent and no account.

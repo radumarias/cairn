@@ -16,6 +16,8 @@ serde_json = { workspace = true }
 tempfile = "3"
 thiserror = { workspace = true }
 tokio = { workspace = true }
+# Plain HTTP to the loopback Ollama server; no TLS, no proxy.
+ureq = { version = "3", default-features = false, features = ["json"] }
 
 [[bin]]
 name = "fake-agent"

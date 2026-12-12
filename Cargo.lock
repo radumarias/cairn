@@ -264,6 +264,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "ureq",
  "windows-sys 0.61.2",
 ]
 
