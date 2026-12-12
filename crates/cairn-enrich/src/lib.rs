@@ -17,6 +17,7 @@
 //! Each language implements [`Language`]; [`lang::LANGUAGES`] lists them. How a
 //! node is matched to a definition is described on [`MatchRule`].
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
@@ -322,7 +323,7 @@ impl Enricher {
         };
 
         let key = (lang.name(), *blake3::hash(&bytes).as_bytes());
-        let source = String::from_utf8_lossy(&bytes);
+        let source = lf_endings(String::from_utf8_lossy(&bytes));
         // One cell per content: the first thread to reach it parses, any other
         // waits for that result, so each content is parsed once and the counts
         // do not depend on scheduling.
@@ -436,10 +437,28 @@ impl<'a> LineIndex<'a> {
     }
 }
 
+/// `source` with each CRLF read as LF, before it is parsed or sliced.
+///
+/// What enrichment derives from a file's text, `content_hash` and the
+/// signature and doc that narration hashes with it, is compared across
+/// machines (a lead's pin, an exported progress record, a baked lesson). The
+/// same commit checked out with LF and with CRLF endings (`core.autocrlf=true`)
+/// must give the same values, so the file is read as if it had LF endings.
+/// Escapes are left alone: a `\r\n` written inside a string stays. A file with
+/// no CRLF is not copied and reads as before; a lone `\r` is text and is kept.
+fn lf_endings(source: Cow<'_, str>) -> Cow<'_, str> {
+    if source.contains("\r\n") {
+        Cow::Owned(source.replace("\r\n", "\n"))
+    } else {
+        source
+    }
+}
+
 /// A hash of `text`: BLAKE3, the first 16 bytes in hex. Opaque.
 ///
 /// The text is the span's whole lines, as the contract defines `content_hash`,
-/// so other text on the first or last line (a trailing comment) counts too.
+/// so other text on the first or last line (a trailing comment) counts too. It
+/// is sliced from the source as [`lf_endings`] gives it, so CRLF reads as LF.
 fn content_hash(text: &str) -> String {
     let hash = blake3::hash(text.as_bytes());
     hash.as_bytes()[..16]
@@ -733,5 +752,32 @@ mod tests {
         assert_eq!(h.len(), 32);
         assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(h, content_hash("fn b() {}\n"));
+    }
+
+    #[test]
+    fn lf_endings_reads_crlf_as_lf_and_nothing_else() {
+        let read = |t: &str| lf_endings(Cow::Borrowed(t)).into_owned();
+        assert_eq!(read("a\r\nb\r\n"), "a\nb\n");
+        assert_eq!(read("a\r\nb\nc"), "a\nb\nc");
+        // A lone CR is text, not a line ending.
+        assert_eq!(read("a\rb\r"), "a\rb\r");
+        assert_eq!(read("a\r\r\nb"), "a\r\nb");
+        // Text with no CRLF is not copied.
+        assert!(matches!(
+            lf_endings(Cow::Borrowed("a\nb")),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn a_span_with_crlf_gets_the_content_hash_it_has_with_lf() {
+        let lf = "fn a() {}\n\nfn b() {\n    1\n}\n";
+        let crlf = lf_endings(Cow::Owned(lf.replace('\n', "\r\n")));
+        let (l, c) = (LineIndex::new(lf), LineIndex::new(&crlf));
+        assert_eq!(l.count(), c.count());
+        for (start, end) in [(1, 1), (3, 5), (1, 5), (5, 9)] {
+            let span = Span { start, end };
+            assert_eq!(content_hash(c.text(span)), content_hash(l.text(span)));
+        }
     }
 }

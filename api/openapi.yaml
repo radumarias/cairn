@@ -1182,8 +1182,9 @@ components:
           minimum: 0
         content_hash:
           description: |
-            A hash of the text inside `span`. Equal hashes mean unchanged text;
-            compare for equality and nothing else. `null` until enrichment has run.
+            A hash of the text inside `span`, with each CRLF read as LF. Equal
+            hashes mean unchanged text; compare for equality and nothing else.
+            `null` until enrichment has run.
           type: [string, "null"]
         category:
           description: |
