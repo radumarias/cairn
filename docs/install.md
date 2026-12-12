@@ -92,10 +92,11 @@ Files fetched by `curl` (the installer) or built from source carry no quarantine
 flag, so Gatekeeper does not stop them. The binaries are not notarized. If you
 download an archive with a browser, macOS quarantines it and may refuse to run
 `cairn`. Prefer the installer, or check the archive's SHA-256 checksum against
-the one on the release page, then run:
+the one on the release page, then clear the flag on the archive before unpacking it (or on the extracted
+binary, if `tar` carried it over):
 
 ```bash
-xattr -d com.apple.quarantine ./cairn
+xattr -d com.apple.quarantine ./cairn-cli-*.tar.xz
 ```
 
 ## Uninstall

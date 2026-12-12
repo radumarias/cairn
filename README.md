@@ -16,7 +16,7 @@ Milestone 1, the read-only explorer, and the explorer workspace are built: open 
 
 Full steps, graphify setup, the macOS note and uninstalling are in [docs/install.md](docs/install.md).
 
-1. Install the local graphify CLI, which is required (package `graphifyy`, command `graphify`; needs [uv](https://docs.astral.sh/uv/)). Cairn never uses hosted Graphify.
+1. Install the local graphify CLI, which is required (package `graphifyy`, command `graphify`, Python 3.11.5 to 3.14; needs [uv](https://docs.astral.sh/uv/)). Cairn never uses hosted Graphify.
 
    ```bash
    uv tool install "graphifyy>=0.9.128,<0.10"
@@ -31,7 +31,7 @@ Full steps, graphify setup, the macOS note and uninstalling are in [docs/install
    cargo install --locked --path crates/cairn-cli # installs `cairn`
    ```
 
-   Build the UI first; if you build it later, run `touch crates/cairn-server/build.rs` and build the binary again. From the first release, a shell installer will also be available; see [docs/install.md](docs/install.md).
+   Build the UI first; if you build it later, the binary serves a page that says the UI is not built; run `touch crates/cairn-server/build.rs` and build the binary again. From the first release, a shell installer will also be available; see [docs/install.md](docs/install.md).
 
 No API key, account or agent CLI is needed. To use a graphify that is not on `PATH`, set `CAIRN_GRAPHIFY_BIN` to its path.
 
