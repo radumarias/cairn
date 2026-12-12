@@ -290,3 +290,28 @@ async fn derived_and_graphify_output_never_start_an_update() {
     };
     assert_eq!(files, vec!["core/src/store.rs".to_owned()]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_failing_member_does_not_stop_the_others() {
+    let mut b = start(600, Some("fail-update")).await;
+    let (cli, core) = (
+        b.sys.root("cli").to_path_buf(),
+        b.sys.root("core").to_path_buf(),
+    );
+    edit(&core, "src/lib.rs");
+    edit(&cli, "src/main.rs");
+
+    assert!(matches!(b.next().await, Event::UpdateStarted { .. }));
+    let Event::UpdateFailed { message } = b.next().await else {
+        panic!("expected update_failed");
+    };
+    assert!(
+        message.contains("`cli`") && message.contains("`core`"),
+        "{message}"
+    );
+    // graphify ran for both, nothing was merged, the old graph is served.
+    let calls = b.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls.iter().all(|c| c.starts_with("update ")), "{calls:?}");
+    assert!(!has_added(&b.sys.router).await);
+}

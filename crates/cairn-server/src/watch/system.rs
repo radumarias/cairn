@@ -6,8 +6,16 @@
 //! runs graphify for it, restages each graph whose bytes differ from its
 //! staged copy (the ones just updated among them) and merges. The members
 //! that did not change are never run.
+//!
+//! Before graphify runs for any member, the checks `engine::merge` makes
+//! before it lets graphify write are made here too ([`preflight`]), since
+//! `ensure_graph` makes none of them. When graphify fails for one member the
+//! others still run, so that every changed graph is current on disk; nothing
+//! is merged, the served snapshot stays, and the next refresh (of any member)
+//! restages and merges them all.
 
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use cairn_core::NodeId;
@@ -36,12 +44,27 @@ pub(super) fn refresh(
         return Ok(Vec::new());
     };
 
+    preflight(old.roots(), std::env::var_os(engine::OUT_ENV).as_deref())
+        .map_err(|e| fail(changed, &e))?;
+    let mut failed: Vec<String> = Vec::new();
     for &name in first {
-        let root = old
-            .roots()
-            .root_of(name)
-            .ok_or_else(|| fail(&[name], &"it is not a repository of this system"))?;
-        engine::ensure_graph(engine, root, timeout).map_err(|e| fail(&[name], &e))?;
+        let Some(root) = old.roots().root_of(name) else {
+            failed.push(fail(&[name], &"it is not a repository of this system"));
+            continue;
+        };
+        if let Err(e) = engine::ensure_graph(engine, root, timeout) {
+            failed.push(fail(&[name], &e));
+        }
+    }
+    if !failed.is_empty() {
+        // No merge: bring the last one's graph up to date as well, so the
+        // next refresh finds every changed graph current.
+        if let Some(root) = old.roots().root_of(last)
+            && let Err(e) = engine::ensure_graph(engine, root, timeout)
+        {
+            failed.push(fail(&[last], &e));
+        }
+        return Err(failed.join("; "));
     }
     let system = System {
         home: home.clone(),
@@ -80,6 +103,59 @@ pub(super) fn refresh(
     let ids = super::diff(&old, &new);
     state.replace_snapshot(new);
     Ok(ids)
+}
+
+/// What `engine::merge` checks before graphify writes in a member: a
+/// `GRAPHIFY_OUT` that is relative and has no `..`, and an output directory
+/// that lies inside its member (a link must not lead it out) and is no other
+/// member's. A directory not created yet is checked through its deepest
+/// existing ancestor, where graphify would create it.
+fn preflight(roots: &SourceRoots, out_env: Option<&OsStr>) -> Result<(), String> {
+    let out = Path::new(
+        out_env
+            .filter(|o| !o.is_empty())
+            .unwrap_or(OsStr::new("graphify-out")),
+    );
+    if out.has_root()
+        || out
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
+    {
+        return Err(format!(
+            "{} must be a relative path with no `..` when several repositories are merged",
+            engine::OUT_ENV
+        ));
+    }
+    let mut seen: Vec<(PathBuf, &str)> = Vec::new();
+    for (name, root) in roots.roots() {
+        let name = name.unwrap_or_default();
+        let outside =
+            || format!("repository `{name}`: its graphify output directory leads outside it");
+        let root = root
+            .canonicalize()
+            .map_err(|e| format!("repository `{name}`: cannot resolve its directory: {e}"))?;
+        let wanted = root.join(out);
+        let Ok(dir) = wanted.canonicalize() else {
+            let base = wanted
+                .ancestors()
+                .skip(1)
+                .find_map(|a| a.canonicalize().ok());
+            if !base.is_some_and(|b| b.starts_with(&root)) {
+                return Err(outside());
+            }
+            continue;
+        };
+        if !dir.starts_with(&root) {
+            return Err(outside());
+        }
+        if let Some((_, other)) = seen.iter().find(|(d, _)| *d == dir) {
+            return Err(format!(
+                "repositories `{other}` and `{name}` share one graphify output directory"
+            ));
+        }
+        seen.push((dir, name));
+    }
+    Ok(())
 }
 
 /// Turns an error into an `UpdateFailed` message: it names the repository,
@@ -123,8 +199,43 @@ impl Hide {
         };
         self.swaps
             .iter()
-            .fold(text, |t, (from, to)| t.replace(from.as_str(), to))
+            .fold(text, |t, (from, to)| replace_path(&t, from, to))
     }
+}
+
+/// Whether `c` can continue a file or directory name.
+fn in_name(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '-' | '_' | '.')
+}
+
+/// `text` with each whole occurrence of the path `from` replaced by `to`: one
+/// that neither continues a longer name nor is the tail of a longer path, so
+/// `/w/app` is replaced in `/w/app/x` and `/w/app.` but not in `/w/app-old`.
+fn replace_path(text: &str, from: &str, to: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (i, _) in text.match_indices(from) {
+        if i < done {
+            continue;
+        }
+        let end = i + from.len();
+        let before = text[..i].chars().next_back();
+        let mut after = text[end..].chars();
+        let starts = !before.is_some_and(|c| in_name(c) || matches!(c, '/' | '\\'));
+        let ends = match after.next() {
+            None => true,
+            // A full stop that ends a sentence is no part of the name.
+            Some('.') => !after.next().is_some_and(in_name),
+            Some(c) => !in_name(c),
+        };
+        if starts && ends {
+            out.push_str(&text[done..i]);
+            out.push_str(to);
+            done = end;
+        }
+    }
+    out.push_str(&text[done..]);
+    out
 }
 
 /// The ways a directory can be spelled in a message: as given, canonical, and
@@ -173,5 +284,34 @@ mod tests {
             hide.message(&["cli", "core"], "repository `core`: it has no graph yet"),
             "repository `core`: it has no graph yet"
         );
+        assert_eq!(
+            hide.message(
+                &["cli"],
+                "no /w/home/cli. Also /w/home/cli-old and /x/w/home/cli"
+            ),
+            "repository `cli`: no cli. Also <system>/cli-old and /x/w/home/cli"
+        );
+    }
+
+    #[test]
+    fn preflight_refuses_an_output_that_leaves_its_member() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        for r in [&a, &b] {
+            std::fs::create_dir_all(r.join("graphify-out")).unwrap();
+        }
+        let roots = SourceRoots::system([("a", a.clone()), ("b", b.clone())]);
+        assert_eq!(preflight(&roots, None), Ok(()));
+        assert_eq!(preflight(&roots, Some(OsStr::new("not-yet"))), Ok(()));
+        for bad in ["/abs", "../shared", "x/../../y"] {
+            assert!(preflight(&roots, Some(OsStr::new(bad))).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        {
+            std::fs::remove_dir(b.join("graphify-out")).unwrap();
+            std::os::unix::fs::symlink(a.join("graphify-out"), b.join("graphify-out")).unwrap();
+            let e = preflight(&roots, None).unwrap_err();
+            assert!(e.contains("`b`") && e.contains("leads outside"), "{e}");
+        }
     }
 }

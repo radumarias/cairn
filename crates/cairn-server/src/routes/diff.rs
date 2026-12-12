@@ -156,11 +156,12 @@ fn build(snap: &Snapshot, base: String, changes: &Changes) -> DiffOverlay {
 
     // Blast radius: everything that reaches a changed node over an edge that is
     // not containment, nearest first. One breadth-first walk from all changed
-    // nodes at once, over the same edges `query::affected` follows. An edge
+    // nodes at once. Unlike `query::affected` it skips two kinds of edge. One
     // with no direction (`same_type_as`) says two things are alike, not that
-    // one depends on the other: it is not followed either way. In a system
-    // the walk does not pass through an external node: graphify shares one
-    // stub among all members, so it would join unrelated repositories.
+    // one depends on the other, so it is not followed either way. And in a
+    // system the walk does not pass through an external node: graphify
+    // shares one stub among all members, so it would join unrelated
+    // repositories.
     let graph = snap.graph();
     let system = snap.roots().is_system();
     let external =

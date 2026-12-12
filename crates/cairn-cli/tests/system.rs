@@ -378,9 +378,8 @@ fn serve_answers_over_the_system() {
             assert!(!body.contains(&dir.display().to_string()), "{body}");
         }
     }
-    // Live refresh is on for a system: its warning, written before the
-    // URL, would have been read by now.
-    if let Ok(warning) = erx.try_recv() {
+    // Live refresh is on for a system: no warning that it is off comes.
+    if let Ok(warning) = erx.recv_timeout(std::time::Duration::from_secs(2)) {
         panic!("live refresh did not start: {warning}");
     }
 }

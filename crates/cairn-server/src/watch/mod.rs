@@ -177,9 +177,12 @@ struct Watched {
 }
 
 impl Watched {
-    /// A path inside this directory as `UpdateStarted.files` names it.
+    /// A path inside this directory as `UpdateStarted.files` names it. The
+    /// directory itself (a rescan) is `.` in one repository and the member's
+    /// name in a system.
     fn shown(&self, rel: String) -> String {
         match &self.name {
+            Some(name) if rel == "." => name.clone(),
             Some(name) => format!("{name}/{rel}"),
             None => rel,
         }
