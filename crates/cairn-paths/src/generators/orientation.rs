@@ -96,25 +96,34 @@ pub(super) fn generate(c: &Curriculum<'_>, scope: Scope<'_>) -> GeneratedPath {
                 .filter_map(|d| c.areas.get(d).map(|a| format!("\"{}\"", a.name)))
                 .collect()
         };
-        // Areas of other repositories, named by their repository.
-        let outside: BTreeSet<&str> = deps
-            .iter()
-            .chain(&tied)
-            .filter(|d| !here(d))
-            .filter_map(|d| c.tree.get(c.areas.repo_of(d)?))
-            .map(|r| r.label.as_str())
-            .collect();
-        let alone = if outside.is_empty() {
+        // Areas of other repositories, named by their repository: those it
+        // builds on, and those it is in a cycle with.
+        let repos_of = |ids: &[&AreaId]| -> Vec<String> {
+            let names: BTreeSet<&str> = ids
+                .iter()
+                .filter(|d| !here(d))
+                .filter_map(|d| c.tree.get(c.areas.repo_of(d)?))
+                .map(|r| r.label.as_str())
+                .collect();
+            names.into_iter().map(str::to_owned).collect()
+        };
+        let (uses, with) = (repos_of(&deps), repos_of(&tied));
+        let alone = if uses.is_empty() && with.is_empty() {
             "builds on no other area, so it can come first"
         } else {
             "builds on no other area of this repository"
         };
         let mut place = placement("builds on", &named(&deps), &named(&tied), alone);
-        if !outside.is_empty() {
-            let names: Vec<String> = outside.into_iter().map(str::to_owned).collect();
+        if !uses.is_empty() {
             place.push_str(&format!(
                 "; outside this repository it builds on {}",
-                list(&names)
+                list(&uses)
+            ));
+        }
+        if !with.is_empty() {
+            place.push_str(&format!(
+                "; it is in a cycle with code in {}, read together",
+                list(&with)
             ));
         }
         let plural = if area.size == 1 { "" } else { "s" };

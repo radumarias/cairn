@@ -11,7 +11,7 @@ use super::{Context, Detector, EntryKind, EntryPoint};
 /// graph does not hold keeps its own file.
 pub(crate) fn repo_file<'a>(graph: &'a Graph, node: &'a Node) -> Option<&'a str> {
     if graph.node(&node.id).is_some() {
-        graph.file_in_repo(&node.id)
+        graph.file_in_repo(&node.id).or(node.file.as_deref())
     } else {
         node.file.as_deref()
     }

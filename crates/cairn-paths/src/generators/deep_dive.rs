@@ -121,10 +121,15 @@ pub(super) fn area_files_order(c: &Curriculum<'_>, area: &Area) -> Order<Hierarc
 /// has a file. Nothing is read out of the id.
 fn file_of<'g>(graph: &'g Graph, tree: &Hierarchy, id: &HierarchyId) -> Option<(&'g str, &'g str)> {
     let item = tree.get(id)?;
-    item.node.iter().chain(tree.nodes_under(id)).find_map(|n| {
+    let file = |n: &NodeId| {
         let node = graph.node(n)?;
         Some((node.file.as_deref()?, graph.file_in_repo(n)?))
-    })
+    };
+    // The item's own node first; the subtree only when that has no file.
+    item.node
+        .as_ref()
+        .and_then(file)
+        .or_else(|| tree.nodes_under(id).into_iter().find_map(file))
 }
 
 pub(super) fn generate(c: &Curriculum<'_>, area: &AreaId) -> Option<GeneratedPath> {

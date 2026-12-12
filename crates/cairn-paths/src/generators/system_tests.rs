@@ -879,3 +879,44 @@ fn a_call_between_repositories_is_never_taken_as_extracted() {
     );
     assert_eq!(c.repo_order().depends_on(&a).len(), 1);
 }
+
+#[test]
+fn an_area_in_a_cycle_with_another_repository_says_so() {
+    use crate::hierarchy::testing::{GraphJson, SystemJson};
+    let member = |name: &str| {
+        let mut g = GraphJson::new();
+        let f = g.file("src/lib.rs", Some(0));
+        let s = g.sym(
+            "src_lib_f",
+            &format!("{name}_f()"),
+            "src/lib.rs",
+            2,
+            Some(0),
+        );
+        g.edge(&f, &s, "contains", "EXTRACTED");
+        g
+    };
+    let mut sys = SystemJson::new(vec![("a", member("a")), ("b", member("b"))]);
+    sys.edge("a::src_lib_f", "b::src_lib_f", "calls", "INFERRED");
+    sys.edge("b::src_lib_f", "a::src_lib_f", "calls", "INFERRED");
+    let dir = tempfile::tempdir().unwrap();
+    let g = sys.graph_in(dir.path());
+    let tree = Hierarchy::build_system(&g, "sys", None);
+    let areas = Areas::build(&g, &tree);
+    let paths = Curriculum::new(&g, &tree, &areas).paths();
+    let a = paths
+        .iter()
+        .find(|p| p.path.id.as_str() == "a/orientation")
+        .unwrap();
+    assert_eq!(
+        a.why[0],
+        "2 nodes; builds on no other area of this repository; \
+         it is in a cycle with code in b, read together."
+    );
+    // The system's Orientation reads the two together.
+    assert!(
+        paths[0].why[0].contains("in a cycle with"),
+        "{}",
+        paths[0].why[0]
+    );
+}
