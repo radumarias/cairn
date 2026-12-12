@@ -91,12 +91,6 @@ fn next_merged() -> Value {
 async fn start(debounce_ms: u64, fail: Option<&str>) -> Bench {
     let sys = multi::notes();
     let bin = TempDir::new().unwrap();
-    // Outside the watched roots.
-    fs::write(
-        bin.path().join("next-merged.json"),
-        next_merged().to_string(),
-    )
-    .unwrap();
     if let Some(flag) = fail {
         fs::write(bin.path().join(flag), "").unwrap();
     }
@@ -112,13 +106,25 @@ async fn start(debounce_ms: u64, fail: Option<&str>) -> Bench {
     };
     let rx = sys.state.events().subscribe();
     let watch = spawn_with(sys.state.clone(), engine, config).unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    Bench {
+    let mut b = Bench {
         sys,
         bin,
         rx,
         _watch: watch,
-    }
+    };
+    // FSEvents on macOS can report the fixture's copy, made just before the
+    // watcher started. Let any such refresh run out (with no next merged
+    // graph it fails and the served graph stays), then forget it.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while let Ok(Ok(_)) = tokio::time::timeout(Duration::from_millis(500), b.rx.recv()).await {}
+    let _ = fs::remove_file(b.bin.path().join("calls.log"));
+    // Outside the watched roots.
+    fs::write(
+        b.bin.path().join("next-merged.json"),
+        next_merged().to_string(),
+    )
+    .unwrap();
+    b
 }
 
 fn edit(root: &Path, file: &str) {
@@ -314,4 +320,42 @@ async fn one_failing_member_does_not_stop_the_others() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(calls.iter().all(|c| c.starts_with("update ")), "{calls:?}");
     assert!(!has_added(&b.sys.router).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_that_failed_is_refreshed_again_with_the_next_change() {
+    let mut b = start(150, Some("fail-update")).await;
+    let (cli, core) = (
+        b.sys.root("cli").to_path_buf(),
+        b.sys.root("core").to_path_buf(),
+    );
+    edit(&cli, "src/main.rs");
+    assert!(matches!(b.next().await, Event::UpdateStarted { .. }));
+    assert!(matches!(b.next().await, Event::UpdateFailed { .. }));
+
+    // Fixed; the next change is in the other member.
+    fs::remove_file(b.bin.path().join("fail-update")).unwrap();
+    fs::remove_file(b.bin.path().join("calls.log")).unwrap();
+    edit(&core, "src/lib.rs");
+    let Event::UpdateStarted { files } = b.next().await else {
+        panic!("expected update_started");
+    };
+    assert_eq!(files, vec!["core/src/lib.rs".to_owned()]);
+    assert!(matches!(b.next().await, Event::GraphUpdated { .. }));
+    let calls = b.calls();
+    let updates: Vec<&String> = calls.iter().filter(|c| c.starts_with("update ")).collect();
+    assert_eq!(updates.len(), 2, "{calls:?}");
+    assert!(
+        updates.iter().any(|c| ends_with_dir(c, "app-dir")),
+        "{calls:?}"
+    );
+    assert!(
+        updates.iter().any(|c| ends_with_dir(c, "lib-dir")),
+        "{calls:?}"
+    );
+    assert_eq!(
+        calls.last().map(|c| c.starts_with("merge-graphs ")),
+        Some(true)
+    );
+    assert!(has_added(&b.sys.router).await);
 }

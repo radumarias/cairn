@@ -18,7 +18,7 @@ use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use cairn_core::NodeId;
+use cairn_core::{Error, NodeId};
 use cairn_graph::engine::{self, Engine, Member, System};
 use cairn_graph::load::{SourceRoots, SystemMember, load_system_graph};
 
@@ -40,6 +40,7 @@ pub(super) fn refresh(
     let home = state.repo_root().to_path_buf();
     let hide = Hide::new(&old, &home, engine);
     let fail = |names: &[&str], e: &dyn std::fmt::Display| hide.message(names, &e.to_string());
+    let fail_with = |names: &[&str], e: &Error| hide.message(names, &said(e));
     let Some((last, first)) = changed.split_last() else {
         return Ok(Vec::new());
     };
@@ -53,7 +54,7 @@ pub(super) fn refresh(
             continue;
         };
         if let Err(e) = engine::ensure_graph(engine, root, timeout) {
-            failed.push(fail(&[name], &e));
+            failed.push(fail_with(&[name], &e));
         }
     }
     if !failed.is_empty() {
@@ -62,7 +63,7 @@ pub(super) fn refresh(
         if let Some(root) = old.roots().root_of(last)
             && let Err(e) = engine::ensure_graph(engine, root, timeout)
         {
-            failed.push(fail(&[last], &e));
+            failed.push(fail_with(&[last], &e));
         }
         return Err(failed.join("; "));
     }
@@ -80,8 +81,8 @@ pub(super) fn refresh(
             })
             .collect(),
     };
-    let merged =
-        engine::refresh_member(engine, &system, last, timeout).map_err(|e| fail(changed, &e))?;
+    let merged = engine::refresh_member(engine, &system, last, timeout)
+        .map_err(|e| fail_with(changed, &e))?;
 
     let loaded: Vec<SystemMember> = merged
         .members
@@ -91,7 +92,7 @@ pub(super) fn refresh(
             out_dir: m.out_dir.clone(),
         })
         .collect();
-    let graph = load_system_graph(&merged.graph, &loaded).map_err(|e| fail(changed, &e))?;
+    let graph = load_system_graph(&merged.graph, &loaded).map_err(|e| fail_with(changed, &e))?;
     let roots = SourceRoots::system(
         merged
             .members
@@ -99,10 +100,21 @@ pub(super) fn refresh(
             .map(|m| (m.name.clone(), m.root.clone())),
     );
     let label = old.hierarchy().root().label.clone();
-    let new = Snapshot::build_system(&home, &label, roots, graph).map_err(|e| fail(changed, &e))?;
+    let new =
+        Snapshot::build_system(&home, &label, roots, graph).map_err(|e| fail_with(changed, &e))?;
     let ids = super::diff(&old, &new);
     state.replace_snapshot(new);
     Ok(ids)
+}
+
+/// What an error says, without the "internal error: " its display adds, so
+/// that a message the engine already began with the repository's name keeps
+/// it at the front.
+fn said(e: &Error) -> String {
+    match e {
+        Error::Internal(m) => m.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// What `engine::merge` checks before graphify writes in a member: a
@@ -180,6 +192,14 @@ impl Hide {
         }
         add(home, "<system>");
         add(&engine.bin, "graphify");
+        // Whatever else graphify may name: its own files under the user's
+        // home or the temporary directory.
+        add(&std::env::temp_dir(), "<tmp>");
+        if let Some(h) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+            && Path::new(&h).has_root()
+        {
+            add(Path::new(&h), "~");
+        }
         // The longest first, so a member inside the system directory reads as
         // its name and not as `<system>/<dir>`.
         swaps.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));

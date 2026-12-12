@@ -178,11 +178,10 @@ struct Watched {
 
 impl Watched {
     /// A path inside this directory as `UpdateStarted.files` names it. The
-    /// directory itself (a rescan) is `.` in one repository and the member's
-    /// name in a system.
+    /// directory itself (a rescan) is `.` in one repository and `<name>/.`
+    /// in a system.
     fn shown(&self, rel: String) -> String {
         match &self.name {
-            Some(name) if rel == "." => name.clone(),
             Some(name) => format!("{name}/{rel}"),
             None => rel,
         }
@@ -205,6 +204,11 @@ async fn run(
     };
     let mut files: BTreeSet<String> = BTreeSet::new();
     let mut touched: BTreeSet<usize> = BTreeSet::new();
+    // The members of a refresh that failed. Their graphs may still be old on
+    // disk, so they are refreshed again with the next change, wherever it
+    // is: otherwise a change elsewhere would merge their old graphs and
+    // report success.
+    let mut retry: BTreeSet<usize> = BTreeSet::new();
     while let Some(first) = rx.recv().await {
         let Some((i, f)) = accept(first) else {
             continue;
@@ -222,7 +226,9 @@ async fn run(
             }
         }
         let changed_files: Vec<String> = std::mem::take(&mut files).into_iter().collect();
+        touched.append(&mut retry);
         let changed_members: Vec<usize> = std::mem::take(&mut touched).into_iter().collect();
+        let attempted = changed_members.clone();
         let events = state.events();
         let _ = events.send(Event::UpdateStarted {
             files: changed_files,
@@ -254,6 +260,9 @@ async fn run(
                 message: format!("the update task failed: {e}"),
             },
         };
+        if matches!(event, Event::UpdateFailed { .. }) {
+            retry.extend(attempted);
+        }
         let _ = events.send(event);
     }
 }
