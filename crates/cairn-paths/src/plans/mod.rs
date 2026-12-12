@@ -61,7 +61,7 @@ mod read;
 mod resolve;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub use compose::{ComposedPlan, Composer, Diagnostic, Elsewhere, Pin, Remark, Unpinnable};
 pub use parse::{Entry, Include, IncludeEntry, OwnStep, PlanError, PlanFile, Reason, Text, parse};
@@ -126,3 +126,5 @@ pub fn plan_step_id(name: &str, id: &str) -> StepId {
 pub fn placeholder_id(n: usize) -> PathId {
     PathId::new(format!("plan:_{n}"))
 }
+#[cfg(test)]
+mod system_tests;

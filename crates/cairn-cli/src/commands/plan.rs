@@ -197,8 +197,12 @@ pub fn new(engine: &Engine, repo: &Path, name: &str) -> Result<()> {
 /// commented example of every other kind of entry.
 fn template(name: &str, generated: &[String]) -> String {
     let mut s = format!("format = 1\ntitle = \"{name}\"\n\n");
-    for id in [ORIENTATION_ID, CORE_ABSTRACTIONS_ID, FOLLOW_REQUEST_ID] {
-        if generated.iter().any(|g| g == id) {
+    // In a system a repository's path is `<repo>/<generator>`, which an
+    // `include` names as it is.
+    for generator in [ORIENTATION_ID, CORE_ABSTRACTIONS_ID, FOLLOW_REQUEST_ID] {
+        for id in generated.iter().filter(|g| {
+            *g == generator || g.strip_suffix(generator).is_some_and(|r| r.ends_with('/'))
+        }) {
             let _ = write!(s, "[[step]]\ninclude = \"{id}\"\n\n");
         }
     }
@@ -730,5 +734,29 @@ mod tests {
             out.contains("title = \"A\"\nnote = \"n\"\ncontent_hash = \"h1\"\n"),
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn the_template_includes_each_repositorys_paths_in_a_system() {
+        let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let one = template(
+            "p",
+            &ids(&["orientation", "core-abstractions", "area-deep-dive/a"]),
+        );
+        assert!(one.contains("include = \"orientation\"\n"));
+        assert!(one.contains("include = \"core-abstractions\"\n"));
+        let system = template(
+            "p",
+            &ids(&[
+                "orientation",
+                "core/orientation",
+                "core/follow-request",
+                "cli/area-deep-dive/a",
+            ]),
+        );
+        for id in ["orientation", "core/orientation", "core/follow-request"] {
+            assert!(system.contains(&format!("include = \"{id}\"\n")), "{id}");
+        }
+        assert!(!system.contains("cli/area-deep-dive/a\"\n\n"));
     }
 }
