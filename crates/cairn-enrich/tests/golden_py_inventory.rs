@@ -8,6 +8,7 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use cairn_core::NodeKind;
+use cairn_enrich::SourceRoots;
 use cairn_enrich::{Enricher, enrich};
 use serde_json::json;
 use support::report_json;
@@ -30,7 +31,7 @@ fn input() -> Vec<cairn_core::Node> {
 
 fn render() -> String {
     let mut nodes = input();
-    let report = enrich(&repo(), &mut nodes);
+    let report = enrich(&SourceRoots::single(repo()), &mut nodes);
     let out = json!({ "report": report_json(&report), "nodes": nodes });
     serde_json::to_string_pretty(&out).unwrap() + "\n"
 }
@@ -61,7 +62,7 @@ fn output_is_stable_across_runs() {
 #[test]
 fn at_least_95_percent_of_code_nodes_get_a_kind() {
     let mut nodes = input();
-    let report = enrich(&repo(), &mut nodes);
+    let report = enrich(&SourceRoots::single(repo()), &mut nodes);
     assert!(
         report.coverage() >= 0.95,
         "coverage {:.3}, unmatched: {:#?}",
@@ -81,7 +82,7 @@ fn at_least_95_percent_of_code_nodes_get_a_kind() {
 fn ids_labels_files_and_communities_are_unchanged() {
     let before = input();
     let mut after = before.clone();
-    enrich(&repo(), &mut after);
+    enrich(&SourceRoots::single(repo()), &mut after);
     assert_eq!(before.len(), after.len());
     for (b, a) in before.iter().zip(&after) {
         assert_eq!(b.id, a.id);
@@ -94,7 +95,7 @@ fn ids_labels_files_and_communities_are_unchanged() {
 #[test]
 fn files_methods_classes_tests_and_docs_are_recognised() {
     let mut nodes = input();
-    enrich(&repo(), &mut nodes);
+    enrich(&SourceRoots::single(repo()), &mut nodes);
     let find = |label: &str, file: &str| {
         nodes
             .iter()
@@ -155,7 +156,7 @@ fn a_file_node_labelled_with_a_partial_path_is_the_file() {
         ),
         support::node("b", "models.py", Some("inventory/models.py"), Some(1)),
     ];
-    enrich(&repo(), &mut nodes);
+    enrich(&SourceRoots::single(repo()), &mut nodes);
     assert!(nodes.iter().all(|n| n.kind == NodeKind::File));
 }
 
@@ -163,9 +164,9 @@ fn a_file_node_labelled_with_a_partial_path_is_the_file() {
 fn a_cached_second_run_gives_the_same_nodes_and_parses_nothing() {
     let enricher = Enricher::new();
     let mut first = input();
-    let r1 = enricher.enrich(&repo(), &mut first);
+    let r1 = enricher.enrich(&SourceRoots::single(repo()), &mut first);
     let mut second = input();
-    let r2 = enricher.enrich(&repo(), &mut second);
+    let r2 = enricher.enrich(&SourceRoots::single(repo()), &mut second);
     assert_eq!(first, second);
     assert_eq!(r2.files_parsed, 0);
     assert_eq!(r2.files_cached, r1.files_parsed);

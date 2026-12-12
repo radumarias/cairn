@@ -13,6 +13,14 @@ is drawn at a time: areas, then modules, files, symbols.
 | `url.ts` | The map's place in the fragment; `mapHref(nodeId)` for links from other views |
 | `testing/synthetic.ts` | A synthetic repository of about 1,600 nodes for tests |
 
+## A system
+
+When `getRepo` lists `repos`, the top frame has one node per repository (kind `repo`) and the
+links between them, marked `crossing`; a repository opens into its own areas, folded to nine
+on their own (`map:other-areas:<name>`), so areas of different repositories never share a node.
+Items carry `repo` (name and order), which the `repository` overlay colours by; that overlay
+is `systemOnly` and is offered only in a system.
+
 ## Linking to the map
 
 `#/map?node=<NodeId>` opens the frame that holds the node and selects it. The map

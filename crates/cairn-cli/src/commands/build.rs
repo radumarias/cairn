@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use cairn_graph::engine::{self, Engine, GraphOutcome};
-use cairn_graph::load::{Graph, load_graph};
+use cairn_graph::load::{Graph, SourceRoots, load_graph};
 use cairn_paths::areas::Areas;
 use cairn_paths::hierarchy::Hierarchy;
 
@@ -68,9 +68,10 @@ pub fn prepare(engine: &Engine, path: &Path) -> Result<Prepared> {
     // adding them again changes nothing.
     graph.resolve_crate_imports();
     let mut nodes: Vec<_> = graph.nodes().cloned().collect();
-    let report = cairn_enrich::enrich(&repo, &mut nodes);
+    let roots = SourceRoots::single(&repo);
+    let report = cairn_enrich::enrich(&roots, &mut nodes);
     let inferred =
-        graph.add_inferred_edges(cairn_enrich::calls::infer(&repo, &nodes, graph.edges()));
+        graph.add_inferred_edges(cairn_enrich::calls::infer(&roots, &nodes, graph.edges()));
     let tree = Hierarchy::build(&graph, Some(&repo));
     let areas = Areas::build(&graph, &tree);
 

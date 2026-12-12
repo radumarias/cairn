@@ -60,11 +60,50 @@ pub(super) fn is_test(node: &Node) -> bool {
 /// Files larger than this are not read to count their lines.
 const MAX_COUNTED_BYTES: u64 = 10 * 1024 * 1024;
 
+/// The roots of [`cairn_graph::load::SourceRoots`], each canonical, for
+/// [`count_lines`]. A root that cannot be canonicalised, and a member whose
+/// name breaks [`cairn_graph::engine::is_member_name`], is left out: none of
+/// its files is read.
+pub(super) struct CanonicalRoots {
+    system: bool,
+    roots: Vec<(String, std::path::PathBuf)>,
+}
+
+impl CanonicalRoots {
+    pub(super) fn new(roots: &cairn_graph::load::SourceRoots) -> Self {
+        CanonicalRoots {
+            system: roots.is_system(),
+            roots: roots
+                .roots()
+                .into_iter()
+                .filter(|(name, _)| name.is_none_or(cairn_graph::engine::is_member_name))
+                .filter_map(|(name, root)| {
+                    Some((name.unwrap_or("").to_owned(), root.canonicalize().ok()?))
+                })
+                .collect(),
+        }
+    }
+
+    /// The canonical root of `file`'s repository and the path inside it:
+    /// for a system, the root of the member its first segment names.
+    pub(super) fn locate<'f>(&self, file: &'f str) -> Option<(&std::path::Path, &'f str)> {
+        if !self.system {
+            return self.roots.first().map(|(_, root)| (root.as_path(), file));
+        }
+        let (name, rest) = file.split_once('/')?;
+        self.roots
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, root)| (root.as_path(), rest))
+    }
+}
+
 /// How many lines the file at `file` under `root` has, counting a last line
-/// with no line break. `root` must be canonical. `None` when the path is not
-/// a plain relative path with `/` separators inside `root` (absolute, `..`,
-/// a backslash, a link that leads out), or the file cannot be read or is
-/// too large.
+/// with no line break. `root` must be canonical: the root of the file's own
+/// repository, with `file` the path inside it ([`CanonicalRoots::locate`]).
+/// `None` when the path is not a plain relative path with `/` separators
+/// inside `root` (absolute, `..`, a backslash, a link that leads out), or the
+/// file cannot be read or is too large.
 pub(super) fn count_lines(root: &std::path::Path, file: &str) -> Option<u32> {
     if file.is_empty() || file.starts_with('/') || file.contains(['\\', '\0']) {
         return None;
@@ -222,6 +261,51 @@ mod tests {
             symlink_file(&outside, root.join("link")).unwrap();
             assert_eq!(count_lines(&root, "link"), None);
         }
+    }
+
+    #[test]
+    fn lines_are_counted_under_the_root_of_each_member() {
+        let dir = tempfile::tempdir().unwrap();
+        // The members' directories are not called by their member names.
+        let core = dir.path().join("notes-core");
+        let cli = dir.path().join("notes-cli");
+        std::fs::create_dir_all(core.join("src")).unwrap();
+        std::fs::create_dir_all(cli.join("src")).unwrap();
+        std::fs::write(core.join("src/lib.rs"), "a\nb\nc\n").unwrap();
+        std::fs::write(cli.join("src/main.rs"), "a\n").unwrap();
+        let roots = CanonicalRoots::new(&cairn_graph::load::SourceRoots::system([
+            ("core", &core),
+            ("cli", &cli),
+            ("Bad", &core),
+        ]));
+        let count = |f: &str| {
+            let (root, rest) = roots.locate(f)?;
+            count_lines(root, rest)
+        };
+        assert_eq!(count("core/src/lib.rs"), Some(3));
+        assert_eq!(count("cli/src/main.rs"), Some(1));
+        // One member's file is not counted under the other's name.
+        assert_eq!(count("core/src/main.rs"), None);
+        assert_eq!(count("core/../notes-cli/src/main.rs"), None);
+        // No member, or a name that breaks `is_member_name`.
+        assert_eq!(count("notes-core/src/lib.rs"), None);
+        assert_eq!(count("src/lib.rs"), None);
+        assert_eq!(count("Bad/src/lib.rs"), None);
+        #[cfg(any(unix, windows))]
+        {
+            #[cfg(unix)]
+            use std::os::unix::fs::symlink as symlink_file;
+            // Windows: creating a link needs Developer Mode or an
+            // administrator, which CI runners have.
+            #[cfg(windows)]
+            use std::os::windows::fs::symlink_file;
+            symlink_file(cli.join("src/main.rs"), core.join("src/linked.rs")).unwrap();
+            assert_eq!(count("core/src/linked.rs"), None);
+        }
+        // One repository: the file is the path under its one root.
+        let single = CanonicalRoots::new(&cairn_graph::load::SourceRoots::single(&core));
+        let (root, rest) = single.locate("src/lib.rs").unwrap();
+        assert_eq!(count_lines(root, rest), Some(3));
     }
 
     #[test]

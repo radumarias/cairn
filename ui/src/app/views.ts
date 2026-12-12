@@ -6,10 +6,17 @@ import { VIEW_ID as EXPLORE, crumbHash } from "../features/canvas/url";
 import { mapHash, mapHref } from "../features/map/url";
 import { views as registry } from "../lib/registry";
 import { routes } from "../lib/routes";
-import type { CanvasView } from "../lib/workspace";
+import type { CanvasView, Crumb } from "../lib/workspace";
 
 /** Views shown as toolbar tabs; the rest go in the "More" menu. */
 const PRIMARY = new Set(["explore", "start", "paths", "map", "trace"]);
+
+/**
+ * The crumb that shows everything: the system, or the single repository's root.
+ * A system's repository crumb has the id of its repository item, never the root's.
+ */
+const SINGLE_ROOT = "repo";
+const isWholeGraph = (c: Crumb) => c.level === "system" || (c.level === "repo" && c.id === SINGLE_ROOT);
 
 const extra: Record<string, Partial<CanvasView>> = {
   map: {
@@ -18,9 +25,12 @@ const extra: Record<string, Partial<CanvasView>> = {
     crumbHref: (c) =>
       c.node
         ? mapHref(c.node)
-        : c.level === "repo"
+        : isWholeGraph(c)
           ? mapHash({ frame: null, node: null, item: null })
-          : mapHash({ frame: null, node: null, item: c.id }),
+          : c.level === "repo"
+            ? // A repository of a system frames that repository.
+              mapHash({ frame: c.id, node: null, item: null })
+            : mapHash({ frame: null, node: null, item: c.id }),
     href: (selection) => (selection ? mapHref(selection) : "#/map"),
   },
 };

@@ -213,7 +213,7 @@ fn tags_go_to_the_narrowest_node() {
         node("gone", "missing.rs", NodeKind::Function, 1, 2),
         external,
     ];
-    let tags = tag_nodes(dir.path(), &nodes);
+    let tags = tag_nodes(&crate::SourceRoots::single(dir.path()), &nodes);
     let of = |id: &str| -> Vec<Concept> {
         tags.get(&NodeId::from(id))
             .map(|v| v.iter().map(|t| t.concept).collect())
@@ -251,7 +251,7 @@ fn a_file_node_does_not_steal_tags_from_the_function_with_the_same_span() {
         node("m_rs", "m.rs", NodeKind::File, 1, 3),
         node("m_rs_main", "m.rs", NodeKind::Function, 1, 3),
     ];
-    let tags = tag_nodes(dir.path(), &nodes);
+    let tags = tag_nodes(&crate::SourceRoots::single(dir.path()), &nodes);
     assert_eq!(
         tags.keys().collect::<Vec<_>>(),
         [&NodeId::from("m_rs_main")]
@@ -270,7 +270,7 @@ fn unmatched_nodes_take_no_tags() {
         node("file", "m.rs", NodeKind::File, 1, 3),
         node("f", "m.rs", NodeKind::Unknown, 1, 1),
     ];
-    let tags = tag_nodes(dir.path(), &nodes);
+    let tags = tag_nodes(&crate::SourceRoots::single(dir.path()), &nodes);
     assert_eq!(tags.keys().collect::<Vec<_>>(), [&NodeId::from("file")]);
     assert_eq!(tags[&NodeId::from("file")].len(), 3);
 }

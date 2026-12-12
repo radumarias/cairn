@@ -9,7 +9,8 @@
 //! let graph = cairn_graph::load::load_graph(&repo.join("graphify-out"))?;
 //! let tree = Hierarchy::build(&graph, Some(repo));
 //! let areas = Areas::build(&graph, &tree);
-//! let curriculum = Curriculum::new(&graph, &tree, &areas).with_repo(repo);
+//! let roots = cairn_graph::load::SourceRoots::single(repo);
+//! let curriculum = Curriculum::new(&graph, &tree, &areas).with_repo(&roots);
 //! let generated: Vec<_> = curriculum.paths().into_iter().map(|g| g.path).collect();
 //! let composer = plans::Composer::new(&curriculum, &generated);
 //! for plan in composer.compose_all(&plans::read_plans(repo)) {

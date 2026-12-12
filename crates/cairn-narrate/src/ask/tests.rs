@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 use cairn_agent::{AgentError, Provider, ScriptedProvider};
 use cairn_core::{Citation, Node, NodeId};
-use cairn_graph::load::{Graph, load_graph};
+use cairn_graph::load::{Graph, SourceRoots, load_graph};
 use serde_json::{Value, json};
 
 use super::*;
@@ -32,12 +32,16 @@ fn fixture() -> &'static Fixture {
         let mut graph = load_graph(&dir).unwrap();
         graph.resolve_crate_imports();
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
-        cairn_enrich::enrich(&repo(), &mut nodes);
-        graph.add_inferred_edges(cairn_enrich::calls::infer(&repo(), &nodes, graph.edges()));
+        cairn_enrich::enrich(&SourceRoots::single(repo()), &mut nodes);
+        graph.add_inferred_edges(cairn_enrich::calls::infer(
+            &SourceRoots::single(repo()),
+            &nodes,
+            graph.edges(),
+        ));
         Fixture {
             graph,
             nodes: nodes.into_iter().map(|n| (n.id.clone(), n)).collect(),
-            files: RepoFiles::new(repo()),
+            files: RepoFiles::new(SourceRoots::single(repo())),
         }
     })
 }
@@ -457,7 +461,7 @@ async fn options_reach_the_request() {
             model: Some("sonnet".into()),
             effort: Some(cairn_agent::Effort::Low),
             timeout: std::time::Duration::from_secs(5),
-            repo: Some(repo()),
+            repos: vec![repo()],
         },
     );
     let _ = asker.answer(&r).await;
@@ -465,7 +469,7 @@ async fn options_reach_the_request() {
     assert_eq!(req.model.as_deref(), Some("sonnet"));
     assert_eq!(req.effort, Some(cairn_agent::Effort::Low));
     assert_eq!(req.timeout, std::time::Duration::from_secs(5));
-    assert_eq!(req.repo.as_deref(), Some(repo().as_path()));
+    assert_eq!(req.repos, [repo()]);
     assert!(req.system.as_deref().unwrap().contains("tag de"));
 }
 

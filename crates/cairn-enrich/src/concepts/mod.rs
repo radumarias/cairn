@@ -24,10 +24,11 @@
 //! filled in the nodes' spans.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
 use std::sync::LazyLock;
 
 use cairn_core::{Node, NodeId, NodeKind, Span};
+
+use crate::SourceRoots;
 use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
 
 use crate::OutlineError;
@@ -262,7 +263,7 @@ fn line(row: usize) -> u32 {
     u32::try_from(row).unwrap_or(u32::MAX - 1) + 1
 }
 
-/// The tags for each node, read from the nodes' Rust files under `repo`.
+/// The tags for each node, read from the nodes' Rust files under `roots`.
 ///
 /// Call it after [`crate::enrich`], which gives a node its full `span`. A tag
 /// goes to the narrowest node of its file whose span holds it, so a method's
@@ -272,8 +273,8 @@ fn line(row: usize) -> u32 {
 /// enclosing node), have no file or span, are not in a Rust file
 /// or whose file cannot be read get no entry. Where nodes share a span, a node
 /// that is not a file wins.
-pub fn tag_nodes(repo: &Path, nodes: &[Node]) -> BTreeMap<NodeId, Vec<Tag>> {
-    let root = repo.canonicalize();
+pub fn tag_nodes(roots: &SourceRoots, nodes: &[Node]) -> BTreeMap<NodeId, Vec<Tag>> {
+    let root = crate::Roots::new(roots);
     let mut by_file: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
     for node in nodes {
         let Some(file) = node.file.as_deref() else {

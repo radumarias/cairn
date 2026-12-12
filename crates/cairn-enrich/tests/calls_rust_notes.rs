@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use cairn_core::{Confidence, Edge, NodeId};
+use cairn_enrich::SourceRoots;
 use cairn_enrich::calls::{self, CONTEXT_TYPED, SCORE_TYPED, is_cairn_inferred};
 use cairn_graph::load::{Graph, load_graph};
 use cairn_graph::query::trace;
@@ -19,8 +20,8 @@ fn graph() -> (Graph, Vec<Edge>) {
     let mut graph = load_graph(&dir).unwrap();
     graph.resolve_crate_imports();
     let mut nodes: Vec<_> = graph.nodes().cloned().collect();
-    cairn_enrich::enrich(&repo(), &mut nodes);
-    let inferred = calls::infer(&repo(), &nodes, graph.edges());
+    cairn_enrich::enrich(&SourceRoots::single(repo()), &mut nodes);
+    let inferred = calls::infer(&SourceRoots::single(repo()), &nodes, graph.edges());
     (graph, inferred)
 }
 

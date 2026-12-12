@@ -12,6 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use cairn_core::{Edge, Node};
+use cairn_enrich::SourceRoots;
 use cairn_enrich::complexity::grade_nodes;
 use cairn_enrich::enrich;
 use cairn_enrich::summary::summarise_nodes;
@@ -33,9 +34,9 @@ fn graph(name: &str) -> (Vec<Node>, Vec<Edge>) {
 
 /// Enrichment as `cairn build` runs it: matching, then summaries and grades.
 fn enrich_all(repo: &Path, nodes: &mut [Node], edges: &[Edge]) {
-    enrich(repo, nodes);
+    enrich(&SourceRoots::single(repo), nodes);
     summarise_nodes(nodes, edges);
-    grade_nodes(repo, nodes, edges);
+    grade_nodes(&SourceRoots::single(repo), nodes, edges);
 }
 
 /// `text` with every line ending written as `eol`.

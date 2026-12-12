@@ -36,7 +36,7 @@
 //!   and the runner scrubs the environment, so the CLI's own login is used.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -113,12 +113,12 @@ impl Gemini {
         }
     }
 
-    fn scratch(&self, repo: Option<&Path>) -> Result<Scratch, AgentError> {
+    fn scratch(&self, repos: &[PathBuf]) -> Result<Scratch, AgentError> {
         let root = self
             .scratch_root
             .clone()
             .unwrap_or_else(runner::default_scratch_root);
-        Scratch::create(&root, repo).map_err(|e| AgentError::Io {
+        Scratch::create(&root, repos).map_err(|e| AgentError::Io {
             provider: ID,
             message: e.to_string(),
         })
@@ -132,7 +132,7 @@ impl Gemini {
         };
         let mut found = Detection::new(ID, NAME, Status::Error);
         found.binary = Some(bin.clone());
-        let scratch = match self.scratch(None) {
+        let scratch = match self.scratch(&[]) {
             Ok(s) => s,
             Err(e) => return found.with_detail(e.to_string()),
         };
@@ -210,7 +210,7 @@ impl Gemini {
             tokio::time::timeout(req.timeout, runner::call_lock(&bin).lock_owned())
                 .await
                 .map_err(|_| timed_out)?;
-        let scratch = self.scratch(req.repo.as_deref())?;
+        let scratch = self.scratch(&req.repos)?;
         let inv = Invocation {
             program: bin,
             args: call_args(&prompt, &schema, req.model.as_deref(), req.effort),

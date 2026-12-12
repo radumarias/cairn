@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use cairn_core::{Node, NodeCategory, NodeId, NodeKind, Span};
+use cairn_enrich::SourceRoots;
 use cairn_enrich::{Enricher, Language, lang::rust::Rust};
 
 fn main() {
@@ -43,7 +44,7 @@ fn main() {
     for run in ["cold", "warm"] {
         let mut work = nodes.clone();
         let t = Instant::now();
-        let report = enricher.enrich(&root, &mut work);
+        let report = enricher.enrich(&SourceRoots::single(&root), &mut work);
         let took = t.elapsed();
         println!(
             "{run}: {} files ({:.1} MiB), {} nodes, {} matched ({:.2}%), {} parsed, {} cached, {:.2?}",

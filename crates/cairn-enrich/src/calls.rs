@@ -27,14 +27,12 @@
 //! checkpoint rule of #71) admits a typed Cairn call and refuses a name-only one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io;
-use std::path::{Path, PathBuf};
 
 use cairn_core::{Confidence, Edge, Node, NodeId, NodeKind, Relation};
 use rayon::prelude::*;
 
 use crate::lang::rust::{CallSite, FileCalls, Receiver, declared_modules, file_calls};
-use crate::{match_keys, read_inside};
+use crate::{Roots, SourceRoots, match_keys, read_inside};
 
 /// The start of the `context` of every edge [`infer`] returns.
 pub const CONTEXT_PREFIX: &str = "cairn:";
@@ -185,21 +183,21 @@ pub fn is_guess(edge: &Edge) -> bool {
 }
 
 /// The `calls` edges graphify left out, resolved from the Rust files under
-/// `repo`.
+/// `roots`.
 ///
 /// `nodes` must be enriched (see [`crate::enrich`]): a call's caller is the
 /// innermost function, method or test node whose span holds the call's line,
 /// and a trait is told from a type by its kind. `edges` are the graph's edges;
 /// a call graphify already records is not returned again. Files are read with
-/// the same confinement to `repo` as enrichment, and a file that cannot be
+/// the same confinement to each file's repository as enrichment, and a file that cannot be
 /// read or parsed adds nothing. The result is sorted by file, line and target
 /// and holds at most one edge per caller and target.
 pub fn infer<'a>(
-    repo: &Path,
+    roots: &SourceRoots,
     nodes: &[Node],
     edges: impl IntoIterator<Item = &'a Edge>,
 ) -> Vec<Edge> {
-    let root = repo.canonicalize();
+    let root = Roots::new(roots);
     let mut index = Index::build(&root, nodes, edges);
     let files: BTreeSet<&str> = nodes
         .iter()
@@ -285,6 +283,9 @@ struct Index<'n> {
     crates: HashMap<String, Vec<&'n str>>,
     /// The Rust files in the graph.
     rust_files: HashSet<&'n str>,
+    /// The Rust files that are crate roots, judged by the path inside their
+    /// repository (see [`is_crate_root`]).
+    crate_root_files: HashSet<&'n str>,
     /// Free functions by file and name, for calls through a module path.
     functions: HashMap<(&'n str, String), Vec<&'n NodeId>>,
     /// For a `lib.rs` or `main.rs` with the other one beside it, the modules
@@ -298,7 +299,7 @@ struct Index<'n> {
 /// code writes it (`cairn_graph` for `cairn-graph`, or the `[lib]` table's
 /// `name`) with the path of its root file (`src/lib.rs`, or the `[lib]`
 /// table's `path`). Two packages may give the same name.
-fn packages(root: &io::Result<PathBuf>, nodes: &[Node]) -> (Vec<String>, Vec<(String, String)>) {
+fn packages(root: &Roots, nodes: &[Node]) -> (Vec<String>, Vec<(String, String)>) {
     let manifests: BTreeSet<&str> = nodes
         .iter()
         .filter_map(|n| n.file.as_deref())
@@ -349,11 +350,11 @@ fn manifest_string(manifest: &str, table: &str, key: &str) -> Option<String> {
 }
 
 /// The directory a Rust file's child modules live in: its own directory for
-/// `mod.rs` and a crate root (see [`is_crate_root`]), else the file's path
-/// without `.rs` (`src/commands.rs` keeps `src/commands/serve.rs`).
-fn child_dir(file: &str) -> &str {
+/// `mod.rs` and a crate root (`root`, see [`is_crate_root`]), else the file's
+/// path without `.rs` (`src/commands.rs` keeps `src/commands/serve.rs`).
+fn child_dir(file: &str, root: bool) -> &str {
     let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
-    if is_crate_root(file) || name == "mod.rs" {
+    if root || name == "mod.rs" {
         dir
     } else {
         file.strip_suffix(".rs").unwrap_or(file)
@@ -363,7 +364,8 @@ fn child_dir(file: &str) -> &str {
 /// Whether a Rust file is the root of a crate, by Cargo's layout: `lib.rs`,
 /// `main.rs`, a `build.rs` outside `src` (inside, `build.rs` is a module such
 /// as `commands::build`), or a file directly under `src/bin`, or under
-/// `tests`, `examples` or `benches` outside `src`.
+/// `tests`, `examples` or `benches` outside `src`. `file` is the path inside
+/// its repository, so a member called `src` or `examples` does not count.
 fn is_crate_root(file: &str) -> bool {
     let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
     let parent = dir.rsplit('/').next().unwrap_or(dir);
@@ -447,7 +449,7 @@ fn cut_where(signature: &str) -> &str {
 
 impl<'n> Index<'n> {
     fn build<'a>(
-        root: &io::Result<PathBuf>,
+        root: &Roots,
         nodes: &'n [Node],
         edges: impl IntoIterator<Item = &'a Edge>,
     ) -> Self {
@@ -472,6 +474,11 @@ impl<'n> Index<'n> {
                 callers.entry(f).or_default().push(n);
             }
         }
+        let crate_root_files = rust_files
+            .iter()
+            .copied()
+            .filter(|f| is_crate_root(root.in_repo(f)))
+            .collect();
         let (packages, libs) = packages(root, nodes);
         let mut crates: HashMap<String, Vec<&str>> = HashMap::new();
         for (name, path) in libs {
@@ -512,6 +519,7 @@ impl<'n> Index<'n> {
             packages,
             crates,
             rust_files,
+            crate_root_files,
             functions,
             declared,
         };
@@ -568,6 +576,16 @@ impl<'n> Index<'n> {
             }
         }
         index
+    }
+
+    /// Whether `file` is a crate root: for a file of the graph, by the path
+    /// inside its repository.
+    fn is_crate_root(&self, file: &str) -> bool {
+        if self.rust_files.contains(file) {
+            self.crate_root_files.contains(file)
+        } else {
+            is_crate_root(file)
+        }
     }
 
     /// The innermost callable node of `file` whose span holds `line`.
@@ -711,7 +729,7 @@ impl<'n> Index<'n> {
     /// The files that define the module a child of the module of `file`
     /// named `name`: `<dir>/name.rs` or `<dir>/name/mod.rs`, where they exist.
     fn child_module(&self, file: &str, name: &str) -> Vec<&'n str> {
-        let dir = child_dir(file);
+        let dir = child_dir(file, self.is_crate_root(file));
         self.existing([
             join_path(dir, &format!("{name}.rs")),
             join_path(dir, &format!("{name}/mod.rs")),
@@ -753,7 +771,7 @@ impl<'n> Index<'n> {
     /// `lib.rs` and `main.rs`, only the one that declares `mod b;` counts,
     /// unless neither or both do.
     fn parent_module(&self, file: &str) -> Vec<&'n str> {
-        if is_crate_root(file) {
+        if self.is_crate_root(file) {
             return Vec::new();
         }
         let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
@@ -791,7 +809,7 @@ impl<'n> Index<'n> {
                 continue;
             }
             let up = self.parent_module(f);
-            if up.is_empty() && is_crate_root(f) {
+            if up.is_empty() && self.is_crate_root(f) {
                 out.push(f);
             }
             todo.extend(up);
@@ -1029,7 +1047,7 @@ fn guess(x: Thing) -> u32 { x.len(); y().area() }
     fn resolves_by_type_by_bound_and_by_name() {
         let dir = repo(&[("src/lib.rs", SRC)]);
         let (nodes, edges) = shapes();
-        let got = infer(dir.path(), &nodes, &edges);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &edges);
         assert_eq!(
             found(&got),
             [
@@ -1146,7 +1164,7 @@ fn local() {}
                 (1, 1),
             ),
         ];
-        let got = infer(dir.path(), &nodes, &[]);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &[]);
         let mut pairs: Vec<_> = found(&got);
         pairs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         assert_eq!(
@@ -1225,7 +1243,7 @@ mod tests {
             node("ab_h", "h()", f, "src/a/b.rs", (1, 1)),
             node("b_h", "h()", f, "src/b.rs", (1, 1)),
         ];
-        let got = infer(dir.path(), &nodes, &[]);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &[]);
         let mut pairs = found(&got);
         pairs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         assert_eq!(
@@ -1301,7 +1319,7 @@ mod tests {
             node("g", "g()", f, "tests/common/mod.rs", (2, 4)),
             node("h", "h()", f, "tests/common/util.rs", (1, 1)),
         ];
-        let got = infer(dir.path(), &nodes, &[]);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &[]);
         let mut pairs = found(&got);
         pairs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         assert_eq!(
@@ -1319,7 +1337,7 @@ mod tests {
         let dir = repo(&[("src/lib.rs", SRC)]);
         let (nodes, mut edges) = shapes();
         edges.push(edge("one", "sq_area", "calls"));
-        let got = infer(dir.path(), &nodes, &edges);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &edges);
         assert!(
             !found(&got)
                 .iter()
@@ -1354,7 +1372,7 @@ mod tests {
             edges.push(edge(&t, &m, "method"));
         }
         let dir = repo(&[("src/lib.rs", &src)]);
-        assert!(infer(dir.path(), &nodes, &edges).is_empty());
+        assert!(infer(&SourceRoots::single(dir.path()), &nodes, &edges).is_empty());
     }
 
     #[test]
@@ -1362,7 +1380,7 @@ mod tests {
         let dir = repo(&[]);
         let mut nodes = shapes().0;
         nodes[7].file = Some("../escape.rs".into());
-        assert!(infer(dir.path(), &nodes, &shapes().1).is_empty());
+        assert!(infer(&SourceRoots::single(dir.path()), &nodes, &shapes().1).is_empty());
     }
 
     #[test]
@@ -1410,8 +1428,39 @@ mod tests {
             ("b/src/lib.rs", b),
         ]);
         assert_eq!(
-            found(&infer(dir.path(), &nodes, &edges)),
+            found(&infer(&SourceRoots::single(dir.path()), &nodes, &edges)),
             [("guess", "a_area", SCORE_BY_NAME)]
+        );
+    }
+
+    #[test]
+    fn a_member_called_examples_is_not_a_crate_root_directory() {
+        // In a system the member `examples` holds `lib.rs` and its module
+        // `util.rs`; `util.rs` is a module of the library, not an example.
+        let nodes = vec![
+            node(
+                "helper",
+                "helper()",
+                NodeKind::Function,
+                "examples/lib.rs",
+                (1, 1),
+            ),
+            node(
+                "run",
+                "run()",
+                NodeKind::Function,
+                "examples/util.rs",
+                (1, 1),
+            ),
+        ];
+        let dir = repo(&[
+            ("ex/lib.rs", "pub fn helper() {}\nmod util;\n"),
+            ("ex/util.rs", "pub fn run() { crate::helper(); }\n"),
+        ]);
+        let roots = SourceRoots::system([("examples", dir.path().join("ex"))]);
+        assert_eq!(
+            found(&infer(&roots, &nodes, &[])),
+            [("run", "helper", SCORE_TYPED)]
         );
     }
 
@@ -1428,7 +1477,7 @@ mod tests {
         let edges = vec![edge("sq", "sq_area", "method")];
         let dir = repo(&[(f, src)]);
         assert_eq!(
-            found(&infer(dir.path(), &nodes, &edges)),
+            found(&infer(&SourceRoots::single(dir.path()), &nodes, &edges)),
             [("inner", "sq_area", SCORE_TYPED)]
         );
     }
@@ -1468,7 +1517,7 @@ mod tests {
             ("c/src/lib.rs", c),
         ]);
         assert_eq!(
-            found(&infer(dir.path(), &nodes, &edges)),
+            found(&infer(&SourceRoots::single(dir.path()), &nodes, &edges)),
             [("go", "cmd_new", SCORE_TYPED)]
         );
     }
@@ -1500,7 +1549,7 @@ fn many<T: Shape>(t: T) { t.twice() }
         ];
         let dir = repo(&[(f, src)]);
         assert_eq!(
-            found(&infer(dir.path(), &nodes, &edges)),
+            found(&infer(&SourceRoots::single(dir.path()), &nodes, &edges)),
             [
                 ("many", "shape_twice", SCORE_BY_NAME),
                 ("many", "sq_twice", SCORE_BY_NAME)
@@ -1533,7 +1582,7 @@ fn b() { let k = Client::builder(); k.timeout(); }
             edge("client", "timeout", "method"),
         ];
         let dir = repo(&[(f, src)]);
-        let got = infer(dir.path(), &nodes, &edges);
+        let got = infer(&SourceRoots::single(dir.path()), &nodes, &edges);
         let typed: Vec<_> = got
             .iter()
             .filter(|e| e.context.as_deref() == Some(CONTEXT_TYPED))

@@ -3,6 +3,7 @@
 mod support;
 
 use cairn_core::{NodeCategory, NodeKind};
+use cairn_enrich::SourceRoots;
 use support::node;
 
 #[test]
@@ -14,7 +15,10 @@ fn non_code_files_are_classified_and_external_names_are_left_alone() {
         node("ext", "serde", None, None),
     ];
     nodes[3].kind = NodeKind::External;
-    cairn_enrich::enrich(std::path::Path::new("/nonexistent"), &mut nodes);
+    cairn_enrich::enrich(
+        &SourceRoots::single(std::path::Path::new("/nonexistent")),
+        &mut nodes,
+    );
     let cats: Vec<_> = nodes.iter().map(|n| n.category).collect();
     assert_eq!(
         cats,

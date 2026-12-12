@@ -1,10 +1,15 @@
 // Loads frames from the API and remembers where every item sits, so going up a
 // level, the breadcrumb and deep links need no extra requests once an item is known.
 import { get, type Schemas } from "../../api/client";
+import { isSystem, repoOfItem, type RepoEntry } from "../../lib/workspace/repos";
 import { NO_AREA_COLOR, PALETTE } from "./style";
 import {
   areaFrame,
+  areasFrame,
   foldAreas,
+  OTHER_AREAS,
+  systemFrame,
+  type FoldedAreas,
   hierarchyFrame,
   rootFrame,
   type Area,
@@ -68,19 +73,39 @@ export class MapData {
   private items = new Map<string, HierarchyItem>();
   private views = new Map<string, Promise<HierarchyView>>();
   private colors = new Map<string, string>();
+  /** In a system: each repository's folded areas, by repository item. */
+  private folds = new Map<string, FoldedAreas>();
+  /** In a system: the repository of every area drawn, the folded node included. */
+  private areaRepo = new Map<string, string>();
+  private entries: readonly RepoEntry[] = [];
 
   constructor(private readonly api: MapApi = httpApi) {}
 
   repo(): Promise<RepoSummary> {
     this.repoP ??= this.api.repo().then((repo) => {
-      const folded = foldAreas(repo);
-      for (const a of [...repo.areas, ...folded.areas]) this.areas.set(a.id, a);
-      folded.areas.forEach((a, i) => this.colors.set(a.id, PALETTE[i % PALETTE.length]!));
-      for (const a of repo.areas) {
-        const shown = folded.shownAs.get(a.id) ?? a.id;
-        for (const m of a.members) this.memberArea.set(m, shown);
-        this.colors.set(a.id, this.colors.get(shown) ?? NO_AREA_COLOR);
+      // In a system each repository folds its own areas: areas of different repositories never share a node.
+      const groups = isSystem(repo)
+        ? repo.repos!.map((r) => {
+            const mine = new Set(r.areas);
+            const part = { areas: repo.areas.filter((a) => mine.has(a.id)), area_links: repo.area_links.filter((l) => mine.has(l.source) && mine.has(l.target)) };
+            const folded = foldAreas(part, `${OTHER_AREAS}:${r.name}`);
+            this.folds.set(r.item, folded);
+            for (const a of [...part.areas, ...folded.areas]) this.areaRepo.set(a.id, r.name);
+            return { areas: part.areas, folded };
+          })
+        : [{ areas: repo.areas, folded: foldAreas(repo) }];
+      this.entries = repo.repos ?? [];
+      let next = 0;
+      for (const { areas, folded } of groups) {
+        for (const a of [...areas, ...folded.areas]) this.areas.set(a.id, a);
+        folded.areas.forEach((a) => this.colors.set(a.id, PALETTE[next++ % PALETTE.length]!));
+        for (const a of areas) {
+          const shown = folded.shownAs.get(a.id) ?? a.id;
+          for (const m of a.members) this.memberArea.set(m, shown);
+          this.colors.set(a.id, this.colors.get(shown) ?? NO_AREA_COLOR);
+        }
       }
+      this.entries.forEach((r, i) => this.colors.set(r.item, PALETTE[i % PALETTE.length]!));
       return repo;
     });
     this.repoP.catch(() => (this.repoP = null));
@@ -115,12 +140,19 @@ export class MapData {
   /** The frame above `id`: the area for an area member, null (the top) for an area or the root. */
   async parentOf(id: string): Promise<string | null> {
     const repo = await this.repo();
-    if (this.areas.has(id) || id === repo.root) return null;
+    if (id === repo.root || repoOfItem(this.entries, id)) return null;
+    if (this.areas.has(id)) return this.areaRepoItem(id);
     const area = this.memberArea.get(id);
     if (area) return area;
     const parent = (await this.item(id)).parent;
     // The hierarchy root is drawn as the areas, never as a frame of its own.
     return parent === repo.root ? null : parent;
+  }
+
+  /** The repository item above an area in a system; null (the top) for a single repository. */
+  private areaRepoItem(area: string): string | null {
+    const name = this.areaRepo.get(area);
+    return this.entries.find((r) => r.name === name)?.item ?? null;
   }
 
   /** The area `id` lies in, if any. */
@@ -149,7 +181,7 @@ export class MapData {
 
   async label(id: string): Promise<string> {
     await this.repo();
-    return this.areas.get(id)?.name ?? (await this.item(id)).label;
+    return this.areas.get(id)?.name ?? repoOfItem(this.entries, id)?.name ?? (await this.item(id)).label;
   }
 
   /** The frames from the top down to `id`, for the breadcrumb. */
@@ -167,11 +199,24 @@ export class MapData {
   /** Load one frame. `null` is the top level. */
   async frame(id: string | null): Promise<Frame> {
     const repo = await this.repo();
-    if (id === null) return rootFrame(repo);
+    if (id === null) return this.tag(isSystem(repo) ? systemFrame(repo.name, this.entries, await this.view(repo.root)) : rootFrame(repo));
+    const folded = this.folds.get(id);
+    if (folded) return this.tag(areasFrame(repoOfItem(this.entries, id)!.name, folded, id));
     const area = this.areas.get(id);
-    if (area) return this.openArea(area);
+    if (area) return this.tag(await this.openArea(area));
     const [view, inside] = await Promise.all([this.view(id), this.areaOf(id)]);
-    return hierarchyFrame(view, (child) => inside ?? this.memberArea.get(child) ?? null);
+    return this.tag(hierarchyFrame(view, (child) => inside ?? this.memberArea.get(child) ?? null));
+  }
+
+  /** In a system, record each item's repository, for the repository overlay; a single repository is left as it is. */
+  private tag(f: Frame): Frame {
+    if (this.entries.length === 0) return f;
+    const items = f.items.map((it) => {
+      const name = repoOfItem(this.entries, it.key)?.name ?? (it.area ? this.areaRepo.get(it.area) : undefined);
+      const index = this.entries.findIndex((r) => r.name === name);
+      return index < 0 ? it : { ...it, repo: { name: name!, index } };
+    });
+    return { ...f, items };
   }
 
   private async openArea(area: Area): Promise<Frame> {
