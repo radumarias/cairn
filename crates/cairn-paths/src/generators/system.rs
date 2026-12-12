@@ -3,14 +3,14 @@
 //!
 //! One step per repository, in the [order of the repositories](crate::order::repo_order),
 //! so a repository comes after the repositories it builds on. A step cites the
-//! repository's most depended-on production symbols (by their PageRank over
-//! the merged graph, so what the other repositories use counts), and the code
-//! of the first. A repository has no graph node of its own, so the step's
+//! repository's most depended-on production symbols (types and functions, by
+//! their PageRank over the merged graph, so what the other repositories use
+//! counts), and the code of the first. A repository has no graph node of its own, so the step's
 //! narration slot is the step. The minutes of [`ORIENTATION_MINUTES`] are
 //! shared out by repository size, as the area tour shares them by area size.
 
 use cairn_core::{
-    HierarchyId, NarrationSlot, NodeId, Path, PathId, PathKind, SlotKind, Step, StepId,
+    HierarchyId, NarrationSlot, NodeId, NodeKind, Path, PathId, PathKind, SlotKind, Step, StepId,
 };
 
 use super::orientation::share;
@@ -28,19 +28,30 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
         let Some(repo) = c.tree.get(&entry.id) else {
             continue;
         };
-        // The repository's top-level production symbols, most depended-on
-        // first; a repository with none cites its first nodes.
+        // The repository's top-level production symbols that are code (not
+        // a file, a module or an external name), used ones before unused
+        // ones, then by rank; a repository with none cites its first nodes.
         let mut top: Vec<_> = symbols
             .entries()
             .iter()
             .filter(|e| c.in_repo(&e.id, &repo.id))
+            .filter_map(|e| {
+                let node = c.node(c.tree.get(&e.id)?.node.as_ref()?)?;
+                let code = !matches!(
+                    node.kind,
+                    NodeKind::External | NodeKind::File | NodeKind::Module
+                );
+                code.then_some((e, node.id.clone()))
+            })
             .collect();
-        top.sort_by(|a, b| b.rank.total_cmp(&a.rank).then_with(|| a.id.cmp(&b.id)));
-        let mut focus: Vec<NodeId> = top
-            .iter()
-            .filter_map(|e| c.tree.get(&e.id)?.node.clone())
-            .filter(|n| c.node(n).is_some())
-            .collect();
+        top.sort_by(|(a, _), (b, _)| {
+            let unused = |x: &HierarchyId| symbols.dependents(x).is_empty();
+            unused(&a.id)
+                .cmp(&unused(&b.id))
+                .then_with(|| b.rank.total_cmp(&a.rank))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let mut focus: Vec<NodeId> = top.into_iter().map(|(_, n)| n).collect();
         if focus.is_empty() {
             focus = c
                 .tree

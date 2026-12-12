@@ -10,7 +10,7 @@ use cairn_graph::load::Graph;
 use super::*;
 use crate::areas::Areas;
 use crate::hierarchy::Hierarchy;
-use crate::order::is_dependency;
+use crate::order::is_dependency_in;
 use crate::order::testing::{TREES, graph, repo, shuffled};
 
 /// The graph, hierarchy and areas of one fixture, and its enriched nodes.
@@ -173,7 +173,7 @@ fn assert_ordered(f: &Fixture, c: &Curriculum<'_>, paths: &[GeneratedPath]) {
                 for e in f
                     .graph
                     .edges()
-                    .filter(|e| crate::order::is_repo_dependency(e))
+                    .filter(|e| crate::order::is_repo_dependency_in(&f.graph, e))
                 {
                     let (Some(a), Some(b)) = (repo_of(&e.source), repo_of(&e.target)) else {
                         continue;
@@ -251,7 +251,7 @@ fn assert_ordered(f: &Fixture, c: &Curriculum<'_>, paths: &[GeneratedPath]) {
             .map(|(i, u)| (u.as_str(), i))
             .collect();
         assert_eq!(pos.len(), step_unit.len(), "{}: one step per unit", p.id);
-        for e in f.graph.edges().filter(|e| is_dependency(e)) {
+        for e in f.graph.edges().filter(|e| is_dependency_in(&f.graph, e)) {
             let (Some(a), Some(b)) = (unit_of(&e.source), unit_of(&e.target)) else {
                 continue;
             };

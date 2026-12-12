@@ -54,6 +54,10 @@
 //!    foundations a reader meets most often come first. Members of a component
 //!    are ranked the same way. The last tie falls to the id.
 //!
+//!    An edge between two repositories of a system is never taken as
+//!    `EXTRACTED` ([`is_dependency_in`]): the sibling checkout may not be the
+//!    version the code is built against, so it counts as `INFERRED`, from a
+//!    score of [`MIN_INFERRED_SCORE`], whatever it says.
 //! 5. **Repositories.** In a system the repositories are ordered too
 //!    ([`repo_order`]): a repository depends on another when an edge leads
 //!    from a node of the first to a node of the second and it is a
@@ -120,6 +124,50 @@ pub fn is_dependency(edge: &Edge) -> bool {
 pub fn is_repo_dependency(edge: &Edge) -> bool {
     is_dependency(edge)
         || (edge.relation.as_str() == Relation::CRATE_DEPENDS_ON && is_trusted(edge))
+}
+
+/// [`is_dependency`] for an edge of `graph`, which is read as `INFERRED`
+/// at most when it joins two repositories of a system ([`crosses`]).
+pub fn is_dependency_in(graph: &Graph, edge: &Edge) -> bool {
+    is_dependency(&capped(graph, edge))
+}
+
+/// [`is_repo_dependency`] for an edge of `graph`, read as
+/// [`is_dependency_in`] reads it.
+pub fn is_repo_dependency_in(graph: &Graph, edge: &Edge) -> bool {
+    is_repo_dependency(&capped(graph, edge))
+}
+
+/// Whether `edge` joins two repositories of a system: both ends lie in a
+/// repository ([`Graph::repo_of`]), and not in the same one.
+pub fn crosses(graph: &Graph, edge: &Edge) -> bool {
+    matches!(
+        (graph.repo_of(&edge.source), graph.repo_of(&edge.target)),
+        (Some(a), Some(b)) if a != b
+    )
+}
+
+/// The confidence an edge of `graph` is read at: at most `INFERRED` when it
+/// joins two repositories, whatever it says, as its end in the other
+/// repository is a checkout that may not be the version in use.
+pub fn confidence_in(graph: &Graph, edge: &Edge) -> Confidence {
+    if crosses(graph, edge) {
+        edge.confidence.min(Confidence::Inferred)
+    } else {
+        edge.confidence
+    }
+}
+
+fn capped<'e>(graph: &Graph, edge: &'e Edge) -> std::borrow::Cow<'e, Edge> {
+    let confidence = confidence_in(graph, edge);
+    if confidence == edge.confidence {
+        std::borrow::Cow::Borrowed(edge)
+    } else {
+        std::borrow::Cow::Owned(Edge {
+            confidence,
+            ..edge.clone()
+        })
+    }
 }
 
 /// Extracted, or inferred with a score of at least [`MIN_INFERRED_SCORE`]
@@ -343,7 +391,7 @@ impl LearningOrder {
         }
         let deps: Vec<(HierarchyId, HierarchyId)> = graph
             .edges()
-            .filter(|e| is_dependency(e))
+            .filter(|e| is_dependency_in(graph, e))
             .filter_map(|e| {
                 Some((
                     unit_of.get(&e.source)?.clone(),
@@ -384,7 +432,7 @@ impl LearningOrder {
 pub fn area_order(graph: &Graph, areas: &Areas) -> Order<AreaId> {
     let deps: Vec<(AreaId, AreaId)> = graph
         .edges()
-        .filter(|e| is_dependency(e))
+        .filter(|e| is_dependency_in(graph, e))
         .filter_map(|e| {
             Some((
                 areas.area_of(&e.source)?.id.clone(),
@@ -407,7 +455,7 @@ pub fn repo_order(graph: &Graph, tree: &Hierarchy) -> Order<HierarchyId> {
     let deps: Vec<(HierarchyId, HierarchyId)> = if tree.is_system() {
         graph
             .edges()
-            .filter(|e| is_repo_dependency(e))
+            .filter(|e| is_repo_dependency_in(graph, e))
             .filter_map(|e| Some((repo_of(&e.source)?, repo_of(&e.target)?)))
             .filter(|(a, b)| a != b)
             .collect()

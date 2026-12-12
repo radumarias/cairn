@@ -48,10 +48,7 @@ impl Generator<'_> {
 
     /// Whether `e` joins two repositories of a system.
     fn crosses(&self, e: &Edge) -> bool {
-        match (self.graph.repo_of(&e.source), self.graph.repo_of(&e.target)) {
-            (Some(a), Some(b)) => a != b,
-            _ => false,
-        }
+        crate::order::crosses(self.graph, e)
     }
 
     /// The edges kept to back an answer, an edge between repositories

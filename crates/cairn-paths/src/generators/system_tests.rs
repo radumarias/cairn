@@ -766,3 +766,105 @@ fn one_repository_is_not_named() {
             .all(|s| !s.id.as_str().contains("/orientation/"))
     );
 }
+
+/// Two repositories: `a`'s `main` calls its own `helper` and, over an edge
+/// graphify wrote `EXTRACTED` with `score`, `b`'s `target`, which calls on.
+fn extracted_crossing(score: f64) -> (Graph, Hierarchy, Areas) {
+    use crate::hierarchy::testing::{GraphJson, SystemJson};
+    let mut a = GraphJson::new();
+    let fa = a.file("src/main.rs", Some(0));
+    for f in ["main", "helper"] {
+        let n = a.sym(
+            &format!("src_main_{f}"),
+            &format!("{f}()"),
+            "src/main.rs",
+            2,
+            Some(0),
+        );
+        a.edge(&fa, &n, "contains", "EXTRACTED");
+    }
+    a.edge("src_main_main", "src_main_helper", "calls", "EXTRACTED");
+    let mut b = GraphJson::new();
+    let fb = b.file("src/lib.rs", Some(0));
+    for f in ["target", "deep"] {
+        let n = b.sym(
+            &format!("src_lib_{f}"),
+            &format!("{f}()"),
+            "src/lib.rs",
+            2,
+            Some(0),
+        );
+        b.edge(&fb, &n, "contains", "EXTRACTED");
+    }
+    b.edge("src_lib_target", "src_lib_deep", "calls", "EXTRACTED");
+    let mut sys = SystemJson::new(vec![("a", a), ("b", b)]);
+    sys.edge(
+        "a::src_main_main",
+        "b::src_lib_target",
+        "calls",
+        "EXTRACTED",
+    );
+    sys.links.last_mut().unwrap()["confidence_score"] = json!(score);
+    let dir = tempfile::tempdir().unwrap();
+    let g = sys.graph_in(dir.path());
+    let tree = Hierarchy::build_system(&g, "sys", None);
+    let areas = Areas::build(&g, &tree);
+    (g, tree, areas)
+}
+
+#[test]
+fn a_call_between_repositories_is_never_taken_as_extracted() {
+    // Weak: not a hop, not a dependency, a guess beside `main`.
+    let (g, tree, areas) = extracted_crossing(0.5);
+    let c = Curriculum::new(&g, &tree, &areas);
+    let a = tree
+        .repos()
+        .into_iter()
+        .find(|r| r.label == "a")
+        .unwrap()
+        .id
+        .clone();
+    let f = c.follow_request_in(&a).unwrap();
+    let chain: Vec<&str> = f
+        .path
+        .path
+        .steps
+        .iter()
+        .map(|s| s.focus[0].as_str())
+        .collect();
+    assert_eq!(chain, ["a::src_main_main", "a::src_main_helper"]);
+    let side = &f.steps[0].side[0];
+    assert_eq!(side.node, nid("b::src_lib_target"));
+    assert_eq!(side.reason, SideReason::Guess);
+    assert_eq!(side.hop.confidence, Confidence::Inferred);
+    assert!(c.repo_order().depends_on(&a).is_empty());
+
+    // Strong: a hop, shown as inferred with its score, and `b` first.
+    let (g, tree, areas) = extracted_crossing(0.9);
+    let c = Curriculum::new(&g, &tree, &areas);
+    let a = tree
+        .repos()
+        .into_iter()
+        .find(|r| r.label == "a")
+        .unwrap()
+        .id
+        .clone();
+    let f = c.follow_request_in(&a).unwrap();
+    let chain: Vec<&str> = f
+        .path
+        .path
+        .steps
+        .iter()
+        .map(|s| s.focus[0].as_str())
+        .collect();
+    assert_eq!(
+        chain,
+        ["a::src_main_main", "b::src_lib_target", "b::src_lib_deep"]
+    );
+    assert_eq!(
+        f.path.path.steps[1].title,
+        "main calls target (inferred, 0.90)"
+    );
+    assert!(f.path.why[1].contains("INFERRED"), "{}", f.path.why[1]);
+    assert_eq!(c.repo_order().depends_on(&a).len(), 1);
+}

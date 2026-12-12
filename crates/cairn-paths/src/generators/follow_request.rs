@@ -361,7 +361,9 @@ impl<'g> Calls<'g> {
             {
                 continue;
             }
-            let hop = Hop::new(e);
+            let mut hop = Hop::new(e);
+            // A call between repositories is never taken as `EXTRACTED`.
+            hop.confidence = crate::order::confidence_in(graph, e);
             let slot = out.entry(&e.source).or_default();
             match slot.get(&e.target) {
                 Some(have) if same_pair_order(have, &hop) != Ordering::Less => {}
