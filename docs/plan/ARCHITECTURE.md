@@ -389,9 +389,19 @@ with a recorded fixture before relying on it, and must confirm the smallest
 
 ### Other adapters
 
-Codex CLI ([non-interactive mode](https://developers.openai.com/codex/noninteractive))
-and Ollama (local HTTP on `127.0.0.1:11434`) follow the same trait; their flags are
-not yet verified, and each adapter task starts by reading the linked page.
+Codex CLI, the Antigravity CLI (provider id `gemini`) and Ollama (local HTTP on
+`127.0.0.1:11434`) follow the same trait. Their flags were read against their
+documentation, not yet run against real binaries.
+
+Codex, checked against the documentation on 2026-12-12 (no real binary yet, so the
+signed-out exit code, error texts and effort values are unconfirmed and the
+fixtures are written, not recorded): the login check is `codex login status`, which exits 0
+when logged in. A call is `codex exec --json --ephemeral --skip-git-repo-check
+--sandbox=read-only --output-schema=<file> [--model=<m>] [-c
+model_reasoning_effort="<e>"] -` with the prompt on stdin. `--json` prints JSON
+Lines; the answer is the last `agent_message` item. Codex has no system-prompt
+flag, so the system prompt is put before the prompt. No API key variable is read
+or set; the CLI's own login is used.
 
 The `gemini` provider id is the Antigravity CLI (`agy`). Google replaced Gemini CLI
 with it on 2026-06-18 ([notice](https://geminicli.com/docs/cli/headless/)), so the
