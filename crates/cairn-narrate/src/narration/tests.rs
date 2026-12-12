@@ -247,7 +247,7 @@ async fn the_request_carries_the_prompt_schema_and_options() {
             model: Some("sonnet".into()),
             effort: Some(Effort::Low),
             timeout: Duration::from_secs(7),
-            repo: Some("/tmp/repo".into()),
+            repos: vec!["/tmp/repo".into()],
             ..NarratorOptions::default()
         },
     );
@@ -262,7 +262,7 @@ async fn the_request_carries_the_prompt_schema_and_options() {
     assert_eq!(req.model.as_deref(), Some("sonnet"));
     assert_eq!(req.effort, Some(Effort::Low));
     assert_eq!(req.timeout, Duration::from_secs(7));
-    assert_eq!(req.repo.as_deref(), Some(std::path::Path::new("/tmp/repo")));
+    assert_eq!(req.repos, [std::path::Path::new("/tmp/repo")]);
 }
 
 #[tokio::test]

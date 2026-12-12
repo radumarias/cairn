@@ -12,7 +12,10 @@ use crate::order::testing::{TREES, graph, repo};
 fn detected(tree: &str) -> [Vec<(String, EntryKind)>; 2] {
     let g = graph(tree);
     let mut nodes: Vec<Node> = g.nodes().cloned().collect();
-    cairn_enrich::enrich(&repo(tree), &mut nodes);
+    cairn_enrich::enrich(
+        &cairn_graph::load::SourceRoots::single(repo(tree)),
+        &mut nodes,
+    );
     let enriched: HashMap<NodeId, Node> = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
     let lookup = |id: &NodeId| enriched.get(id);
     let flat = |v: Vec<EntryPoint>| {

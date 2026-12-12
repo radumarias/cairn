@@ -19,6 +19,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use cairn_agent::{Provider, providers};
 use cairn_core::{AreaId, Error, Narration, NarrationSlot, NodeId, PathId, SlotKind, StepId};
+use cairn_graph::load::SourceRoots;
 use cairn_narrate::narration::{
     Context, DEFAULT_MODEL, Lookup, Narrator, NarratorOptions, ReaderLevel, RepoFiles, SlotInput,
 };
@@ -82,7 +83,7 @@ async fn slot_input(state: &AppState, slot: &NarrationSlot) -> Result<SlotInput,
     let slot = slot.clone();
     tokio::task::spawn_blocking(move || {
         let nodes = |id: &NodeId| snap.node(id).cloned();
-        let source = RepoFiles::new(&root);
+        let source = RepoFiles::new(SourceRoots::single(&root));
         let cx = Context {
             graph: snap.graph(),
             nodes: &nodes,
@@ -254,7 +255,7 @@ fn narrator_for(root: &Path, agent: Arc<dyn Provider>, cache: Arc<Store>) -> Nar
                 Some(agent),
                 cache,
                 NarratorOptions {
-                    repo: Some(root.to_owned()),
+                    repos: vec![root.to_owned()],
                     ..NarratorOptions::default()
                 },
             )

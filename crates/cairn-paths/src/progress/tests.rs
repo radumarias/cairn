@@ -30,7 +30,7 @@ fn enriched(repo: &FsPath) -> (Graph, Nodes) {
     let dir = root().join("fixtures/graphs/rust-notes/0.9.128");
     let graph = cairn_graph::load::load_graph(&dir).unwrap();
     let mut nodes: Vec<_> = graph.nodes().cloned().collect();
-    cairn_enrich::enrich(repo, &mut nodes);
+    cairn_enrich::enrich(&cairn_graph::load::SourceRoots::single(repo), &mut nodes);
     (
         graph,
         nodes.into_iter().map(|n| (n.id.clone(), n)).collect(),

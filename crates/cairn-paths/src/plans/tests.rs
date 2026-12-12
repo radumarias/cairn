@@ -34,7 +34,7 @@ impl Fx {
         let tree = Hierarchy::build(&graph, Some(&root));
         let areas = Areas::build(&graph, &tree);
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
-        cairn_enrich::enrich(&root, &mut nodes);
+        cairn_enrich::enrich(&cairn_graph::load::SourceRoots::single(&root), &mut nodes);
         let nodes = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
         Self {
             root,
@@ -51,7 +51,7 @@ impl Fx {
         let lookup = |id: &NodeId| self.nodes.get(id);
         let c = Curriculum::new(&self.graph, &self.tree, &self.areas)
             .with_nodes(&lookup)
-            .with_repo(&self.root);
+            .with_repo(&cairn_graph::load::SourceRoots::single(&self.root));
         let generated: Vec<Path> = c.paths().into_iter().map(|g| g.path).collect();
         f(&Composer::new(&c, &generated), &generated)
     }
@@ -1208,7 +1208,7 @@ fn a_deep_dive_that_leaves_its_file_out_is_remarked_on() {
     let lookup = |id: &NodeId| fx.nodes.get(id);
     let c = Curriculum::new(&fx.graph, &fx.tree, &fx.areas)
         .with_nodes(&lookup)
-        .with_repo(&fx.root);
+        .with_repo(&cairn_graph::load::SourceRoots::single(&fx.root));
     let mut generated: Vec<Path> = c.paths().into_iter().map(|g| g.path).collect();
     // A deep dive walks at most twelve files; here, one that walked past
     // the file that picks it.

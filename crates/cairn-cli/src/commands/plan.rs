@@ -12,6 +12,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use cairn_core::{NodeId, Path as CorePath, PlanProblemKind};
 use cairn_graph::engine::Engine;
+use cairn_graph::load::SourceRoots;
 use cairn_paths::generators::{
     CORE_ABSTRACTIONS_ID, Curriculum, ORIENTATION_ID, follow_request::FOLLOW_REQUEST_ID,
 };
@@ -50,7 +51,7 @@ pub fn compose(repo: &Path, snapshot: &Snapshot) -> (Vec<PlanInput>, Vec<Compose
     let lookup = |id: &NodeId| snapshot.node(id);
     let curriculum = Curriculum::new(snapshot.graph(), snapshot.hierarchy(), snapshot.areas())
         .with_nodes(&lookup)
-        .with_repo(repo);
+        .with_repo(&SourceRoots::single(repo));
     let generated: Vec<CorePath> = curriculum.paths().into_iter().map(|g| g.path).collect();
     let inputs = read_plans(repo);
     let composed = Composer::new(&curriculum, &generated).compose_all(&inputs);
@@ -161,7 +162,7 @@ pub fn new(engine: &Engine, repo: &Path, name: &str) -> Result<()> {
     let lookup = |id: &NodeId| snapshot.node(id);
     let curriculum = Curriculum::new(snapshot.graph(), snapshot.hierarchy(), snapshot.areas())
         .with_nodes(&lookup)
-        .with_repo(&prepared.repo);
+        .with_repo(&SourceRoots::single(&prepared.repo));
     let generated: Vec<String> = curriculum
         .paths()
         .into_iter()
@@ -326,7 +327,7 @@ pub fn pin(engine: &Engine, repo: &Path, args: &PinArgs) -> Result<()> {
     let lookup = |id: &NodeId| snapshot.node(id);
     let curriculum = Curriculum::new(snapshot.graph(), snapshot.hierarchy(), snapshot.areas())
         .with_nodes(&lookup)
-        .with_repo(&prepared.repo);
+        .with_repo(&SourceRoots::single(&prepared.repo));
     let generated: Vec<CorePath> = curriculum.paths().into_iter().map(|g| g.path).collect();
     let input = read_plans(&prepared.repo)
         .into_iter()

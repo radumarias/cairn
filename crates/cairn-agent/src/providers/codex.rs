@@ -106,19 +106,19 @@ impl Codex {
         }
     }
 
-    fn scratch(&self, repo: Option<&Path>) -> Result<Scratch, AgentError> {
+    fn scratch(&self, repos: &[PathBuf]) -> Result<Scratch, AgentError> {
         let root = self
             .scratch_root
             .clone()
             .unwrap_or_else(runner::default_scratch_root);
-        Scratch::create(&root, repo).map_err(|e| AgentError::Io {
+        Scratch::create(&root, repos).map_err(|e| AgentError::Io {
             provider: ID,
             message: e.to_string(),
         })
     }
 
     async fn run_quick(&self, bin: &Path, args: &[&str]) -> Result<Output, String> {
-        let scratch = self.scratch(None).map_err(|e| e.to_string())?;
+        let scratch = self.scratch(&[]).map_err(|e| e.to_string())?;
         let inv = Invocation {
             program: bin.to_path_buf(),
             args: args.iter().map(OsString::from).collect(),
@@ -214,7 +214,7 @@ impl Codex {
             tokio::time::timeout(req.timeout, runner::call_lock(&bin).lock_owned())
                 .await
                 .map_err(|_| timed_out)?;
-        let scratch = self.scratch(req.repo.as_deref())?;
+        let scratch = self.scratch(&req.repos)?;
         let schema_file = scratch.input().join("schema.json");
         std::fs::write(&schema_file, &schema).map_err(|e| AgentError::Io {
             provider: ID,

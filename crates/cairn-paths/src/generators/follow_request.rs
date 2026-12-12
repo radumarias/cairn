@@ -824,8 +824,15 @@ mod tests {
         let mut g = g;
         g.resolve_crate_imports();
         let mut nodes: Vec<Node> = g.nodes().cloned().collect();
-        cairn_enrich::enrich(&repo(tree), &mut nodes);
-        g.add_inferred_edges(cairn_enrich::calls::infer(&repo(tree), &nodes, g.edges()));
+        cairn_enrich::enrich(
+            &cairn_graph::load::SourceRoots::single(repo(tree)),
+            &mut nodes,
+        );
+        g.add_inferred_edges(cairn_enrich::calls::infer(
+            &cairn_graph::load::SourceRoots::single(repo(tree)),
+            &nodes,
+            g.edges(),
+        ));
         (g, nodes.into_iter().map(|n| (n.id.clone(), n)).collect())
     }
 

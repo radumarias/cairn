@@ -17,7 +17,10 @@ fn setup() -> (Graph, LearningOrder, Vec<Node>) {
     let tree = Hierarchy::build(&g, Some(&repo("rust-notes")));
     let order = LearningOrder::build(&g, &tree, Granularity::File);
     let mut nodes: Vec<Node> = g.nodes().cloned().collect();
-    cairn_enrich::enrich(&repo("rust-notes"), &mut nodes);
+    cairn_enrich::enrich(
+        &cairn_graph::load::SourceRoots::single(repo("rust-notes")),
+        &mut nodes,
+    );
     (g, order, nodes)
 }
 

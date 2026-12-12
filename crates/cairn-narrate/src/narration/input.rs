@@ -6,13 +6,14 @@
 //! loaded graph for neighbours, a [`EnrichedNodes`] for the enriched nodes
 //! (kind, span, signature and doc comment come from enrichment, not from
 //! graphify), and a [`SourceText`] for the code; [`RepoFiles`] reads it from
-//! the repository.
+//! the repository, or from each member of a system.
 
 use std::collections::HashMap;
 use std::path::{Component, Path as FsPath, PathBuf};
 
 use cairn_core::{Area, NarrationSlot, Node, NodeId, NodeKind, Path, SlotKind, Span, Step};
-use cairn_graph::load::Graph;
+use cairn_graph::engine::is_member_name;
+use cairn_graph::load::{Graph, SourceRoots};
 use cairn_graph::query::{callees, callers, tests_for};
 
 /// Most lines of one slice of the subject's own source.
@@ -183,20 +184,35 @@ pub trait SourceText {
     fn lines(&self, file: &str, span: Span) -> Option<String>;
 }
 
-/// Reads source from the repository on disk. Only relative paths that stay
-/// inside the repository are read.
+/// Reads source from the repositories on disk. A file of one repository is
+/// a path under its root; a file of a system is `<name>/<path>` and is read
+/// from the root of the member `name` (a name that passes
+/// [`is_member_name`]). Only plain relative paths whose canonical path stays
+/// inside the canonical root of the file's own repository are read, so a
+/// file of one member is never read under another member's name.
 #[derive(Debug, Clone)]
 pub struct RepoFiles {
-    root: PathBuf,
+    roots: SourceRoots,
 }
 
 impl RepoFiles {
-    /// Reads files under `root`, the repository root.
-    pub fn new(root: impl Into<PathBuf>) -> Self {
-        RepoFiles { root: root.into() }
+    /// Reads files under `roots`.
+    pub fn new(roots: SourceRoots) -> Self {
+        RepoFiles { roots }
+    }
+
+    /// The root of `file`'s repository and the path inside it.
+    fn locate<'f>(&self, file: &'f str) -> Option<(&FsPath, &'f str)> {
+        if !self.roots.is_system() {
+            return Some((self.roots.roots().first()?.1, file));
+        }
+        let (name, rest) = file.split_once('/')?;
+        let root = self.roots.root_of(name).filter(|_| is_member_name(name))?;
+        Some((root, rest))
     }
 
     fn resolve(&self, file: &str) -> Option<PathBuf> {
+        let (root, file) = self.locate(file)?;
         let rel = FsPath::new(file);
         if file.is_empty()
             || file.contains('\0')
@@ -204,7 +220,7 @@ impl RepoFiles {
         {
             return None;
         }
-        let root = self.root.canonicalize().ok()?;
+        let root = root.canonicalize().ok()?;
         let path = root.join(rel).canonicalize().ok()?;
         path.starts_with(&root).then_some(path)
     }
@@ -652,7 +668,7 @@ mod tests {
         std::fs::create_dir_all(repo.join("src")).unwrap();
         std::fs::write(repo.join("src/a.rs"), "l1\nl2\nl3\n").unwrap();
         std::fs::write(dir.path().join("secret.txt"), "s\n").unwrap();
-        let files = RepoFiles::new(&repo);
+        let files = RepoFiles::new(SourceRoots::single(&repo));
         let span = Span { start: 2, end: 3 };
         assert_eq!(files.lines("src/a.rs", span).unwrap(), "l2\nl3");
         assert_eq!(files.lines("../secret.txt", span), None);
@@ -672,6 +688,51 @@ mod tests {
             symlink_file(dir.path().join("secret.txt"), repo.join("link")).unwrap();
             assert_eq!(files.lines("link", Span { start: 1, end: 1 }), None);
         }
+    }
+
+    #[test]
+    fn repo_files_read_each_member_under_its_own_root() {
+        let dir = tempfile::tempdir().unwrap();
+        // The members' directories are not called by their member names.
+        let core = dir.path().join("notes-core");
+        let cli = dir.path().join("notes-cli");
+        std::fs::create_dir_all(core.join("src")).unwrap();
+        std::fs::create_dir_all(cli.join("src")).unwrap();
+        std::fs::write(core.join("src/lib.rs"), "core 1\ncore 2\n").unwrap();
+        std::fs::write(cli.join("src/main.rs"), "cli 1\n").unwrap();
+        std::fs::write(dir.path().join("secret.txt"), "s\n").unwrap();
+        let files = RepoFiles::new(SourceRoots::system([("core", &core), ("cli", &cli)]));
+        let span = Span { start: 1, end: 2 };
+        assert_eq!(
+            files.lines("core/src/lib.rs", span).unwrap(),
+            "core 1\ncore 2"
+        );
+        assert_eq!(files.lines("cli/src/main.rs", span).unwrap(), "cli 1");
+        // One member's file is not readable under the other's name.
+        assert_eq!(files.lines("core/src/main.rs", span), None);
+        assert_eq!(files.lines("cli/src/lib.rs", span), None);
+        assert_eq!(files.lines("core/../notes-cli/src/main.rs", span), None);
+        assert_eq!(files.lines("core/../secret.txt", span), None);
+        // A file of no member, or with no member segment.
+        assert_eq!(files.lines("notes-core/src/lib.rs", span), None);
+        assert_eq!(files.lines("src/lib.rs", span), None);
+        assert_eq!(files.lines("lib.rs", span), None);
+        assert_eq!(files.lines("core/", span), None);
+        #[cfg(any(unix, windows))]
+        {
+            #[cfg(unix)]
+            use std::os::unix::fs::symlink as symlink_file;
+            // Windows: creating a link needs Developer Mode or an
+            // administrator, which CI runners have.
+            #[cfg(windows)]
+            use std::os::windows::fs::symlink_file;
+            symlink_file(cli.join("src/main.rs"), core.join("src/linked.rs")).unwrap();
+            assert_eq!(files.lines("core/src/linked.rs", span), None);
+        }
+        // A name that breaks `is_member_name` is never a member.
+        let odd = RepoFiles::new(SourceRoots::system([("Core", &core), ("..", &core)]));
+        assert_eq!(odd.lines("Core/src/lib.rs", span), None);
+        assert_eq!(odd.lines("../src/lib.rs", span), None);
     }
 
     #[test]

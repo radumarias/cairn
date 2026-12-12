@@ -1001,8 +1001,9 @@ pub struct BuildOptions {
     pub effort: Option<Effort>,
     /// Time the call may take.
     pub timeout: Duration,
-    /// The analysed repository, so the agent never runs inside it.
-    pub repo: Option<PathBuf>,
+    /// The analysed repositories (one, or every member of a system and the
+    /// system's own directory), so the agent runs inside none of them.
+    pub repos: Vec<PathBuf>,
 }
 
 impl Default for BuildOptions {
@@ -1011,7 +1012,7 @@ impl Default for BuildOptions {
             model: None,
             effort: None,
             timeout: DEFAULT_TIMEOUT,
-            repo: None,
+            repos: Vec::new(),
         }
     }
 }
@@ -1046,9 +1047,7 @@ pub async fn build(
     if let Some(e) = options.effort {
         req = req.effort(e);
     }
-    if let Some(r) = &options.repo {
-        req = req.repo(r.clone());
-    }
+    req = req.repos(options.repos.iter().cloned());
     let output = provider.complete(req).await?.output;
     let v = validate(&output, &|id| input.citeable(id));
     if v.domains.is_empty() {
@@ -1117,8 +1116,8 @@ pub async fn ensure(
     }
     let provider = provider.ok_or(DomainError::NoAgent)?;
     let mut options = options.clone();
-    if options.repo.is_none() {
-        options.repo = Some(repo.to_owned());
+    if options.repos.is_empty() {
+        options.repos.push(repo.to_owned());
     }
     let mut built = build(provider, input, &options).await?;
     let (kept, root) = (built.kept.clone(), repo.to_owned());
@@ -1154,7 +1153,7 @@ mod tests {
     fn enriched(g: &Graph) -> HashMap<NodeId, Node> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repos/rust-notes");
         let mut nodes: Vec<Node> = g.nodes().cloned().collect();
-        cairn_enrich::enrich(&repo, &mut nodes);
+        cairn_enrich::enrich(&cairn_graph::load::SourceRoots::single(&repo), &mut nodes);
         nodes.into_iter().map(|n| (n.id.clone(), n)).collect()
     }
 
@@ -1504,8 +1503,8 @@ mod tests {
             "*\n"
         );
         assert_eq!(
-            p.requests()[0].repo.as_deref(),
-            Some(repo.path()),
+            p.requests()[0].repos,
+            [repo.path()],
             "the agent is told which repository not to run in"
         );
 
