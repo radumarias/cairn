@@ -124,7 +124,8 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
     for line in super::plan::serve_lines(&plans) {
         eprintln!("{line}");
     }
-    let state = AppState::new(repo, snapshot).with_ollama_model(config.agent.ollama_model.clone());
+    let state = AppState::new(repo, snapshot);
+    state.set_ollama_model(config.agent.ollama_model.clone());
     let serve_config = ServeConfig {
         port: options.port.or(config.serve.port),
         token: None,

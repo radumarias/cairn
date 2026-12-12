@@ -241,6 +241,17 @@ impl Config {
                 message: "graph.timeout_secs must be at least 1".into(),
             });
         }
+        if config
+            .agent
+            .ollama_model
+            .as_deref()
+            .is_some_and(|m| m.trim().is_empty())
+        {
+            return Err(ConfigError::Parse {
+                path: path.to_string(),
+                message: "agent.ollama_model must not be empty".into(),
+            });
+        }
         if let Some(system) = &mut config.system {
             if let Some(name) = &system.name {
                 system.name_line = line_of(text, name.span().start);
@@ -387,6 +398,7 @@ mod tests {
         assert_eq!(Config::default().agent.ollama_model, None);
         let c = Config::parse("[agent]\nollama_model = \"llama3.2\"", "x").unwrap();
         assert_eq!(c.agent.ollama_model.as_deref(), Some("llama3.2"));
+        assert!(Config::parse("[agent]\nollama_model = \" \"", "x").is_err());
         assert!(Config::parse("[agent]\nmodel = \"x\"", "x").is_err());
         assert!(Config::parse("[agent]\napi_key = \"x\"", "x").is_err());
     }

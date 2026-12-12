@@ -186,8 +186,8 @@ fn lookup(
     };
     let mut keys: Vec<Key> = Vec::new();
     let default = |p: String| (p, DEFAULT_MODEL.to_owned(), "en".to_owned());
-    keys.extend(ollama_model.map(|m| ("ollama".to_owned(), m, "en".to_owned())));
     keys.extend(chosen.map(default));
+    keys.extend(ollama_model.map(|m| ("ollama".to_owned(), m, "en".to_owned())));
     keys.extend(bundle_keys(root));
     keys.extend(providers::all().iter().map(|p| default(p.id().to_owned())));
     let mut stale = None;
@@ -257,11 +257,11 @@ fn narrator_for(
     cache: Arc<Store>,
     model: Option<String>,
 ) -> Narrator {
-    type Narrators = HashMap<(PathBuf, &'static str), Narrator>;
+    type Narrators = HashMap<(PathBuf, &'static str, Option<String>), Narrator>;
     static NARRATORS: Mutex<Option<Narrators>> = Mutex::new(None);
     let mut all = NARRATORS.lock().unwrap_or_else(PoisonError::into_inner);
     all.get_or_insert_with(HashMap::new)
-        .entry((root.to_owned(), agent.id()))
+        .entry((root.to_owned(), agent.id(), model.clone()))
         .or_insert_with(|| {
             Narrator::with_options(
                 Some(agent),

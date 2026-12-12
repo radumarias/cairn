@@ -411,18 +411,7 @@ async fn semantic_search_rejects_a_limit_outside_the_range() {
 /// with a provider of id `id`; returns the model that provider was asked for.
 async fn model_asked(id: &'static str, model: Option<&str>) -> Option<String> {
     let f = fixture(vec![]);
-    let snapshot = cairn_server::Snapshot::build(
-        &f.root,
-        cairn_graph::load::parse_graph(graph_json(vec![]).to_string().as_bytes()).unwrap(),
-    )
-    .unwrap();
-    let state = cairn_server::AppState::new(f.root.clone(), snapshot)
-        .with_ollama_model(model.map(str::to_owned));
-    let f = Fixture {
-        router: cairn_server::app(state.clone(), TOKEN, PORT, None).unwrap(),
-        state,
-        ..f
-    };
+    f.state.set_ollama_model(model.map(str::to_owned));
     let reply = json!({"verdict": "answered", "sentences": [
         cited("dispatch hands the request to a handler.", "src/router.rs", 7)
     ]});
