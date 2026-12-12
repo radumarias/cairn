@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use cairn_core::{HierarchyId, HierarchyItem, HierarchyLevel};
 
 use super::{Draft, has_code};
-use crate::hierarchy::{Hierarchy, ROOT_PACKAGE_ID};
+use crate::hierarchy::Hierarchy;
 
 /// File stems that say nothing about their file; the directory names it.
 const GENERIC_STEMS: [&str; 5] = ["mod", "lib", "index", "__init__", "__main__"];
@@ -121,17 +121,31 @@ fn common_dir(tree: &Hierarchy, members: &[HierarchyId]) -> Option<String> {
         at = Some(depth);
     }
     let item = first[at?];
-    if is_top(item) {
+    if tree.is_top(item) {
         return None;
     }
-    let mut path = item
+    // In a system ids name the path with the repository's name in front;
+    // the area is named by the path inside the repository.
+    let prefix = tree.index_of(&item.id).map_or("", |i| tree.prefix_at(i));
+    let full = item
         .id
         .as_str()
         .split_once(':')
         .map_or(item.id.as_str(), |(_, p)| p);
+    let mut path = match prefix {
+        "" => full,
+        prefix => full
+            .strip_prefix(prefix)
+            .and_then(|p| p.strip_prefix('/'))
+            .unwrap_or(full),
+    };
     if item.level == HierarchyLevel::Package {
         return Some(path.to_owned());
     }
+    let package = |path: &str| match prefix {
+        "" => HierarchyId::new(format!("pkg:{path}")),
+        prefix => HierarchyId::new(format!("pkg:{prefix}/{path}")),
+    };
     // Up the path, not the items: a module shown as one item (`server/src`)
     // still has a directory above its last segment (`server`).
     loop {
@@ -140,15 +154,10 @@ fn common_dir(tree: &Hierarchy, members: &[HierarchyId]) -> Option<String> {
             return Some(path.to_owned());
         }
         path = path.rsplit_once('/')?.0;
-        if tree.get(&HierarchyId::new(format!("pkg:{path}"))).is_some() {
+        if tree.get(&package(path)).is_some() {
             return Some(path.to_owned());
         }
     }
-}
-
-/// Whether an item is the repository or its root package, which name nothing.
-fn is_top(item: &HierarchyItem) -> bool {
-    item.level == HierarchyLevel::Repo || item.id.as_str() == ROOT_PACKAGE_ID
 }
 
 /// The name of an area from its members: the largest one, inside its package
@@ -229,7 +238,7 @@ fn shared_package(tree: &Hierarchy, draft: &Draft) -> Option<String> {
             .into_iter()
             .rev()
             .skip(1)
-            .find(|i| i.level == HierarchyLevel::Package && i.id.as_str() != ROOT_PACKAGE_ID)
+            .find(|i| i.level == HierarchyLevel::Package && !tree.is_top(i))
             .map(|i| i.id.clone())
     };
     let first = package_of(draft.members.first()?)?;
@@ -248,7 +257,7 @@ fn named_ancestor(tree: &Hierarchy, item: &HierarchyItem) -> String {
     let mut labels = vec![item.label.as_str()];
     let mut at = tree.parent(&item.id);
     while let Some(p) = at {
-        if is_top(p) {
+        if tree.is_top(p) {
             break;
         }
         labels.push(&p.label);
@@ -276,7 +285,7 @@ fn full_path(tree: &Hierarchy, item: &HierarchyItem) -> String {
     let chain = tree.ancestors(&item.id);
     let labels: Vec<&str> = chain
         .iter()
-        .filter(|i| !is_top(i))
+        .filter(|i| !tree.is_top(i))
         .map(|i| i.label.as_str())
         .collect();
     if labels.is_empty() {

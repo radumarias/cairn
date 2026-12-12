@@ -7,7 +7,7 @@ use cairn_core::{
 };
 use cairn_graph::load::Graph;
 
-use super::{Hierarchy, ROOT_ID, ROOT_PACKAGE_ID, Rollup};
+use super::{Hierarchy, ROOT_ID, ROOT_PACKAGE_ID, Rollup, SYSTEM_ID, repo_item_id};
 
 /// A node that gets a hierarchy item: it has a file and is not external.
 pub(crate) fn is_code(node: &Node) -> bool {
@@ -50,65 +50,69 @@ struct Dir<'g> {
 
 struct Builder<'g> {
     graph: &'g Graph,
-    packages: &'g BTreeSet<String>,
-    /// Code nodes by file path key, each list sorted by id.
-    files: BTreeMap<&'g str, Vec<&'g Node>>,
     /// Target node to the sources of its incoming `contains` / `method` /
     /// `case_of` edges.
     containers: HashMap<&'g NodeId, Vec<&'g NodeId>>,
     items: Vec<HierarchyItem>,
     parent: Vec<Option<usize>>,
     by_node: HashMap<NodeId, usize>,
+    /// The path a file or symbol item is classified by: its path inside its
+    /// repository. `None` for every other item.
+    paths: Vec<Option<String>>,
+    /// The repository items of a system, with their names.
+    repos: Vec<(usize, String)>,
+}
+
+/// One repository being emitted: its code nodes by file, its packages, and
+/// the prefix of its ids.
+struct Repo<'g, 'p> {
+    /// `""` for one repository; the member's name in a system. Paths in
+    /// `files` and `packages` are inside the repository; ids add the prefix.
+    prefix: &'p str,
+    packages: &'p BTreeSet<String>,
+    /// Code nodes by file path key, each list sorted by id.
+    files: BTreeMap<&'g str, Vec<&'g Node>>,
+}
+
+impl Repo<'_, '_> {
+    /// A path inside the repository as ids name it.
+    fn full(&self, path: &str) -> String {
+        join(self.prefix, path)
+    }
+
+    fn is_package(&self, path: &str) -> bool {
+        !path.is_empty() && self.packages.contains(path)
+    }
+
+    /// Whether `dir` holds a file outside the packages below it.
+    fn has_content(&self, dir: &Dir<'_>, path: &str) -> bool {
+        !dir.files.is_empty()
+            || dir.dirs.iter().any(|(name, sub)| {
+                let p = join(path, name);
+                !self.is_package(&p) && self.has_content(sub, &p)
+            })
+    }
+
+    /// The nearest packages below `dir`, in path order.
+    fn packages_below<'d, 'x>(
+        &self,
+        dir: &'d Dir<'x>,
+        path: &str,
+        out: &mut Vec<(String, &'d Dir<'x>)>,
+    ) {
+        for (name, sub) in &dir.dirs {
+            let p = join(path, name);
+            if self.is_package(&p) {
+                out.push((p, sub));
+            } else {
+                self.packages_below(sub, &p, out);
+            }
+        }
+    }
 }
 
 pub(super) fn build(graph: &Graph, root_label: &str, packages: &BTreeSet<String>) -> Hierarchy {
-    let mut files: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
-    for node in graph.nodes().filter(|n| is_code(n)) {
-        let file = node.file.as_deref().unwrap_or_default();
-        files.entry(file).or_default().push(node);
-    }
-    let mut containers: HashMap<&NodeId, Vec<&NodeId>> = HashMap::new();
-    for e in graph.edges() {
-        if e.relation.is_containment() {
-            containers.entry(&e.target).or_default().push(&e.source);
-        }
-    }
-
-    // Files that normalise to the same path share one item.
-    let mut tree = Dir::default();
-    let mut keyed: BTreeMap<String, Vec<&Node>> = BTreeMap::new();
-    let mut key_of: BTreeMap<String, &str> = BTreeMap::new();
-    for (file, nodes) in &files {
-        let key = path_key(file);
-        keyed.entry(key.clone()).or_default().extend(nodes);
-        key_of.entry(key).or_insert(file);
-    }
-    for nodes in keyed.values_mut() {
-        nodes.sort_by(|a, b| a.id.cmp(&b.id));
-    }
-    // Re-key by a `&str` that lives as long as the graph: the first raw path.
-    let files: BTreeMap<&str, Vec<&Node>> = keyed
-        .into_iter()
-        .map(|(key, nodes)| (key_of[&key], nodes))
-        .collect();
-    for file in files.keys() {
-        let segs = file_segments(file);
-        let (name, dirs) = segs.split_last().expect("at least one segment");
-        let dir = dirs
-            .iter()
-            .fold(&mut tree, |d, s| d.dirs.entry(s).or_default());
-        dir.files.insert(name, file);
-    }
-
-    let mut b = Builder {
-        graph,
-        packages,
-        files,
-        containers,
-        items: Vec::new(),
-        parent: Vec::new(),
-        by_node: HashMap::new(),
-    };
+    let mut b = Builder::new(graph);
     let root = b.push(
         HierarchyId::new(ROOT_ID),
         HierarchyLevel::Repo,
@@ -116,21 +120,70 @@ pub(super) fn build(graph: &Graph, root_label: &str, packages: &BTreeSet<String>
         None,
         None,
     );
-    // A manifest at the root makes the whole repository one package, as the
-    // contract's examples show: `repo` > `pkg:.` > `mod:src`.
-    let top = if packages.contains("") {
-        b.push(
-            HierarchyId::new(ROOT_PACKAGE_ID),
-            HierarchyLevel::Package,
-            root_label.to_owned(),
+    let nodes = graph
+        .nodes()
+        .filter(|n| is_code(n))
+        .map(|n| (n.file.as_deref().unwrap_or_default(), n));
+    b.emit_repo(root, "", root_label, packages, nodes);
+    b.finish()
+}
+
+/// The tree of a system: the system item, one item per repository in name
+/// order, and under each what [`build`] makes for that repository.
+///
+/// `packages` maps a repository's name to its package directories, inside
+/// the repository (`""` for its root). A repository is every name in
+/// `members` and every repository the graph puts a code node in.
+pub(super) fn build_system(
+    graph: &Graph,
+    label: &str,
+    members: &BTreeSet<String>,
+    packages: &BTreeMap<String, BTreeSet<String>>,
+) -> Hierarchy {
+    let mut by_repo: BTreeMap<&str, Vec<(&str, &Node)>> =
+        members.iter().map(|m| (m.as_str(), Vec::new())).collect();
+    for node in graph.nodes().filter(|n| is_code(n)) {
+        // A node graphify gave no repository has no place in the tree.
+        let Some(repo) = graph.repo_of(&node.id) else {
+            continue;
+        };
+        by_repo
+            .entry(repo)
+            .or_default()
+            .push((inner_file(graph, node), node));
+    }
+    let none = BTreeSet::new();
+    let mut b = Builder::new(graph);
+    let root = b.push(
+        HierarchyId::new(SYSTEM_ID),
+        HierarchyLevel::System,
+        label.to_owned(),
+        None,
+        None,
+    );
+    for (name, nodes) in by_repo {
+        let at = b.push(
+            repo_item_id(name),
+            HierarchyLevel::Repo,
+            name.to_owned(),
             Some(root),
             None,
-        )
-    } else {
-        root
-    };
-    b.emit_contents(&tree, "", top, Some(""));
+        );
+        b.repos.push((at, name.to_owned()));
+        let packages = packages.get(name).unwrap_or(&none);
+        b.emit_repo(at, name, name, packages, nodes);
+    }
     b.finish()
+}
+
+/// A code node's file inside its repository: [`Graph::file_in_repo`], or the
+/// node's file when that is not under the repository's name.
+pub(crate) fn inner_file<'g>(graph: &'g Graph, node: &'g Node) -> &'g str {
+    graph
+        .file_in_repo(&node.id)
+        .filter(|f| !f.is_empty())
+        .or(node.file.as_deref())
+        .unwrap_or_default()
 }
 
 /// The segments of a file path; a path with no usable segment is one segment.
@@ -152,6 +205,24 @@ fn join(dir: &str, name: &str) -> String {
 }
 
 impl<'g> Builder<'g> {
+    fn new(graph: &'g Graph) -> Self {
+        let mut containers: HashMap<&NodeId, Vec<&NodeId>> = HashMap::new();
+        for e in graph.edges() {
+            if e.relation.is_containment() {
+                containers.entry(&e.target).or_default().push(&e.source);
+            }
+        }
+        Self {
+            graph,
+            containers,
+            items: Vec::new(),
+            parent: Vec::new(),
+            by_node: HashMap::new(),
+            paths: Vec::new(),
+            repos: Vec::new(),
+        }
+    }
+
     fn push(
         &mut self,
         id: HierarchyId,
@@ -177,37 +248,75 @@ impl<'g> Builder<'g> {
             counts: Vec::new(),
         });
         self.parent.push(parent);
+        self.paths.push(None);
         i
     }
 
-    fn is_package(&self, path: &str) -> bool {
-        !path.is_empty() && self.packages.contains(path)
-    }
-
-    /// Whether `dir` holds a file outside the packages below it.
-    fn has_content(&self, dir: &Dir<'g>, path: &str) -> bool {
-        !dir.files.is_empty()
-            || dir.dirs.iter().any(|(name, sub)| {
-                let p = join(path, name);
-                !self.is_package(&p) && self.has_content(sub, &p)
-            })
-    }
-
-    /// The nearest packages below `dir`, in path order.
-    fn packages_below<'d>(
-        &self,
-        dir: &'d Dir<'g>,
-        path: &str,
-        out: &mut Vec<(String, &'d Dir<'g>)>,
+    /// Emits one repository under `at`: its root package, if it has one, then
+    /// its packages, modules and files. `nodes` are its code nodes with their
+    /// files inside the repository; `prefix` and `label` are `""` and the
+    /// root's label for one repository, the member's name in a system.
+    fn emit_repo(
+        &mut self,
+        at: usize,
+        prefix: &str,
+        label: &str,
+        packages: &BTreeSet<String>,
+        nodes: impl IntoIterator<Item = (&'g str, &'g Node)>,
     ) {
-        for (name, sub) in &dir.dirs {
-            let p = join(path, name);
-            if self.is_package(&p) {
-                out.push((p, sub));
-            } else {
-                self.packages_below(sub, &p, out);
-            }
+        let mut files: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
+        for (file, node) in nodes {
+            files.entry(file).or_default().push(node);
         }
+        // Files that normalise to the same path share one item.
+        let mut tree = Dir::default();
+        let mut keyed: BTreeMap<String, Vec<&Node>> = BTreeMap::new();
+        let mut key_of: BTreeMap<String, &str> = BTreeMap::new();
+        for (file, nodes) in &files {
+            let key = path_key(file);
+            keyed.entry(key.clone()).or_default().extend(nodes);
+            key_of.entry(key).or_insert(file);
+        }
+        for nodes in keyed.values_mut() {
+            nodes.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+        // Re-key by a `&str` that lives as long as the graph: the first raw path.
+        let files: BTreeMap<&str, Vec<&Node>> = keyed
+            .into_iter()
+            .map(|(key, nodes)| (key_of[&key], nodes))
+            .collect();
+        for file in files.keys() {
+            let segs = file_segments(file);
+            let (name, dirs) = segs.split_last().expect("at least one segment");
+            let dir = dirs
+                .iter()
+                .fold(&mut tree, |d, s| d.dirs.entry(s).or_default());
+            dir.files.insert(name, file);
+        }
+        let repo = Repo {
+            prefix,
+            packages,
+            files,
+        };
+        // A manifest at the root makes the whole repository one package, as the
+        // contract's examples show: `repo` > `pkg:.` > `mod:src`.
+        let top = if packages.contains("") {
+            let id = if prefix.is_empty() {
+                ROOT_PACKAGE_ID.to_owned()
+            } else {
+                format!("pkg:{prefix}")
+            };
+            self.push(
+                HierarchyId::new(id),
+                HierarchyLevel::Package,
+                label.to_owned(),
+                Some(at),
+                None,
+            )
+        } else {
+            at
+        };
+        self.emit_contents(&repo, &tree, "", top, Some(""));
     }
 
     /// Emits what lies in `dir` under `parent`: packages, then modules, then
@@ -215,44 +324,58 @@ impl<'g> Builder<'g> {
     /// `parent` stands for; a package anywhere below it, outside a nested
     /// package, is its child, so a package never sits under a module. `None`
     /// when `parent` is a module, whose packages were already placed.
-    fn emit_contents(&mut self, dir: &Dir<'g>, path: &str, parent: usize, base: Option<&str>) {
+    fn emit_contents(
+        &mut self,
+        repo: &Repo<'g, '_>,
+        dir: &Dir<'g>,
+        path: &str,
+        parent: usize,
+        base: Option<&str>,
+    ) {
         if let Some(base) = base {
             let mut packages = Vec::new();
-            self.packages_below(dir, path, &mut packages);
+            repo.packages_below(dir, path, &mut packages);
             for (p, sub) in packages {
                 let label = p
                     .strip_prefix(base)
                     .map_or(p.as_str(), |rest| rest.trim_start_matches('/'))
                     .to_owned();
                 let i = self.push(
-                    HierarchyId::new(format!("pkg:{p}")),
+                    HierarchyId::new(format!("pkg:{}", repo.full(&p))),
                     HierarchyLevel::Package,
                     label,
                     Some(parent),
                     None,
                 );
-                self.emit_contents(sub, &p, i, Some(&p));
+                self.emit_contents(repo, sub, &p, i, Some(&p));
             }
         }
         for (name, sub) in &dir.dirs {
             let p = join(path, name);
-            if !self.is_package(&p) && self.has_content(sub, &p) {
-                self.emit_module(name, sub, p, parent);
+            if !repo.is_package(&p) && repo.has_content(sub, &p) {
+                self.emit_module(repo, name, sub, p, parent);
             }
         }
         for file in dir.files.values() {
-            self.emit_file(file, parent);
+            self.emit_file(repo, file, parent);
         }
     }
 
-    fn emit_module(&mut self, name: &str, mut dir: &Dir<'g>, mut path: String, parent: usize) {
+    fn emit_module(
+        &mut self,
+        repo: &Repo<'g, '_>,
+        name: &str,
+        mut dir: &Dir<'g>,
+        mut path: String,
+        parent: usize,
+    ) {
         let mut label = name.to_owned();
         // A directory with no files and one subdirectory is shown as one item
         // with the subdirectory (`src/main/java`).
         while dir.files.is_empty() {
             let mut content = dir.dirs.iter().filter(|(n, sub)| {
                 let p = join(&path, n);
-                !self.is_package(&p) && self.has_content(sub, &p)
+                !repo.is_package(&p) && repo.has_content(sub, &p)
             });
             let (Some((sub_name, sub)), None) = (content.next(), content.next()) else {
                 break;
@@ -262,28 +385,29 @@ impl<'g> Builder<'g> {
             dir = sub;
         }
         let i = self.push(
-            HierarchyId::new(format!("mod:{path}")),
+            HierarchyId::new(format!("mod:{}", repo.full(&path))),
             HierarchyLevel::Module,
             label,
             Some(parent),
             None,
         );
-        self.emit_contents(dir, &path, i, None);
+        self.emit_contents(repo, dir, &path, i, None);
     }
 
-    fn emit_file(&mut self, file: &'g str, parent: usize) {
+    fn emit_file(&mut self, repo: &Repo<'g, '_>, file: &'g str, parent: usize) {
         let segs = file_segments(file);
         let key = segs.join("/");
         let name = *segs.last().expect("at least one segment");
-        let nodes = self.files[file].clone();
+        let nodes = repo.files[file].clone();
         let file_node = pick_file_node(&key, &nodes);
         let fi = self.push(
-            HierarchyId::new(format!("file:{key}")),
+            HierarchyId::new(format!("file:{}", repo.full(&key))),
             HierarchyLevel::File,
             name.to_owned(),
             Some(parent),
             file_node.map(|n| n.id.clone()),
         );
+        self.paths[fi] = Some(key);
 
         let symbols: Vec<&Node> = nodes
             .into_iter()
@@ -362,10 +486,12 @@ impl<'g> Builder<'g> {
             items,
             parent,
             by_node,
+            paths,
+            repos,
             ..
         } = self;
         let mut items = items;
-        count_categories(&mut items, &parent, graph);
+        count_categories(&mut items, &parent, &paths, graph);
         let n = items.len();
         let mut depth = vec![0usize; n];
         for i in 1..n {
@@ -415,6 +541,7 @@ impl<'g> Builder<'g> {
             links,
             index,
             by_node,
+            repos,
         }
     }
 }
@@ -469,22 +596,28 @@ const CATEGORIES: [NodeCategory; 6] = [
 ];
 
 /// Fills `counts` of every item: its own file or symbol plus everything below.
-/// A file's category comes from its path, as enrichment sets it, so the
-/// counts do not depend on whether the graph's nodes were enriched.
-fn count_categories(items: &mut [HierarchyItem], parent: &[Option<usize>], graph: &Graph) {
+/// A file's category comes from its path inside its repository (`paths` for
+/// a file item), as enrichment sets it, so the counts do not depend on
+/// whether the graph's nodes were enriched, nor on a member's name.
+fn count_categories(
+    items: &mut [HierarchyItem],
+    parent: &[Option<usize>],
+    paths: &[Option<String>],
+    graph: &Graph,
+) {
     let mut totals = vec![[(0u32, 0u32); CATEGORIES.len()]; items.len()];
     for (i, item) in items.iter().enumerate() {
         let path = match item.level {
-            HierarchyLevel::File => item.id.as_str().strip_prefix("file:").map(str::to_owned),
+            HierarchyLevel::File => paths[i].as_deref(),
             HierarchyLevel::Symbol => item
                 .node
                 .as_ref()
                 .and_then(|n| graph.node(n))
-                .and_then(|n| n.file.clone()),
+                .map(|n| inner_file(graph, n)),
             _ => None,
         };
         let Some(path) = path else { continue };
-        let category = cairn_enrich::classify(&path);
+        let category = cairn_enrich::classify(path);
         let Some(at) = CATEGORIES.iter().position(|c| *c == category) else {
             continue;
         };

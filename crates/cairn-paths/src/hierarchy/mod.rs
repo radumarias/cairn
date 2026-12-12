@@ -1,4 +1,5 @@
-//! The readable tree over the graph: repo, package, module, file, symbol.
+//! The readable tree over the graph: repo, package, module, file, symbol; in
+//! a system, a system item above one item per repository.
 //!
 //! ```no_run
 //! # use cairn_paths::hierarchy::Hierarchy;
@@ -18,6 +19,13 @@
 //! while the code is unchanged: `repo`, `pkg:<dir>` (`pkg:.` for a manifest at
 //! the root), `mod:<dir>`, `file:<path>` and `sym:<node id>`.
 //!
+//! In a system ([`Hierarchy::build_system`]) the root is `system`, its
+//! children are `repo:<name>`, one per repository in name order, and below
+//! each the tree is what one repository gets, with ids over the prefixed paths
+//! and node ids: `pkg:core` (the package at the member's root), `mod:core/src`,
+//! `file:core/src/lib.rs`, `sym:core::src_lib`. Which repository a node is in
+//! is asked of the graph ([`Graph::repo_of`]), never read from an id.
+//!
 //! Packages sit under the repository or under the package that holds them,
 //! never under a module, labelled with their path from there
 //! (`crates/cairn-core`). The output never depends on the order of
@@ -28,22 +36,35 @@ mod packages;
 mod rollup;
 
 #[cfg(test)]
+mod system_tests;
+#[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use cairn_core::api::HierarchyView;
-use cairn_core::{HierarchyId, HierarchyItem, Link, NodeId};
-use cairn_graph::load::Graph;
+use cairn_core::{HierarchyId, HierarchyItem, HierarchyLevel, Link, NodeId};
+use cairn_graph::load::{Graph, SourceRoots};
 
-pub use packages::{PACKAGE_MANIFESTS, detect_packages};
+pub use packages::{PACKAGE_MANIFESTS, detect_packages, detect_packages_in};
 pub(crate) use rollup::Rollup;
 
 /// The id of the repository root item.
 pub const ROOT_ID: &str = "repo";
+
+/// The id of the root item of a system.
+pub const SYSTEM_ID: &str = "system";
+
+/// What the id of a repository item of a system starts with: `repo:<name>`.
+pub const REPO_ID_PREFIX: &str = "repo:";
+
+/// The id of the item of the repository `name` of a system: `repo:<name>`.
+pub fn repo_item_id(name: &str) -> HierarchyId {
+    HierarchyId::new(format!("{REPO_ID_PREFIX}{name}"))
+}
 
 /// The id of the package item for a manifest at the repository root.
 pub const ROOT_PACKAGE_ID: &str = "pkg:.";
@@ -66,6 +87,9 @@ pub struct Hierarchy {
     links: Vec<Vec<Link<HierarchyId>>>,
     index: HashMap<HierarchyId, usize>,
     by_node: HashMap<NodeId, usize>,
+    /// The repository items of a system, in display order, with their
+    /// names. Empty for one repository.
+    repos: Vec<(usize, String)>,
 }
 
 impl Hierarchy {
@@ -92,9 +116,61 @@ impl Hierarchy {
         build::build(graph, root_label, package_dirs)
     }
 
-    /// The repository root item.
+    /// Builds the hierarchy of a system's merged graph: the `system` item,
+    /// labelled `label`, then one `repo:<name>` item per repository, in name
+    /// order, each holding what [`Hierarchy::build`] makes for that repository.
+    ///
+    /// The repositories are the members of `roots`, when it is a system, and
+    /// every repository [`Graph::repo_of`] names for a code node. Package
+    /// manifests are looked up under each member's own root
+    /// ([`detect_packages_in`]). A node with a file that the graph puts in no
+    /// repository gets no item, like an external name. The output does not
+    /// depend on the order of the members in `roots`.
+    pub fn build_system(graph: &Graph, label: &str, roots: Option<&SourceRoots>) -> Self {
+        let members: BTreeSet<String> = roots
+            .map(|r| {
+                r.roots()
+                    .into_iter()
+                    .filter_map(|(n, _)| n)
+                    .map(str::to_owned)
+            })
+            .into_iter()
+            .flatten()
+            .collect();
+        let mut packages: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for dir in detect_packages_in(graph, roots) {
+            let (name, inner) = dir.split_once('/').unwrap_or((dir.as_str(), ""));
+            packages
+                .entry(name.to_owned())
+                .or_default()
+                .insert(inner.to_owned());
+        }
+        build::build_system(graph, label, &members, &packages)
+    }
+
+    /// The root item: the repository, or the system.
     pub fn root(&self) -> &HierarchyItem {
         &self.items[0]
+    }
+
+    /// Whether this is the tree of a system: its root is at level
+    /// [`HierarchyLevel::System`].
+    pub fn is_system(&self) -> bool {
+        self.items[0].level == HierarchyLevel::System
+    }
+
+    /// The repository items of a system, in display order: the children of
+    /// the root. Empty for one repository.
+    pub fn repos(&self) -> Vec<&HierarchyItem> {
+        self.repos.iter().map(|(i, _)| &self.items[*i]).collect()
+    }
+
+    /// The repository item an item lies in, the item itself for a
+    /// repository item. For one repository that is the root. `None` for the
+    /// system item and an unknown id.
+    pub fn repo_of(&self, id: &HierarchyId) -> Option<&HierarchyItem> {
+        let i = *self.index.get(id)?;
+        self.repo_at(i).map(|r| &self.items[r])
     }
 
     /// The item with this id.
@@ -225,6 +301,53 @@ impl Hierarchy {
 
     pub(crate) fn subtree_end(&self, i: usize) -> usize {
         self.end[i]
+    }
+
+    /// The index of the repository item that item `i` lies in: the root for
+    /// one repository, `None` for the system item.
+    pub(crate) fn repo_at(&self, i: usize) -> Option<usize> {
+        if !self.is_system() {
+            return Some(0);
+        }
+        self.system_repo(i).map(|(r, _)| *r)
+    }
+
+    /// The repository item of a system that item `i` lies in, with its name.
+    fn system_repo(&self, i: usize) -> Option<&(usize, String)> {
+        // Repository items are siblings in pre-order: the last that starts at
+        // or before `i` holds it, if its subtree reaches `i`.
+        let k = self.repos.partition_point(|(r, _)| *r <= i);
+        let entry = self.repos.get(k.checked_sub(1)?)?;
+        (i < self.end[entry.0]).then_some(entry)
+    }
+
+    /// What ids add before a path inside the repository of item `i`: `""` for
+    /// one repository (and the system item), the member's name in a system.
+    pub(crate) fn prefix_at(&self, i: usize) -> &str {
+        self.system_repo(i).map_or("", |(_, name)| name.as_str())
+    }
+
+    /// Whether item `i` is the package at its repository's root: `pkg:.`
+    /// for one repository, `pkg:<name>` in a system.
+    pub(crate) fn is_root_package_at(&self, i: usize) -> bool {
+        let item = &self.items[i];
+        if item.level != HierarchyLevel::Package {
+            return false;
+        }
+        let path = item.id.as_str().strip_prefix("pkg:");
+        match self.prefix_at(i) {
+            "" => item.id.as_str() == ROOT_PACKAGE_ID,
+            prefix => path == Some(prefix),
+        }
+    }
+
+    /// Whether an item is the system, a repository, or a repository's root
+    /// package: items that name nothing inside a repository.
+    pub(crate) fn is_top(&self, item: &HierarchyItem) -> bool {
+        matches!(item.level, HierarchyLevel::System | HierarchyLevel::Repo)
+            || self
+                .index_of(&item.id)
+                .is_some_and(|i| self.is_root_package_at(i))
     }
 
     pub(crate) fn child_indices(&self, i: usize) -> Vec<usize> {

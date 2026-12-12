@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use cairn_graph::load::Graph;
+use cairn_graph::load::{Graph, SourceRoots};
 
-use super::build::{is_code, segments};
+use super::build::{inner_file, is_code, segments};
 
 /// The file names that make their directory a package.
 pub const PACKAGE_MANIFESTS: [&str; 3] = ["Cargo.toml", "pyproject.toml", "package.json"];
@@ -19,20 +19,55 @@ pub const PACKAGE_MANIFESTS: [&str; 3] = ["Cargo.toml", "pyproject.toml", "packa
 /// directory walk, and a path that is absolute, names a drive (`C:`) or climbs
 /// out with `..` is not looked up on disk.
 pub fn detect_packages(graph: &Graph, repo_root: Option<&Path>) -> BTreeSet<String> {
+    let roots = repo_root.map(SourceRoots::single);
+    detect_packages_in(graph, roots.as_ref())
+}
+
+/// [`detect_packages`] over the roots of one repository or of a system.
+///
+/// For a node of a system ([`Graph::repo_of`]) the manifest is looked for
+/// with the node's path inside its repository, under the root `roots` gives
+/// that repository, and the directory is returned with the repository's
+/// name in front (`core`, `core/crates/x`), as the system's files are named.
+/// A repository `roots` does not name is not looked up on disk, and with a
+/// system's roots a node in no repository is skipped. For a node
+/// of one repository this is [`detect_packages`] with the single root.
+pub fn detect_packages_in(graph: &Graph, roots: Option<&SourceRoots>) -> BTreeSet<String> {
+    let single = roots.and_then(|r| {
+        r.roots()
+            .into_iter()
+            .find_map(|(name, root)| name.is_none().then_some(root))
+    });
     let mut found = BTreeSet::new();
     let mut checked = BTreeSet::new();
     for node in graph.nodes() {
         let Some(file) = node.file.as_deref() else {
             continue;
         };
+        let repo = graph.repo_of(&node.id);
+        if repo.is_none() && roots.is_some_and(SourceRoots::is_system) {
+            continue; // in no repository: it has no item either
+        }
+        let (file, root) = match repo {
+            Some(r) => (
+                inner_file(graph, node),
+                roots.and_then(|roots| roots.root_of(r)),
+            ),
+            None => (file, single),
+        };
+        let prefixed = |dir: String| match repo {
+            Some(r) if dir.is_empty() => r.to_owned(),
+            Some(r) => format!("{r}/{dir}"),
+            None => dir,
+        };
         let segs = segments(file);
         let Some((name, dir)) = segs.split_last() else {
             continue;
         };
         if PACKAGE_MANIFESTS.contains(name) {
-            found.insert(dir.join("/"));
+            found.insert(prefixed(dir.join("/")));
         }
-        let Some(root) = repo_root else {
+        let Some(root) = root else {
             continue;
         };
         let outside = file.starts_with('/')
@@ -42,7 +77,7 @@ pub fn detect_packages(graph: &Graph, repo_root: Option<&Path>) -> BTreeSet<Stri
             continue;
         }
         for depth in 0..=dir.len() {
-            let rel = dir[..depth].join("/");
+            let rel = prefixed(dir[..depth].join("/"));
             if !checked.insert(rel.clone()) {
                 continue;
             }
