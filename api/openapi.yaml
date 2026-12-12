@@ -106,8 +106,11 @@ info:
 
     The system level was settled before the code that serves a system. Until
     the task that serves one has merged, the server serves one repository
-    and `repos` is always `[]`. `fixtures/api/getRepo.system.json` and
-    `getHierarchy.system.json` are the mocks of a system of two repositories.
+    and `repos` is always `[]`; and until the task that compares a
+    repository of a system has merged, `getDiff` does not read `repo`, so a
+    request that sends it is answered as if it had not.
+    `fixtures/api/getRepo.system.json` and `getHierarchy.system.json` are
+    the mocks of a system of two repositories.
 
     ## Unstable operations
 
@@ -1344,8 +1347,9 @@ components:
     Edge:
       description: |
         One directed edge of the graph, as graphify extracted it. An edge
-        whose relation has no direction (`same_type_as`) is written with a
-        `source` and a `target` all the same.
+        whose relation has no direction (`same_type_as`) still has a `source`
+        and a `target`, two different nodes; which of the two is written as
+        the source says nothing.
       type: object
       additionalProperties: false
       required: [source, target, relation, confidence, score, file, line, context]
@@ -1552,7 +1556,10 @@ components:
         The graph edges between two items shown side by side on the map, rolled
         up. There is one link for each source, target and relation. A link
         whose relation has no direction (`same_type_as`) still has a `source`
-        and a `target`; the two say nothing then.
+        and a `target`, and which is which says nothing. Its edges are rolled
+        up as they are written, like any others, so the edges of such a
+        relation between two items can be split over two links, one in each
+        order of the two; a client that shows them adds the two up.
       type: object
       additionalProperties: false
       required: [source, target, relation, count, confidence]

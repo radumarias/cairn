@@ -118,7 +118,10 @@ pub struct Area {
 /// repositories.
 ///
 /// A link has a source and a target also when its relation has no direction
-/// ([`Relation::is_undirected`]); the two say nothing then.
+/// ([`Relation::is_undirected`]), and which is which says nothing. Its edges
+/// are rolled up as they are written, like any others, so the edges of such
+/// a relation between two items can be split over two links, one in each
+/// order of the two. Whoever shows them adds the two up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link<Id> {
     /// The item the edges leave.

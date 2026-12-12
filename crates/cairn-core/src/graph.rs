@@ -251,9 +251,9 @@ pub enum Confidence {
 
 /// One directed edge of the graph, as graphify extracted it.
 ///
-/// An edge whose relation has no direction ([`Relation::is_undirected`]) is
-/// written with a source and a target all the same; which end is which says
-/// nothing.
+/// An edge whose relation has no direction ([`Relation::is_undirected`])
+/// still has a source and a target, two different nodes; which of the two is
+/// written as the source says nothing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Edge {
     /// The node the edge leaves.

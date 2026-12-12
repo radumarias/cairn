@@ -234,6 +234,16 @@ fn assert_repos_divide_the_summary(repo: &RepoSummary, what: &str) {
     }
 }
 
+/// The level of the root in a mock: the system in the `system` variant of an
+/// operation, the repository in every other mock.
+fn root_level(fixture: &Fixture) -> HierarchyLevel {
+    if fixture.name.contains(".system.") {
+        HierarchyLevel::System
+    } else {
+        HierarchyLevel::Repo
+    }
+}
+
 /// The promises the spec makes in prose, checked on the M1 mock responses, so
 /// that a UI built against the mocks meets the same data the server will send.
 #[test]
@@ -308,9 +318,10 @@ fn m1_fixtures_keep_the_promises_of_the_spec() {
             "NodeDetail" => {
                 let detail: NodeDetail = read(&body);
                 if let Some(root) = detail.ancestors.first() {
-                    assert!(
-                        matches!(root.level, HierarchyLevel::System | HierarchyLevel::Repo),
-                        "{what}: ancestors start at the root, a repository or a system"
+                    assert_eq!(
+                        root.level,
+                        root_level(&fixture),
+                        "{what}: ancestors start at the root"
                     );
                     assert_eq!(root.parent, None, "{what}: the root has no parent");
                 }
@@ -640,6 +651,16 @@ fn items_in_fixtures_keep_the_promises_of_the_spec() {
                 item.counts.iter().all(|c| c.files + c.symbols > 0),
                 "{what}: a category with nothing in it is listed"
             );
+            // The root is the one item with no parent, at the topmost level
+            // of its tree. With one repository no item is a system, and a
+            // repository below a root is the child of a system.
+            let top = root_level(&fixture);
+            assert_eq!(
+                item.parent.is_none(),
+                item.level == top,
+                "{what}: the root, and only the root, is at level {top:?}"
+            );
+            assert!(item.level >= top, "{what}: no item sits above the root");
             let first = seen.entry(item.id.clone()).or_insert_with(|| item.clone());
             assert_eq!(
                 &item, first,
