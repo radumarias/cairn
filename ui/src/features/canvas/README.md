@@ -11,7 +11,8 @@ symbol is the level on screen:
 
 | breadcrumb ends at | on screen |
 | --- | --- |
-| repository | the areas; an area of two or more parts is a container of its parts |
+| system (a system of repositories) | one container per repository holding its areas, and the links between repositories, marked as crossing |
+| repository | the areas (of that repository, in a system); an area of two or more parts is a container of its parts |
 | area | its parts; a part with children is a container of them |
 | package, module | its children; sub-modules are containers of their files |
 | file | its symbols; a symbol with members (a struct and its methods) is a container |
@@ -32,6 +33,12 @@ At most 60 cards are on a screen (`MAX_CARDS`): the most connected items are kep
 and the rest fold into a `+N more` card; what is left of the budget is shared out
 among the containers, each folding into its own `+N more`. Clicking `+N more`
 unfolds that level or container; "Fold" in the level header folds it back.
+
+In a system (`RepoSummary.repos` is not empty) the breadcrumb reads system, repository,
+area, and on down. An edge whose ends are in different repositories is `crossing`
+(accent colour, "across repositories" in its label); an edge made only of `same_type_as`
+is an `association` and has no arrow. `lib/workspace` has the helpers that say which
+repository an item, an area or a file is in (`repoOf*`).
 
 ## Layout
 

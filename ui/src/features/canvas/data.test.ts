@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CanvasData, Limiter, type CanvasApi } from "./data";
-import { fixtureApi } from "./testing";
+import { fixtureApi, systemApi } from "./testing";
+import { foldLevel } from "./model";
 
 describe("CanvasData", () => {
   it("opens the top as the areas; an area of several parts holds them, with the links between them", async () => {
@@ -110,6 +111,71 @@ describe("reads", () => {
     // The top level reads every area's members and their parents, nested.
     await new CanvasData(api).level(null);
     expect(most).toBe(6);
+  });
+});
+
+describe("CanvasData in a system", () => {
+  const sys = { id: "system", level: "system", label: "notes", node: null } as const;
+
+  it("opens the top as one container per repository holding its areas, with the links between repositories", async () => {
+    const lv = await new CanvasData(systemApi()).level(sys);
+    expect(lv.key).toBe("system");
+    expect(lv.system).toBe(true);
+    expect(lv.noun).toBe("repositories");
+    expect(lv.items.map((i) => [i.card.id, i.card.kind])).toEqual([
+      ["repo:cli", "repository"],
+      ["repo:core", "repository"],
+    ]);
+    expect(lv.items[0]!.inner!.cards.map((c) => c.id)).toEqual(["area:file:cli/src/main.rs", "area:file:cli/src/validate.rs"]);
+    expect(lv.items[1]!.inner!.cards).toHaveLength(3);
+    // A repository's card carries its README opening, counts and area count.
+    expect(lv.items[1]!.card.summary).toMatch(/^notes-core is the core/);
+    expect(lv.items[1]!.card.counts.length).toBeGreaterThan(0);
+    // Only links inside one repository are inside its container.
+    expect(lv.items[1]!.inner!.links.every((l) => l.source.includes("core") && l.target.includes("core"))).toBe(true);
+    expect(lv.links).toHaveLength(3);
+  });
+
+  it("rolls the repository links into one crossing edge with its relation count and weakest confidence", async () => {
+    const level = foldLevel(await new CanvasData(systemApi()).level(null));
+    expect(level.blocks.map((b) => b.card.id)).toEqual(["repo:cli", "repo:core"]);
+    expect(level.blocks.every((b) => b.inner.length >= 2)).toBe(true);
+    expect(level.edges).toHaveLength(1);
+    expect(level.edges[0]).toMatchObject({ source: "repo:cli", target: "repo:core", count: 6, confidence: "INFERRED", crossing: true });
+    expect(level.edges[0]!.association).toBeUndefined();
+    // Edges inside a repository are not crossing.
+    expect(level.blocks.flatMap((b) => b.innerEdges).some((e) => e.crossing)).toBe(false);
+  });
+
+  it("drills into a repository and shows its areas only", async () => {
+    const lv = await new CanvasData(systemApi()).level({ id: "repo:core", level: "repo", label: "core", node: null });
+    expect(lv.key).toBe("repo:core");
+    expect(lv.noun).toBe("areas");
+    expect(lv.items.map((i) => i.card.id)).toEqual(["area:file:core/src/lib.rs", "area:file:core/src/store.rs", "area:file:core/src/validate.rs"]);
+    expect(lv.links.every((l) => l.source.includes("core/") && l.target.includes("core/"))).toBe(true);
+    expect(lv.crosses).toBeUndefined();
+  });
+
+  it("opens a repository with no areas as its hierarchy", async () => {
+    const api = systemApi();
+    const repo = await api.repo();
+    repo.repos = repo.repos.map((r) => (r.name === "cli" ? { ...r, areas: [] } : r));
+    const lv = await new CanvasData({ repo: async () => repo, hierarchy: api.hierarchy }).level({ id: "repo:cli", level: "repo", label: "cli", node: null });
+    expect(lv.key).toBe("repo:cli");
+    expect(lv.noun).toBe("items");
+  });
+
+  it("builds the trail down to a repository and to an area", async () => {
+    const data = new CanvasData(systemApi());
+    expect((await data.trailTo("repo:cli"))!.map((c) => [c.level, c.label])).toEqual([
+      ["system", "notes"],
+      ["repo", "cli"],
+    ]);
+    expect((await data.trailTo("area:file:core/src/store.rs"))!.map((c) => [c.level, c.label])).toEqual([
+      ["system", "notes"],
+      ["repo", "core"],
+      ["area", "store"],
+    ]);
   });
 });
 

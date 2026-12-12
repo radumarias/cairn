@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/svelte";
+import { render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import repo from "../../../../fixtures/api/getRepo.json?raw";
+import system from "../../../../fixtures/api/getRepo.system.json?raw";
 import Route from "./Route.svelte";
 
 // The repo summary for /api/repo; /api/paths and /api/progress answer from `extra`, else 503 (the card is then left out).
@@ -100,4 +101,18 @@ it("adds no plan line when no plan has steps", async () => {
   render(Route);
   await screen.findByRole("link", { name: "Start the Orientation path" });
   expect(screen.queryByText(/Your team has a plan/)).toBeNull();
+});
+
+it("in a system lists each repository with its README opening and entry points", async () => {
+  serve(system);
+  render(Route);
+  expect(await screen.findByRole("heading", { name: "notes" })).toBeInTheDocument();
+  const core = screen.getByRole("region", { name: "Repository core" });
+  expect(core).toHaveTextContent("notes-core is the core of the notes system");
+  expect(within(core).getByRole("link", { name: "core" })).toHaveAttribute("href", "#/explore?in=repo%3Acore");
+  expect(within(core).getByText("None found.")).toBeInTheDocument();
+  const cli = screen.getByRole("region", { name: "Repository cli" });
+  expect(within(cli).getByRole("link", { name: "main()" })).toHaveAttribute("href", "#/node?id=cli%3A%3Asrc_main_main");
+  expect(screen.queryByRole("heading", { name: "Areas" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Top hubs" })).toBeInTheDocument();
 });

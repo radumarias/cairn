@@ -4,7 +4,7 @@ import { Workspace, rootTrail } from "../../lib/workspace";
 import { addCanvasOverlay, focusCanvas } from "./hooks.svelte";
 import type { HierarchyItem, HierarchyView } from "./model";
 import Route from "./Route.svelte";
-import { fixtureApi } from "./testing";
+import { fixtureApi, systemApi } from "./testing";
 
 /** A card on screen by its card id; xyflow keeps nodes hidden until measured, which jsdom never does. */
 const cardEl = (id: string) => document.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
@@ -232,5 +232,20 @@ describe("card canvas", () => {
     fail = false;
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(level()).toHaveTextContent("pebble"));
+  });
+});
+
+describe("system", () => {
+  it("opens at one container per repository holding its areas, and drills into a repository", async () => {
+    const ws = new Workspace({ view: "explore", trail: rootTrail({ name: "notes", root: "system", repos: [{}] }) });
+    render(Route, { workspace: ws, api: systemApi() });
+    await waitFor(() => expect(level()).toHaveTextContent("notes 2 repositories"));
+    expect(groupEl("repo:cli")).toHaveAccessibleName("Open repository cli");
+    expect(groupEl("repo:core")).toHaveAccessibleName("Open repository core");
+    expect(cardEl("area:file:core/src/store.rs")).not.toBeNull();
+    await fireEvent.click(groupEl("repo:core")!);
+    await waitFor(() => expect(level()).toHaveTextContent("core 3 areas"));
+    expect(ws.trail.map((c) => c.level)).toEqual(["system", "repo"]);
+    expect(cardEl("area:file:cli/src/main.rs")).toBeNull();
   });
 });

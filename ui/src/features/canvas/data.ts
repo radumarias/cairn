@@ -1,9 +1,10 @@
 // Loads one level of the canvas from the API: the cards of a scope and, for
 // the containers among them, the cards they hold.
-import { WorkspaceData, buildTrail, rootTrail, type Category, type Crumb, type Granularity } from "../../lib/workspace";
+import { WorkspaceData, areaTrail, buildTrail, isSystem, repoOfArea, repoOfItem, rootTrail, type Category, type Crumb, type Granularity } from "../../lib/workspace";
 import {
   MAX_CARDS,
   areaCard,
+  repoCard,
   itemCard,
   isHidden,
   keepMostConnected,
@@ -13,6 +14,7 @@ import {
   type HierarchyView,
   type LevelSource,
   type Link,
+  type RepoEntry,
   type RepoSummary,
   type SourceItem,
 } from "./model";
@@ -88,7 +90,7 @@ export class CanvasData {
     const repo = await this.api.repo();
     if (id === repo.root) return rootTrail(repo);
     const area = repo.areas.find((a) => a.id === id);
-    if (area) return [...rootTrail(repo), { id: area.id, level: "area", label: area.name, node: null }];
+    if (area) return areaTrail(repo, area);
     // Up the parents to the root; a hierarchy is shallow, the bound only guards a cycle.
     const ancestors: HierarchyItem[] = [];
     for (let at: string | null = id; at !== null && ancestors.length < 64; ) {
@@ -104,7 +106,16 @@ export class CanvasData {
   /** The level a breadcrumb step opens; null or the repository step is the top: the areas. */
   async level(scope: Crumb | null, opts: LevelOptions = {}): Promise<LevelSource> {
     const repo = await this.api.repo();
-    if (!scope || scope.level === "repo") {
+    if (isSystem(repo)) {
+      if (!scope || scope.level === "system") return this.system(repo);
+      if (scope.level === "repo") {
+        const entry = repoOfItem(repo.repos, scope.id);
+        if (!entry) throw new Error(`There is no repository ${scope.label} in this system any more.`);
+        // No areas (a tiny repository): its hierarchy instead.
+        if (!entry.areas.length) return this.items(await this.hierarchy(entry.item), entry.name, opts);
+        return this.areas(repo, entry);
+      }
+    } else if (!scope || scope.level === "repo") {
       if (repo.areas.length) return this.areas(repo);
       // No areas (a tiny repository): the top of the hierarchy instead.
       return this.items(await this.hierarchy(), repo.name, opts);
@@ -127,17 +138,40 @@ export class CanvasData {
     return { views, links };
   }
 
-  /** The top level: one card per area; an area of several parts holds them as cards. */
-  private async areas(repo: RepoSummary): Promise<LevelSource> {
-    const all = await Promise.all(repo.areas.map((a) => this.members(a)));
-    const items: SourceItem[] = repo.areas.map((area, i) => {
+  /** The top of a system: one container per repository holding its areas, and the links between repositories. */
+  private async system(repo: RepoSummary): Promise<LevelSource> {
+    const [top, ...levels] = await Promise.all([this.hierarchy(), ...repo.repos.map((r) => this.areas(repo, r))]);
+    const items: SourceItem[] = repo.repos.map((entry, i) => {
+      const sub = levels[i]!;
+      const item = top.children.find((c) => c.id === entry.item);
+      const card = repoCard(item ?? { id: entry.item, level: "repo", label: entry.name, parent: top.item.id, children: [], node: null, counts: [] }, entry.readme, entry.areas.length);
+      return { card, inner: sub.items.length >= 2 ? { cards: sub.items.map((it) => it.card), links: sub.links } : null };
+    });
+    const crosses = (l: Link) => {
+      const a = repoOfItem(repo.repos, l.source);
+      const b = repoOfItem(repo.repos, l.target);
+      return a !== null && b !== null && a !== b;
+    };
+    return { key: repo.root, title: repo.name, noun: "repositories", items, links: top.links, system: true, crosses };
+  }
+
+  /**
+   * The top level: one card per area; an area of several parts holds them as cards.
+   * For a repository of a system, only its own areas.
+   */
+  private async areas(repo: RepoSummary, entry?: RepoEntry): Promise<LevelSource> {
+    const areas = entry ? repo.areas.filter((a) => repoOfArea(repo.repos, a.id) === entry) : repo.areas;
+    const ids = new Set(areas.map((a) => a.id));
+    const all = await Promise.all(areas.map((a) => this.members(a)));
+    const items: SourceItem[] = areas.map((area, i) => {
       const { views, links } = all[i]!;
       return {
         card: areaCard(area, views.map((v) => v.item)),
         inner: views.length >= 2 ? { cards: views.map(ownCard), links } : null,
       };
     });
-    return { key: repo.root, title: repo.name, noun: "areas", items, links: repo.area_links };
+    const links = entry ? repo.area_links.filter((l) => ids.has(l.source) && ids.has(l.target)) : repo.area_links;
+    return { key: entry?.item ?? repo.root, title: entry?.name ?? repo.name, noun: "areas", items, links };
   }
 
   /** An area opened: its members, each holding its children. */
