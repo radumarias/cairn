@@ -11,19 +11,31 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cairn_core::Node;
+use cairn_core::{Edge, Node};
+use cairn_enrich::complexity::grade_nodes;
 use cairn_enrich::enrich;
+use cairn_enrich::summary::summarise_nodes;
 use tempfile::TempDir;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
 
-fn nodes(name: &str) -> Vec<Node> {
+fn graph(name: &str) -> (Vec<Node>, Vec<Edge>) {
     let dir = fixtures().join("graphs").join(name).join("0.9.128");
     let graph =
         cairn_graph::load::load_graph(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    graph.nodes().cloned().collect()
+    (
+        graph.nodes().cloned().collect(),
+        graph.edges().cloned().collect(),
+    )
+}
+
+/// Enrichment as `cairn build` runs it: matching, then summaries and grades.
+fn enrich_all(repo: &Path, nodes: &mut [Node], edges: &[Edge]) {
+    enrich(repo, nodes);
+    summarise_nodes(nodes, edges);
+    grade_nodes(repo, nodes, edges);
 }
 
 /// `text` with every line ending written as `eol`.
@@ -52,8 +64,8 @@ fn copy_with_eol(src: &Path, dst: &Path, eol: &str) {
 fn enriched(name: &str, eol: &str) -> (TempDir, Vec<Node>) {
     let dir = tempfile::tempdir().unwrap();
     copy_with_eol(&fixtures().join("repos").join(name), dir.path(), eol);
-    let mut nodes = nodes(name);
-    enrich(dir.path(), &mut nodes);
+    let (mut nodes, edges) = graph(name);
+    enrich_all(dir.path(), &mut nodes, &edges);
     (dir, nodes)
 }
 
@@ -109,7 +121,7 @@ fn multi_line_docs_and_signatures_read_the_same_with_lf_and_crlf() {
     let files = [
         (
             "a.rs",
-            "#[doc = \"First line.\nSecond line.\"]\npub fn a() {}\n\n/// One.\n/// Two.\npub fn b(\n    x: u32,\n) -> u32 {\n    x\n}\n",
+            "#[doc = \"First line.\nSecond line.\"]\npub fn a() {}\n\n/// One.\n/// Two.\npub fn b(\n    x: u32,\n) -> u32 {\n    x\n}\n\n#[doc = \"First \\\n    second.\"]\npub fn c() {}\n\n#[doc = \"x\\r\\ny\"]\npub fn d() {}\n",
         ),
         (
             "b.ts",
@@ -121,7 +133,7 @@ fn multi_line_docs_and_signatures_read_the_same_with_lf_and_crlf() {
         ),
     ];
     let node = |id: &str, label: &str, file: &str, line: u32| {
-        let mut n = nodes("rust-notes").remove(0);
+        let mut n = graph("rust-notes").0.remove(0);
         n.id = cairn_core::NodeId::new(id);
         n.label = label.to_owned();
         n.kind = cairn_core::NodeKind::Unknown;
@@ -130,7 +142,8 @@ fn multi_line_docs_and_signatures_read_the_same_with_lf_and_crlf() {
             start: line,
             end: line,
         });
-        (n.signature, n.doc, n.content_hash) = (None, None, None);
+        (n.signature, n.doc, n.content_hash, n.summary, n.complexity) =
+            (None, None, None, None, None);
         n
     };
     let run = |eol: &str| {
@@ -141,12 +154,14 @@ fn multi_line_docs_and_signatures_read_the_same_with_lf_and_crlf() {
         let mut nodes = vec![
             node("a", "a()", "a.rs", 2),
             node("b", "b()", "a.rs", 6),
+            node("c", "c()", "a.rs", 15),
+            node("d", "d()", "a.rs", 18),
             node("e", "E", "b.ts", 3),
             node("ea", "A", "b.ts", 4),
             node("f", "f()", "b.ts", 6),
             node("p", "f()", "c.py", 1),
         ];
-        enrich(dir.path(), &mut nodes);
+        enrich_all(dir.path(), &mut nodes, &[]);
         nodes
     };
     let (lf, crlf) = (run("\n"), run("\r\n"));
@@ -158,10 +173,35 @@ fn multi_line_docs_and_signatures_read_the_same_with_lf_and_crlf() {
             .any(|t| t.contains('\n'))
     };
     assert!(lf.iter().filter(|n| multi_line(n)).count() >= 3, "{lf:#?}");
+    // A string continuation is read as one in both, and a CRLF written as an
+    // escape is text: it stays in the doc, as it did before #187.
+    let doc = |id: &str| {
+        lf.iter()
+            .find(|n| n.id.as_str() == id)
+            .unwrap()
+            .doc
+            .as_deref()
+    };
+    assert!(doc("c").is_some_and(|d| d.starts_with("First ") && !d.contains(['\\', '\n'])));
+    assert_eq!(doc("d"), Some("x\r\ny"));
     for (a, b) in lf.iter().zip(&crlf) {
         assert_eq!(
-            (a.span, &a.content_hash, &a.signature, &a.doc),
-            (b.span, &b.content_hash, &b.signature, &b.doc),
+            (
+                a.span,
+                &a.content_hash,
+                &a.signature,
+                &a.doc,
+                &a.summary,
+                a.complexity,
+            ),
+            (
+                b.span,
+                &b.content_hash,
+                &b.signature,
+                &b.doc,
+                &b.summary,
+                b.complexity,
+            ),
             "node {}",
             a.id.as_str()
         );

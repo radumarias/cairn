@@ -392,14 +392,14 @@ Limits worth knowing:
   `cairn-enrich` hashed the bytes of a span's lines, so a `git clone -c
   core.autocrlf=true` of an LF commit saw every pin as outdated and `--strict`
   exited 1. Since [#187](https://github.com/radumarias/cairn/issues/187)
-  enrichment reads each CRLF as LF before hashing, so both checkouts give the
-  same `content_hash`; the experiment now exits 0. Text with no CRLF hashes as
-  before, so nothing stored from an LF checkout changes; pins and progress
-  stored in a CRLF checkout by an earlier build read as outdated once there,
-  until pinned or read again. Narration hashes a node's source with `\r`
-  already stripped, and since #187 also its signature and doc, which kept CRLF
-  when they spanned lines (a multi-line `#[doc = "..."]`); a lesson baked for
-  such a node in a CRLF checkout reads as stale there once. The plan file
+  enrichment reads each CRLF in a source file as LF before it parses, slices
+  and hashes it, so both checkouts give the same `content_hash`, signature and
+  doc; the experiment now exits 0. A file with LF endings only reads as
+  before, so nothing stored for one changes. Where a file has CRLF endings (a
+  CRLF checkout, or CRLF committed), pins and progress stored by an earlier
+  build read as outdated once, until pinned or read again; so does a lesson
+  baked for a node whose doc or signature spans lines (narration hashes those
+  with the source, whose lines it already read without `\r`). The plan file
   itself reads the same with either ending, and `cairn plan pin` keeps CRLF in
   a file whose every line ends in CRLF.
 - Generated paths, and so included steps, are the same on two machines only for
