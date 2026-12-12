@@ -393,7 +393,7 @@ Codex CLI ([non-interactive mode](https://developers.openai.com/codex/noninterac
 [command reference](https://learn.chatgpt.com/docs/developer-commands?surface=cli)),
 Gemini CLI ([headless mode](https://geminicli.com/docs/cli/headless/)) and Ollama
 (local HTTP on `127.0.0.1:11434`) follow the same trait. The Codex flags are
-checked against its documentation; the other adapter tasks start by reading their linked page.
+read against its documentation, not yet run against a real binary; the other adapter tasks start by reading their linked page.
 
 Codex, checked against the documentation on 2026-12-12 (no real binary yet, so the
 signed-out exit code, error texts and effort values are unconfirmed and the

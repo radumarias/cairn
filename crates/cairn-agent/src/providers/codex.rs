@@ -405,6 +405,9 @@ fn parse_call(out: &Output, model: Option<&str>) -> Result<Response, AgentError>
         return Err(failure(&text));
     }
     let Some(answer) = events.answer.filter(|_| events.completed) else {
+        if let Some(error) = &events.error {
+            return Err(failure(error));
+        }
         return Err(AgentError::BadOutput {
             provider: ID,
             message: format!("no answer in the event stream: {}", clip(out.stdout.trim())),
@@ -602,6 +605,15 @@ mod tests {
     }
 
     #[test]
+    fn an_error_without_an_answer_is_classified_even_on_exit_0() {
+        let stream = r#"{"type":"error","message":"You've hit your usage limit."}"#;
+        assert!(matches!(
+            parse_call(&out(0, stream, ""), None),
+            Err(AgentError::LimitReached { .. })
+        ));
+    }
+
+    #[test]
     fn bad_output() {
         let no_answer = r#"{"type":"turn.started"}
 {"type":"turn.completed"}"#;
@@ -744,7 +756,11 @@ esac
         assert!(calls.contains("--model=gpt-5.5 -"));
         assert!(calls.contains("STDIN: be brief"));
         assert!(calls.contains("Explain main."));
-        assert!(!calls.contains("KEY"), "no key-like variable: {calls}");
+        let env_line = calls.lines().find(|l| l.starts_with("ENV:")).unwrap();
+        assert!(
+            !env_line.contains("KEY"),
+            "no key-like variable: {env_line}"
+        );
     }
 
     #[tokio::test]
