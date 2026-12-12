@@ -5,7 +5,8 @@ use std::path::Path;
 
 use cairn_graph::load::{Graph, SourceRoots};
 
-use super::build::{inner_file, is_code, segments};
+use super::build::{inner_file, is_code, placed_repo, segments};
+use super::members_of;
 
 /// The file names that make their directory a package.
 pub const PACKAGE_MANIFESTS: [&str; 3] = ["Cargo.toml", "pyproject.toml", "package.json"];
@@ -29,8 +30,9 @@ pub fn detect_packages(graph: &Graph, repo_root: Option<&Path>) -> BTreeSet<Stri
 /// with the node's path inside its repository, under the root `roots` gives
 /// that repository, and the directory is returned with the repository's
 /// name in front (`core`, `core/crates/x`), as the system's files are named.
-/// A repository `roots` does not name is not looked up on disk, and a node
-/// of a system that is in no repository is skipped. For a node
+/// A node of a system that is in no repository, or in one that is not a
+/// member of system `roots` or is not one plain path segment, is skipped,
+/// as it has no item. For a node
 /// of one repository this is [`detect_packages`] with the single root.
 pub fn detect_packages_in(graph: &Graph, roots: Option<&SourceRoots>) -> BTreeSet<String> {
     let single = roots.and_then(|r| {
@@ -42,13 +44,14 @@ pub fn detect_packages_in(graph: &Graph, roots: Option<&SourceRoots>) -> BTreeSe
     // has no item in its tree, and its path is not a repository's path.
     let system = roots.is_some_and(SourceRoots::is_system)
         || graph.nodes().any(|n| graph.repo_of(&n.id).is_some());
+    let members = members_of(roots);
     let mut found = BTreeSet::new();
     let mut checked = BTreeSet::new();
     for node in graph.nodes() {
         let Some(file) = node.file.as_deref() else {
             continue;
         };
-        let repo = graph.repo_of(&node.id);
+        let repo = placed_repo(graph, &node.id, members.as_ref());
         if repo.is_none() && system {
             continue;
         }

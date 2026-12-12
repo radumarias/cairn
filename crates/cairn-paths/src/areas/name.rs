@@ -124,28 +124,18 @@ fn common_dir(tree: &Hierarchy, members: &[HierarchyId]) -> Option<String> {
     if tree.is_top(item) {
         return None;
     }
-    // In a system ids name the path with the repository's name in front;
-    // the area is named by the path inside the repository.
-    let prefix = tree.index_of(&item.id).map_or("", |i| tree.prefix_at(i));
-    let full = item
-        .id
-        .as_str()
-        .split_once(':')
-        .map_or(item.id.as_str(), |(_, p)| p);
-    let mut path = match prefix {
-        "" => full,
-        prefix => full
-            .strip_prefix(prefix)
-            .and_then(|p| p.strip_prefix('/'))
-            .unwrap_or(full),
-    };
+    // The path inside the repository, so an area of a system is named as
+    // the repository alone names it.
+    let mut path = tree.path_at(tree.index_of(&item.id)?)?;
     if item.level == HierarchyLevel::Package {
         return Some(path.to_owned());
     }
-    let package = |path: &str| match prefix {
-        "" => HierarchyId::new(format!("pkg:{path}")),
-        prefix => HierarchyId::new(format!("pkg:{prefix}/{path}")),
-    };
+    // A package that holds the item is one of its ancestors.
+    let packages: Vec<&str> = first[..at?]
+        .iter()
+        .filter(|i| i.level == HierarchyLevel::Package)
+        .filter_map(|i| tree.path_at(tree.index_of(&i.id)?))
+        .collect();
     // Up the path, not the items: a module shown as one item (`server/src`)
     // still has a directory above its last segment (`server`).
     loop {
@@ -154,7 +144,7 @@ fn common_dir(tree: &Hierarchy, members: &[HierarchyId]) -> Option<String> {
             return Some(path.to_owned());
         }
         path = path.rsplit_once('/')?.0;
-        if tree.get(&package(path)).is_some() {
+        if packages.contains(&path) {
             return Some(path.to_owned());
         }
     }

@@ -56,8 +56,10 @@ struct Builder<'g> {
     items: Vec<HierarchyItem>,
     parent: Vec<Option<usize>>,
     by_node: HashMap<NodeId, usize>,
-    /// The path a file or symbol item is classified by: its path inside its
-    /// repository. `None` for every other item.
+    /// Each item's path inside its repository: the directory of a package
+    /// (`""` at the repository's root) or a module, the path of a file, the
+    /// file of a symbol (what its category is read from). `None` for the
+    /// system and repository items.
     paths: Vec<Option<String>>,
     /// The repository items of a system, with their names.
     repos: Vec<(usize, String)>,
@@ -133,18 +135,22 @@ pub(super) fn build(graph: &Graph, root_label: &str, packages: &BTreeSet<String>
 ///
 /// `packages` maps a repository's name to its package directories, inside
 /// the repository (`""` for its root). A repository is every name in
-/// `members` and every repository the graph puts a code node in.
+/// `members`, and every repository the graph puts a code node in that
+/// [`placed_repo`] accepts.
 pub(super) fn build_system(
     graph: &Graph,
     label: &str,
-    members: &BTreeSet<String>,
+    members: Option<&BTreeSet<String>>,
     packages: &BTreeMap<String, BTreeSet<String>>,
 ) -> Hierarchy {
-    let mut by_repo: BTreeMap<&str, Vec<(&str, &Node)>> =
-        members.iter().map(|m| (m.as_str(), Vec::new())).collect();
+    let mut by_repo: BTreeMap<&str, Vec<(&str, &Node)>> = members
+        .into_iter()
+        .flatten()
+        .map(|m| (m.as_str(), Vec::new()))
+        .collect();
     for node in graph.nodes().filter(|n| is_code(n)) {
-        // A node graphify gave no repository has no place in the tree.
-        let Some(repo) = graph.repo_of(&node.id) else {
+        // A node in no repository has no place in the tree.
+        let Some(repo) = placed_repo(graph, &node.id, members) else {
             continue;
         };
         by_repo
@@ -174,6 +180,20 @@ pub(super) fn build_system(
         b.emit_repo(at, name, name, packages, nodes);
     }
     b.finish()
+}
+
+/// The repository a node of a system is placed in: [`Graph::repo_of`], when
+/// it is one plain path segment and, when the system's members are known,
+/// one of them. The name is the first segment of every id below it, so a
+/// name with a `/` (`a/b`) could give two items one id.
+pub(crate) fn placed_repo<'g>(
+    graph: &'g Graph,
+    id: &NodeId,
+    members: Option<&BTreeSet<String>>,
+) -> Option<&'g str> {
+    let repo = graph.repo_of(id)?;
+    let plain = !matches!(repo, "" | "." | "..") && !repo.contains(['/', '\\']);
+    (plain && members.is_none_or(|m| m.contains(repo))).then_some(repo)
 }
 
 /// A code node's file inside its repository: [`Graph::file_in_repo`], or the
@@ -306,13 +326,15 @@ impl<'g> Builder<'g> {
             } else {
                 format!("pkg:{prefix}")
             };
-            self.push(
+            let i = self.push(
                 HierarchyId::new(id),
                 HierarchyLevel::Package,
                 label.to_owned(),
                 Some(at),
                 None,
-            )
+            );
+            self.paths[i] = Some(String::new());
+            i
         } else {
             at
         };
@@ -347,6 +369,7 @@ impl<'g> Builder<'g> {
                     Some(parent),
                     None,
                 );
+                self.paths[i] = Some(p.clone());
                 self.emit_contents(repo, sub, &p, i, Some(&p));
             }
         }
@@ -391,6 +414,7 @@ impl<'g> Builder<'g> {
             Some(parent),
             None,
         );
+        self.paths[i] = Some(path.clone());
         self.emit_contents(repo, dir, &path, i, None);
     }
 
@@ -437,6 +461,13 @@ impl<'g> Builder<'g> {
                 Some(at),
                 Some(node.id.clone()),
             );
+            // One repository reads the node's file as it is; a member of a
+            // system reads it inside the member.
+            self.paths[i] = if repo.prefix.is_empty() {
+                node.file.clone()
+            } else {
+                Some(inner_file(self.graph, node).to_owned())
+            };
             push_kids(&mut stack, Some(&node.id), i);
         }
     }
@@ -491,7 +522,7 @@ impl<'g> Builder<'g> {
             ..
         } = self;
         let mut items = items;
-        count_categories(&mut items, &parent, &paths, graph);
+        count_categories(&mut items, &parent, &paths);
         let n = items.len();
         let mut depth = vec![0usize; n];
         for i in 1..n {
@@ -542,6 +573,7 @@ impl<'g> Builder<'g> {
             index,
             by_node,
             repos,
+            paths,
         }
     }
 }
@@ -596,24 +628,18 @@ const CATEGORIES: [NodeCategory; 6] = [
 ];
 
 /// Fills `counts` of every item: its own file or symbol plus everything below.
-/// A file's category comes from its path inside its repository (`paths` for
-/// a file item), as enrichment sets it, so the counts do not depend on
-/// whether the graph's nodes were enriched, nor on a member's name.
+/// A file's category comes from its path inside its repository (`paths`),
+/// as enrichment sets it, so the counts do not depend on whether the graph's
+/// nodes were enriched, nor on a member's name.
 fn count_categories(
     items: &mut [HierarchyItem],
     parent: &[Option<usize>],
     paths: &[Option<String>],
-    graph: &Graph,
 ) {
     let mut totals = vec![[(0u32, 0u32); CATEGORIES.len()]; items.len()];
     for (i, item) in items.iter().enumerate() {
         let path = match item.level {
-            HierarchyLevel::File => paths[i].as_deref(),
-            HierarchyLevel::Symbol => item
-                .node
-                .as_ref()
-                .and_then(|n| graph.node(n))
-                .map(|n| inner_file(graph, n)),
+            HierarchyLevel::File | HierarchyLevel::Symbol => paths[i].as_deref(),
             _ => None,
         };
         let Some(path) = path else { continue };

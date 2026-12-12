@@ -90,6 +90,8 @@ pub struct Hierarchy {
     /// The repository items of a system, in display order, with their
     /// names. Empty for one repository.
     repos: Vec<(usize, String)>,
+    /// Each item's path inside its repository (see `build::Builder`).
+    paths: Vec<Option<String>>,
 }
 
 impl Hierarchy {
@@ -127,16 +129,7 @@ impl Hierarchy {
     /// repository gets no item, like an external name. The output does not
     /// depend on the order of the members in `roots`.
     pub fn build_system(graph: &Graph, label: &str, roots: Option<&SourceRoots>) -> Self {
-        let members: BTreeSet<String> = roots
-            .map(|r| {
-                r.roots()
-                    .into_iter()
-                    .filter_map(|(n, _)| n)
-                    .map(str::to_owned)
-            })
-            .into_iter()
-            .flatten()
-            .collect();
+        let members = members_of(roots);
         let mut packages: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for dir in detect_packages_in(graph, roots) {
             let (name, inner) = dir.split_once('/').unwrap_or((dir.as_str(), ""));
@@ -145,7 +138,7 @@ impl Hierarchy {
                 .or_default()
                 .insert(inner.to_owned());
         }
-        build::build_system(graph, label, &members, &packages)
+        build::build_system(graph, label, members.as_ref(), &packages)
     }
 
     /// The root item: the repository, or the system.
@@ -321,24 +314,17 @@ impl Hierarchy {
         (i < self.end[entry.0]).then_some(entry)
     }
 
-    /// What ids add before a path inside the repository of item `i`: `""` for
-    /// one repository (and the system item), the member's name in a system.
-    pub(crate) fn prefix_at(&self, i: usize) -> &str {
-        self.system_repo(i).map_or("", |(_, name)| name.as_str())
+    /// Item `i`'s path inside its repository: the directory of a package
+    /// (`""` at the repository's root) or a module, the path of a file, the
+    /// file of a symbol. `None` for the system and repository items.
+    pub(crate) fn path_at(&self, i: usize) -> Option<&str> {
+        self.paths[i].as_deref()
     }
 
     /// Whether item `i` is the package at its repository's root: `pkg:.`
     /// for one repository, `pkg:<name>` in a system.
     pub(crate) fn is_root_package_at(&self, i: usize) -> bool {
-        let item = &self.items[i];
-        if item.level != HierarchyLevel::Package {
-            return false;
-        }
-        let path = item.id.as_str().strip_prefix("pkg:");
-        match self.prefix_at(i) {
-            "" => item.id.as_str() == ROOT_PACKAGE_ID,
-            prefix => path == Some(prefix),
-        }
+        self.items[i].level == HierarchyLevel::Package && self.path_at(i) == Some("")
     }
 
     /// Whether an item is the system, a repository, or a repository's root
@@ -357,6 +343,20 @@ impl Hierarchy {
             .filter_map(|c| self.index_of(c))
             .collect()
     }
+}
+
+/// The names of the members of a system's roots; `None` for no roots or one
+/// repository's.
+pub(crate) fn members_of(roots: Option<&SourceRoots>) -> Option<BTreeSet<String>> {
+    let roots = roots.filter(|r| r.is_system())?;
+    Some(
+        roots
+            .roots()
+            .into_iter()
+            .filter_map(|(n, _)| n)
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// The directory name of the repository root, if it has one.

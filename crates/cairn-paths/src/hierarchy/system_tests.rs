@@ -587,3 +587,66 @@ fn a_repository_in_a_system_has_the_tree_it_has_alone_under_its_prefix() {
         }
     }
 }
+
+#[test]
+fn a_repository_name_that_is_not_one_plain_member_places_nothing() {
+    let mut a = GraphJson::new();
+    a.file("b/x.rs", Some(0));
+    a.file("crates/y/Cargo.toml", None);
+    let system = SystemJson::new(vec![("a", a)]);
+    let mut doc = system.to_json();
+    // `a/b` would give its `x.rs` the id `file:a/b/x.rs` of `a`'s file, and
+    // its manifest a package in `a`; `ghost` is not a declared member.
+    for (id, repo, file) in [
+        ("a/b::x", "a/b", "x.rs"),
+        ("a/b::m", "a/b", "crates/z/Cargo.toml"),
+        ("ghost::g", "ghost", "src/g.rs"),
+        ("dots::d", "..", "d.rs"),
+    ] {
+        doc["nodes"].as_array_mut().unwrap().push(json!({
+            "id": id, "label": file, "file_type": "code", "source_file": file,
+            "repo": repo, "local_id": id,
+        }));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let g = load_merged(dir.path(), &doc, ["a", "a/b", "ghost", ".."]);
+    assert_eq!(g.repo_of(&nid("a/b::x")), Some("a/b"));
+
+    let roots = SourceRoots::system([("a", dir.path())]);
+    let tree = Hierarchy::build_system(&g, "sys", Some(&roots));
+    assert_eq!(tree.root().children, [id("repo:a")]);
+    assert_eq!(
+        tree.item_of_node(&nid("a::b_x_rs")).unwrap().id.as_str(),
+        "file:a/b/x.rs"
+    );
+    for n in ["a/b::x", "a/b::m", "ghost::g", "dots::d"] {
+        assert!(tree.item_of_node(&nid(n)).is_none(), "{n}");
+    }
+    let found = detect_packages_in(&g, Some(&roots));
+    assert_eq!(found, ["a/crates/y".to_owned()].into());
+
+    // Without declared members any plain name is a repository.
+    let tree = Hierarchy::build_system(&g, "sys", None);
+    assert_eq!(tree.root().children, [id("repo:a"), id("repo:ghost")]);
+    assert!(tree.item_of_node(&nid("a/b::x")).is_none());
+    assert_eq!(
+        tree.item_of_node(&nid("ghost::g")).unwrap().id.as_str(),
+        "file:ghost/src/g.rs"
+    );
+}
+
+#[test]
+fn one_repository_built_from_a_merged_graph_counts_a_file_and_its_symbols_alike() {
+    // `Hierarchy::build` on a system's graph reads files as they are named,
+    // with the member's name: a file and its symbols agree.
+    let mut tests = GraphJson::new();
+    tests.file("src/lib.rs", Some(0));
+    tests.sym("run", "run()", "src/lib.rs", 2, Some(0));
+    let dir = tempfile::tempdir().unwrap();
+    let g = SystemJson::new(vec![("tests", tests)]).graph_in(dir.path());
+    let tree = Hierarchy::build(&g, None);
+    let file = tree.get(&id("file:tests/src/lib.rs")).unwrap();
+    assert_eq!(file.counts.len(), 1);
+    assert_eq!(file.counts[0].category, NodeCategory::Test);
+    assert_eq!((file.counts[0].files, file.counts[0].symbols), (1, 1));
+}
