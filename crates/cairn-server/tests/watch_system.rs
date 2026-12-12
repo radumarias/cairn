@@ -141,6 +141,18 @@ fn edit(root: &Path, file: &str) {
     fs::write(&path, format!("// edited\n{text}")).unwrap();
 }
 
+/// `files` lists each of `expected`, and nothing else but the directories
+/// that hold them: Windows also reports the directory of a changed file.
+fn assert_files(files: &[String], expected: &[&str]) {
+    for e in expected {
+        assert!(files.iter().any(|f| f == e), "{e} not in {files:?}");
+    }
+    for f in files {
+        let holds = |e: &&str| *e == f || e.starts_with(&format!("{f}/"));
+        assert!(expected.iter().any(holds), "{f} in {files:?}");
+    }
+}
+
 fn ends_with_dir(line: &str, dir: &str) -> bool {
     line.trim_end_matches(['/', '\\']).ends_with(dir)
 }
@@ -161,7 +173,7 @@ async fn a_change_in_one_member_updates_that_member_only_then_merges_and_swaps()
     let Event::UpdateStarted { files } = b.next().await else {
         panic!("expected update_started");
     };
-    assert_eq!(files, vec!["cli/src/validate.rs".to_owned()]);
+    assert_files(&files, &["cli/src/validate.rs"]);
     let Event::GraphUpdated { changed } = b.next().await else {
         panic!("expected graph_updated");
     };
@@ -209,10 +221,7 @@ async fn changes_in_two_members_in_one_window_merge_once() {
     let Event::UpdateStarted { files } = b.next().await else {
         panic!("expected update_started");
     };
-    assert_eq!(
-        files,
-        vec!["cli/src/main.rs".to_owned(), "core/src/lib.rs".to_owned()]
-    );
+    assert_files(&files, &["cli/src/main.rs", "core/src/lib.rs"]);
     assert!(matches!(b.next().await, Event::GraphUpdated { .. }));
     let calls = b.calls();
     let updates: Vec<&String> = calls.iter().filter(|c| c.starts_with("update ")).collect();
@@ -302,7 +311,7 @@ async fn derived_and_graphify_output_never_start_an_update() {
     let Event::UpdateStarted { files } = b.next().await else {
         panic!("expected update_started");
     };
-    assert_eq!(files, vec!["core/src/store.rs".to_owned()]);
+    assert_files(&files, &["core/src/store.rs"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -348,7 +357,7 @@ async fn a_member_that_failed_is_refreshed_again_with_the_next_change() {
     let Event::UpdateStarted { files } = b.next().await else {
         panic!("expected update_started");
     };
-    assert_eq!(files, vec!["core/src/lib.rs".to_owned()]);
+    assert_files(&files, &["core/src/lib.rs"]);
     assert!(matches!(b.next().await, Event::GraphUpdated { .. }));
     let calls = b.calls();
     let updates: Vec<&String> = calls.iter().filter(|c| c.starts_with("update ")).collect();
