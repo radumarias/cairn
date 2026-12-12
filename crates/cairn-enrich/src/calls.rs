@@ -284,6 +284,9 @@ struct Index<'n> {
     crates: HashMap<String, Vec<&'n str>>,
     /// The Rust files in the graph.
     rust_files: HashSet<&'n str>,
+    /// The Rust files that are crate roots, judged by the path inside their
+    /// repository (see [`is_crate_root`]).
+    crate_root_files: HashSet<&'n str>,
     /// Free functions by file and name, for calls through a module path.
     functions: HashMap<(&'n str, String), Vec<&'n NodeId>>,
     /// For a `lib.rs` or `main.rs` with the other one beside it, the modules
@@ -348,11 +351,11 @@ fn manifest_string(manifest: &str, table: &str, key: &str) -> Option<String> {
 }
 
 /// The directory a Rust file's child modules live in: its own directory for
-/// `mod.rs` and a crate root (see [`is_crate_root`]), else the file's path
-/// without `.rs` (`src/commands.rs` keeps `src/commands/serve.rs`).
-fn child_dir(file: &str) -> &str {
+/// `mod.rs` and a crate root (`root`, see [`is_crate_root`]), else the file's
+/// path without `.rs` (`src/commands.rs` keeps `src/commands/serve.rs`).
+fn child_dir(file: &str, root: bool) -> &str {
     let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
-    if is_crate_root(file) || name == "mod.rs" {
+    if root || name == "mod.rs" {
         dir
     } else {
         file.strip_suffix(".rs").unwrap_or(file)
@@ -362,7 +365,8 @@ fn child_dir(file: &str) -> &str {
 /// Whether a Rust file is the root of a crate, by Cargo's layout: `lib.rs`,
 /// `main.rs`, a `build.rs` outside `src` (inside, `build.rs` is a module such
 /// as `commands::build`), or a file directly under `src/bin`, or under
-/// `tests`, `examples` or `benches` outside `src`.
+/// `tests`, `examples` or `benches` outside `src`. `file` is the path inside
+/// its repository, so a member called `src` or `examples` does not count.
 fn is_crate_root(file: &str) -> bool {
     let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
     let parent = dir.rsplit('/').next().unwrap_or(dir);
@@ -471,6 +475,11 @@ impl<'n> Index<'n> {
                 callers.entry(f).or_default().push(n);
             }
         }
+        let crate_root_files = rust_files
+            .iter()
+            .copied()
+            .filter(|f| is_crate_root(root.in_repo(f)))
+            .collect();
         let (packages, libs) = packages(root, nodes);
         let mut crates: HashMap<String, Vec<&str>> = HashMap::new();
         for (name, path) in libs {
@@ -511,6 +520,7 @@ impl<'n> Index<'n> {
             packages,
             crates,
             rust_files,
+            crate_root_files,
             functions,
             declared,
         };
@@ -567,6 +577,16 @@ impl<'n> Index<'n> {
             }
         }
         index
+    }
+
+    /// Whether `file` is a crate root: for a file of the graph, by the path
+    /// inside its repository.
+    fn is_crate_root(&self, file: &str) -> bool {
+        if self.rust_files.contains(file) {
+            self.crate_root_files.contains(file)
+        } else {
+            is_crate_root(file)
+        }
     }
 
     /// The innermost callable node of `file` whose span holds `line`.
@@ -710,7 +730,7 @@ impl<'n> Index<'n> {
     /// The files that define the module a child of the module of `file`
     /// named `name`: `<dir>/name.rs` or `<dir>/name/mod.rs`, where they exist.
     fn child_module(&self, file: &str, name: &str) -> Vec<&'n str> {
-        let dir = child_dir(file);
+        let dir = child_dir(file, self.is_crate_root(file));
         self.existing([
             join_path(dir, &format!("{name}.rs")),
             join_path(dir, &format!("{name}/mod.rs")),
@@ -752,7 +772,7 @@ impl<'n> Index<'n> {
     /// `lib.rs` and `main.rs`, only the one that declares `mod b;` counts,
     /// unless neither or both do.
     fn parent_module(&self, file: &str) -> Vec<&'n str> {
-        if is_crate_root(file) {
+        if self.is_crate_root(file) {
             return Vec::new();
         }
         let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
@@ -790,7 +810,7 @@ impl<'n> Index<'n> {
                 continue;
             }
             let up = self.parent_module(f);
-            if up.is_empty() && is_crate_root(f) {
+            if up.is_empty() && self.is_crate_root(f) {
                 out.push(f);
             }
             todo.extend(up);
@@ -1411,6 +1431,37 @@ mod tests {
         assert_eq!(
             found(&infer(&SourceRoots::single(dir.path()), &nodes, &edges)),
             [("guess", "a_area", SCORE_BY_NAME)]
+        );
+    }
+
+    #[test]
+    fn a_member_called_examples_is_not_a_crate_root_directory() {
+        // In a system the member `examples` holds `lib.rs` and its module
+        // `util.rs`; `util.rs` is a module of the library, not an example.
+        let nodes = vec![
+            node(
+                "helper",
+                "helper()",
+                NodeKind::Function,
+                "examples/lib.rs",
+                (1, 1),
+            ),
+            node(
+                "run",
+                "run()",
+                NodeKind::Function,
+                "examples/util.rs",
+                (1, 1),
+            ),
+        ];
+        let dir = repo(&[
+            ("ex/lib.rs", "pub fn helper() {}\nmod util;\n"),
+            ("ex/util.rs", "pub fn run() { crate::helper(); }\n"),
+        ]);
+        let roots = SourceRoots::system([("examples", dir.path().join("ex"))]);
+        assert_eq!(
+            found(&infer(&roots, &nodes, &[])),
+            [("run", "helper", SCORE_TYPED)]
         );
     }
 

@@ -1097,6 +1097,9 @@ impl Ensured {
 /// `provider` builds it and it is saved to the cache. A failed build keeps
 /// whatever was kept before; a failed save is reported in
 /// [`Built::save_error`].
+///
+/// `repo` is always among the directories the agent must not run in, beside
+/// any in `options.repos`.
 pub async fn ensure(
     repo: &Path,
     input: &DomainInput,
@@ -1116,7 +1119,7 @@ pub async fn ensure(
     }
     let provider = provider.ok_or(DomainError::NoAgent)?;
     let mut options = options.clone();
-    if options.repos.is_empty() {
+    if !options.repos.iter().any(|r| r == repo) {
         options.repos.push(repo.to_owned());
     }
     let mut built = build(provider, input, &options).await?;

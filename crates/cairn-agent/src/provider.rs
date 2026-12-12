@@ -132,17 +132,18 @@ impl Request {
         self
     }
 
-    /// Names an analysed repository, so the call never runs inside it. Each
-    /// call adds one; see also [`Request::repos`].
+    /// Names the analysed repository, so the call never runs inside it.
+    /// Replaces any directory named before; see [`Request::repos`] for several.
     pub fn repo(mut self, repo: impl Into<PathBuf>) -> Self {
-        self.repos.push(repo.into());
+        self.repos = vec![repo.into()];
         self
     }
 
-    /// Names several analysed directories (the members of a system and the
+    /// Names every analysed directory (the members of a system and the
     /// system's own directory), so the call runs inside none of them.
+    /// Replaces any directory named before.
     pub fn repos(mut self, repos: impl IntoIterator<Item = impl Into<PathBuf>>) -> Self {
-        self.repos.extend(repos.into_iter().map(Into::into));
+        self.repos = repos.into_iter().map(Into::into).collect();
         self
     }
 }
@@ -235,5 +236,25 @@ impl Detection {
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn repo_and_repos_name_the_directories_to_stay_out_of() {
+        let req = Request::new("p", serde_json::json!({}));
+        assert!(req.repos.is_empty());
+        let req = req.repo("/a").repo("/b");
+        assert_eq!(req.repos, [Path::new("/b")]);
+        let req = req.repos(["/core", "/cli", "/system"]);
+        assert_eq!(
+            req.repos,
+            [Path::new("/core"), Path::new("/cli"), Path::new("/system")]
+        );
     }
 }
