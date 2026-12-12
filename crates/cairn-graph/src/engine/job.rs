@@ -1,6 +1,6 @@
 //! Windows: a child process and everything it starts, held in one job object.
 //!
-//! The child is started suspended, put in a new job that kills its members
+//! The child is started suspended (and in a new console process group), put in a new job that kills its members
 //! when its last handle closes, then resumed. It is in the job before it runs,
 //! so every process it starts is in the job too. Terminating the job (or
 //! dropping the [`Job`]) kills the whole tree: the Windows counterpart of
@@ -24,10 +24,14 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
-use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+use windows_sys::Win32::System::Threading::{
+    CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+};
 
-/// The creation flag to start the child with, so it can join the job before it runs.
-pub(crate) const CREATE_SUSPENDED: u32 = windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+/// The creation flags to start the child with: suspended, so it joins the
+/// job before it runs, and in a new process group, so a Ctrl-C in Cairn's
+/// console does not reach it (as on Unix, Cairn ends it).
+pub(crate) const CREATION_FLAGS: u32 = CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP;
 
 /// A job object that kills every process in it when it is dropped.
 #[derive(Debug)]

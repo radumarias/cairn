@@ -266,6 +266,7 @@ esac"#;
         let canon = super::super::without_verbatim(repo.path().canonicalize().unwrap());
         assert!(args.contains(canon.to_str().unwrap()), "{args}");
         assert!(!args.contains("/./") && !args.contains("/. "), "{args}");
+        assert!(!args.contains("\\.\\") && !args.contains("\\. "), "{args}");
     }
 
     #[test]

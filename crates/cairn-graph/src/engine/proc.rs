@@ -53,7 +53,7 @@ pub(crate) fn run_capture(mut cmd: Command, timeout: Duration) -> Result<Capture
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut cmd, super::job::CREATE_SUSPENDED);
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, super::job::CREATION_FLAGS);
     let mut child = spawn_retrying(&mut cmd).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => RunError::NotFound,
         std::io::ErrorKind::PermissionDenied => RunError::PermissionDenied,

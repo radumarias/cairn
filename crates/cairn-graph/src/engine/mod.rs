@@ -174,25 +174,25 @@ fn candidates(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// `path` without the `\\?\` prefix that `canonicalize` adds on Windows,
-/// when the rest is an ordinary drive path that fits in `MAX_PATH`, so
-/// graphify is given the path a developer would type. The same function is
-/// `cairn_agent::runner::without_verbatim`.
-#[cfg(windows)]
+/// when the rest is an ordinary drive path short enough to leave room for a
+/// name beneath it within `MAX_PATH`, so graphify is given the path a
+/// developer would type. Elsewhere `path` is returned as it is. The same
+/// function is `cairn_agent::runner::without_verbatim`.
 pub(crate) fn without_verbatim(path: PathBuf) -> PathBuf {
-    use std::path::{Component, Prefix};
-    let disk = matches!(
-        path.components().next(),
-        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::VerbatimDisk(_))
-    );
-    match path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
-        Some(rest) if disk && rest.len() < 260 => PathBuf::from(rest),
-        _ => path,
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let disk = matches!(
+            path.components().next(),
+            Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::VerbatimDisk(_))
+        );
+        if let Some(rest) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\"))
+            && disk
+            && rest.encode_utf16().count() <= 200
+        {
+            return PathBuf::from(rest);
+        }
     }
-}
-
-/// `path` as it is: only Windows adds a prefix to a canonical path.
-#[cfg(not(windows))]
-pub(crate) fn without_verbatim(path: PathBuf) -> PathBuf {
     path
 }
 

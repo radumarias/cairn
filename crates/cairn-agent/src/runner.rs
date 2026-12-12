@@ -182,11 +182,8 @@ impl Scratch {
         let work = base.join("work");
         let input = base.join("input");
         if let Some(repo) = repo {
-            let repo = repo
-                .canonicalize()
-                .map(without_verbatim)
-                .or_else(|_| std::path::absolute(repo))?;
-            if work.starts_with(&repo) {
+            let repo = repo.canonicalize().or_else(|_| std::path::absolute(repo))?;
+            if comparable(&work).starts_with(comparable(&repo)) {
                 return Err(std::io::Error::other(format!(
                     "the scratch directory {} is inside the analysed repository {}",
                     work.display(),
@@ -216,27 +213,42 @@ impl Scratch {
 }
 
 /// `path` without the `\\?\` prefix that `canonicalize` adds on Windows,
-/// when the rest is an ordinary drive path that fits in `MAX_PATH`. A child
-/// whose working directory keeps the prefix may not cope: `cmd.exe`, which
-/// runs npm's `.cmd` shims, refuses it and falls back to the Windows
-/// directory.
-#[cfg(windows)]
+/// when the rest is an ordinary drive path short enough to leave room for a
+/// name beneath it within `MAX_PATH`. A child whose working directory keeps
+/// the prefix may not cope: `cmd.exe`, which runs npm's `.cmd` shims, refuses
+/// it and falls back to the Windows directory. Elsewhere `path` is returned
+/// as it is.
 pub fn without_verbatim(path: PathBuf) -> PathBuf {
+    match drive_path(&path) {
+        Some(rest) if rest.encode_utf16().count() <= SHORT_PATH => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
+/// UTF-16 units a path may have and still take a file name beneath it
+/// within `MAX_PATH` (260).
+const SHORT_PATH: usize = 200;
+
+/// `path` with any verbatim drive prefix dropped, however long: two paths in
+/// this form can be compared with `starts_with`.
+fn comparable(path: &Path) -> PathBuf {
+    drive_path(path).map_or_else(|| path.to_path_buf(), PathBuf::from)
+}
+
+/// The drive path behind a `\\?\C:\...` path, on Windows.
+#[cfg(windows)]
+fn drive_path(path: &Path) -> Option<&str> {
     use std::path::{Component, Prefix};
     let disk = matches!(
         path.components().next(),
         Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::VerbatimDisk(_))
     );
-    match path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
-        Some(rest) if disk && rest.len() < 260 => PathBuf::from(rest),
-        _ => path,
-    }
+    disk.then(|| path.to_str()?.strip_prefix(r"\\?\"))?
 }
 
-/// `path` as it is: only Windows adds a prefix to a canonical path.
 #[cfg(not(windows))]
-pub fn without_verbatim(path: PathBuf) -> PathBuf {
-    path
+fn drive_path(_: &Path) -> Option<&str> {
+    None
 }
 
 /// One process to run.
@@ -311,7 +323,7 @@ pub async fn run(inv: Invocation) -> Result<Output, RunError> {
     #[cfg(unix)]
     cmd.process_group(0);
     #[cfg(windows)]
-    cmd.creation_flags(crate::job::CREATE_SUSPENDED);
+    cmd.creation_flags(crate::job::CREATION_FLAGS);
     let mut child = spawn_retrying(&mut cmd).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => RunError::NotFound,
         _ => RunError::Io(e),
@@ -714,6 +726,10 @@ mod tests {
         assert_eq!(without_verbatim(unc.clone()), unc);
         let long = PathBuf::from(format!(r"\\?\C:\{}", "a".repeat(300)));
         assert_eq!(without_verbatim(long.clone()), long);
+        // Compared, the two forms of one path agree whatever the length.
+        let short = Path::new(r"C:\");
+        assert!(!long.join("work").starts_with(short));
+        assert!(comparable(&long.join("work")).starts_with(comparable(short)));
         let dir = tempfile::tempdir().unwrap();
         let canonical = without_verbatim(dir.path().canonicalize().unwrap());
         assert!(!canonical.to_string_lossy().starts_with(r"\\?\"));
