@@ -70,12 +70,13 @@ new terminal. Or point Cairn at the executable (not its directory) with
 ## 3. Check with `cairn doctor`
 
 ```bash
-cairn doctor                # checks graphify, uv and the agents
+cairn doctor                # checks graphify and the agents; looks for uv if graphify is missing
 cairn doctor path/to/repo   # also checks that repository's config and graph
 ```
 
 It exits 0 when graphify is found and supported, and 3 when it is missing or
-unsupported, with the fix printed. Every other command except `--help` and
+unsupported, with the fix printed (it also exits 3 for a path that is not a
+directory or a `.cairn/config.toml` that does not load). Every other command except `--help` and
 `--version` also exits 3 with the install hint in that case. Agent CLIs are
 optional; without one, everything but the domain view and semantic search works.
 
@@ -112,5 +113,5 @@ Cairn keeps no global data; everything is inside the repository you point it at.
 - `graphify-out/`: graphify's graph for that repository (the directory follows
   `GRAPHIFY_OUT` when set).
 - `.cairn/`: Cairn's own data. `.cairn/cairn.db` holds your progress and is kept
-  out of git; `.cairn/cache/` holds cached lessons; `.cairn/bundle/` and
+  out of git; `.cairn/cache/` holds cached lessons (do not commit it); `.cairn/bundle/` and
   `.cairn/plans/` are meant to be committed by a team lead.
