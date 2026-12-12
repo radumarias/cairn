@@ -19,7 +19,7 @@
 //! | a module path (`commands::serve::run()`), through the file's `use` items, from `crate`, `self`, `super`, a child module or a workspace crate | the free function of that name in the module's file (`serve.rs` or `serve/mod.rs`), not one nested in a function or an inline module | [`SCORE_TYPED`] when one fits, [`SCORE_BY_NAME`] each when several do |
 //! | a type outside the repository (`String`, `std::process::Command`) | none | |
 //! | unknown | every method of that name in the caller's own Cargo package, when there are one to [`MAX_BY_NAME`] and the name is not one std types commonly have ([`STD_METHOD_NAMES`]) | [`SCORE_BY_NAME`] |
-//! | none, a plain `f()` that a `use` binds from a crate by its name (`use notes_core::create_note`), in a system | the free function of that name in that crate's module, in another repository (graphify links a plain call inside its own scan) | as for a module path |
+//! | none, a plain `f()` that a `use` at the top of the file binds from a crate by its name (`use notes_core::create_note`), in a system, unless the file has its own function of the name it writes | the free function of that name in that crate's module, in another repository (graphify links a plain call inside its own scan) | as for a module path |
 //!
 //! A type or trait is matched by its bare name only where the caller can mean
 //! it: it is in the caller's Cargo package, or the caller's file imports it.
@@ -943,12 +943,10 @@ impl<'n> Index<'n> {
             .collect()
     }
 
-    /// Whether `file` defines a function called `name`, at any depth.
+    /// Whether `file`'s module has a free function called `name` (not one
+    /// nested in a function or an inline module, see [`Self::drop_nested`]).
     fn defines_function(&self, file: &str, name: &str) -> bool {
-        self.callers.get(file).is_some_and(|ns| {
-            ns.iter()
-                .any(|n| n.kind == NodeKind::Function && key(&n.label).as_deref() == Some(name))
-        })
+        self.functions.contains_key(&(file, name.to_owned()))
     }
 
     /// The root files of the crates called `name` that a path in `file` can
@@ -1017,12 +1015,12 @@ impl<'n> Index<'n> {
                 }
             }
             Receiver::Module(path) => (self.through_module(file, path, name), CONTEXT_PATH),
-            // A `use` is read file-wide, so one in `mod tests` must not take
-            // a call to the file's own function of that name.
-            Receiver::Imported(_) if self.defines_function(file, name) => {
+            // The file's own function of the name wins (a glob import
+            // brought the `use`d one, or the code does not compile).
+            Receiver::Imported { written, .. } if self.defines_function(file, written) => {
                 (Vec::new(), CONTEXT_PATH)
             }
-            Receiver::Imported(path) => {
+            Receiver::Imported { path, .. } => {
                 let mut found = self.through_module(file, path, name);
                 found.retain(|t| self.file_of(t).is_some_and(|f| !self.same_repo(f, file)));
                 (found, CONTEXT_PATH)
@@ -1040,6 +1038,11 @@ impl<'n> Index<'n> {
             return Vec::new();
         };
         let (targets, context) = self.targets(file, site);
+        // A target in another repository with no evidence is not one.
+        let targets: Vec<(&NodeId, f64)> = targets
+            .into_iter()
+            .filter_map(|t| Some((t, self.cap(file, t)?)))
+            .collect();
         let score = if context != CONTEXT_BY_NAME && targets.len() == 1 {
             SCORE_TYPED
         } else {
@@ -1047,7 +1050,6 @@ impl<'n> Index<'n> {
         };
         targets
             .into_iter()
-            .filter_map(|t| Some((t, self.cap(file, t)?)))
             .map(|(t, cap)| Edge {
                 source: caller.id.clone(),
                 target: t.clone(),

@@ -564,6 +564,28 @@ fn a_call_to_the_files_own_function_is_not_taken_for_an_import() {
 }
 
 #[test]
+fn an_alias_is_not_blocked_by_a_function_of_the_original_name() {
+    // `make` is core's `create_note`; the file's own `create_note` is
+    // another function.
+    let main = "use notes_core::create_note as make;\n\nfn main() {\n    make();\n}\n\nfn create_note() {}\n";
+    let mut s = synthetic(&["core"], main, true);
+    let mut own = node(
+        "cli::create",
+        "create_note()",
+        Some("cli/src/main.rs"),
+        Some(7),
+    );
+    enrich(&s.roots, std::slice::from_mut(&mut own));
+    s.nodes.push(own);
+    let inferred = calls::infer(&s.roots, &s.nodes, &s.edges);
+    assert_eq!(
+        call(&inferred, "cli::main", "core::create").and_then(|e| e.score),
+        Some(0.8),
+        "{inferred:#?}"
+    );
+}
+
+#[test]
 fn a_call_into_another_repository_without_evidence_is_left_out() {
     // No package edge and no import resolved into `core`.
     let s = synthetic(&["core"], CALLS_CREATE, false);

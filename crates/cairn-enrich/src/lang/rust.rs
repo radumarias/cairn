@@ -112,13 +112,18 @@ pub enum Receiver {
     /// `serve::run()` after `use crate::commands::serve`). It may start with
     /// `crate`, `self`, `super` or a crate's name.
     Module(Vec<String>),
-    /// A plain call `f()` of a function that a `use` of the file binds from a
-    /// crate by its name (`use notes_core::create_note;`): the path before
-    /// the function, as the `use` writes it (`[notes_core]`). The call's name
-    /// is the function's own, under an `as` too. graphify links a plain call
-    /// to a function of its own scan, so this only matters for a function of
-    /// another repository.
-    Imported(Vec<String>),
+    /// A plain call `f()` of a function that a `use` at the top of the file
+    /// binds from a crate by its name (`use notes_core::create_note;`).
+    /// The call's name is the function's own, under an `as` too. graphify
+    /// links a plain call to a function of its own scan, so this only matters
+    /// for a function of another repository.
+    Imported {
+        /// The path before the function, as the `use` writes it
+        /// (`[notes_core]`).
+        path: Vec<String>,
+        /// The name the call writes: the `as` name, if any.
+        written: String,
+    },
     /// A type named through a path into `std`, `core` or `alloc`.
     External,
     /// Not worked out from the file.
@@ -184,6 +189,7 @@ pub fn file_calls(source: &str) -> Result<FileCalls, OutlineError> {
     let mut walker = Walker {
         structs: struct_fields(root, src),
         uses: module_uses(root, src),
+        top_uses: top_level_uses(root, src),
         file_src: src,
         scopes: vec![Scope {
             externals: Rc::new(std_imports(root, src)),
@@ -228,6 +234,9 @@ struct Walker<'t> {
     structs: HashMap<String, StructInfo<'t>>,
     /// What the file's `use` items bind, from [`module_uses`].
     uses: HashMap<String, Vec<String>>,
+    /// What the `use` items at the top of the file bind, from
+    /// [`top_level_uses`].
+    top_uses: HashMap<String, Vec<String>>,
     /// The file's text, which the struct field types point into.
     file_src: &'t [u8],
     scopes: Vec<Scope>,
@@ -304,6 +313,7 @@ impl Walker<'_> {
                         scope: &self.scopes[s],
                         structs: &self.structs,
                         uses: &self.uses,
+                        top_uses: &self.top_uses,
                         src,
                         file_src: self.file_src,
                         row_offset,
@@ -396,6 +406,7 @@ struct Cx<'a, 't> {
     scope: &'a Scope,
     structs: &'a HashMap<String, StructInfo<'t>>,
     uses: &'a HashMap<String, Vec<String>>,
+    top_uses: &'a HashMap<String, Vec<String>>,
     /// The text of the tree being walked (a macro's arguments, or the file).
     src: &'a [u8],
     /// The file's text, for struct field types.
@@ -435,14 +446,16 @@ impl Cx<'_, '_> {
         })
     }
 
-    /// A plain call `f()` whose `f` a `use` binds from a crate by its name,
-    /// and no parameter or `let` of the function shadows.
+    /// A plain call `f()` whose `f` a `use` at the top of the file binds
+    /// from a crate by its name, and no parameter or `let` of the function
+    /// shadows. A `use` inside a function or an inline module is not read: it
+    /// may not be in scope at the call.
     fn imported_call(&self, f: SyntaxNode<'_>) -> Option<CallSite> {
         let written = text(f, self.src);
         if self.scope.vars.contains_key(written) {
             return None;
         }
-        let path = self.uses.get(written)?;
+        let path = self.top_uses.get(written)?;
         let (name, module) = path.split_last()?;
         let root = module.first()?;
         if matches!(root.as_str(), "crate" | "self" | "super") {
@@ -451,7 +464,10 @@ impl Cx<'_, '_> {
         Some(CallSite {
             line: line(f.start_position().row + self.row_offset),
             name: name.clone(),
-            receiver: Receiver::Imported(module.to_vec()),
+            receiver: Receiver::Imported {
+                path: module.to_vec(),
+                written: written.to_owned(),
+            },
         })
     }
 
@@ -696,6 +712,16 @@ fn is_module_name(seg: &str) -> bool {
 /// (see [`out_of_inline`]). Lists are walked with a stack, so nesting cannot
 /// overflow.
 fn module_uses(root: SyntaxNode<'_>, src: &[u8]) -> HashMap<String, Vec<String>> {
+    uses_under(root, src, false)
+}
+
+/// What the `use` items at the top level of the file bind, as
+/// [`module_uses`] reads them; none inside a function or an inline module.
+fn top_level_uses(root: SyntaxNode<'_>, src: &[u8]) -> HashMap<String, Vec<String>> {
+    uses_under(root, src, true)
+}
+
+fn uses_under(root: SyntaxNode<'_>, src: &[u8], top_only: bool) -> HashMap<String, Vec<String>> {
     let mut out = HashMap::new();
     let mut bind = |segs: Vec<String>, name: Option<String>, depth: usize| {
         let Some(name) = name.or_else(|| segs.last().cloned()) else {
@@ -716,6 +742,9 @@ fn module_uses(root: SyntaxNode<'_>, src: &[u8]) -> HashMap<String, Vec<String>>
     let mut stack = vec![(root, 0)];
     while let Some((node, depth)) = stack.pop() {
         if node.kind() != "use_declaration" {
+            if top_only && node != root {
+                continue;
+            }
             let inner = depth
                 + usize::from(
                     node.kind() == "mod_item" && node.child_by_field_name("body").is_some(),
@@ -2144,24 +2173,42 @@ fn g() {
     let create_note = |x: u8| x;
     create_note(1);
 }
+mod tests {
+    use notes_core::validate;
+    fn t() {
+        validate();
+    }
+}
 ";
         let got = sites(src);
-        let imported = |p: &[&str]| Receiver::Imported(p.iter().map(|s| (*s).to_owned()).collect());
+        let imported = |p: &[&str], w: &str| Receiver::Imported {
+            path: p.iter().map(|s| (*s).to_owned()).collect(),
+            written: w.to_owned(),
+        };
         assert!(
-            got.contains(&(7, "create_note".to_owned(), imported(&["notes_core"]))),
+            got.contains(&(
+                7,
+                "create_note".to_owned(),
+                imported(&["notes_core"], "create_note")
+            )),
             "{got:#?}"
         );
         // An `as` keeps the function's own name.
         assert!(
-            got.contains(&(8, "open".to_owned(), imported(&["notes_core", "store"]))),
+            got.contains(&(
+                8,
+                "open".to_owned(),
+                imported(&["notes_core", "store"], "open_store")
+            )),
             "{got:#?}"
         );
-        // `crate`, `super`, std, an unbound name and a shadowing `let` are
-        // not: graphify links those plain calls itself, or they are no
-        // function of another crate.
+        // `crate`, `super`, std, an unbound name, a shadowing `let` and a
+        // `use` inside an inline module are not: graphify links those plain
+        // calls itself, they are no function of another crate, or the `use`
+        // may not be in scope at a call.
         assert_eq!(
             got.iter()
-                .filter(|(_, _, r)| matches!(r, Receiver::Imported(_)))
+                .filter(|(_, _, r)| matches!(r, Receiver::Imported { .. }))
                 .count(),
             2,
             "{got:#?}"
