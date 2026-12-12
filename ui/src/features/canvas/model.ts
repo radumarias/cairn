@@ -2,7 +2,7 @@
 // rolled up per direction, and the folding that keeps a screen to 60 cards.
 // Nothing here touches the DOM; tests drive it directly.
 import type { Schemas } from "../../api/client";
-import type { Category, CrumbLevel } from "../../lib/workspace";
+import { SAME_TYPE, type Category, type CrumbLevel } from "../../lib/workspace";
 
 export type Node = Schemas["Node"];
 export type Area = Schemas["Area"];
@@ -67,8 +67,6 @@ export interface CanvasEdge {
   association?: true;
 }
 
-/** The relation that says two things have the same shape: it has no direction. */
-export const SAME_TYPE = "same_type_as";
 
 /** An item of a level as loaded: its card, and for a container what it holds. */
 export interface SourceItem {
@@ -410,7 +408,7 @@ export function repoCard(item: HierarchyItem, readme: string | null, areas: numb
     complexity: null,
     category: null,
     counts: item.counts ?? [],
-    children: areas,
+    children: Math.max(areas, item.children.length),
   };
 }
 

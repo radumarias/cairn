@@ -33,6 +33,9 @@ export function repoOf(repos: Repos, id: string): RepoEntry | null {
   return repoOfItem(repos, id) ?? repoOfArea(repos, id);
 }
 
+/** The relation that says two things have the same shape: it has no direction. */
+export const SAME_TYPE = "same_type_as";
+
 /** What a repository's links to the others come to, as counts per other repository. */
 export interface RepoLinks {
   dependsOn: { repo: string; count: number }[];
@@ -52,7 +55,7 @@ export function repoLinks(item: string, links: readonly Schemas["Link"][]): Repo
   for (const l of links) {
     if (l.source === l.target || (l.source !== item && l.target !== item)) continue;
     const other = l.source === item ? l.target : l.source;
-    if (l.relation === "same_type_as") add(same, other, l.count);
+    if (l.relation === SAME_TYPE) add(same, other, l.count);
     else if (l.source === item) add(out, other, l.count);
     else add(into, other, l.count);
   }

@@ -23,13 +23,15 @@
   // A repository of a system: its links to the others come from the links of the root.
   const entry = $derived(scope?.level === "repo" ? repoOfItem(repo?.repos, scope.id) : null);
   let rootLinks = $state<Schemas["Link"][] | null>(null);
+  let linksFailed = $state(false);
   $effect(() => {
     if (!entry) return;
     let live = true;
     rootLinks = null;
+    linksFailed = false;
     data.hierarchy().then(
       (v) => live && (rootLinks = v.links),
-      () => live && (rootLinks = []),
+      () => live && (linksFailed = true),
     );
     return () => (live = false);
   });
@@ -57,7 +59,11 @@
   {:else if entry && !links}
     <p class="eyebrow">Repository</p>
     <h2>{entry.name}</h2>
-    <p class="muted" role="status">Loading...</p>
+    {#if linksFailed}
+      <p class="error" role="alert">Could not load the links between repositories.</p>
+    {:else}
+      <p class="muted" role="status">Loading...</p>
+    {/if}
   {:else if entry && links}
     <p class="eyebrow">Repository</p>
     <h2>{entry.name}</h2>
