@@ -33,6 +33,15 @@
 //!    leaving them all out would give call chains no order, while a weak
 //!    guess pointing backwards would close a cycle and fold a whole chain
 //!    into one component. The threshold is the one checkpoints use (#71).
+//!    An edge with no direction ([`Relation::is_undirected`], graphify's
+//!    `same_type_as` between two repositories of a system) is never a
+//!    dependency, whatever its relation list says: which end is the source
+//!    is an accident. `crate_depends_on` is left out of this list too: it
+//!    joins graphify's package nodes (a `Cargo.toml`), and the code of one
+//!    package already depends on another's through the imports and calls
+//!    between them, so it would add nothing to the order of symbols and
+//!    would only tie manifests together. It orders repositories instead
+//!    (step 5).
 //! 3. **Cycles.** Units that depend on each other through a cycle form a
 //!    strongly connected component (Tarjan) and are read together; no order
 //!    inside a cycle can respect every edge, so none is claimed.
@@ -44,6 +53,13 @@
 //!    stands for): rank flows towards what many things depend on, so the
 //!    foundations a reader meets most often come first. Members of a component
 //!    are ranked the same way. The last tie falls to the id.
+//!
+//! 5. **Repositories.** In a system the repositories are ordered too
+//!    ([`repo_order`]): a repository depends on another when an edge leads
+//!    from a node of the first to a node of the second and it is a
+//!    dependency as above, or a trusted `crate_depends_on` between their
+//!    packages ([`is_repo_dependency`]). The rest is steps 3 and 4 over the
+//!    repository items, so a repository others depend on comes first.
 //!
 //! Rejected: a plain Kahn sort with a PageRank priority queue keeps related
 //! units closer but gives no layer to explain a position with, and the issue
@@ -63,7 +79,9 @@ mod tests;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 
-use cairn_core::{AreaId, Confidence, Edge, HierarchyId, HierarchyItem, HierarchyLevel, NodeId};
+use cairn_core::{
+    AreaId, Confidence, Edge, HierarchyId, HierarchyItem, HierarchyLevel, NodeId, Relation,
+};
 use cairn_graph::load::Graph;
 
 use crate::areas::Areas;
@@ -90,12 +108,28 @@ pub const MIN_INFERRED_SCORE: f64 = 0.8;
 /// of at least [`MIN_INFERRED_SCORE`] (an inferred edge with no score is
 /// taken at its word, as graphify always gives one).
 pub fn is_dependency(edge: &Edge) -> bool {
-    let trusted = match edge.confidence {
+    is_trusted(edge)
+        && !edge.relation.is_undirected()
+        && DEPENDENCY_RELATIONS.contains(&edge.relation.as_str())
+}
+
+/// Whether `edge` makes the repository of its source depend on the
+/// repository of its target: it [is a dependency](is_dependency), or it is
+/// a trusted `crate_depends_on` between two packages. Only edges whose two
+/// ends lie in different repositories are asked.
+pub fn is_repo_dependency(edge: &Edge) -> bool {
+    is_dependency(edge)
+        || (edge.relation.as_str() == Relation::CRATE_DEPENDS_ON && is_trusted(edge))
+}
+
+/// Extracted, or inferred with a score of at least [`MIN_INFERRED_SCORE`]
+/// (an inferred edge with no score is taken at its word).
+fn is_trusted(edge: &Edge) -> bool {
+    match edge.confidence {
         Confidence::Extracted => true,
         Confidence::Inferred => edge.score.is_none_or(|s| s >= MIN_INFERRED_SCORE),
         Confidence::Ambiguous => false,
-    };
-    trusted && DEPENDENCY_RELATIONS.contains(&edge.relation.as_str())
+    }
 }
 
 /// What one unit of a [`LearningOrder`] is.
@@ -359,6 +393,28 @@ pub fn area_order(graph: &Graph, areas: &Areas) -> Order<AreaId> {
         })
         .collect();
     Order::new(areas.areas.iter().map(|a| a.id.clone()), deps)
+}
+
+/// The order of the repositories of a system, by hierarchy id: a
+/// repository comes after the repositories it depends on
+/// ([`is_repo_dependency`]), unless they depend on each other. Each pair
+/// stands for one edge between them. Empty for one repository.
+pub fn repo_order(graph: &Graph, tree: &Hierarchy) -> Order<HierarchyId> {
+    let repo_of = |n: &NodeId| {
+        let item = tree.item_of_node(n)?;
+        tree.repo_of(&item.id).map(|r| r.id.clone())
+    };
+    let deps: Vec<(HierarchyId, HierarchyId)> = if tree.is_system() {
+        graph
+            .edges()
+            .filter(|e| is_repo_dependency(e))
+            .filter_map(|e| Some((repo_of(&e.source)?, repo_of(&e.target)?)))
+            .filter(|(a, b)| a != b)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Order::new(tree.repos().into_iter().map(|r| r.id.clone()), deps)
 }
 
 /// Whether item `i` is a unit at `granularity`.
