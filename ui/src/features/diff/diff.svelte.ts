@@ -71,9 +71,10 @@ class DiffMode {
     this.loading = true;
     this.error = null;
     try {
-      const repo = await get("/api/repo");
+      // Without the summary the diff still marks nodes; only the area marks and the repository picker are lost.
+      const repo = await get("/api/repo").catch(() => null);
       if (run !== this.#run || !this.on) return;
-      const system = isSystem(repo);
+      const system = repo !== null && isSystem(repo);
       this.repos = system ? repo.repos!.map((r) => r.name) : [];
       if (this.repo !== null && !this.repos.includes(this.repo)) this.repo = null;
       this.#remove?.();

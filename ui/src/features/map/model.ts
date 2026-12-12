@@ -212,7 +212,7 @@ export function systemFrame(
   const edges = aggregate(view.links, new Set(items.map((i) => i.key))).map((e) => ({
     ...e,
     crossing: true as const,
-    ...(e.relations.every((r) => r.relation === SAME_TYPE) ? { association: true as const } : {}),
+    ...(e.relations.length > 0 && e.relations.every((r) => r.relation === SAME_TYPE) ? { association: true as const } : {}),
   }));
   return { id: null, level: 0, title, items, edges };
 }
