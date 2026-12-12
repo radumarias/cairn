@@ -184,7 +184,19 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
                 Err(_) => std::future::pending::<()>().await,
             }
         };
-        #[cfg(not(unix))]
+        // Windows: Ctrl-Break, the console's other stop key, does the same.
+        // A closed console or a shutdown needs nothing here: the job object
+        // each agent call runs in dies with Cairn.
+        #[cfg(windows)]
+        let sigterm = async {
+            match tokio::signal::windows::ctrl_break() {
+                Ok(mut s) => {
+                    s.recv().await;
+                }
+                Err(_) => std::future::pending::<()>().await,
+            }
+        };
+        #[cfg(not(any(unix, windows)))]
         let sigterm = std::future::pending::<()>();
         let shutdown = async {
             tokio::select! {
@@ -248,6 +260,8 @@ mod tests {
         let (dir, file) = redirect_file("http://127.0.0.1:1/tok/?a=1&b=2").unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("url=http://127.0.0.1:1/tok/?a=1&amp;b=2"));
+        // Unix modes only: on Windows the temporary directory is already
+        // private to the user.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

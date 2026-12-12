@@ -178,11 +178,14 @@ impl Scratch {
             dir.path(),
             std::os::unix::fs::PermissionsExt::from_mode(0o700),
         )?;
-        let base = dir.path().canonicalize()?;
+        let base = without_verbatim(dir.path().canonicalize()?);
         let work = base.join("work");
         let input = base.join("input");
         if let Some(repo) = repo {
-            let repo = repo.canonicalize().or_else(|_| std::path::absolute(repo))?;
+            let repo = repo
+                .canonicalize()
+                .map(without_verbatim)
+                .or_else(|_| std::path::absolute(repo))?;
             if work.starts_with(&repo) {
                 return Err(std::io::Error::other(format!(
                     "the scratch directory {} is inside the analysed repository {}",
@@ -210,6 +213,30 @@ impl Scratch {
     pub fn path(&self) -> &Path {
         self.dir.path()
     }
+}
+
+/// `path` without the `\\?\` prefix that `canonicalize` adds on Windows,
+/// when the rest is an ordinary drive path that fits in `MAX_PATH`. A child
+/// whose working directory keeps the prefix may not cope: `cmd.exe`, which
+/// runs npm's `.cmd` shims, refuses it and falls back to the Windows
+/// directory.
+#[cfg(windows)]
+pub fn without_verbatim(path: PathBuf) -> PathBuf {
+    use std::path::{Component, Prefix};
+    let disk = matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::VerbatimDisk(_))
+    );
+    match path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if disk && rest.len() < 260 => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
+/// `path` as it is: only Windows adds a prefix to a canonical path.
+#[cfg(not(windows))]
+pub fn without_verbatim(path: PathBuf) -> PathBuf {
+    path
 }
 
 /// One process to run.
@@ -581,6 +608,7 @@ mod tests {
         }
     }
 
+    // Unix only: uses the executable bit. Windows: see below.
     #[cfg(unix)]
     #[test]
     fn locate_prefers_override_then_path() {
@@ -621,6 +649,7 @@ mod tests {
         assert_eq!(locate("claude", None, None), None);
     }
 
+    // Unix only: uses the executable bit. Windows: see below.
     #[cfg(unix)]
     #[test]
     fn relative_path_entries_are_ignored() {
@@ -633,6 +662,62 @@ mod tests {
         let rel = dir.path().strip_prefix(&cwd).unwrap();
         let path = std::env::join_paths([rel, Path::new("")]).unwrap();
         assert_eq!(locate("claude", None, Some(&path)), None);
+    }
+
+    /// Windows counterpart of the two tests above: there is no executable
+    /// bit, so a name counts only with a `PATHEXT` extension.
+    #[cfg(windows)]
+    #[test]
+    fn locate_on_windows_needs_a_pathext_extension_and_an_absolute_path_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().as_os_str();
+        // npm's extensionless sh shim, which Windows cannot start.
+        std::fs::write(dir.path().join("claude"), "#!/bin/sh\n").unwrap();
+        assert_eq!(locate("claude", None, Some(path)), None);
+        let bin = dir.path().join("claude.cmd");
+        std::fs::write(&bin, "@echo off\r\n").unwrap();
+        assert_eq!(locate("claude", None, Some(path)), Some(bin.clone()));
+        assert_eq!(
+            locate("x", Some(OsStr::new("claude")), Some(path)),
+            Some(bin.clone()),
+            "a bare override is looked up in PATH"
+        );
+        assert_eq!(
+            locate("claude", Some(bin.as_os_str()), Some(OsStr::new(""))),
+            Some(bin.clone())
+        );
+        assert_eq!(locate("x", Some(OsStr::new(r".\claude")), Some(path)), None);
+        assert_eq!(
+            locate("x", Some(OsStr::new(r"bin\claude")), Some(path)),
+            None
+        );
+        assert_eq!(locate("claude", None, None), None);
+
+        // A relative PATH entry is ignored.
+        let cwd = std::env::current_dir().unwrap();
+        let near = tempfile::tempdir_in(&cwd).unwrap();
+        std::fs::write(near.path().join("claude.cmd"), "@echo off\r\n").unwrap();
+        let rel = near.path().strip_prefix(&cwd).unwrap();
+        let rel_path = std::env::join_paths([rel, Path::new("")]).unwrap();
+        assert_eq!(locate("claude", None, Some(&rel_path)), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_drive_path_loses_its_prefix() {
+        assert_eq!(
+            without_verbatim(PathBuf::from(r"\\?\C:\Users\a\work")),
+            PathBuf::from(r"C:\Users\a\work")
+        );
+        // A share, or a path too long for MAX_PATH, keeps it.
+        let unc = PathBuf::from(r"\\?\UNC\server\share\x");
+        assert_eq!(without_verbatim(unc.clone()), unc);
+        let long = PathBuf::from(format!(r"\\?\C:\{}", "a".repeat(300)));
+        assert_eq!(without_verbatim(long.clone()), long);
+        let dir = tempfile::tempdir().unwrap();
+        let canonical = without_verbatim(dir.path().canonicalize().unwrap());
+        assert!(!canonical.to_string_lossy().starts_with(r"\\?\"));
+        assert!(canonical.is_dir());
     }
 
     #[test]
@@ -653,6 +738,8 @@ mod tests {
             path = s.path().to_path_buf();
             assert_eq!(std::fs::read_dir(s.work()).unwrap().count(), 0);
             assert!(s.input().is_dir());
+            // Unix modes only: on Windows the default root, the temporary
+            // directory, is already private to the user.
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

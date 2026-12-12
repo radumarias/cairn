@@ -3,6 +3,12 @@
 mod common;
 
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::{symlink as symlink_dir, symlink as symlink_file};
+// Windows: creating a link needs Developer Mode or an administrator, which
+// CI runners have.
+#[cfg(windows)]
+use std::os::windows::fs::{symlink_dir, symlink_file};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -538,8 +544,7 @@ async fn team_view_limits_files_size_and_links() {
     fs::write(team_dir(&f).join("exactly.json"), padded(3 * 1024 * 1024)).unwrap();
     let outside = f.dir.path().join("outside.json");
     fs::write(&outside, export_of(vec![]).to_string()).unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, team_dir(&f).join("link.json")).unwrap();
+    symlink_file(&outside, team_dir(&f).join("link.json")).unwrap();
     let (_, v) = get(&f.router, "/api/team").await;
     validate("TeamView", &v);
     let names = |k: &str| -> Vec<String> {
@@ -555,14 +560,12 @@ async fn team_view_limits_files_size_and_links() {
         unreadable.contains(&"big.json".to_owned()),
         "{unreadable:?}"
     );
-    #[cfg(unix)]
     assert!(
         unreadable.contains(&"link.json".to_owned()),
         "{unreadable:?}"
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_link_for_the_team_directory_is_neither_written_nor_read() {
     for link_cairn in [false, true] {
@@ -572,11 +575,11 @@ async fn a_link_for_the_team_directory_is_neither_written_nor_read() {
         fs::write(outside.join("team/ana.json"), export_of(vec![]).to_string()).unwrap();
         let target = if link_cairn {
             fs::remove_dir_all(f.root.join(".cairn")).ok();
-            std::os::unix::fs::symlink(&outside, f.root.join(".cairn")).unwrap();
+            symlink_dir(&outside, f.root.join(".cairn")).unwrap();
             outside.join("team")
         } else {
             fs::create_dir_all(f.root.join(".cairn")).unwrap();
-            std::os::unix::fs::symlink(outside.join("team"), team_dir(&f)).unwrap();
+            symlink_dir(outside.join("team"), team_dir(&f)).unwrap();
             outside.join("team")
         };
         let running = bind(
@@ -606,6 +609,7 @@ async fn a_link_for_the_team_directory_is_neither_written_nor_read() {
     }
 }
 
+// Unix only: Windows ignores the read-only attribute on a directory.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_directory_that_cannot_be_written_is_still_read() {

@@ -634,6 +634,8 @@ mod tests {
         assert_eq!(note(&out), note(&crlf));
     }
 
+    // Unix only: checks the plan's mode bits and that a hard link keeps the
+    // old bytes; Windows cannot rename over a file that is open or linked so.
     #[cfg(unix)]
     #[test]
     fn replace_file_renames_a_new_file_into_place() {

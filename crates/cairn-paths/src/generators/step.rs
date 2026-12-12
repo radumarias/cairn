@@ -211,9 +211,15 @@ mod tests {
         assert_eq!(count_lines(&root, "../secret.txt"), None);
         assert_eq!(count_lines(&root, "/etc/passwd"), None);
         assert_eq!(count_lines(&root, "src"), None);
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
-            std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+            #[cfg(unix)]
+            use std::os::unix::fs::symlink as symlink_file;
+            // Windows: creating a link needs Developer Mode or an
+            // administrator, which CI runners have.
+            #[cfg(windows)]
+            use std::os::windows::fs::symlink_file;
+            symlink_file(&outside, root.join("link")).unwrap();
             assert_eq!(count_lines(&root, "link"), None);
         }
     }

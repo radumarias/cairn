@@ -36,7 +36,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Tests that need graphify are #[ignore]d, so this runs with no graphify,
       # no agent CLI and no network. The graphify job below runs them.
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
 
   graphify:
     # The Linux job keeps its old name, so a required check by that name still matches.
@@ -64,7 +64,7 @@ jobs:
       # Convention for later tasks: mark a test that needs a real graphify with
       # #[ignore = "needs graphify"]. This job runs the whole suite including
       # ignored tests; the rust job above skips them.
-      - run: cargo test --workspace -- --include-ignored
+      - run: cargo test --workspace --no-fail-fast -- --include-ignored
 
   e2e:
     # The M1 gate: the real cairn binary with the embedded UI, the real

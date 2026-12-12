@@ -855,10 +855,15 @@ fn the_rules_of_an_entry_are_kept() {
     assert_eq!(parse(base).unwrap().entries, []);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn nothing_behind_a_link_is_read() {
-    use std::os::unix::fs::symlink;
+    #[cfg(unix)]
+    use std::os::unix::fs::{symlink as symlink_dir, symlink as symlink_file};
+    // Windows: creating a link needs Developer Mode or an administrator,
+    // which CI runners have.
+    #[cfg(windows)]
+    use std::os::windows::fs::{symlink_dir, symlink_file};
     let elsewhere = tempfile::tempdir().unwrap();
     let real = elsewhere.path().join(".cairn/plans");
     std::fs::create_dir_all(&real).unwrap();
@@ -866,7 +871,7 @@ fn nothing_behind_a_link_is_read() {
 
     // `.cairn` a link.
     let (_d1, root) = copy_repo("rust-notes");
-    symlink(elsewhere.path().join(".cairn"), root.join(".cairn")).unwrap();
+    symlink_dir(elsewhere.path().join(".cairn"), root.join(".cairn")).unwrap();
     let fx = Fx::at(root, graph("rust-notes"));
     let [plan] = &fx.read()[..] else { panic!() };
     assert_eq!(plan.path.id.as_str(), "plan:_1");
@@ -875,7 +880,7 @@ fn nothing_behind_a_link_is_read() {
     // `.cairn/plans` a link.
     let (_d2, root) = copy_repo("rust-notes");
     std::fs::create_dir_all(root.join(".cairn")).unwrap();
-    symlink(&real, root.join(".cairn/plans")).unwrap();
+    symlink_dir(&real, root.join(".cairn/plans")).unwrap();
     let fx = Fx::at(root, graph("rust-notes"));
     let [plan] = &fx.read()[..] else { panic!() };
     assert_eq!(plan.path.id.as_str(), "plan:_1");
@@ -883,7 +888,7 @@ fn nothing_behind_a_link_is_read() {
 
     // A plan file a link: unreadable under its name.
     let (_d3, fx) = repo_with_plans(&[]);
-    symlink(
+    symlink_file(
         real.join("hidden.toml"),
         fx.root.join(".cairn/plans/linked.toml"),
     )
