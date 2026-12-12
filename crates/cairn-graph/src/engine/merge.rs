@@ -242,8 +242,9 @@ fn build(
         .flatten()
         .collect();
 
-    // Checked as canonical above; from here the paths are handed to graphify
-    // and shown, without the `\\?\` prefix Windows adds.
+    // Checked as canonical above; the paths Cairn writes under, shows and
+    // hands graphify as a working directory drop the `\\?\` prefix Windows
+    // adds (extract and update strip the member roots themselves).
     let home = without_verbatim(home);
     let derived = home.join(DERIVED_DIR);
     std::fs::create_dir_all(&derived).map_err(|e| write_error(DERIVED_DIR, &e))?;
@@ -702,8 +703,8 @@ fn content_hash(bytes: &[u8]) -> String {
     format!("fnv1a128:{hash:032x}")
 }
 
-// The tests that plant symbolic links are Unix only; the rest run on Windows
-// too, with the fake graphify of `testutil`.
+// These run on Windows too, with the fake graphify of `testutil`; the two
+// that plant a directory link need the privilege to create one there.
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::super::{DEFAULT_TIMEOUT, Version, detect_at, testutil::fake_graphify};
