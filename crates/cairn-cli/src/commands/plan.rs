@@ -235,7 +235,9 @@ fn template(name: &str, generated: &[String]) -> String {
 pub fn check(engine: &Engine, repo: &Path, strict: bool) -> Result<()> {
     let prepared = load(engine, repo)?.into_served()?;
     let (inputs, composed) = compose(&prepared.repo, &prepared.snapshot);
-    let root = prepared.repo.to_str();
+    // This directory and, in a system, every member's.
+    let dirs = prepared.analysed_dirs();
+    let names_a_dir = |n: &str| dirs.iter().any(|d| looks_private(n, d.to_str()));
     let (mut errors, mut warnings, mut private) = (0usize, 0usize, 0usize);
     for (input, plan) in inputs.iter().zip(&composed) {
         let file = escape(&plan.file);
@@ -267,7 +269,7 @@ pub fn check(engine: &Engine, repo: &Path, strict: bool) -> Result<()> {
         if let Ok(parsed) = &input.plan {
             for entry in &parsed.entries {
                 if let Entry::Own(own) = entry
-                    && own.note.as_deref().is_some_and(|n| looks_private(n, root))
+                    && own.note.as_deref().is_some_and(names_a_dir)
                 {
                     private += 1;
                     println!(

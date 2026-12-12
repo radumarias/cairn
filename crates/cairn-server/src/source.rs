@@ -78,6 +78,22 @@ pub fn resolve(root: &Path, file: &str) -> Option<PathBuf> {
     Some(canonical)
 }
 
+/// The root a normalised `file` is read under and its path there: the one
+/// root of a repository and `file` itself, or in a system the member its
+/// first segment names and the rest, which must itself be a normalised path
+/// (so no drive letter can start it). `None` for a name that is not a member.
+///
+/// Not `SourceRoots::locate`: that refuses any path that starts with a letter
+/// and a colon, a file name rule 1 lets through (`a:b.md` on Unix).
+fn locate<'a>(roots: &'a SourceRoots, file: &'a str) -> Option<(&'a Path, &'a str)> {
+    if !roots.is_system() {
+        return roots.roots().first().map(|(_, root)| (*root, file));
+    }
+    let (name, rest) = file.split_once('/')?;
+    (normalise(rest).as_deref() == Some(rest)).then_some(())?;
+    Some((roots.root_of(name)?, rest))
+}
+
 /// Reads the whole file (up to the cap) as text, after the checks above.
 /// `None` when it is not allowed, missing, not a regular file or too large,
 /// and in a system when its first segment names no member.
@@ -86,7 +102,7 @@ pub fn read_text(roots: &SourceRoots, allowed: &HashSet<String>, file: &str) -> 
     if !allowed.contains(&file) {
         return None;
     }
-    let (root, inner) = roots.locate(&file)?;
+    let (root, inner) = locate(roots, &file)?;
     let path = resolve(root, inner)?;
     let handle = File::open(path).ok()?;
     let meta = handle.metadata().ok()?;

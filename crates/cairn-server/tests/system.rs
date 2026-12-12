@@ -527,3 +527,28 @@ fn a_system_needs_its_members_directories() {
     assert!(Snapshot::build_system(&s.home, "notes", SourceRoots::single(&s.home), g).is_err());
     drop(graph);
 }
+
+/// A file name with a colon is readable at the top of a repository and of a
+/// member; a member path that starts with a drive letter is not.
+#[cfg(unix)]
+#[test]
+fn a_colon_in_a_top_level_name_is_read_in_both() {
+    use std::collections::HashSet;
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("repo");
+    fs::create_dir_all(root.join("c:")).unwrap();
+    fs::write(root.join("a:b.md"), "colon\n").unwrap();
+    fs::write(root.join("c:/x"), "drive\n").unwrap();
+    let read = |roots: &SourceRoots, file: &str| {
+        let allowed = HashSet::from([file.to_owned()]);
+        cairn_server::source::read_text(roots, &allowed, file)
+    };
+    let single = SourceRoots::single(&root);
+    assert_eq!(read(&single, "a:b.md").as_deref(), Some("colon\n"));
+    let other = dir.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    let system = SourceRoots::system([("core", root.clone()), ("cli", other)]);
+    assert_eq!(read(&system, "core/a:b.md").as_deref(), Some("colon\n"));
+    assert_eq!(read(&system, "core/c:/x"), None);
+    assert_eq!(read(&system, "cli/a:b.md"), None);
+}
