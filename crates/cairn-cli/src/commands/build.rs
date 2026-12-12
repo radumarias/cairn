@@ -16,8 +16,8 @@ use cairn_paths::areas::Areas;
 use cairn_paths::hierarchy::Hierarchy;
 use cairn_server::Snapshot;
 
-use super::out_dir;
 use super::plan::escape;
+use super::{out_dir, shown_path};
 use crate::config::Config;
 
 /// The label of a system's root when neither `[system] name` nor the
@@ -142,7 +142,7 @@ fn load_system(
     println!("system {}: {} repositories", escape(&label), members.len());
     // Before graphify runs: the config decides where it runs and writes.
     for m in &members {
-        println!("  {}: {}", m.name, escape(&m.root.display().to_string()));
+        println!("  {}: {}", m.name, shown_path(&m.root));
     }
     let merged = engine::merge_system(engine, system, config.graph_timeout())?;
     for m in &merged.members {

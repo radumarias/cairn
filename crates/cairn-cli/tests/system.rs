@@ -48,7 +48,9 @@ struct Fx {
 impl Fx {
     fn new() -> Fx {
         let tmp = tempfile::tempdir().unwrap();
-        let base = tmp.path().canonicalize().unwrap();
+        // As Cairn shows it: canonical, without the `\\?\` Windows adds.
+        let base = tmp.path().canonicalize().unwrap().display().to_string();
+        let base = PathBuf::from(base.strip_prefix(r"\\?\").unwrap_or(&base));
         let home = base.join("home");
         let core = home.join("lib-dir");
         let cli = base.join("elsewhere/app-dir");

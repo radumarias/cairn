@@ -8,8 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use cairn_agent::{Detection, Status};
 use cairn_graph::engine::{self, Member, System, merge};
 
-use super::out_dir;
-use super::plan::escape;
+use super::{out_dir, shown_path};
 
 /// What doctor found.
 #[derive(Debug)]
@@ -267,11 +266,11 @@ fn system_lines(system: &System, graphify: Option<&str>, text: &mut String) {
     members.sort_by(|a, b| a.name.cmp(&b.name));
     line(format!(
         "system in {} ({} repositories)",
-        escape(&system.home.display().to_string()),
+        shown_path(&system.home),
         members.len()
     ));
     for m in &members {
-        let dir = escape(&m.root.display().to_string());
+        let dir = shown_path(&m.root);
         let graph = out_dir(&m.root).join(GRAPH_FILE);
         let Ok(built) = std::fs::metadata(&graph).and_then(|meta| meta.modified()) else {
             line(format!(
