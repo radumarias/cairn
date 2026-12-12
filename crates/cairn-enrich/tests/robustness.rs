@@ -4,6 +4,12 @@
 mod support;
 
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::symlink as symlink_file;
+// Windows: creating a link needs Developer Mode or an administrator, which
+// CI runners have.
+#[cfg(windows)]
+use std::os::windows::fs::symlink_file;
 
 use cairn_core::NodeKind;
 use cairn_enrich::{Enricher, MAX_FILE_BYTES, MatchRule, UnmatchedReason, enrich};
@@ -112,8 +118,7 @@ fn invalid_utf8_is_read_lossily() {
 fn missing_and_escaping_paths_are_reported_not_read() {
     let outside = repo(&[("secret.rs", "fn secret() {}\n")]);
     let dir = repo(&[("src/a.rs", "fn a() {}\n")]);
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(
+    symlink_file(
         outside.path().join("secret.rs"),
         dir.path().join("src/link.rs"),
     )
@@ -134,7 +139,6 @@ fn missing_and_escaping_paths_are_reported_not_read() {
         node("dir", "src", Some("src/"), Some(1)),
         node("empty", "x", Some(""), Some(1)),
     ];
-    #[cfg(unix)]
     nodes.push(node("link", "secret()", Some("src/link.rs"), Some(1)));
     let report = enrich(dir.path(), &mut nodes);
     assert_eq!(report.matched, 0);
@@ -148,7 +152,6 @@ fn missing_and_escaping_paths_are_reported_not_read() {
     assert_eq!(reason("gone"), Some(UnmatchedReason::Missing));
     assert_eq!(reason("dotdot"), Some(UnmatchedReason::OutsideRepo));
     assert_eq!(reason("abs"), Some(UnmatchedReason::OutsideRepo));
-    #[cfg(unix)]
     assert_eq!(reason("link"), Some(UnmatchedReason::OutsideRepo));
     // `src/` and `` have no `.rs` extension, so they are not code.
     assert_eq!(report.skipped, 2);
@@ -379,6 +382,7 @@ fn dot_slash_paths_are_inside_the_repository() {
     assert_eq!(nodes[0].kind, NodeKind::File);
 }
 
+// Unix only: makes a FIFO with `mkfifo`.
 #[cfg(unix)]
 #[test]
 fn special_files_are_not_opened() {

@@ -19,6 +19,8 @@
 //! `claude` in tests by replaying recorded envelopes.
 
 mod error;
+#[cfg(windows)]
+mod job;
 mod provider;
 pub mod providers;
 pub mod runner;

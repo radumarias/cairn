@@ -509,12 +509,11 @@ fn the_schema_is_narrations_with_a_verdict() {
 }
 
 /// A stand-in for `claude` that keeps the prompt and prints a recorded
-/// Claude Code envelope whose `structured_output` is `answer`. Unix only: it
-/// is a shell script, as in `tests/rust_notes.rs`. `fake-agent` replays fixed
+/// Claude Code envelope whose `structured_output` is `answer`: a shell script
+/// (run by Git for Windows' `sh` on Windows), as in `tests/rust_notes.rs`. `fake-agent` replays fixed
 /// envelopes, so it cannot return an answer to a given question.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn fake_claude(dir: &Path, answer: &Value) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let envelope = json!({
         "type": "result",
         "subtype": "success",
@@ -532,15 +531,10 @@ fn fake_claude(dir: &Path, answer: &Value) -> PathBuf {
          echo unexpected >&2; exit 2\n",
         d = dir.display()
     );
-    let bin = dir.join("claude");
-    let tmp = dir.join("claude.tmp");
-    std::fs::write(&tmp, script).unwrap();
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::rename(&tmp, &bin).unwrap();
-    bin
+    crate::testutil::write_script(dir, "claude", &script)
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[tokio::test]
 async fn a_question_through_the_claude_code_adapter() {
     use cairn_agent::ClaudeCode;

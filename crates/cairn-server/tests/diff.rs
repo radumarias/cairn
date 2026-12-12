@@ -75,6 +75,10 @@ async fn diff_marks_changed_nodes_and_their_blast_radius() {
     fs::write(&svc, text).unwrap();
     fs::write(root.join("src/new.rs"), "fn x() {}\n").unwrap();
     // A file with no text hunk (here: mode-only) still counts as changed in whole.
+    // Windows has no executable bit for git to see, so the mode goes in the index.
+    #[cfg(windows)]
+    git(root, &["update-index", "--chmod=+x", "src/main.rs"]);
+    #[cfg(not(windows))]
     assert!(
         Command::new("chmod")
             .arg("+x")

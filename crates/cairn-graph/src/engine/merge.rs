@@ -699,6 +699,7 @@ fn content_hash(bytes: &[u8]) -> String {
     format!("fnv1a128:{hash:032x}")
 }
 
+// Unix only: these tests compare inodes and plant symbolic links.
 #[cfg(all(test, unix))]
 mod tests {
     use super::super::{DEFAULT_TIMEOUT, Version, detect_at, testutil::fake_graphify};

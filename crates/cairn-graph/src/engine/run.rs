@@ -76,6 +76,7 @@ pub(super) fn out_dir(repo: &Path, out_env: Option<&OsStr>) -> PathBuf {
 
 fn absolute(repo: &Path) -> Result<PathBuf> {
     repo.canonicalize()
+        .map(super::without_verbatim)
         .map_err(|e| Error::Internal(format!("cannot resolve repo {}: {e}", repo.display())))
 }
 
@@ -111,7 +112,7 @@ fn run(engine: &Engine, repo: &Path, args: &[OsString], timeout: Duration) -> Re
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::super::{Version, detect_at, testutil::fake_graphify};
     use super::*;
@@ -222,6 +223,8 @@ esac"#;
         let pid = std::fs::read_to_string(repo.path().join("pid.txt")).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         // A killed process nobody reaped is a zombie ("Z"); that counts as dead.
+        // Only Linux has /proc, so elsewhere this checks the timeout alone; on
+        // Windows proc.rs's own test checks the pids.
         let alive = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()))
             .is_ok_and(|stat| !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'));
         assert!(!alive, "grandchild {pid} survived");
@@ -261,9 +264,10 @@ esac"#;
         let dotted = repo.path().join(".");
         extract(&e, &dotted, DEFAULT_TIMEOUT).unwrap();
         let args = std::fs::read_to_string(repo.path().join("args.txt")).unwrap();
-        let canon = repo.path().canonicalize().unwrap();
+        let canon = super::super::without_verbatim(repo.path().canonicalize().unwrap());
         assert!(args.contains(canon.to_str().unwrap()), "{args}");
         assert!(!args.contains("/./") && !args.contains("/. "), "{args}");
+        assert!(!args.contains("\\.\\") && !args.contains("\\. "), "{args}");
     }
 
     #[test]

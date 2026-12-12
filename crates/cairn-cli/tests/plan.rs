@@ -1,9 +1,16 @@
 //! `cairn plan` and the plans lines of `bake` and `serve`, over a fake
 //! `graphify` that writes a saved fixture graph; no agent, no network.
-#![cfg(unix)]
+//! On Windows the fake graphify runs under Git for Windows' `sh`.
+#![cfg(any(unix, windows))]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+
+#[cfg(unix)]
+use std::os::unix::fs::symlink as symlink_dir;
+// Windows: creating a link needs Developer Mode or an administrator, which
+// CI runners have.
+#[cfg(windows)]
+use std::os::windows::fs::symlink_dir;
 
 use assert_cmd::Command;
 use cairn_core::GRAPHIFY_INSTALL_COMMAND;
@@ -23,10 +30,7 @@ fn fake(dir: &Path, graph: &str) -> PathBuf {
         "#!/bin/sh\ncase \"$1\" in\n  --version) echo graphify 0.9.128;;\n  *) mkdir -p graphify-out && cp '{}' graphify-out/graph.json;;\nesac\n",
         json.display()
     );
-    let bin = dir.join("graphify");
-    std::fs::write(&bin, script).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    bin
+    write_script(dir, "graphify", &script)
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -152,13 +156,11 @@ fn new_without_an_entry_point_has_no_follow_request() {
     let bin_dir = tempfile::tempdir().unwrap();
     let json = bin_dir.path().join("g.json");
     std::fs::write(&json, graph).unwrap();
-    let bin = bin_dir.path().join("graphify");
     let script = format!(
         "#!/bin/sh\ncase \"$1\" in\n  --version) echo graphify 0.9.128;;\n  *) mkdir -p graphify-out && cp '{}' graphify-out/graph.json;;\nesac\n",
         json.display()
     );
-    std::fs::write(&bin, script).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = write_script(bin_dir.path(), "graphify", &script);
     let repo = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(repo.path().join("src")).unwrap();
     std::fs::write(
@@ -237,15 +239,20 @@ fn escape_characters_are_not_printed() {
         "a",
         "format = 1\ntitle = \"T\\u001b[31m\"\n[[step]]\nid = \"s\"\nfile = \"src/store.rs\"\nsymbol = \"Bad\\u001bSym\"\n[[step]]\nid = \"f\"\nfile = \"src/\\u001bx.rs\"\n",
     );
-    // A plan file whose name holds an escape character.
-    let name = std::ffi::OsString::from("bad\u{1b}name.toml");
-    std::fs::write(fx.repo.path().join(".cairn/plans").join(name), "x").unwrap();
+    // A plan file whose name holds an escape character. Windows refuses
+    // control characters in a file name.
+    #[cfg(unix)]
+    {
+        let name = std::ffi::OsString::from("bad\u{1b}name.toml");
+        std::fs::write(fx.repo.path().join(".cairn/plans").join(name), "x").unwrap();
+    }
     let o = fx.cairn(&["plan", "check"]);
     let text = out(&o);
     assert_eq!(o.status.code(), Some(1));
     assert!(!text.contains('\u{1b}'), "{text:?}");
     assert!(text.contains("\\u{1b}"), "{text}");
-    // bake prints the file name; check its line.
+    // bake prints the file name; check its line. (On Windows there is no
+    // such file, so this checks only that bake runs.)
     let o = fx.cairn(&["bake"]);
     assert_eq!(o.status.code(), Some(0), "{}", out(&o));
     assert!(!out(&o).contains('\u{1b}'), "{:?}", out(&o));
@@ -320,7 +327,9 @@ fn pin_writes_only_what_it_should_and_keeps_the_file() {
 fn pin_refuses_a_read_only_plan() {
     let fx = Fx::new("rust-notes");
     fx.put("a", GOOD);
-    std::fs::set_permissions(fx.plan_path("a"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    let mut perms = std::fs::metadata(fx.plan_path("a")).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(fx.plan_path("a"), perms).unwrap();
     let o = fx.cairn(&["plan", "pin", "a"]);
     assert_eq!(o.status.code(), Some(1), "{}", out(&o));
     assert!(out(&o).contains("read-only"), "{}", out(&o));
@@ -358,10 +367,10 @@ fn links_are_never_followed_for_writing() {
         let target = tempfile::tempdir().unwrap();
         let cairn_dir = fx.repo.path().join(".cairn");
         if link_cairn {
-            std::os::unix::fs::symlink(target.path(), &cairn_dir).unwrap();
+            symlink_dir(target.path(), &cairn_dir).unwrap();
         } else {
             std::fs::create_dir_all(&cairn_dir).unwrap();
-            std::os::unix::fs::symlink(target.path(), cairn_dir.join("plans")).unwrap();
+            symlink_dir(target.path(), cairn_dir.join("plans")).unwrap();
         }
         std::fs::write(target.path().join("a.toml"), GOOD).unwrap();
         for args in [vec!["plan", "new", "a"], vec!["plan", "pin", "a"]] {
@@ -443,4 +452,39 @@ fn serve_prints_a_line_per_broken_plan_and_serves() {
     let plan_lines: Vec<_> = lines.iter().filter(|l| l.contains("plan .cairn")).collect();
     assert_eq!(plan_lines.len(), 2, "{lines:?}");
     assert!(lines.iter().all(|l| !l.contains('\u{1b}')));
+}
+
+/// Writes `script` as an executable named `name` in `dir` and returns its
+/// path: a `/bin/sh` script, written under a temporary name, made executable,
+/// then renamed.
+#[cfg(unix)]
+fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::write(&tmp, script).unwrap();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = dir.join(name);
+    std::fs::rename(&tmp, &bin).unwrap();
+    bin
+}
+
+/// Windows: the same script as `<name>.sh`, run by Git for Windows' `sh`
+/// from a `<name>.cmd` that `PATHEXT` lookup finds. `CAIRN_TEST_SH` names
+/// another `sh.exe`.
+#[cfg(windows)]
+fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
+    let sh = std::env::var_os("CAIRN_TEST_SH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Git\bin\sh.exe"));
+    assert!(sh.is_file(), "no sh at {}; set CAIRN_TEST_SH", sh.display());
+    std::fs::write(dir.join(format!("{name}.sh")), script).unwrap();
+    let tmp = dir.join(format!("{name}.tmp"));
+    let cmd = format!(
+        "@\"{}\" \"%~dp0{name}.sh\" %*\r\n@exit /b %ERRORLEVEL%\r\n",
+        sh.display()
+    );
+    std::fs::write(&tmp, cmd).unwrap();
+    let bin = dir.join(format!("{name}.cmd"));
+    std::fs::rename(&tmp, &bin).unwrap();
+    bin
 }

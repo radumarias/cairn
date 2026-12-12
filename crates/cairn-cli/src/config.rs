@@ -437,9 +437,11 @@ mod tests {
         let home = dir.path().join("home");
         std::fs::create_dir_all(home.join(".cairn")).unwrap();
         std::fs::create_dir(dir.path().join("sibling")).unwrap();
+        // Forward slashes, so a Windows path is no escape in a TOML string.
+        let outside_text = outside.path().to_str().unwrap().replace('\\', "/");
         let text = format!(
             "[system]\n{}",
-            repos(&[("a", outside.path().to_str().unwrap()), ("b", "../sibling"),])
+            repos(&[("a", &outside_text), ("b", "../sibling"),])
         );
         std::fs::write(home.join(CONFIG_PATH), text).unwrap();
         let system = Config::load(&home).unwrap().system(&home).unwrap().unwrap();
@@ -567,13 +569,19 @@ mod tests {
             err.contains("line 7: system.repos[1].path is empty"),
             "{err}"
         );
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
+            #[cfg(unix)]
+            use std::os::unix::fs::symlink as symlink_dir;
+            // Windows: creating a link needs Developer Mode or an administrator,
+            // which CI runners have.
+            #[cfg(windows)]
+            use std::os::windows::fs::symlink_dir;
             let dir = system_dir(
                 &["a"],
                 &format!("[system]\n{}", repos(&[("a", "a"), ("b", "loop")])),
             );
-            std::os::unix::fs::symlink("loop", dir.path().join("loop")).unwrap();
+            symlink_dir("loop", dir.path().join("loop")).unwrap();
             let err = Config::load(dir.path()).unwrap_err().to_string();
             assert!(
                 err.contains("system.repos[1].path cannot be resolved: "),
@@ -589,13 +597,19 @@ mod tests {
             err.contains("line 7: system.repos[1].path is the same directory as system.repos[0].path (line 4)"),
             "{err}"
         );
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
+            #[cfg(unix)]
+            use std::os::unix::fs::symlink as symlink_dir;
+            // Windows: creating a link needs Developer Mode or an administrator,
+            // which CI runners have.
+            #[cfg(windows)]
+            use std::os::windows::fs::symlink_dir;
             let dir = system_dir(
                 &["a"],
                 &format!("[system]\n{}", repos(&[("a", "a"), ("b", "link")])),
             );
-            std::os::unix::fs::symlink(dir.path().join("a"), dir.path().join("link")).unwrap();
+            symlink_dir(dir.path().join("a"), dir.path().join("link")).unwrap();
             let err = Config::load(dir.path()).unwrap_err().to_string();
             assert!(err.contains("is the same directory as"), "{err}");
         }
@@ -627,14 +641,20 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn a_path_inside_a_linked_dot_cairn_is_refused() {
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as symlink_dir;
+        // Windows: creating a link needs Developer Mode or an administrator,
+        // which CI runners have.
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir;
         let dir = tempfile::tempdir().unwrap();
         let real = dir.path().join("outer/real");
         std::fs::create_dir_all(real.join("system/graphs/old")).unwrap();
         std::fs::create_dir(dir.path().join("a")).unwrap();
-        std::os::unix::fs::symlink(&real, dir.path().join(".cairn")).unwrap();
+        symlink_dir(&real, dir.path().join(".cairn")).unwrap();
         let text = format!(
             "[system]\n{}",
             repos(&[("a", "a"), ("b", "outer/real/system/graphs/old")])

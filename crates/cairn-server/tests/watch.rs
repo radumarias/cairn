@@ -1,11 +1,11 @@
 //! Live refresh against a copy of the rust-notes fixture and a fake graphify.
-#![cfg(unix)]
+//! On Windows the fake graphify runs under Git for Windows' `sh`.
+#![cfg(any(unix, windows))]
 
 mod common;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cairn_core::api::Event;
@@ -23,11 +23,7 @@ fn fake_engine(dir: &Path, fail: bool) -> Engine {
     } else {
         "mkdir -p graphify-out && cp \"$(dirname \"$0\")/next-graph.json\" graphify-out/graph.json"
     };
-    let tmp = dir.join(".tmp");
-    fs::write(&tmp, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
-    let bin = dir.join("graphify");
-    fs::rename(&tmp, &bin).unwrap();
+    let bin = write_script(dir, "graphify", &format!("#!/bin/sh\n{body}\n"));
     Engine {
         bin,
         version: Version(0, 9, 128),
@@ -115,4 +111,39 @@ async fn a_failing_update_keeps_the_previous_graph() {
     let (status, node) = get(&fx.router, "/api/node?id=validate_check_title").await;
     assert_eq!(status, 200);
     assert_eq!(span_start(&node), 6);
+}
+
+/// Writes `script` as an executable named `name` in `dir` and returns its
+/// path: a `/bin/sh` script, written under a temporary name, made executable,
+/// then renamed.
+#[cfg(unix)]
+fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::write(&tmp, script).unwrap();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = dir.join(name);
+    std::fs::rename(&tmp, &bin).unwrap();
+    bin
+}
+
+/// Windows: the same script as `<name>.sh`, run by Git for Windows' `sh`
+/// from a `<name>.cmd` that `PATHEXT` lookup finds. `CAIRN_TEST_SH` names
+/// another `sh.exe`.
+#[cfg(windows)]
+fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
+    let sh = std::env::var_os("CAIRN_TEST_SH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Git\bin\sh.exe"));
+    assert!(sh.is_file(), "no sh at {}; set CAIRN_TEST_SH", sh.display());
+    std::fs::write(dir.join(format!("{name}.sh")), script).unwrap();
+    let tmp = dir.join(format!("{name}.tmp"));
+    let cmd = format!(
+        "@\"{}\" \"%~dp0{name}.sh\" %*\r\n@exit /b %ERRORLEVEL%\r\n",
+        sh.display()
+    );
+    std::fs::write(&tmp, cmd).unwrap();
+    let bin = dir.join(format!("{name}.cmd"));
+    std::fs::rename(&tmp, &bin).unwrap();
+    bin
 }
