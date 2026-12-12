@@ -396,10 +396,12 @@ Limits worth knowing:
   same `content_hash`; the experiment now exits 0. Text with no CRLF hashes as
   before, so nothing stored from an LF checkout changes; pins and progress
   stored in a CRLF checkout by an earlier build read as outdated once there,
-  until pinned or read again. Narrations were never affected: their input
-  already strips `\r` from each line. The plan file itself reads the same with
-  either ending, and `cairn plan pin` keeps CRLF in a file whose every line ends
-  in CRLF.
+  until pinned or read again. Narration hashes a node's source with `\r`
+  already stripped, and since #187 also its signature and doc, which kept CRLF
+  when they spanned lines (a multi-line `#[doc = "..."]`); a lesson baked for
+  such a node in a CRLF checkout reads as stale there once. The plan file
+  itself reads the same with either ending, and `cairn plan pin` keeps CRLF in
+  a file whose every line ends in CRLF.
 - Generated paths, and so included steps, are the same on two machines only for
   the same commit and a graphify version that writes the same ids. A team should
   stay inside one supported graphify range, which R1 already asks.

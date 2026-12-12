@@ -103,6 +103,71 @@ fn assert_same_hashes(name: &str) {
     }
 }
 
+/// Text a fixture does not have: a signature or doc that spans lines.
+#[test]
+fn multi_line_docs_and_signatures_read_the_same_with_lf_and_crlf() {
+    let files = [
+        (
+            "a.rs",
+            "#[doc = \"First line.\nSecond line.\"]\npub fn a() {}\n\n/// One.\n/// Two.\npub fn b(\n    x: u32,\n) -> u32 {\n    x\n}\n",
+        ),
+        (
+            "b.ts",
+            "/** One.\n * Two. */\nexport enum E {\n  A = `x\ny`,\n}\nexport function f(\n  x: number,\n): number {\n  return x;\n}\n",
+        ),
+        (
+            "c.py",
+            "def f(\n    x,\n):\n    \"\"\"One.\n\n    Two.\n    \"\"\"\n    return x\n",
+        ),
+    ];
+    let node = |id: &str, label: &str, file: &str, line: u32| {
+        let mut n = nodes("rust-notes").remove(0);
+        n.id = cairn_core::NodeId::new(id);
+        n.label = label.to_owned();
+        n.kind = cairn_core::NodeKind::Unknown;
+        n.file = Some(file.to_owned());
+        n.span = Some(cairn_core::Span {
+            start: line,
+            end: line,
+        });
+        (n.signature, n.doc, n.content_hash) = (None, None, None);
+        n
+    };
+    let run = |eol: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, text) in files {
+            fs::write(dir.path().join(file), with_eol(text, eol)).unwrap();
+        }
+        let mut nodes = vec![
+            node("a", "a()", "a.rs", 2),
+            node("b", "b()", "a.rs", 6),
+            node("e", "E", "b.ts", 3),
+            node("ea", "A", "b.ts", 4),
+            node("f", "f()", "b.ts", 6),
+            node("p", "f()", "c.py", 1),
+        ];
+        enrich(dir.path(), &mut nodes);
+        nodes
+    };
+    let (lf, crlf) = (run("\n"), run("\r\n"));
+    assert!(lf.iter().all(|n| n.content_hash.is_some()), "{lf:#?}");
+    let multi_line = |n: &Node| {
+        [&n.signature, &n.doc]
+            .into_iter()
+            .flatten()
+            .any(|t| t.contains('\n'))
+    };
+    assert!(lf.iter().filter(|n| multi_line(n)).count() >= 3, "{lf:#?}");
+    for (a, b) in lf.iter().zip(&crlf) {
+        assert_eq!(
+            (a.span, &a.content_hash, &a.signature, &a.doc),
+            (b.span, &b.content_hash, &b.signature, &b.doc),
+            "node {}",
+            a.id.as_str()
+        );
+    }
+}
+
 #[test]
 fn rust_notes_hashes_the_same_with_lf_and_crlf() {
     assert_same_hashes("rust-notes");

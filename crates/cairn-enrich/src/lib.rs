@@ -270,8 +270,8 @@ impl Enricher {
                         *report.rules.entry(rule).or_default() += 1;
                         node.kind = found.kind;
                         node.span = Some(found.span);
-                        node.signature = found.signature;
-                        node.doc = found.doc;
+                        node.signature = found.signature.map(lf_endings);
+                        node.doc = found.doc.map(lf_endings);
                         node.content_hash = Some(found.content_hash);
                     }
                     Err(reason) => {
@@ -433,6 +433,18 @@ impl<'a> LineIndex<'a> {
             .and_then(at)
             .unwrap_or(self.source.len());
         self.source.get(from..to.max(from)).unwrap_or("")
+    }
+}
+
+/// `text` with each CRLF read as LF. A signature or doc comment can span lines
+/// (a multi-line `#[doc = "..."]`, an enum member's value), and narration
+/// hashes them with the node's source, so they must read the same in an LF
+/// and a CRLF checkout, as [`content_hash`] does.
+fn lf_endings(text: String) -> String {
+    if text.contains("\r\n") {
+        text.replace("\r\n", "\n")
+    } else {
+        text
     }
 }
 
