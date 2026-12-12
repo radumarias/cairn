@@ -400,7 +400,27 @@ fn repositories_come_from_the_graph_and_the_roots() {
     doc["nodes"].as_array_mut().unwrap().push(json!({
         "id": "stray", "label": "stray.rs", "file_type": "code", "source_file": "a/stray.rs",
     }));
+    // One that names a manifest at a member's path must not make a package.
+    doc["nodes"].as_array_mut().unwrap().push(json!({
+        "id": "stray_manifest", "label": "Cargo.toml", "file_type": "code",
+        "source_file": "a/Cargo.toml",
+    }));
     let g = load_merged(dir.path(), &doc, ["a", "empty"]);
+    for roots in [
+        None,
+        Some(SourceRoots::single(dir.path())),
+        Some(SourceRoots::system([("a", dir.path())])),
+    ] {
+        assert!(
+            detect_packages_in(&g, roots.as_ref()).is_empty(),
+            "{roots:?}"
+        );
+    }
+    assert!(
+        Hierarchy::build_system(&g, "sys", None)
+            .get(&id("pkg:a"))
+            .is_none()
+    );
     let empty_root = tempfile::tempdir().unwrap();
     let roots = SourceRoots::system([("empty", empty_root.path()), ("a", dir.path())]);
     let tree = Hierarchy::build_system(&g, "sys", Some(&roots));

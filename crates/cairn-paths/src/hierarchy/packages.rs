@@ -29,8 +29,8 @@ pub fn detect_packages(graph: &Graph, repo_root: Option<&Path>) -> BTreeSet<Stri
 /// with the node's path inside its repository, under the root `roots` gives
 /// that repository, and the directory is returned with the repository's
 /// name in front (`core`, `core/crates/x`), as the system's files are named.
-/// A repository `roots` does not name is not looked up on disk, and with a
-/// system's roots a node in no repository is skipped. For a node
+/// A repository `roots` does not name is not looked up on disk, and a node
+/// of a system that is in no repository is skipped. For a node
 /// of one repository this is [`detect_packages`] with the single root.
 pub fn detect_packages_in(graph: &Graph, roots: Option<&SourceRoots>) -> BTreeSet<String> {
     let single = roots.and_then(|r| {
@@ -38,6 +38,10 @@ pub fn detect_packages_in(graph: &Graph, roots: Option<&SourceRoots>) -> BTreeSe
             .into_iter()
             .find_map(|(name, root)| name.is_none().then_some(root))
     });
+    // A system's graph puts its nodes in repositories; one that is in none
+    // has no item in its tree, and its path is not a repository's path.
+    let system = roots.is_some_and(SourceRoots::is_system)
+        || graph.nodes().any(|n| graph.repo_of(&n.id).is_some());
     let mut found = BTreeSet::new();
     let mut checked = BTreeSet::new();
     for node in graph.nodes() {
@@ -45,8 +49,8 @@ pub fn detect_packages_in(graph: &Graph, roots: Option<&SourceRoots>) -> BTreeSe
             continue;
         };
         let repo = graph.repo_of(&node.id);
-        if repo.is_none() && roots.is_some_and(SourceRoots::is_system) {
-            continue; // in no repository: it has no item either
+        if repo.is_none() && system {
+            continue;
         }
         let (file, root) = match repo {
             Some(r) => (
