@@ -327,19 +327,17 @@ mod tests {
         assert!(!agent_ready_cached(root));
         assert!(last_ready(root).is_some_and(|(at, _)| at.elapsed() < DETECTION_TTL));
     }
-}
-
-#[cfg(test)]
-mod sign_in_tests {
-    use super::sign_in_command;
 
     #[test]
     fn each_provider_names_the_command_its_cli_documents() {
-        assert_eq!(sign_in_command("claude-code"), Some("claude auth login"));
-        assert_eq!(sign_in_command("codex"), Some("codex login"));
+        assert_eq!(
+            super::sign_in_command("claude-code"),
+            Some("claude auth login")
+        );
+        assert_eq!(super::sign_in_command("codex"), Some("codex login"));
         // The gemini provider is the Antigravity CLI, whose binary is `agy`.
-        assert_eq!(sign_in_command("gemini"), Some("agy"));
+        assert_eq!(super::sign_in_command("gemini"), Some("agy"));
         // Ollama has no account to sign in to.
-        assert_eq!(sign_in_command("ollama"), None);
+        assert_eq!(super::sign_in_command("ollama"), None);
     }
 }

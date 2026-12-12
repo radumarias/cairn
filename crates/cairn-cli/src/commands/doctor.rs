@@ -270,7 +270,7 @@ fn agent_lines(found: &[Detection]) -> Vec<String> {
             Status::NotSignedIn => format!("  [warn] {}{version} is not signed in{detail}", d.name),
             Status::NotInstalled => format!("  [info] {} not found", d.name),
             Status::NotImplemented => format!("  [info] {} is not supported yet", d.name),
-            Status::Error if d.id == "ollama" => {
+            Status::Error if d.id == "ollama" && d.detail.is_some() => {
                 format!("  [warn] {}{version}{detail}", d.name)
             }
             Status::Error => format!("  [warn] {}{version} did not answer{detail}", d.name),
