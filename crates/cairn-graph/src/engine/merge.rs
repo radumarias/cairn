@@ -1269,6 +1269,9 @@ esac"#,
         std::fs::write(fx.derived(INPUTS), "{").unwrap();
         assert_eq!(merge_state(&fx.system, Some(&v)), MergeState::Outdated);
         fx.run().unwrap();
+        let mut renamed = fx.system.clone();
+        renamed.members[0].name = "other".into();
+        assert_eq!(merge_state(&renamed, Some(&v)), MergeState::Outdated);
         let mut fewer = fx.system.clone();
         fewer.members.pop();
         assert_eq!(merge_state(&fewer, Some(&v)), MergeState::Outdated);
