@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import { isSystem } from "../../lib/workspace/repos";
   import { MapData, httpApi, type Crumb, type MapApi } from "./data";
   import { LEVELS, relationCounts, type Frame, type MapItem } from "./model";
   import { overlays as registeredOverlays } from "./overlay-registry";
@@ -24,6 +25,8 @@
   let drawError = $state<string | null>(null);
   let straightened = $state(false);
   let active = $state<string[]>([]);
+  /** The summary lists repositories: overlays that only make sense there are offered. */
+  let system = $state(false);
   let hover = $state<{ kind: "node" | "edge"; key: string; at: ScreenPoint } | null>(null);
   let container: HTMLDivElement;
 
@@ -38,7 +41,7 @@
   let written = "";
 
   const selectedItem = $derived(frame?.items.find((i) => i.key === selected) ?? null);
-  const activeOverlays = $derived(overlays.filter((o) => active.includes(o.id)));
+  const activeOverlays = $derived(overlays.filter((o) => active.includes(o.id) && (system || !o.systemOnly)));
   const optionId = (i: number) => `map-item-${i}`;
   const selectedIndex = $derived(frame && selected ? frame.items.findIndex((i) => i.key === selected) : -1);
 
@@ -100,6 +103,7 @@
       if (loc.node && !loc.frame) ({ frame: frameId, key } = await data.locate(loc.node));
       else if (loc.item && !loc.frame) frameId = await data.parentOf(loc.item);
       const next = await data.frame(frameId);
+      system = isSystem(await data.repo());
       if (loc.node && loc.frame) key = next.items.find((i) => i.node === loc.node)?.key ?? null;
       const crumbs = await data.trail(frameId);
       const overlayError = await prepareFor(next);
@@ -279,7 +283,7 @@
     <span class="tools">
       <button type="button" onclick={() => selected && open(selected)} disabled={!selectedItem?.openable} title="Open the selected item (Enter)">Zoom in</button>
       <button type="button" onclick={() => void up()} disabled={!frame || frame.id === null} title="Go up a level (Escape)">Zoom out</button>
-      {#each overlays as o (o.id)}
+      {#each overlays.filter((o) => system || !o.systemOnly) as o (o.id)}
         <label title={o.description}>
           <input type="checkbox" checked={active.includes(o.id)} onchange={() => void toggleOverlay(o)} />
           {o.label}
@@ -317,6 +321,7 @@
                 <li>{r.relation}: {r.count} <span class="muted">({r.confidence.toLowerCase()})</span></li>
               {/each}
             </ul>
+            {#if hoveredEdge.crossing}<p class="muted crossing">Crosses repositories</p>{/if}
           {/if}
         </div>
       {/if}
@@ -366,9 +371,10 @@
           <p class="muted note">This level has many uncertain edges, so they are drawn straight rather than curved.</p>
         {/if}
         {#each activeOverlays as o (o.id)}
-          {#if o.legend}
+          {@const legend = (frame && o.legendFor?.(frame)) || o.legend}
+          {#if legend?.length}
             <div class="legend" aria-label="{o.label} legend">
-              {#each o.legend as l (l.label)}
+              {#each legend as l (l.label)}
                 <span>
                   <svg class="swatch" viewBox="0 0 24 10" aria-hidden="true">
                     <path
@@ -439,6 +445,7 @@
     box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
     max-width: 20rem;
   }
+  .crossing { margin: 0.25rem 0 0; color: var(--warn); }
   .tip ul { margin: 0.25rem 0 0; padding-left: 1rem; }
   aside { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
   aside h3 { margin: 0; font-size: 1rem; }

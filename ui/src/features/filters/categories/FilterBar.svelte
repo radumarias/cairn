@@ -8,8 +8,16 @@
   const ws = useWorkspace();
 
   let counts = $state<Schemas["CategoryCount"][]>([]);
-  // The chips count the scope on screen: the open item, or the whole repository.
-  const scopeId = $derived(ws.scope && ws.scope.level !== "area" && ws.scope.level !== "repo" ? ws.scope.id : undefined);
+  // The chips count the scope on screen: the open item, or everything (the repository, or the system).
+  // In a system a repository is a scope like a package; only the system item means everything.
+  const inSystem = $derived(ws.trail[0]?.level === "system");
+  const scopeId = $derived.by(() => {
+    const s = ws.scope;
+    if (!s || s.level === "system") return undefined;
+    // An area has no hierarchy item of its own: in a system its repository is the scope.
+    if (s.level === "area") return inSystem ? ws.trail.find((c) => c.level === "repo")?.id : undefined;
+    return s.level === "repo" && !inSystem ? undefined : s.id;
+  });
   $effect(() => {
     let live = true;
     counts = [];

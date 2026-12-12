@@ -3,6 +3,7 @@
 import { get, type Schemas } from "../../api/client";
 import { addCanvasOverlay } from "../canvas/hooks.svelte";
 import type { Card } from "../canvas/model";
+import { isSystem } from "../../lib/workspace/repos";
 
 export type DiffOverlay = Schemas["DiffOverlay"];
 
@@ -39,6 +40,10 @@ class DiffMode {
   loading = $state(false);
   error = $state<string | null>(null);
   overlay = $state.raw<DiffOverlay | null>(null);
+  /** In a system, the names of the repositories to choose from; empty for a single repository. */
+  repos = $state.raw<string[]>([]);
+  /** In a system, the repository to compare; nothing is compared until one is chosen. */
+  repo = $state<string | null>(null);
   #remove: (() => void) | null = null;
   #run = 0;
 
@@ -48,6 +53,12 @@ class DiffMode {
     this.on = on;
     if (on) void this.load();
     else this.#clear();
+  }
+
+  /** Choose the repository of a system to compare, and compare it. */
+  choose(name: string | null): void {
+    this.repo = name;
+    if (this.on) void this.load();
   }
 
   toggle(): void {
@@ -60,11 +71,22 @@ class DiffMode {
     this.loading = true;
     this.error = null;
     try {
-      const [diff, repo] = await Promise.all([get("/api/diff"), get("/api/repo").catch(() => null)]);
+      // Without the summary the diff still marks nodes; only the area marks and the repository picker are lost.
+      const repo = await get("/api/repo").catch(() => null);
       if (run !== this.#run || !this.on) return;
-      this.overlay = diff;
+      const system = repo !== null && isSystem(repo);
+      this.repos = system ? repo.repos!.map((r) => r.name) : [];
+      if (this.repo !== null && !this.repos.includes(this.repo)) this.repo = null;
       this.#remove?.();
       this.#remove = null;
+      if (system && this.repo === null) {
+        // A system has a git history per repository: ask which one before comparing.
+        this.overlay = null;
+        return;
+      }
+      const diff = await get("/api/diff", system ? { repo: this.repo! } : {});
+      if (run !== this.#run || !this.on) return;
+      this.overlay = diff;
       if (diff.status === "ready") {
         const areas = new Map((repo?.areas ?? []).map((a) => [a.id, a.members] as const));
         const mark = markFor(diff, areas);
@@ -90,6 +112,7 @@ class DiffMode {
     this.overlay = null;
     this.error = null;
     this.loading = false;
+    this.repos = [];
   }
 }
 

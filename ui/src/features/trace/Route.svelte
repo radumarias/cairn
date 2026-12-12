@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { get, type Schemas } from "../../api/client";
   import { where } from "./where";
+  import { crossesRepos } from "./marks";
   import NodePicker from "./NodePicker.svelte";
 
   type Node = Schemas["Node"];
@@ -13,6 +14,8 @@
   let trace = $state<Trace | null>(null);
   let error = $state<string | null>(null);
   let seq = 0;
+  // The repositories of a system, to mark the hops that cross; none for a single repository.
+  let repos = $state<Schemas["RepoEntry"][]>([]);
 
   $effect(() => {
     const a = from;
@@ -99,7 +102,13 @@
     if (h !== location.hash) history.replaceState(null, "", h);
   }
 
-  onMount(() => void readLink());
+  onMount(() => {
+    void readLink();
+    get("/api/repo").then(
+      (r) => (repos = r.repos ?? []),
+      () => {},
+    );
+  });
 
   $effect(() => {
     void [from, to, directed, linked];
@@ -135,9 +144,11 @@
           <span class="muted">{n.kind} · {where(n)}</span>
           {#if i < trace.edges.length}
             {@const e = trace.edges[i]!}
-            <div class="edge" class:weakest={trace.weakest === i}>
+            {@const crossing = crossesRepos(repos, n, trace.nodes[i + 1]!)}
+            <div class="edge" class:weakest={trace.weakest === i} class:crossing data-crossing={crossing || undefined}>
               {e.source === n.id ? "→" : "←"} {e.relation} · {e.confidence}{e.score !== null ? ` (${e.score.toFixed(2)})` : ""}
               {#if e.file}<span class="muted">at {e.file}{e.line !== null ? `:${e.line}` : ""}</span>{/if}
+              {#if crossing}<strong class="cross"> Crosses repositories</strong>{/if}
               {#if trace.weakest === i}<strong> Weakest hop</strong>{/if}
               {#if e.context}<div class="muted">{e.context}</div>{/if}
             </div>
@@ -152,6 +163,16 @@
   .weakest {
     border-left: 3px solid orange;
     padding-left: 0.5rem;
+  }
+  .crossing {
+    border-left: 3px solid var(--accent);
+    padding-left: 0.5rem;
+  }
+  .weakest.crossing {
+    border-left-color: orange;
+  }
+  .cross {
+    color: var(--accent);
   }
   .edge {
     margin: 0.25rem 0 0.5rem 1rem;

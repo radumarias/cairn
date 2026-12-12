@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardMark, edgeMark, hopLines, makeRoute, type Trace } from "./marks";
+import { cardMark, crossesRepos, edgeMark, hopLines, makeRoute, type Trace } from "./marks";
 
 const node = (id: string) => ({ id, label: id }) as Trace["nodes"][number];
 const edge = (source: string, target: string, confidence: "EXTRACTED" | "INFERRED" = "EXTRACTED") =>
@@ -50,5 +50,20 @@ describe("route marks", () => {
       ["a", "b", true, false],
       ["b", "c", false, true],
     ]);
+  });
+});
+
+describe("crossesRepos", () => {
+  const repos = [
+    { name: "cli", item: "repo:cli", readme: null, areas: [], entry_points: [] },
+    { name: "core", item: "repo:core", readme: null, areas: [], entry_points: [] },
+  ];
+  it("is true when the ends lie in different repositories", () => {
+    expect(crossesRepos(repos, { file: "cli/src/main.rs" }, { file: "core/src/lib.rs" })).toBe(true);
+  });
+  it("is false inside one repository, outside a system and for an external end", () => {
+    expect(crossesRepos(repos, { file: "cli/a.rs" }, { file: "cli/b.rs" })).toBe(false);
+    expect(crossesRepos([], { file: "src/a.rs" }, { file: "src/b.rs" })).toBe(false);
+    expect(crossesRepos(repos, { file: "cli/a.rs" }, { file: null })).toBe(false);
   });
 });

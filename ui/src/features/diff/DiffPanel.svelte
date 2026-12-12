@@ -18,10 +18,21 @@
       Diff
       {#if diff?.base}<code title="Compared with {diff.base}">{diff.base.slice(0, 8)}</code>{/if}
     </h2>
+    {#if diffMode.repos.length}
+      <label class="pick">
+        Repository
+        <select value={diffMode.repo ?? ""} onchange={(e) => diffMode.choose(e.currentTarget.value || null)}>
+          <option value="">Choose a repository</option>
+          {#each diffMode.repos as name (name)}<option value={name}>{name}</option>{/each}
+        </select>
+      </label>
+    {/if}
     {#if diffMode.error}
       <p class="note" role="alert">{diffMode.error}</p>
     {:else if diffMode.loading && !diff}
       <p class="note">Reading the diff…</p>
+    {:else if diffMode.repos.length && diffMode.repo === null}
+      <p class="note">Each repository has its own history. Choose the one to compare; nothing is marked until then.</p>
     {:else if diff?.status === "git_required"}
       <p class="note">Diff mode needs a git repository with at least one commit. Nothing is marked.</p>
     {:else if diff}
@@ -57,6 +68,7 @@
   h2 code { font-size: var(--text-xs); color: var(--muted); }
   h3 { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin: var(--space-3) 0 var(--space-1); }
   .count { font-family: var(--mono); }
+  .pick { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--muted); margin-bottom: var(--space-2); }
   .note { color: var(--muted); font-size: var(--text-sm); margin: 0; }
   ul { list-style: none; margin: 0; padding: 0; }
   li button { display: flex; align-items: baseline; gap: var(--space-2); width: 100%; text-align: left; padding: 0.2rem 0.4rem; font-size: var(--text-sm); }
