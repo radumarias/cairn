@@ -9,6 +9,11 @@ use cairn_cli::commands::{
 };
 use clap::{Parser, Subcommand};
 
+// musl's malloc is slow under many threads; the static release builds use mimalloc.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Learn an unfamiliar codebase through guided paths, built on the local graphify CLI.
 ///
 /// Cairn needs the local `graphify` CLI (set CAIRN_GRAPHIFY_BIN to point at it).
