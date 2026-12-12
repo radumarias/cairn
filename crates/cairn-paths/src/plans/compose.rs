@@ -457,6 +457,7 @@ impl<'c, 'a> Composer<'c, 'a> {
         // and a plan that names another one has the wrong file.
         let repo = area.and_then(|a| self.c.repo_name(self.c.areas().repo_of(&a.id)));
         if let Some(want) = &inc.repo
+            && area.is_some()
             && repo != Some(want.as_str())
         {
             let message = match repo {

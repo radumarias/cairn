@@ -269,7 +269,7 @@ impl fmt::Display for Reason {
             Self::NoIncludeNorId => f.write_str("a step needs `include` or `id`"),
             Self::UnknownInclude => f.write_str(
                 "`include` must be `orientation`, `core-abstractions`, `follow-request` \
-                 or `area-deep-dive`, in a system with `<repository>/` before it",
+                 or `area-deep-dive`; in a system, put `<repository>/` before it",
             ),
             Self::NotWithInclude(key) => write!(f, "`{key}` does not go with `include`"),
             Self::DeepDiveNeedsFile => {
