@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use cairn_agent::{Detection, Status};
-use cairn_graph::engine::{self, Member, System, merge};
+use cairn_graph::engine::{self, Member, System, merge, merge::MergeState};
 
 use super::{out_dir, shown_path};
 
@@ -295,13 +295,15 @@ fn system_lines(system: &System, graphify: Option<&str>, text: &mut String) {
             _ => format!("  [ok]   {}: {dir}: graph up to date{by}", m.name),
         });
     }
-    line(match merged_state(system, &members, graphify) {
-        Merged::Current => "  [ok]   merged graph is current".into(),
-        Merged::Missing => "  [warn] no merged graph yet; `cairn build` merges the graphs".into(),
-        Merged::Outdated => {
+    line(match merge::merge_state(system, graphify) {
+        MergeState::Current => "  [ok]   merged graph is current".into(),
+        MergeState::Missing => {
+            "  [warn] no merged graph yet; `cairn build` merges the graphs".into()
+        }
+        MergeState::Outdated => {
             "  [warn] merged graph is out of date; `cairn build` merges the graphs again".into()
         }
-        Merged::Unknown => {
+        MergeState::Unknown => {
             "  [info] merged graph found; whether it is current depends on the graphify \
              that merges, and none is usable"
                 .into()
@@ -309,63 +311,8 @@ fn system_lines(system: &System, graphify: Option<&str>, text: &mut String) {
     });
 }
 
-/// graphify's output file in a member, and in its staged copy.
+/// graphify's output file in a member.
 const GRAPH_FILE: &str = "graph.json";
-
-/// Where the merge stands, as `engine::merge_system` would judge it.
-enum Merged {
-    Current,
-    Missing,
-    Outdated,
-    /// No usable graphify to compare the record with.
-    Unknown,
-}
-
-/// Current when the merged graph exists and its record (`inputs.json`) names
-/// exactly the declared members, was written by this graphify, and each
-/// member's graph is byte for byte the copy that was merged. Reads only.
-fn merged_state(system: &System, members: &[&Member], graphify: Option<&str>) -> Merged {
-    let derived = system.home.join(merge::DERIVED_DIR);
-    if !derived.join(merge::MERGED_GRAPH).is_file() {
-        return Merged::Missing;
-    }
-    let Some(inputs) = std::fs::read(derived.join(merge::INPUTS))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-    else {
-        return Merged::Outdated;
-    };
-    let names: Vec<&str> = inputs["repos"]
-        .as_array()
-        .map(|r| r.iter().filter_map(|e| e["name"].as_str()).collect())
-        .unwrap_or_default();
-    let same_names =
-        names.len() == members.len() && members.iter().all(|m| names.contains(&m.name.as_str()));
-    // Only the graphify that merges can say; the rest is judged without it.
-    let same_graphify = graphify.map(|g| inputs["graphify_version"].as_str() == Some(g));
-    // The staged copy sits under the declared name, as the merge leaves it.
-    let staged = |name: &str| {
-        derived
-            .join("graphs")
-            .join(name)
-            .join("graphify-out")
-            .join(GRAPH_FILE)
-    };
-    let same_graphs = members.iter().all(|m| {
-        match (
-            std::fs::read(out_dir(&m.root).join(GRAPH_FILE)),
-            std::fs::read(staged(&m.name)),
-        ) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        }
-    });
-    match (same_names && same_graphs, same_graphify) {
-        (true, Some(true)) => Merged::Current,
-        (true, None) => Merged::Unknown,
-        _ => Merged::Outdated,
-    }
-}
 
 /// The `graph.graphify_version` of a `graph.json`, if it says.
 fn graph_version(path: &Path) -> Option<String> {

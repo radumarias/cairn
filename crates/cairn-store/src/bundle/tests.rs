@@ -36,7 +36,7 @@ fn round_trip_keeps_hash_and_marks_changed_code_stale() {
     let src = Store::open(a.path()).unwrap();
     put(&src, "n1", "h1", "one");
     put(&src, "n2", "h2", "two");
-    let out = export(&src, &dir, Some(a.path())).unwrap();
+    let out = export(&src, &dir, &[a.path()]).unwrap();
     assert_eq!(
         out,
         Exported {
@@ -82,7 +82,7 @@ fn markers_and_old_hashes_are_not_exported() {
     let s = Store::open(a.path()).unwrap();
     put(&s, "n1", "old", "old text");
     put(&s, "n1", "new", "new text");
-    export(&s, a.path(), None).unwrap();
+    export(&s, a.path(), &[]).unwrap();
     let f: Narrations =
         serde_json::from_slice(&std::fs::read(a.path().join(NARRATIONS_FILE)).unwrap()).unwrap();
     assert_eq!(f.format, FORMAT);
@@ -101,7 +101,7 @@ fn local_marker_wins_over_the_bundle() {
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let src = Store::open(a.path()).unwrap();
     put(&src, "n1", "h1", "one");
-    export(&src, a.path(), None).unwrap();
+    export(&src, a.path(), &[]).unwrap();
     let dst = Store::open(b.path()).unwrap();
     put(&dst, "n1", "h2", "local newer");
     import(&dst, a.path()).unwrap();
@@ -123,7 +123,7 @@ fn entries_with_paths_or_emails_are_skipped() {
     put(&s, "win", "h", r"C:\Users\ana\app");
     put(&s, "root", "h", &format!("in {}", a.path().display()));
     put(&s, "mail", "h", "ask ana@example.com");
-    let out = export(&s, a.path(), Some(a.path())).unwrap();
+    let out = export(&s, a.path(), &[a.path()]).unwrap();
     assert_eq!(
         out,
         Exported {
@@ -233,7 +233,7 @@ fn a_marker_pointing_at_a_pruned_narration_moves_to_the_import() {
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let src = Store::open(a.path()).unwrap();
     put(&src, "n1", "h2", "two");
-    export(&src, a.path(), None).unwrap();
+    export(&src, a.path(), &[]).unwrap();
     let dst = Store::open(b.path()).unwrap();
     put(&dst, "n1", "h1", "one");
     dst.delete_narration(&key("n1", "h1")).unwrap();
@@ -251,7 +251,7 @@ fn text_that_is_not_a_narration_is_not_imported() {
     let a = tempfile::tempdir().unwrap();
     let s = Store::open(a.path()).unwrap();
     s.put_narration(&key("n1", "h"), "just prose").unwrap();
-    export(&s, a.path(), None).unwrap();
+    export(&s, a.path(), &[]).unwrap();
     let b = tempfile::tempdir().unwrap();
     let dst = Store::open(b.path()).unwrap();
     assert_eq!(
@@ -268,12 +268,12 @@ fn bake_after_pulling_newer_lessons_keeps_both() {
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let src = Store::open(a.path()).unwrap();
     put(&src, "n1", "h_new", "new");
-    export(&src, a.path(), None).unwrap();
+    export(&src, a.path(), &[]).unwrap();
     // Another cache has older code narrated, imports the bundle, then bakes.
     let dst = Store::open(b.path()).unwrap();
     put(&dst, "n1", "h_old", "old");
     import(&dst, a.path()).unwrap();
-    export(&dst, b.path(), None).unwrap();
+    export(&dst, b.path(), &[]).unwrap();
     let f: Narrations =
         serde_json::from_slice(&std::fs::read(b.path().join(NARRATIONS_FILE)).unwrap()).unwrap();
     let hashes: Vec<_> = f
@@ -285,4 +285,32 @@ fn bake_after_pulling_newer_lessons_keeps_both() {
         hashes.contains(&"h_new") && hashes.contains(&"h_old"),
         "{hashes:?}"
     );
+}
+
+#[test]
+fn several_roots_are_refused_before_the_newest_per_key_are_kept() {
+    let a = tempfile::tempdir().unwrap();
+    let s = Store::open(a.path()).unwrap();
+    // Not under a prefix `looks_private` knows: only the roots name it.
+    let (first, second) = (Path::new("/data/one"), Path::new("/data/two"));
+    // The newest narration of the slot names the second root; the older one is valid.
+    s.put_narration(&key("n1", "old"), &n("reads src/a.rs"))
+        .unwrap();
+    put(&s, "n1", "new", "in /data/two/src/a.rs");
+    let out = export(&s, a.path(), &[first, second]).unwrap();
+    assert_eq!(
+        out,
+        Exported {
+            narrations: 1,
+            skipped: 1
+        }
+    );
+    let file: Narrations =
+        serde_json::from_slice(&std::fs::read(a.path().join(NARRATIONS_FILE)).unwrap()).unwrap();
+    assert_eq!(file.narrations.len(), 1);
+    assert_eq!(file.narrations[0].content_hash, "old");
+
+    // With only the first root the second is not known to be private.
+    let out = export(&s, a.path(), &[first]).unwrap();
+    assert_eq!(out.skipped, 0);
 }

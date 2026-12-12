@@ -270,11 +270,7 @@ fn build(
     }
     remove_stale(&derived.join(GRAPHS), &members);
 
-    let expected = json!({
-        "format": INPUTS_FORMAT,
-        "graphify_version": engine.version.to_string(),
-        "repos": repos,
-    });
+    let expected = inputs_record(&engine.version.to_string(), repos);
     let merged_path = derived.join(MERGED_GRAPH);
     let current =
         merged_path.is_file() && read_json(&derived.join(INPUTS)).as_ref() == Some(&expected);
@@ -299,6 +295,84 @@ fn build(
             .collect(),
         merged: !current,
     })
+}
+
+/// What `inputs.json` holds for the merge of `repos` by graphify `version`.
+fn inputs_record(version: &str, repos: Vec<Value>) -> Value {
+    json!({
+        "format": INPUTS_FORMAT,
+        "graphify_version": version,
+        "repos": repos,
+    })
+}
+
+/// Where the merged graph of a system stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeState {
+    /// There is no merged graph.
+    Missing,
+    /// It exists but its record differs from what a merge would write now:
+    /// other repositories, another record format, a changed graph, or another
+    /// graphify. [`merge_system`] merges again.
+    Outdated,
+    /// [`merge_system`] would reuse it.
+    Current,
+    /// The record matches in everything but the graphify that merged, and no
+    /// graphify version was given to compare with.
+    Unknown,
+}
+
+/// Whether the merged graph of `system` is current, judged as
+/// [`merge_system`] judges it. `graphify_version` is the version of the
+/// graphify that would merge; `None` when none is usable.
+///
+/// Reads only: nothing is written and graphify is not run. Each member's graph
+/// is read from its output directory (`GRAPHIFY_OUT` as in [`merge_system`]);
+/// a graph that is missing or has an unsupported schema makes the merge
+/// [`MergeState::Outdated`], since merging would fail or change it.
+pub fn merge_state(system: &System, graphify_version: Option<&str>) -> MergeState {
+    let derived = system.derived_dir();
+    if !derived.join(MERGED_GRAPH).is_file() {
+        return MergeState::Missing;
+    }
+    let Some(record) = read_json(&derived.join(INPUTS)) else {
+        return MergeState::Outdated;
+    };
+    let out_env = std::env::var_os(OUT_ENV);
+    // What the merge refuses before it looks at the record is never current.
+    let Ok(members) = checked_members(system) else {
+        return MergeState::Outdated;
+    };
+    if check_out_env(out_env.as_deref()).is_err() {
+        return MergeState::Outdated;
+    }
+    let mut repos = Vec::with_capacity(members.len());
+    for m in &members {
+        let graph = out_dir(&m.root, out_env.as_deref()).join(GRAPH_FILE);
+        let Ok(bytes) = std::fs::read(graph) else {
+            return MergeState::Outdated;
+        };
+        let Ok(version) = graph_header(&bytes) else {
+            return MergeState::Outdated;
+        };
+        repos.push(json!({
+            "name": m.name,
+            "hash": content_hash(&bytes),
+            "graphify_version": version,
+        }));
+    }
+    // Without a graphify version, compare as if the record's own were meant.
+    let recorded = record["graphify_version"].as_str();
+    match graphify_version.or(recorded) {
+        Some(v) if record == inputs_record(v, repos) => {
+            if graphify_version.is_some() {
+                MergeState::Current
+            } else {
+                MergeState::Unknown
+            }
+        }
+        _ => MergeState::Outdated,
+    }
 }
 
 /// The members sorted by name, after the checks on names and count.
@@ -1164,6 +1238,43 @@ esac"#,
         // The whole directory can go.
         std::fs::remove_dir_all(fx.system.derived_dir()).unwrap();
         assert!(fx.run().unwrap().merged);
+    }
+
+    #[test]
+    fn merge_state_judges_as_the_merge_does_and_reads_only() {
+        let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
+        let v = fx.engine.version.to_string();
+        assert_eq!(merge_state(&fx.system, Some(&v)), MergeState::Missing);
+        fx.run().unwrap();
+        fx.take_log();
+        assert_eq!(merge_state(&fx.system, Some(&v)), MergeState::Current);
+        assert_eq!(merge_state(&fx.system, None), MergeState::Unknown);
+        assert_eq!(
+            merge_state(&fx.system, Some("0.9.129")),
+            MergeState::Outdated
+        );
+        assert!(fx.take_log().is_empty(), "graphify was not run");
+        // A record of another format never matches, whatever else it says.
+        let mut inputs = read_json(&fx.derived(INPUTS)).unwrap();
+        inputs["format"] = json!(INPUTS_FORMAT + 1);
+        std::fs::write(fx.derived(INPUTS), inputs.to_string()).unwrap();
+        assert_eq!(merge_state(&fx.system, Some(&v)), MergeState::Outdated);
+        assert_eq!(merge_state(&fx.system, None), MergeState::Outdated);
+        assert!(fx.run().unwrap().merged);
+        assert_eq!(merge_state(&fx.system, Some(&v)), MergeState::Current);
+        // A changed member graph, a broken record, another set of members.
+        fx.set_graph("alpha", &graph("changed"));
+        assert_eq!(merge_state(&fx.system, Some(&v)), MergeState::Outdated);
+        fx.run().unwrap();
+        std::fs::write(fx.derived(INPUTS), "{").unwrap();
+        assert_eq!(merge_state(&fx.system, Some(&v)), MergeState::Outdated);
+        fx.run().unwrap();
+        let mut renamed = fx.system.clone();
+        renamed.members[0].name = "other".into();
+        assert_eq!(merge_state(&renamed, Some(&v)), MergeState::Outdated);
+        let mut fewer = fx.system.clone();
+        fewer.members.pop();
+        assert_eq!(merge_state(&fewer, Some(&v)), MergeState::Outdated);
     }
 
     #[test]
