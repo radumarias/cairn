@@ -51,7 +51,7 @@ use crate::generators::NodeLookup;
 pub use detect::{
     BinaryTargets, LibraryRoots, MainFunctions, Tests, is_beside_the_program, main_rank,
 };
-pub(crate) use detect::{bare_name, is_test_node};
+pub(crate) use detect::{bare_name, is_test_node, repo_file_of};
 
 /// What kind of entry point a node is. Kinds are ordered from the one that
 /// most surely means "execution starts here" to the one that least does.
@@ -230,17 +230,14 @@ impl Detectors {
                 }
             }
         }
-        let (beside, program): (Vec<EntryPoint>, Vec<EntryPoint>) =
-            best.into_values().partition(|e| {
-                cx.graph
-                    .file_in_repo(&e.node)
-                    .is_some_and(is_beside_the_program)
-            });
+        let (beside, program): (Vec<EntryPoint>, Vec<EntryPoint>) = best
+            .into_values()
+            .partition(|e| repo_file_of(cx.graph, &e.node).is_some_and(is_beside_the_program));
         let mut out = if program.is_empty() { beside } else { program };
         // Only a `main` is ranked by its file; other kinds keep the id order.
         let rank = |e: &EntryPoint| match e.kind {
             EntryKind::Binary | EntryKind::Main => {
-                cx.graph.file_in_repo(&e.node).map_or(u8::MAX, main_rank)
+                repo_file_of(cx.graph, &e.node).map_or(u8::MAX, main_rank)
             }
             _ => 0,
         };

@@ -1,6 +1,6 @@
 //! The default detectors.
 
-use cairn_core::{Node, NodeCategory, NodeKind, Relation};
+use cairn_core::{Node, NodeCategory, NodeId, NodeKind, Relation};
 use cairn_graph::load::Graph;
 
 use super::{Context, Detector, EntryKind, EntryPoint};
@@ -15,6 +15,11 @@ pub(crate) fn repo_file<'a>(graph: &'a Graph, node: &'a Node) -> Option<&'a str>
     } else {
         node.file.as_deref()
     }
+}
+
+/// [`repo_file`] of the graph's node with this id.
+pub(crate) fn repo_file_of<'a>(graph: &'a Graph, id: &NodeId) -> Option<&'a str> {
+    repo_file(graph, graph.node(id)?)
 }
 
 /// Whether a node is test code: a test, or in a test file. The file is

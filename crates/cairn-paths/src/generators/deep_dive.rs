@@ -123,7 +123,8 @@ fn file_of<'g>(graph: &'g Graph, tree: &Hierarchy, id: &HierarchyId) -> Option<(
     let item = tree.get(id)?;
     let file = |n: &NodeId| {
         let node = graph.node(n)?;
-        Some((node.file.as_deref()?, graph.file_in_repo(n)?))
+        let inner = crate::entry::repo_file_of(graph, n)?;
+        Some((node.file.as_deref()?, inner))
     };
     // The item's own node first; the subtree only when that has no file.
     item.node

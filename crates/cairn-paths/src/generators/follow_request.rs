@@ -279,7 +279,7 @@ impl<'a> Curriculum<'a> {
                 // Of two mains, a package's `src/main.rs` before a `src/bin/` helper (#73).
                 let rank = match e.kind {
                     EntryKind::Binary | EntryKind::Main => {
-                        self.graph.file_in_repo(&e.node).map_or(u8::MAX, main_rank)
+                        crate::entry::repo_file_of(self.graph, &e.node).map_or(u8::MAX, main_rank)
                     }
                     _ => 0,
                 };
