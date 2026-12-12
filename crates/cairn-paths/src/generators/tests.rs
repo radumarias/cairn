@@ -27,7 +27,10 @@ impl Fixture {
         let tree = Hierarchy::build(&graph, Some(&repo(name)));
         let areas = Areas::build(&graph, &tree);
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
-        cairn_enrich::enrich(&repo(name), &mut nodes);
+        cairn_enrich::enrich(
+            &cairn_graph::load::SourceRoots::single(repo(name)),
+            &mut nodes,
+        );
         let enriched = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
         Self {
             name,
@@ -46,7 +49,7 @@ impl Fixture {
         let lookup = |id: &NodeId| self.enriched.get(id);
         Curriculum::new(&self.graph, &self.tree, &self.areas)
             .with_nodes(&lookup)
-            .with_repo(&repo(self.name))
+            .with_repo(&cairn_graph::load::SourceRoots::single(repo(self.name)))
             .paths()
     }
 }
@@ -214,7 +217,7 @@ fn every_fixture_has_sound_paths() {
         let plain = Curriculum::new(&f.graph, &f.tree, &f.areas);
         let rich = Curriculum::new(&f.graph, &f.tree, &f.areas)
             .with_nodes(&lookup)
-            .with_repo(&repo(f.name));
+            .with_repo(&cairn_graph::load::SourceRoots::single(repo(f.name)));
         for c in [&plain, &rich] {
             let paths = c.paths();
             assert_cites(&f, &paths);
@@ -506,4 +509,55 @@ fn a_capped_deep_dive_names_only_the_files_it_shows() {
         }
     }
     assert!(capped > 0, "no synthetic area is past the cap");
+}
+
+#[test]
+fn a_whole_file_of_a_member_is_counted_under_its_own_root() {
+    use cairn_graph::load::{SourceRoots, SystemMember, load_system_graph};
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let dir = fixtures.join("graphs/system-notes/0.9.128");
+    let members: Vec<SystemMember> = ["core", "cli"]
+        .iter()
+        .map(|m| SystemMember {
+            name: (*m).into(),
+            out_dir: dir.join(m),
+        })
+        .collect();
+    let graph = load_system_graph(&dir.join("merged-graph.json"), &members).unwrap();
+    let tree = Hierarchy::build(&graph, None);
+    let areas = Areas::build(&graph, &tree);
+    // The members' directories are `notes-core` and `notes-cli`.
+    let repos = fixtures.join("repos/system-notes");
+    let roots = SourceRoots::system([
+        ("core", repos.join("notes-core")),
+        ("cli", repos.join("notes-cli")),
+    ]);
+    let lines = |f: &str| {
+        let text = std::fs::read_to_string(repos.join(f)).unwrap();
+        u32::try_from(text.lines().count()).unwrap()
+    };
+    let c = Curriculum::new(&graph, &tree, &areas).with_repo(&roots);
+    let lib = lines("notes-core/src/lib.rs");
+    assert_eq!(c.file_lines("core/src/lib.rs"), Some(lib));
+    assert_eq!(
+        c.file_lines("cli/src/main.rs"),
+        Some(lines("notes-cli/src/main.rs"))
+    );
+    assert_ne!(
+        c.file_lines("core/src/validate.rs"),
+        c.file_lines("cli/src/validate.rs")
+    );
+    // A whole-file step of `core/src/lib.rs` covers the whole file.
+    let steps: Vec<_> = c
+        .paths()
+        .into_iter()
+        .flat_map(|g| g.path.steps)
+        .flat_map(|s| s.source)
+        .filter(|s| s.file == "core/src/lib.rs" && s.span.start == 1)
+        .collect();
+    assert!(!steps.is_empty());
+    assert!(steps.iter().any(|s| s.span.end == lib), "{steps:?}");
+    // With one root at the system's parent directory nothing is counted.
+    let wrong = Curriculum::new(&graph, &tree, &areas).with_repo(&SourceRoots::single(&repos));
+    assert_eq!(wrong.file_lines("core/src/lib.rs"), None);
 }

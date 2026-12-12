@@ -51,8 +51,9 @@ pub struct NarratorOptions {
     pub effort: Option<Effort>,
     /// Time one provider call may take.
     pub timeout: Duration,
-    /// The analysed repository, so the agent never runs inside it.
-    pub repo: Option<PathBuf>,
+    /// The analysed repositories (one, or every member of a system and the
+    /// system's own directory), so the agent runs inside none of them.
+    pub repos: Vec<PathBuf>,
     /// The provider id to read the cache under when no provider is ready,
     /// such as the one chosen in settings, so narrations written earlier
     /// still show while the agent is signed out or at its limit.
@@ -66,7 +67,7 @@ impl Default for NarratorOptions {
             model: None,
             effort: None,
             timeout: DEFAULT_TIMEOUT,
-            repo: None,
+            repos: Vec::new(),
             cache_provider: None,
         }
     }
@@ -337,9 +338,7 @@ impl Narrator {
         if let Some(e) = o.effort {
             req = req.effort(e);
         }
-        if let Some(r) = &o.repo {
-            req = req.repo(r.clone());
-        }
+        req = req.repos(o.repos.iter().cloned());
         let output = match provider.complete(req).await {
             Ok(r) => r.output,
             Err(e) => {

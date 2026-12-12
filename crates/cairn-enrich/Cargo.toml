@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 blake3 = "1.8"
 cairn-core = { workspace = true }
+cairn-graph = { workspace = true }
 rayon = "1.12"
 thiserror = { workspace = true }
 tree-sitter = "0.26"
@@ -21,6 +22,5 @@ tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
 
 [dev-dependencies]
-cairn-graph = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3"

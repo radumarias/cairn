@@ -183,23 +183,25 @@ impl<'a> Curriculum<'a> {
         self
     }
 
-    /// Counts the lines of each file the graph names under `repo_root`, so a
+    /// Counts the lines of each file the graph names under `roots`, so a
     /// step that shows a whole file shows all of it. Without this, a file ends
     /// where its last node's span ends, which before enrichment is the line
-    /// that node starts on. Only plain relative paths that stay inside
-    /// `repo_root` are read.
-    pub fn with_repo(mut self, repo_root: &std::path::Path) -> Self {
+    /// that node starts on. A file is read under the root of its own
+    /// repository (`core/src/lib.rs` under the root of the member `core`), and
+    /// only plain relative paths that stay inside that root are read.
+    pub fn with_repo(mut self, roots: &cairn_graph::load::SourceRoots) -> Self {
         let files: std::collections::BTreeSet<&str> = self
             .graph
             .nodes()
             .filter_map(|n| n.file.as_deref())
             .collect();
-        let Ok(root) = repo_root.canonicalize() else {
-            return self;
-        };
+        let roots = step::CanonicalRoots::new(roots);
         self.file_lines = files
             .into_iter()
-            .filter_map(|f| Some((f.to_owned(), step::count_lines(&root, f)?)))
+            .filter_map(|f| {
+                let (root, rest) = roots.locate(f)?;
+                Some((f.to_owned(), step::count_lines(root, rest)?))
+            })
             .collect();
         self
     }

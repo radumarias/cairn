@@ -87,9 +87,10 @@ pub struct Request {
     pub effort: Option<Effort>,
     /// Time allowed for the whole call.
     pub timeout: Duration,
-    /// The analysed repository. The child process never runs inside it; code
-    /// from it travels as text in the prompt.
-    pub repo: Option<PathBuf>,
+    /// The analysed repositories: one, or every member of a system and the
+    /// system's own directory. The child process never runs inside any of
+    /// them; code from them travels as text in the prompt.
+    pub repos: Vec<PathBuf>,
 }
 
 impl Request {
@@ -103,7 +104,7 @@ impl Request {
             model: None,
             effort: None,
             timeout: DEFAULT_TIMEOUT,
-            repo: None,
+            repos: Vec::new(),
         }
     }
 
@@ -132,8 +133,17 @@ impl Request {
     }
 
     /// Names the analysed repository, so the call never runs inside it.
+    /// Replaces any directory named before; see [`Request::repos`] for several.
     pub fn repo(mut self, repo: impl Into<PathBuf>) -> Self {
-        self.repo = Some(repo.into());
+        self.repos = vec![repo.into()];
+        self
+    }
+
+    /// Names every analysed directory (the members of a system and the
+    /// system's own directory), so the call runs inside none of them.
+    /// Replaces any directory named before.
+    pub fn repos(mut self, repos: impl IntoIterator<Item = impl Into<PathBuf>>) -> Self {
+        self.repos = repos.into_iter().map(Into::into).collect();
         self
     }
 }
@@ -226,5 +236,25 @@ impl Detection {
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn repo_and_repos_name_the_directories_to_stay_out_of() {
+        let req = Request::new("p", serde_json::json!({}));
+        assert!(req.repos.is_empty());
+        let req = req.repo("/a").repo("/b");
+        assert_eq!(req.repos, [Path::new("/b")]);
+        let req = req.repos(["/core", "/cli", "/system"]);
+        assert_eq!(
+            req.repos,
+            [Path::new("/core"), Path::new("/cli"), Path::new("/system")]
+        );
     }
 }

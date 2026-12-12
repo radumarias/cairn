@@ -85,7 +85,7 @@ async fn main() {
 /// Runs `claude` exactly as the adapter does, with `--max-turns` replaced,
 /// and returns its stdout.
 async fn raw(bin: &std::path::Path, req: &Request, turns: u32) -> String {
-    let scratch = match Scratch::create(&runner::default_scratch_root(), None) {
+    let scratch = match Scratch::create(&runner::default_scratch_root(), &[]) {
         Ok(s) => s,
         Err(e) => return format!("scratch: {e}"),
     };

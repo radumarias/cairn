@@ -6,7 +6,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use cairn_core::api::{Event, GraphStats, RepoSummary};
 use cairn_core::{Error, Node, NodeId, NodeKind, Result};
-use cairn_graph::load::Graph;
+use cairn_graph::load::{Graph, SourceRoots};
 use cairn_paths::areas::Areas;
 use cairn_paths::hierarchy::Hierarchy;
 use tokio::sync::broadcast;
@@ -53,12 +53,13 @@ impl Snapshot {
         // inferred from the enriched nodes.
         let mut graph = graph;
         graph.resolve_crate_imports();
+        let roots = SourceRoots::single(repo_root);
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
-        cairn_enrich::enrich(repo_root, &mut nodes);
-        graph.add_inferred_edges(cairn_enrich::calls::infer(repo_root, &nodes, graph.edges()));
+        cairn_enrich::enrich(&roots, &mut nodes);
+        graph.add_inferred_edges(cairn_enrich::calls::infer(&roots, &nodes, graph.edges()));
         // Grades and summaries count callers; a guess by name is not one.
         let sure = || graph.edges().filter(|e| !cairn_enrich::calls::is_guess(e));
-        cairn_enrich::complexity::grade_nodes(repo_root, &mut nodes, sure());
+        cairn_enrich::complexity::grade_nodes(&roots, &mut nodes, sure());
         cairn_enrich::summary::summarise_nodes(&mut nodes, sure());
         let nodes: HashMap<NodeId, Node> = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 

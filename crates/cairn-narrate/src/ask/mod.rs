@@ -49,8 +49,9 @@ pub struct AskOptions {
     pub effort: Option<Effort>,
     /// Time one provider call may take.
     pub timeout: Duration,
-    /// The analysed repository, so the agent never runs inside it.
-    pub repo: Option<PathBuf>,
+    /// The analysed repositories (one, or every member of a system and the
+    /// system's own directory), so the agent runs inside none of them.
+    pub repos: Vec<PathBuf>,
 }
 
 impl Default for AskOptions {
@@ -60,7 +61,7 @@ impl Default for AskOptions {
             model: None,
             effort: None,
             timeout: DEFAULT_TIMEOUT,
-            repo: None,
+            repos: Vec::new(),
         }
     }
 }
@@ -204,9 +205,7 @@ impl Asker {
         if let Some(e) = o.effort {
             req = req.effort(e);
         }
-        if let Some(r) = &o.repo {
-            req = req.repo(r.clone());
-        }
+        req = req.repos(o.repos.iter().cloned());
         let output = match provider.complete(req).await {
             Ok(r) => r.output,
             Err(e) => {

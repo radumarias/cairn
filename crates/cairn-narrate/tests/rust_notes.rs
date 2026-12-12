@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cairn_core::{Node, NodeId, SlotKind};
-use cairn_graph::load::{Graph, load_graph};
+use cairn_graph::load::{Graph, SourceRoots, load_graph};
 use cairn_narrate::narration::{
     Content, Context, MemoryCache, Narrator, ReaderLevel, RepoFiles, SlotInput,
 };
@@ -27,8 +27,12 @@ fn load() -> (Graph, HashMap<NodeId, Node>) {
     let mut graph = load_graph(&dir).unwrap();
     graph.resolve_crate_imports();
     let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
-    cairn_enrich::enrich(&repo(), &mut nodes);
-    graph.add_inferred_edges(cairn_enrich::calls::infer(&repo(), &nodes, graph.edges()));
+    cairn_enrich::enrich(&SourceRoots::single(repo()), &mut nodes);
+    graph.add_inferred_edges(cairn_enrich::calls::infer(
+        &SourceRoots::single(repo()),
+        &nodes,
+        graph.edges(),
+    ));
     let nodes = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
     (graph, nodes)
 }
@@ -40,7 +44,7 @@ fn has_fact(input: &SlotInput, prefix: &str) -> bool {
 #[test]
 fn node_input_has_facts_neighbours_and_the_enriched_span() {
     let (graph, nodes) = load();
-    let files = RepoFiles::new(repo());
+    let files = RepoFiles::new(SourceRoots::single(repo()));
     let cx = Context {
         graph: &graph,
         nodes: &nodes,
@@ -96,7 +100,7 @@ fn node_input_has_facts_neighbours_and_the_enriched_span() {
 #[test]
 fn step_area_and_path_intro_inputs_cite_real_code() {
     let (graph, nodes) = load();
-    let files = RepoFiles::new(repo());
+    let files = RepoFiles::new(SourceRoots::single(repo()));
     let cx = Context {
         graph: &graph,
         nodes: &nodes,
@@ -113,7 +117,7 @@ fn step_area_and_path_intro_inputs_cite_real_code() {
     let lookup = |id: &NodeId| nodes.get(id);
     let curriculum = Curriculum::new(&graph, &tree, &areas)
         .with_nodes(&lookup)
-        .with_repo(&repo());
+        .with_repo(&SourceRoots::single(repo()));
     let path = curriculum.orientation().path;
     assert!(!path.steps.is_empty());
 
@@ -203,7 +207,7 @@ async fn a_fabricated_citation_from_the_agent_is_dropped() {
     use serde_json::json;
 
     let (graph, nodes) = load();
-    let files = RepoFiles::new(repo());
+    let files = RepoFiles::new(SourceRoots::single(repo()));
     let cx = Context {
         graph: &graph,
         nodes: &nodes,

@@ -85,7 +85,10 @@ pub fn callees<'g>(g: &'g Graph, id: &NodeId) -> Vec<&'g Node> {
     related(g, id, Outgoing, Relation::CALLS)
 }
 
-fn is_test(n: &Node) -> bool {
+/// Whether `n` is a test. The file rule reads the path inside the node's
+/// repository ([`Graph::file_in_repo`]), so in a system a member called
+/// `tests` does not make every function in it a test.
+fn is_test(g: &Graph, n: &Node) -> bool {
     match n.kind {
         NodeKind::Test => return true,
         // Enrichment cannot tell a test function from another, so judge by
@@ -102,7 +105,7 @@ fn is_test(n: &Node) -> bool {
             .or_else(|| name.strip_prefix("Test"))
             .and_then(|r| r.chars().next())
             .is_some_and(char::is_uppercase);
-    let in_test_file = n.file.as_deref().is_some_and(|f| {
+    let in_test_file = g.file_in_repo(&n.id).is_some_and(|f| {
         let f = f.to_ascii_lowercase();
         let base = f.rsplit('/').next().unwrap_or(&f);
         f.split('/')
@@ -138,7 +141,7 @@ pub fn tests_for<'g>(g: &'g Graph, id: &NodeId) -> Vec<&'g Node> {
     edges
         .into_iter()
         .map(|e| e.source())
-        .filter(|n| *n != start && seen.insert(*n) && is_test(&pg[*n]))
+        .filter(|n| *n != start && seen.insert(*n) && is_test(g, &pg[*n]))
         .map(|n| &pg[n])
         .collect()
 }
@@ -214,4 +217,54 @@ pub fn affected<'g>(
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod system_tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::load::{SystemMember, load_system_graph};
+
+    /// The system-notes graph with the member `core` declared as `name`.
+    fn system_notes(name: &str) -> Graph {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/graphs/system-notes/0.9.128");
+        let mut merged: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("merged-graph.json")).unwrap()).unwrap();
+        for n in merged["nodes"].as_array_mut().unwrap() {
+            if n["repo"] == "core" {
+                n["repo"] = name.into();
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("merged-graph.json");
+        std::fs::write(&path, serde_json::to_vec(&merged).unwrap()).unwrap();
+        let members = [
+            SystemMember {
+                name: name.into(),
+                out_dir: dir.join("core"),
+            },
+            SystemMember {
+                name: "cli".into(),
+                out_dir: dir.join("cli"),
+            },
+        ];
+        load_system_graph(&path, &members).unwrap()
+    }
+
+    #[test]
+    fn a_member_called_tests_does_not_make_its_functions_tests() {
+        let g = system_notes("tests");
+        let check = NodeId::new("core::src_validate_check_title");
+        assert_eq!(
+            g.node(&check).unwrap().file.as_deref(),
+            Some("tests/src/validate.rs")
+        );
+        // `create_note` (in `tests/src/lib.rs`) calls `check_title`; it is not a test.
+        assert!(tests_for(&g, &check).is_empty());
+        // The same graph with the member called `core` gives the same answers.
+        let g = system_notes("core");
+        assert!(tests_for(&g, &check).is_empty());
+    }
 }

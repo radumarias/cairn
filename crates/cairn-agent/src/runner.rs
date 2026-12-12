@@ -167,8 +167,9 @@ pub struct Scratch {
 
 impl Scratch {
     /// Creates a scratch directory under `root`. Fails if its working
-    /// directory would be inside `repo`.
-    pub fn create(root: &Path, repo: Option<&Path>) -> std::io::Result<Scratch> {
+    /// directory would be inside any of `repos`: the analysed repository, or
+    /// every member of a system and the system's own directory.
+    pub fn create(root: &Path, repos: &[PathBuf]) -> std::io::Result<Scratch> {
         std::fs::create_dir_all(root)?;
         let dir = tempfile::Builder::new()
             .prefix("cairn-agent-")
@@ -181,7 +182,7 @@ impl Scratch {
         let base = without_verbatim(dir.path().canonicalize()?);
         let work = base.join("work");
         let input = base.join("input");
-        if let Some(repo) = repo {
+        for repo in repos {
             let repo = repo.canonicalize().or_else(|_| std::path::absolute(repo))?;
             if comparable(&work).starts_with(comparable(&repo)) {
                 return Err(std::io::Error::other(format!(
@@ -756,7 +757,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path;
         {
-            let s = Scratch::create(root.path(), None).unwrap();
+            let s = Scratch::create(root.path(), &[]).unwrap();
             path = s.path().to_path_buf();
             assert_eq!(std::fs::read_dir(s.work()).unwrap().count(), 0);
             assert!(s.input().is_dir());
@@ -775,9 +776,31 @@ mod tests {
     #[test]
     fn scratch_inside_the_repo_is_refused() {
         let repo = tempfile::tempdir().unwrap();
-        let err = Scratch::create(repo.path(), Some(repo.path())).unwrap_err();
+        let repos = [repo.path().to_path_buf()];
+        let err = Scratch::create(repo.path(), &repos).unwrap_err();
         assert!(err.to_string().contains("inside the analysed repository"));
         let outside = tempfile::tempdir().unwrap();
-        assert!(Scratch::create(outside.path(), Some(repo.path())).is_ok());
+        assert!(Scratch::create(outside.path(), &repos).is_ok());
+    }
+
+    #[test]
+    fn scratch_inside_any_root_of_a_system_is_refused() {
+        let system = tempfile::tempdir().unwrap();
+        let core = tempfile::tempdir().unwrap();
+        let cli = tempfile::tempdir().unwrap();
+        let roots = [
+            core.path().to_path_buf(),
+            cli.path().to_path_buf(),
+            system.path().to_path_buf(),
+        ];
+        for inside in [core.path(), cli.path(), system.path()] {
+            let err = Scratch::create(&inside.join("deep"), &roots).unwrap_err();
+            assert!(
+                err.to_string().contains("inside the analysed repository"),
+                "{inside:?}: {err}"
+            );
+        }
+        let outside = tempfile::tempdir().unwrap();
+        assert!(Scratch::create(outside.path(), &roots).is_ok());
     }
 }

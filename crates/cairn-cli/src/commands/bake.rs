@@ -9,6 +9,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use cairn_agent::Provider;
 use cairn_graph::engine::Engine;
+use cairn_graph::load::SourceRoots;
 use cairn_narrate::domain::{self, BuildOptions, DomainError, DomainInput, Kept};
 use cairn_narrate::narration::{
     Content, Context as NarrateContext, FallbackReason, Lookup, Narrator, NarratorOptions,
@@ -69,7 +70,7 @@ fn is_limit(message: &str) -> bool {
 fn missing_lessons(repo: &Path, snapshot: &Snapshot, narrator: &Narrator) -> Vec<SlotInput> {
     let (_, plans) = super::plan::compose(repo, snapshot);
     let nodes = |id: &cairn_core::NodeId| snapshot.node(id).cloned();
-    let source = RepoFiles::new(repo);
+    let source = RepoFiles::new(SourceRoots::single(repo));
     let cx = NarrateContext {
         graph: snapshot.graph(),
         nodes: &nodes,
@@ -110,7 +111,7 @@ pub async fn narrate_plans(
         Some(provider),
         cache,
         NarratorOptions {
-            repo: Some(repo.clone()),
+            repos: vec![repo.clone()],
             ..NarratorOptions::default()
         },
     );

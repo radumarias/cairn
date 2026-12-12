@@ -12,6 +12,7 @@ use std::os::unix::fs::symlink as symlink_file;
 use std::os::windows::fs::symlink_file;
 
 use cairn_core::NodeKind;
+use cairn_enrich::SourceRoots;
 use cairn_enrich::{Enricher, MAX_FILE_BYTES, MatchRule, UnmatchedReason, enrich};
 use support::node;
 use tempfile::TempDir;
@@ -51,7 +52,7 @@ fn truncated_files_do_not_panic_and_keep_what_parsed() {
             node("get", ".get()", Some("src/a.rs"), Some(7)),
             node("tail", "tail()", Some("src/a.rs"), Some(12)),
         ];
-        let report = enrich(dir.path(), &mut nodes);
+        let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
         assert_eq!(report.code_nodes, 4);
         assert_eq!(report.matched + report.unmatched.len(), 4);
         assert_eq!(nodes[0].kind, NodeKind::File, "cut at {cut}");
@@ -86,14 +87,14 @@ fn broken_files_do_not_panic() {
             node("far", "far", Some("b.rs"), Some(10_000)),
             node("max", "max", Some("b.rs"), Some(u32::MAX)),
         ];
-        let report = enrich(dir.path(), &mut nodes);
+        let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
         assert_eq!(report.code_nodes, 5, "case {i}");
         assert_eq!(nodes[0].kind, NodeKind::File, "case {i}");
     }
     // Items before and after the broken part are still found.
     let dir = repo(&[("b.rs", "fn before() {}\nfn broken( {\n}\nstruct After;\n")]);
     let mut nodes = vec![node("b", "before()", Some("b.rs"), Some(1))];
-    enrich(dir.path(), &mut nodes);
+    enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(nodes[0].kind, NodeKind::Function);
 }
 
@@ -109,7 +110,7 @@ fn invalid_utf8_is_read_lossily() {
         node("ok", "ok()", Some("u.rs"), Some(1)),
         node("s", "S", Some("u.rs"), Some(2)),
     ];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(report.matched, 2);
     assert_eq!(nodes[1].kind, NodeKind::Const);
 }
@@ -140,7 +141,7 @@ fn missing_and_escaping_paths_are_reported_not_read() {
         node("empty", "x", Some(""), Some(1)),
     ];
     nodes.push(node("link", "secret()", Some("src/link.rs"), Some(1)));
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(report.matched, 0);
     let reason = |id: &str| {
         report
@@ -165,7 +166,10 @@ fn missing_and_escaping_paths_are_reported_not_read() {
 #[test]
 fn a_missing_repository_reports_every_node() {
     let mut nodes = vec![node("a", "a()", Some("a.rs"), Some(1))];
-    let report = enrich(std::path::Path::new("/definitely/not/here"), &mut nodes);
+    let report = enrich(
+        &SourceRoots::single(std::path::Path::new("/definitely/not/here")),
+        &mut nodes,
+    );
     assert_eq!(report.unmatched.len(), 1);
     assert!(matches!(
         report.unmatched[0].reason,
@@ -179,7 +183,7 @@ fn files_over_the_limit_are_skipped() {
     let big = vec![b' '; usize::try_from(MAX_FILE_BYTES).unwrap() + 1];
     fs::write(dir.path().join("big.rs"), big).unwrap();
     let mut nodes = vec![node("b", "big.rs", Some("big.rs"), Some(1))];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(report.unmatched[0].reason, UnmatchedReason::TooLarge);
 }
 
@@ -196,7 +200,7 @@ fn loose_rules_are_used_and_counted() {
         // Neither the name nor the line: unmatched.
         node("none", "nothing", Some("a.rs"), Some(4)),
     ];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(nodes[0].kind, NodeKind::Function);
     assert_eq!(nodes[0].span.map(|s| s.start), Some(12));
     assert_eq!(nodes[1].kind, NodeKind::Struct);
@@ -217,7 +221,7 @@ fn repeated_names_without_a_line_are_ambiguous() {
         node("go", ".go()", Some("a.rs"), None),
         node("go2", ".go()", Some("a.rs"), Some(2)),
     ];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(report.unmatched.len(), 1);
     assert_eq!(report.unmatched[0].reason, UnmatchedReason::Ambiguous(2));
     assert_eq!(nodes[1].kind, NodeKind::Method);
@@ -234,7 +238,7 @@ fn content_hash_follows_the_span_text_only() {
             node("a", "a()", Some("x.rs"), Some(1)),
             node("b", "b()", Some("x.rs"), Some(5)),
         ];
-        enrich(dir.path(), &mut nodes);
+        enrich(&SourceRoots::single(dir.path()), &mut nodes);
         (
             nodes[0].content_hash.clone().unwrap(),
             nodes[1].content_hash.clone().unwrap(),
@@ -256,13 +260,13 @@ fn the_cache_reparses_only_changed_files_and_forgets_old_entries() {
         ]
     };
     let enricher = Enricher::new();
-    let r = enricher.enrich(dir.path(), &mut nodes());
+    let r = enricher.enrich(&SourceRoots::single(dir.path()), &mut nodes());
     assert_eq!((r.files_parsed, r.files_cached), (2, 0));
     fs::write(dir.path().join("b.rs"), "fn b() { 1; }\n").unwrap();
-    let r = enricher.enrich(dir.path(), &mut nodes());
+    let r = enricher.enrich(&SourceRoots::single(dir.path()), &mut nodes());
     assert_eq!((r.files_parsed, r.files_cached), (1, 1));
     fs::write(dir.path().join("b.rs"), "fn b() {}\n").unwrap();
-    let r = enricher.enrich(dir.path(), &mut nodes());
+    let r = enricher.enrich(&SourceRoots::single(dir.path()), &mut nodes());
     assert_eq!(
         (r.files_parsed, r.files_cached),
         (1, 1),
@@ -278,7 +282,7 @@ fn a_label_for_a_type_never_lands_on_an_unrelated_item() {
         "impl Foo {\n    fn a() {}\n}\n\nfn bar() {}\n\nimpl Foo {\n    fn b() {}\n}\n",
     )]);
     let mut nodes = vec![node("foo", "Foo", Some("a.rs"), Some(5))];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(nodes[0].kind, NodeKind::Impl);
     assert_eq!(nodes[0].span.map(|s| s.start), Some(7));
     assert_eq!(report.rules.get(&MatchRule::NameNearest), Some(&1));
@@ -295,7 +299,7 @@ fn impl_labels_match_only_impl_blocks() {
         node("d", "MemoryStore", Some("a.rs"), None),
         node("e", "MemoryStore", Some("a.rs"), Some(4)),
     ];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert!(report.unmatched.is_empty(), "{:?}", report.unmatched);
     let sig = |i: usize| nodes[i].signature.clone().unwrap();
     assert_eq!(sig(0), "impl Store for MemoryStore");
@@ -316,7 +320,7 @@ fn a_trailing_comment_does_not_join_the_next_item() {
         node("foo", "Foo", Some("a.rs"), Some(1)),
         node("x", "x_renamed", Some("a.rs"), Some(5)),
     ];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(nodes[0].kind, NodeKind::Struct);
     assert_eq!(nodes[1].signature.as_deref(), Some("fn x()"));
     assert_eq!(report.rules.get(&MatchRule::LineOnly), Some(&1));
@@ -329,7 +333,7 @@ fn generic_qualified_labels_match_by_name() {
         "struct NoteService<S>(S);\nimpl<S> NoteService<S> {\n    fn create(&self) {}\n}\n",
     )]);
     let mut nodes = vec![node("c", "NoteService<S>::create", Some("a.rs"), Some(1))];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(nodes[0].kind, NodeKind::Method);
     assert_eq!(report.rules.get(&MatchRule::NameOnly), Some(&1));
 }
@@ -339,10 +343,10 @@ fn a_node_that_stops_matching_is_reset() {
     let dir = repo(&[("a.rs", "/// Doc.\nfn a() {}\n")]);
     let mut nodes = vec![node("a", "a()", Some("a.rs"), Some(2))];
     let enricher = Enricher::new();
-    enricher.enrich(dir.path(), &mut nodes);
+    enricher.enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(nodes[0].kind, NodeKind::Function);
     fs::remove_file(dir.path().join("a.rs")).unwrap();
-    let report = enricher.enrich(dir.path(), &mut nodes);
+    let report = enricher.enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(report.unmatched[0].reason, UnmatchedReason::Missing);
     let n = &nodes[0];
     assert_eq!(n.kind, NodeKind::Unknown);
@@ -365,7 +369,7 @@ fn counts_do_not_depend_on_scheduling() {
             .iter()
             .map(|(p, _)| node(p, "a()", Some(p), Some(1)))
             .collect();
-        let report = enrich(dir.path(), &mut nodes);
+        let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
         assert_eq!((report.files_parsed, report.files_cached), (1, 63));
     }
 }
@@ -377,7 +381,7 @@ fn dot_slash_paths_are_inside_the_repository() {
         node("f", "./a.rs", Some("./a.rs"), Some(1)),
         node("a", "a()", Some("./a.rs"), Some(1)),
     ];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert_eq!(report.matched, 2, "{:?}", report.unmatched);
     assert_eq!(nodes[0].kind, NodeKind::File);
 }
@@ -394,7 +398,7 @@ fn special_files_are_not_opened() {
         return;
     }
     let mut nodes = vec![node("g", "gen.rs", Some("gen.rs"), Some(1))];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert!(matches!(
         report.unmatched[0].reason,
         UnmatchedReason::Unreadable(_)
@@ -413,7 +417,7 @@ fn enum_variants_lose_ties_to_the_enum_and_to_types_of_the_same_name() {
         node("circle", "Circle", Some("src/a.rs"), None),
         node("variant", "Circle", Some("src/a.rs"), Some(4)),
     ];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert!(report.unmatched.is_empty(), "{:#?}", report.unmatched);
     let kinds: Vec<_> = nodes.iter().map(|n| n.kind).collect();
     assert_eq!(
@@ -443,7 +447,7 @@ fn nested_files_labelled_with_a_path_suffix_are_files() {
         node("decoy", "ad/mod.rs", Some("g/src/load/mod.rs"), Some(3)),
         node("doc", "plan/PLAN.md", Some("docs/plan/PLAN.md"), Some(1)),
     ];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     let kinds: Vec<_> = nodes.iter().map(|n| n.kind).collect();
     assert_eq!(
         kinds,
@@ -462,7 +466,7 @@ fn nested_files_labelled_with_a_path_suffix_are_files() {
 fn line_only_fallback_prefers_the_enum_to_its_variants() {
     let dir = repo(&[("src/a.rs", "pub enum Foo { A, B }\n")]);
     let mut nodes = vec![node("x", "Unrelated", Some("src/a.rs"), Some(1))];
-    let report = enrich(dir.path(), &mut nodes);
+    let report = enrich(&SourceRoots::single(dir.path()), &mut nodes);
     assert!(report.unmatched.is_empty(), "{:#?}", report.unmatched);
     assert_eq!(nodes[0].kind, NodeKind::Enum);
     assert_eq!(report.rules.get(&MatchRule::LineOnly), Some(&1));

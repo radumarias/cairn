@@ -34,9 +34,10 @@
 //! order.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
 
 use cairn_core::{Complexity, Edge, Node, NodeId, NodeKind};
+
+use crate::{Roots, SourceRoots};
 
 /// Lines at which a node starts to earn a point.
 pub const LINES_MID: u32 = 20;
@@ -175,9 +176,13 @@ pub fn rolls_up(node: &Node) -> bool {
 /// with no grade source (external, no file, an unreadable file for a function)
 /// is left as it is, except that a previous grade is cleared, so stale data
 /// never survives. Never fails; a file that cannot be read counts 0 branches.
-pub fn grade_nodes<'a>(repo: &Path, nodes: &mut [Node], edges: impl IntoIterator<Item = &'a Edge>) {
+pub fn grade_nodes<'a>(
+    roots: &SourceRoots,
+    nodes: &mut [Node],
+    edges: impl IntoIterator<Item = &'a Edge>,
+) {
     let links = Links::new(edges);
-    let root = repo.canonicalize();
+    let root = Roots::new(roots);
     let mut by_file: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, n) in nodes.iter_mut().enumerate() {
         n.complexity = None;

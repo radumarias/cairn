@@ -21,6 +21,7 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use cairn_core::{Edge, Error, Node, NodeId, Path, PathId, Step, StepId};
+use cairn_graph::load::SourceRoots;
 use cairn_paths::checkpoints::{Generator, Options, grade};
 use cairn_paths::generators::Curriculum;
 use cairn_paths::plans::{Composer, MAX_DIR_ENTRIES, MAX_PLAN_BYTES, MAX_PLAN_FILES, read_plans};
@@ -80,7 +81,7 @@ fn curriculum<'a>(
 ) -> Curriculum<'a> {
     Curriculum::new(snap.graph(), snap.hierarchy(), snap.areas())
         .with_nodes(lookup)
-        .with_repo(root)
+        .with_repo(&SourceRoots::single(root))
 }
 
 fn attach_checkpoints(snap: &Snapshot, paths: &mut [Path]) {
