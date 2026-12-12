@@ -153,3 +153,18 @@ fn the_repository_in_an_include_follows_the_rule_for_a_name() {
         );
     }
 }
+
+#[test]
+fn a_qualified_deep_dive_in_one_repository_is_missing() {
+    let fx = crate::plans::tests::Fx::load("rust-notes");
+    let text = "format = 1\ntitle = \"T\"\n[[step]]\ninclude = \"core/area-deep-dive\"\nfile = \"src/store.rs\"\n";
+    let plan = fx.compose("t", text);
+    assert!(plan.path.steps.is_empty());
+    assert_eq!(
+        problems(&plan),
+        [(
+            PlanProblemKind::TargetMissing,
+            "`src/store.rs`: this is one repository, not a system"
+        )]
+    );
+}

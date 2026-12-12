@@ -200,8 +200,12 @@ fn template(name: &str, generated: &[String]) -> String {
     // In a system a repository's path is `<repo>/<generator>`, which an
     // `include` names as it is.
     for generator in [ORIENTATION_ID, CORE_ABSTRACTIONS_ID, FOLLOW_REQUEST_ID] {
+        // The system's Orientation tours every repository, so a repository's
+        // own is left out.
         for id in generated.iter().filter(|g| {
-            *g == generator || g.strip_suffix(generator).is_some_and(|r| r.ends_with('/'))
+            *g == generator
+                || (generator != ORIENTATION_ID
+                    && g.strip_suffix(generator).is_some_and(|r| r.ends_with('/')))
         }) {
             let _ = write!(s, "[[step]]\ninclude = \"{id}\"\n\n");
         }
@@ -754,9 +758,10 @@ mod tests {
                 "cli/area-deep-dive/a",
             ]),
         );
-        for id in ["orientation", "core/orientation", "core/follow-request"] {
+        for id in ["orientation", "core/follow-request"] {
             assert!(system.contains(&format!("include = \"{id}\"\n")), "{id}");
         }
+        assert!(!system.contains("core/orientation"));
         assert!(!system.contains("cli/area-deep-dive/a\"\n\n"));
     }
 }

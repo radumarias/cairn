@@ -456,14 +456,14 @@ impl<'c, 'a> Composer<'c, 'a> {
         // In a system the deep dive is named after the area's repository,
         // and a plan that names another one has the wrong file.
         let repo = area.and_then(|a| self.c.repo_name(self.c.areas().repo_of(&a.id)));
-        if let (Some(want), Some(have)) = (&inc.repo, repo)
-            && want != have
+        if let Some(want) = &inc.repo
+            && repo != Some(want.as_str())
         {
-            b.missing(
-                None,
-                format!("`{}` lies in `{have}`, not in `{want}`", file.text),
-                at(file.line),
-            );
+            let message = match repo {
+                Some(have) => format!("`{}` lies in `{have}`, not in `{want}`", file.text),
+                None => format!("`{}`: this is one repository, not a system", file.text),
+            };
+            b.missing(None, message, at(file.line));
             return None;
         }
         match area {

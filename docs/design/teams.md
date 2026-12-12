@@ -213,7 +213,7 @@ over all of them is `orientation`. A plan names them so:
   `include` is a `target_missing` problem ("this is one repository, not a
   system").
 - `cairn plan new` writes an `include` for each Orientation, Core abstractions
-  and Follow a request path, qualified as the system names it.
+  and Follow a request path, qualified as the system names it (a repository's own Orientation is left out: the system's covers it).
 
 The format version stays `1`: a file that was valid is read as before.
 
