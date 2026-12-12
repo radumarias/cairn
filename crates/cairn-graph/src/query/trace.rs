@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 
-use cairn_core::NodeId;
+use cairn_core::{NodeId, NodeKind};
 use cairn_core::api::Trace;
 use petgraph::Direction::{Incoming, Outgoing};
 use petgraph::graph::{EdgeIndex, NodeIndex};
@@ -14,17 +14,27 @@ use crate::load::Graph;
 /// source to target only; otherwise they may also be walked backwards, and an
 /// edge in the result can point against the direction of travel.
 ///
+/// In a system the chain never passes through an external node: graphify
+/// keeps one stub for a name (`fmt`, `super`) that every repository imports,
+/// and two unrelated repositories would be two hops apart through it. The
+/// stub may still be either end. With one repository it may pass through.
+///
 /// No connection gives empty `nodes` and `edges`; `from == to` gives that one
 /// node. `None` when either node is unknown.
 pub fn trace(g: &Graph, from: &NodeId, to: &NodeId, directed: bool) -> Option<Trace> {
     let s = g.index_of(from)?;
     let t = g.index_of(to)?;
     let pg = g.graph();
+    // Only the nodes of a system have a repository.
+    let system = g.nodes().any(|n| g.repo_of(&n.id).is_some());
     let mut prev: HashMap<NodeIndex, (NodeIndex, EdgeIndex)> = HashMap::new();
     let mut queue = VecDeque::from([s]);
     'search: while let Some(u) = queue.pop_front() {
         if u == t {
             break;
+        }
+        if system && u != s && pg[u].kind == NodeKind::External {
+            continue;
         }
         let mut steps: Vec<(EdgeIndex, NodeIndex)> = pg
             .edges_directed(u, Outgoing)

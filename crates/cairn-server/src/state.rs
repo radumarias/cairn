@@ -52,8 +52,8 @@ impl Snapshot {
         // pointed at the in-repo symbol, then the calls graphify misses,
         // inferred from the enriched nodes.
         let mut graph = graph;
-        graph.resolve_crate_imports();
         let roots = SourceRoots::single(repo_root);
+        graph.resolve_crate_imports(&roots);
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
         cairn_enrich::enrich(&roots, &mut nodes);
         graph.add_inferred_edges(cairn_enrich::calls::infer(&roots, &nodes, graph.edges()));

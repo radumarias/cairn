@@ -30,7 +30,7 @@ fn fixture() -> &'static Fixture {
         let dir =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/graphs/rust-notes/0.9.128");
         let mut graph = load_graph(&dir).unwrap();
-        graph.resolve_crate_imports();
+        graph.resolve_crate_imports(&SourceRoots::single(repo()));
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
         cairn_enrich::enrich(&SourceRoots::single(repo()), &mut nodes);
         graph.add_inferred_edges(cairn_enrich::calls::infer(

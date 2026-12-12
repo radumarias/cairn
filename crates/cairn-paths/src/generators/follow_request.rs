@@ -822,7 +822,7 @@ mod tests {
     /// makes it, and its enriched nodes.
     fn augmented(tree: &str, g: Graph) -> (Graph, HashMap<NodeId, Node>) {
         let mut g = g;
-        g.resolve_crate_imports();
+        g.resolve_crate_imports(&cairn_graph::load::SourceRoots::single(repo(tree)));
         let mut nodes: Vec<Node> = g.nodes().cloned().collect();
         cairn_enrich::enrich(
             &cairn_graph::load::SourceRoots::single(repo(tree)),

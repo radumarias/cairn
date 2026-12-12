@@ -598,7 +598,7 @@ fn crate_name_imports_resolve_on_rust_notes() {
     let before = (g.node_count(), g.edge_count());
     assert!(g.node(&NodeId::new("handle_request")).is_some());
 
-    let r = g.resolve_crate_imports();
+    let r = g.resolve_crate_imports(&SourceRoots::single("."));
     assert_eq!(
         r,
         ImportResolution {
@@ -657,7 +657,7 @@ fn crate_name_imports_resolve_on_rust_notes() {
     );
 
     assert_eq!(
-        g.resolve_crate_imports(),
+        g.resolve_crate_imports(&SourceRoots::single(".")),
         ImportResolution::default(),
         "idempotent"
     );
@@ -690,7 +690,7 @@ fn crate_imports_resolve_to_mod_rs_modules_and_lib() {
         {"source": "bin", "target": "dial", "relation": "calls"}
     ]});
     let mut g = load(&doc).unwrap();
-    let r = g.resolve_crate_imports();
+    let r = g.resolve_crate_imports(&SourceRoots::single("."));
     // `dial` keeps a `calls` edge that is not an import, so it stays.
     assert_eq!(
         r,
@@ -725,7 +725,7 @@ fn ambiguous_or_unlisted_crate_imports_stay() {
          "_rust_use_module_path": {"root": "app", "segments": "app::m::gone"}}
     ]});
     let mut g = load(&doc).unwrap();
-    assert_eq!(g.resolve_crate_imports(), ImportResolution::default());
+    assert_eq!(g.resolve_crate_imports(&SourceRoots::single(".")), ImportResolution::default());
     assert_eq!(g.node_count(), 7);
 }
 
@@ -767,7 +767,7 @@ fn a_crate_import_of_a_generic_type_resolves_to_the_type() {
     ]});
     let mut g = load(&doc).unwrap();
     assert_eq!(
-        g.resolve_crate_imports(),
+        g.resolve_crate_imports(&SourceRoots::single(".")),
         ImportResolution {
             edges: 1,
             stubs_removed: 1
