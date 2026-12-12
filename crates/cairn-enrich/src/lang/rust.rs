@@ -112,6 +112,13 @@ pub enum Receiver {
     /// `serve::run()` after `use crate::commands::serve`). It may start with
     /// `crate`, `self`, `super` or a crate's name.
     Module(Vec<String>),
+    /// A plain call `f()` of a function that a `use` of the file binds from a
+    /// crate by its name (`use notes_core::create_note;`): the path before
+    /// the function, as the `use` writes it (`[notes_core]`). The call's name
+    /// is the function's own, under an `as` too. graphify links a plain call
+    /// to a function of its own scan, so this only matters for a function of
+    /// another repository.
+    Imported(Vec<String>),
     /// A type named through a path into `std`, `core` or `alloc`.
     External,
     /// Not worked out from the file.
@@ -418,12 +425,33 @@ impl Cx<'_, '_> {
                     .or_else(|| module_receiver(path, self.scope, self.uses, self.src))?;
                 (name, receiver)
             }
+            "identifier" => return self.imported_call(f),
             _ => return None,
         };
         Some(CallSite {
             line: line(name.start_position().row + self.row_offset),
             name: text(name, self.src).to_owned(),
             receiver,
+        })
+    }
+
+    /// A plain call `f()` whose `f` a `use` binds from a crate by its name,
+    /// and no parameter or `let` of the function shadows.
+    fn imported_call(&self, f: SyntaxNode<'_>) -> Option<CallSite> {
+        let written = text(f, self.src);
+        if self.scope.vars.contains_key(written) {
+            return None;
+        }
+        let path = self.uses.get(written)?;
+        let (name, module) = path.split_last()?;
+        let root = module.first()?;
+        if matches!(root.as_str(), "crate" | "self" | "super") {
+            return None;
+        }
+        Some(CallSite {
+            line: line(f.start_position().row + self.row_offset),
+            name: name.clone(),
+            receiver: Receiver::Imported(module.to_vec()),
         })
     }
 
@@ -2094,6 +2122,50 @@ fn f<T: Tr>() {
                 "{other}: {got:#?}"
             );
         }
+    }
+
+    #[test]
+    fn a_plain_call_of_a_function_imported_from_a_crate_is_a_site() {
+        let src = "\
+use notes_core::create_note;
+use notes_core::store::open as open_store;
+use crate::util::helper;
+use super::up;
+use std::process::exit;
+fn f(shadow: u8) {
+    create_note();
+    open_store();
+    helper();
+    up();
+    exit();
+    local();
+}
+fn g() {
+    let create_note = |x: u8| x;
+    create_note(1);
+}
+";
+        let got = sites(src);
+        let imported = |p: &[&str]| Receiver::Imported(p.iter().map(|s| (*s).to_owned()).collect());
+        assert!(
+            got.contains(&(7, "create_note".to_owned(), imported(&["notes_core"]))),
+            "{got:#?}"
+        );
+        // An `as` keeps the function's own name.
+        assert!(
+            got.contains(&(8, "open".to_owned(), imported(&["notes_core", "store"]))),
+            "{got:#?}"
+        );
+        // `crate`, `super`, std, an unbound name and a shadowing `let` are
+        // not: graphify links those plain calls itself, or they are no
+        // function of another crate.
+        assert_eq!(
+            got.iter()
+                .filter(|(_, _, r)| matches!(r, Receiver::Imported(_)))
+                .count(),
+            2,
+            "{got:#?}"
+        );
     }
 
     /// In an inline module, `super` leads back to the file's module, also in

@@ -725,7 +725,10 @@ fn ambiguous_or_unlisted_crate_imports_stay() {
          "_rust_use_module_path": {"root": "app", "segments": "app::m::gone"}}
     ]});
     let mut g = load(&doc).unwrap();
-    assert_eq!(g.resolve_crate_imports(&SourceRoots::single(".")), ImportResolution::default());
+    assert_eq!(
+        g.resolve_crate_imports(&SourceRoots::single(".")),
+        ImportResolution::default()
+    );
     assert_eq!(g.node_count(), 7);
 }
 

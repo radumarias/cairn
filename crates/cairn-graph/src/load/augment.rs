@@ -200,9 +200,15 @@ impl Graph {
                 .file
                 .as_deref()
                 .and_then(|f| package_of(&packages, repo, f));
-            if let Some(m) =
-                self.resolve_across(repo, importer, root, rest, &packages, &by_file, &mut manifests)
-            {
+            if let Some(m) = self.resolve_across(
+                repo,
+                importer,
+                root,
+                rest,
+                &packages,
+                &by_file,
+                &mut manifests,
+            ) {
                 moves.insert(e.id(), m);
             }
         }
@@ -262,7 +268,10 @@ impl Graph {
         let (score, how) = if declared.is_some() {
             (SCORE_DECLARED, "through a declared dependency")
         } else {
-            (SCORE_PATH_ONLY, "on its path alone, with no declared dependency")
+            (
+                SCORE_PATH_ONLY,
+                "on its path alone, with no declared dependency",
+            )
         };
         Some(Move {
             target: node,
@@ -294,9 +303,10 @@ impl Graph {
                 let Some(target) = only_other(packages, repo, name) else {
                     continue;
                 };
-                let (Some(there), source) = (target.repo.as_deref(), &self.graph[p.node]) else {
+                let Some(there) = target.repo.as_deref() else {
                     continue;
                 };
+                let source = &self.graph[p.node];
                 let file = source.file.clone();
                 out.push(Edge {
                     source: source.id.clone(),
@@ -380,7 +390,11 @@ impl Graph {
             let n = &self.graph[i];
             !is_file_node(n) && symbol_name(&n.label) == *name
         };
-        let mut symbols: Vec<NodeIndex> = in_module.iter().copied().filter(|&i| is_symbol(i)).collect();
+        let mut symbols: Vec<NodeIndex> = in_module
+            .iter()
+            .copied()
+            .filter(|&i| is_symbol(i))
+            .collect();
         if symbols.is_empty() && reexports {
             symbols = in_module
                 .iter()
@@ -389,7 +403,10 @@ impl Graph {
                 .map(|e| e.target())
                 .filter(|&t| {
                     !self.is_external(t)
-                        && self.graph[t].file.as_deref().is_some_and(|f| f.starts_with(dir))
+                        && self.graph[t]
+                            .file
+                            .as_deref()
+                            .is_some_and(|f| f.starts_with(dir))
                         && is_symbol(t)
                 })
                 .collect::<BTreeSet<_>>()

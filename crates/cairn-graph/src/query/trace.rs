@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
-use cairn_core::{NodeId, NodeKind};
 use cairn_core::api::Trace;
+use cairn_core::{NodeId, NodeKind};
 use petgraph::Direction::{Incoming, Outgoing};
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::visit::EdgeRef;
