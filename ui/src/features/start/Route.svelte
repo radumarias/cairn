@@ -83,6 +83,20 @@
           {/if}
         </section>
       {/each}
+      <h4>Top hubs</h4>
+      {@const hubs = pick(r, r.hubs)}
+      {#if hubs.length}
+        <ul class="symbols">
+          {#each hubs as n (n.id)}
+            <li>
+              <a href={nodeHref(n.id)}>{n.label}</a>
+              <span class="muted">{n.kind} in {n.file}</span>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="muted">None found.</p>
+      {/if}
     {:else}
       <h4>Areas</h4>
       {#if r.areas.length}

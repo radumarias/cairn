@@ -29,6 +29,17 @@
     return v.children.map((item) => ({ item, kind: item.node ? (kinds.get(item.node) ?? null) : null }));
   }
 
+  /** The root's only package, opened in its place; the view itself otherwise. */
+  async function loneIn(top: View): Promise<View> {
+    const only = top.children.length === 1 ? top.children[0]! : null;
+    return only && only.level === "package" ? data.hierarchy(only.id) : top;
+  }
+
+  /** The root of the breadcrumb is a system: its first step below it is a repository. */
+  const inSystem = $derived(ws.trail[0]?.level === "system");
+  /** The step stands for everything: the system, or the only repository. */
+  const isTop = (c: Crumb | null) => c !== null && (c.level === "system" || (c.level === "repo" && !inSystem));
+
   /** The rows at the top of the tree for a scope; the repository root skips a lone package. */
   async function rootsFor(scope: Crumb | null): Promise<Row[]> {
     // In a system the repositories are the top folders; one repository opens like a lone package.
@@ -48,17 +59,6 @@
     }
     return rowsOf(await data.hierarchy(scope.id));
   }
-
-  /** The root's only package, opened in its place; the view itself otherwise. */
-  async function loneIn(top: View): Promise<View> {
-    const only = top.children.length === 1 ? top.children[0]! : null;
-    return only && only.level === "package" ? data.hierarchy(only.id) : top;
-  }
-
-  /** The root of the breadcrumb is a system: its first step below it is a repository. */
-  const inSystem = $derived(ws.trail[0]?.level === "system");
-  /** The step stands for everything: the system, or the only repository. */
-  const isTop = (c: Crumb | null) => c !== null && (c.level === "system" || (c.level === "repo" && !inSystem));
 
   /** The container the tree starts from: the scope, or the folder around a file, so its neighbours show. */
   const container = $derived.by(() => {

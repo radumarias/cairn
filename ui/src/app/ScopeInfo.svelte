@@ -22,17 +22,18 @@
   const area = $derived(scope?.level === "area" ? (repo?.areas.find((a) => a.id === scope!.id) ?? null) : null);
   // A repository of a system: its links to the others come from the links of the root.
   const entry = $derived(scope?.level === "repo" ? repoOfItem(repo?.repos, scope.id) : null);
-  let rootLinks = $state<Schemas["Link"][]>([]);
+  let rootLinks = $state<Schemas["Link"][] | null>(null);
   $effect(() => {
     if (!entry) return;
     let live = true;
+    rootLinks = null;
     data.hierarchy().then(
       (v) => live && (rootLinks = v.links),
-      () => {},
+      () => live && (rootLinks = []),
     );
     return () => (live = false);
   });
-  const links = $derived(entry ? repoLinks(entry.item, rootLinks) : null);
+  const links = $derived(entry && rootLinks ? repoLinks(entry.item, rootLinks) : null);
   const intro = $derived(entry?.readme ? firstParagraph(entry.readme) : "");
   const repoName = (item: string) => repo?.repos.find((r) => r.item === item)?.name ?? item;
   const label = (id: string) => repo?.nodes.find((n) => n.id === id)?.label ?? id;
@@ -53,6 +54,10 @@
         {/each}
       </ul>
     {/if}
+  {:else if entry && !links}
+    <p class="eyebrow">Repository</p>
+    <h2>{entry.name}</h2>
+    <p class="muted" role="status">Loading...</p>
   {:else if entry && links}
     <p class="eyebrow">Repository</p>
     <h2>{entry.name}</h2>

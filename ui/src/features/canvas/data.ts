@@ -111,6 +111,8 @@ export class CanvasData {
       if (scope.level === "repo") {
         const entry = repoOfItem(repo.repos, scope.id);
         if (!entry) throw new Error(`There is no repository ${scope.label} in this system any more.`);
+        // No areas (a tiny repository): its hierarchy instead.
+        if (!entry.areas.length) return this.items(await this.hierarchy(entry.item), entry.name, opts);
         return this.areas(repo, entry);
       }
     } else if (!scope || scope.level === "repo") {

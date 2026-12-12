@@ -156,6 +156,15 @@ describe("CanvasData in a system", () => {
     expect(lv.crosses).toBeUndefined();
   });
 
+  it("opens a repository with no areas as its hierarchy", async () => {
+    const api = systemApi();
+    const repo = await api.repo();
+    repo.repos = repo.repos.map((r) => (r.name === "cli" ? { ...r, areas: [] } : r));
+    const lv = await new CanvasData({ repo: async () => repo, hierarchy: api.hierarchy }).level({ id: "repo:cli", level: "repo", label: "cli", node: null });
+    expect(lv.key).toBe("repo:cli");
+    expect(lv.noun).toBe("items");
+  });
+
   it("builds the trail down to a repository and to an area", async () => {
     const data = new CanvasData(systemApi());
     expect((await data.trailTo("repo:cli"))!.map((c) => [c.level, c.label])).toEqual([

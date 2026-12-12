@@ -114,4 +114,5 @@ it("in a system lists each repository with its README opening and entry points",
   const cli = screen.getByRole("region", { name: "Repository cli" });
   expect(within(cli).getByRole("link", { name: "main()" })).toHaveAttribute("href", "#/node?id=cli%3A%3Asrc_main_main");
   expect(screen.queryByRole("heading", { name: "Areas" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Top hubs" })).toBeInTheDocument();
 });

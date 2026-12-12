@@ -27,11 +27,11 @@ const root = crumbs(["system", "system", "notes"]);
 it("shows a repository's README opening, entry points and its links to the others", async () => {
   const ws = new Workspace({ view: "explore", trail: [...root, ...crumbs(["repo", "repo:core", "core"])] });
   render(Harness, { ws, data, part: "info" });
-  expect(await screen.findByRole("heading", { name: "core" })).toBeInTheDocument();
+  // core is used by cli: 2 calls + 1 crate_depends_on + 3 imports_from.
+  const used = (await screen.findByRole("heading", { name: "Used by" })).nextElementSibling as HTMLElement;
+  expect(screen.getByRole("heading", { name: "core" })).toBeInTheDocument();
   expect(screen.getByText(/notes-core is the core of the notes system/)).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Entry points" })).toBeInTheDocument();
-  // core is used by cli: 2 calls + 1 crate_depends_on + 3 imports_from.
-  const used = screen.getByRole("heading", { name: "Used by" }).nextElementSibling as HTMLElement;
   expect(await within(used).findByText("cli")).toBeInTheDocument();
   expect(used.textContent).toContain("6");
   expect(within(screen.getByRole("heading", { name: "Depends on" }).nextElementSibling as HTMLElement).queryByText("cli")).toBeNull();
