@@ -65,7 +65,9 @@ fn sign_in_command(id: &str) -> Option<&'static str> {
     match id {
         "claude-code" => Some("claude auth login"),
         "codex" => Some("codex login"),
-        "gemini" => Some("gemini"),
+        // The Antigravity CLI: signing in is running `agy` once, interactively.
+        "gemini" => Some("agy"),
+        // Ollama has no account.
         _ => None,
     }
 }
@@ -324,5 +326,18 @@ mod tests {
         record_ready(root, false);
         assert!(!agent_ready_cached(root));
         assert!(last_ready(root).is_some_and(|(at, _)| at.elapsed() < DETECTION_TTL));
+    }
+
+    #[test]
+    fn each_provider_names_the_command_its_cli_documents() {
+        assert_eq!(
+            super::sign_in_command("claude-code"),
+            Some("claude auth login")
+        );
+        assert_eq!(super::sign_in_command("codex"), Some("codex login"));
+        // The gemini provider is the Antigravity CLI, whose binary is `agy`.
+        assert_eq!(super::sign_in_command("gemini"), Some("agy"));
+        // Ollama has no account to sign in to.
+        assert_eq!(super::sign_in_command("ollama"), None);
     }
 }
