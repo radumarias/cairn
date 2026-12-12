@@ -20,7 +20,8 @@ use cairn_core::{Error, Result};
 use proc::RunError;
 
 pub use merge::{
-    Member, MemberGraph, Merged, System, is_member_name, merge_system, refresh_member,
+    Member, MemberGraph, MergeState, Merged, System, is_member_name, merge_state, merge_system,
+    refresh_member,
 };
 pub use run::{DEFAULT_TIMEOUT, GraphOutcome, ensure_graph, extract, update};
 

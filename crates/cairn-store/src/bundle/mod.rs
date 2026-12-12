@@ -217,13 +217,12 @@ fn has_email(s: &str) -> bool {
 type GroupKey = (String, String, String, String, String, String, String);
 
 /// Exports the narrations of `store` into `dir` as [`NARRATIONS_FILE`]: per
-/// key, the narration written last (the others are stale history). `repo_root`
-/// is the checkout's absolute path, refused wherever it appears.
-pub fn export(
-    store: &Store,
-    dir: &Path,
-    repo_root: Option<&Path>,
-) -> Result<Exported, BundleError> {
+/// key, the narration written last (the others are stale history). `roots` are
+/// the absolute paths of every directory analysed (the checkout, or each
+/// repository of a system), refused wherever they appear. Narrations that name
+/// one are left out before the newest few per key are chosen, so the newest
+/// valid one is kept.
+pub fn export(store: &Store, dir: &Path, roots: &[&Path]) -> Result<Exported, BundleError> {
     let rows: Vec<(Entry, i64)> = {
         let conn = store.conn();
         let mut stmt = conn.prepare(
@@ -265,7 +264,10 @@ pub fn export(
         .filter(|(e, _)| e.content_hash == LATEST_MARKER)
         .map(|(e, _)| (group(e), e.text.clone()))
         .collect();
-    let root = repo_root.map(|p| p.to_string_lossy().into_owned());
+    let roots: Vec<String> = roots
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
     let mut out = Exported::default();
     let mut by_key: HashMap<GroupKey, Vec<(Entry, i64)>> = HashMap::new();
     for (mut e, touched) in rows {
@@ -283,7 +285,7 @@ pub fn export(
             e.language,
             e.text
         );
-        if looks_private(&whole, root.as_deref()) {
+        if looks_private(&whole, None) || roots.iter().any(|r| looks_private(&whole, Some(r))) {
             out.skipped += 1;
             continue;
         }
