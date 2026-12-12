@@ -132,7 +132,15 @@ fn exchange(
     .map_err(classify)?;
     let status = resp.status().as_u16();
     let text = resp.body_mut().read_to_string().map_err(classify)?;
-    let value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(_) if status == 200 => {
+            return Err(HttpError::Other(
+                "the server did not answer like Ollama (not JSON)".into(),
+            ));
+        }
+        Err(_) => Value::Null,
+    };
     Ok((status, value))
 }
 
@@ -214,6 +222,8 @@ impl Provider for Ollama {
                     d(Status::Error).with_detail(format!("Ollama on {addr} did not answer"))
                 }
                 Ok(Err(HttpError::Other(m))) => d(Status::Error).with_detail(m),
+                Ok(Ok((200, v))) if !v["models"].is_array() => d(Status::Error)
+                    .with_detail("the server did not answer like Ollama (no model list)"),
                 Ok(Ok((200, v))) => {
                     let names = model_names(&v);
                     if names.is_empty() {
@@ -246,16 +256,23 @@ impl Provider for Ollama {
                 });
             }
             // Ollama cuts a prompt that exceeds `num_ctx` without an error, so
-            // ask for a window that holds it (about 3 bytes a token).
-            let num_ctx = (bytes / 3 + 2048).max(4096);
+            // ask for a window that holds it (about 3 bytes a token), in power-of-two steps so the model is
+            // not reloaded for every prompt length.
+            let num_ctx = (bytes / 3 + 2048).next_power_of_two().max(4096);
             if num_ctx > MAX_NUM_CTX {
                 return Err(AgentError::InputTooLarge {
                     provider: ID,
                     bytes,
-                    limit: (MAX_NUM_CTX - 2048) * 3,
+                    limit: MAX_NUM_CTX / 2 * 3,
                 });
             }
-            let _turn = GATE.lock().await;
+            let started = std::time::Instant::now();
+            let turn = tokio::time::timeout(req.timeout, GATE.lock())
+                .await
+                .map_err(|_| AgentError::Timeout {
+                    provider: ID,
+                    after: req.timeout,
+                })?;
             let io = |message: String| AgentError::Io {
                 provider: ID,
                 message,
@@ -303,11 +320,17 @@ impl Provider for Ollama {
                 "format": req.schema,
                 "options": {"num_ctx": num_ctx},
             });
-            let timeout = req.timeout;
-            let (code, v) = blocking(move || exchange(addr, "/api/chat", Some(&body), timeout))
-                .await
-                .map_err(io)?
-                .map_err(map)?;
+            let timeout = req.timeout.saturating_sub(started.elapsed());
+            // The gate stays held until the HTTP call really ends, even if
+            // this future is dropped.
+            let (code, v) = blocking(move || {
+                let r = exchange(addr, "/api/chat", Some(&body), timeout);
+                drop(turn);
+                r
+            })
+            .await
+            .map_err(io)?
+            .map_err(map)?;
             if code != 200 {
                 let message = v["error"]
                     .as_str()
@@ -321,6 +344,9 @@ impl Provider for Ollama {
             let content = v["message"]["content"]
                 .as_str()
                 .ok_or_else(|| bad("the reply has no message content"))?;
+            if v["done_reason"] == "length" {
+                return Err(bad("the answer was cut off at the model's length limit"));
+            }
             let output: Value =
                 serde_json::from_str(content).map_err(|_| bad("the reply is not JSON"))?;
             check_schema(&req.schema, &output)?;
