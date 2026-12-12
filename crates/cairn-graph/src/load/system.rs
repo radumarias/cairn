@@ -33,13 +33,22 @@ pub struct SystemMember {
 /// on the node (an edge takes its source node's repository, the target's when
 /// the source is external). Manifest keys are prefixed the same way. A
 /// manifest that cannot be read does not fail the load; the reasons are
-/// joined in `manifest_error`, and `manifest` holds the members that did load.
+/// joined in `manifest_error` (a member with none is named there), and `manifest`
+/// holds the members that did load.
 pub fn load_system_graph(merged_graph: &Path, members: &[SystemMember]) -> Result<Graph> {
     let bytes = fs::read(merged_graph)
         .map_err(|e| Error::InvalidGraph(format!("cannot read {}: {e}", merged_graph.display())))?;
     let doc: Value = serde_json::from_slice(&bytes)
         .map_err(|e| Error::InvalidGraph(format!("graph.json: {e}")))?;
     check_schema_version(doc.get("graph").and_then(|g| g.get("schema_version")))?;
+    for (i, m) in members.iter().enumerate() {
+        if members[..i].iter().any(|o| o.name == m.name) {
+            return Err(Error::InvalidGraph(format!(
+                "the member `{}` is named twice",
+                m.name
+            )));
+        }
+    }
     let roots: MemberRoots = members
         .iter()
         .map(|m| (m.name.clone(), roots_for(&m.out_dir)))
@@ -52,6 +61,7 @@ pub fn load_system_graph(merged_graph: &Path, members: &[SystemMember]) -> Resul
     for m in members {
         let path = m.out_dir.join("manifest.json");
         if !path.is_file() {
+            errors.push(format!("{}: no manifest.json", m.name));
             continue;
         }
         let read = fs::read(&path)

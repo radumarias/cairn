@@ -43,6 +43,8 @@ pub struct Graph {
     pub extra: Map<String, Value>,
     pub(super) node_extra: HashMap<NodeId, Map<String, Value>>,
     pub(super) edge_extra: HashMap<EdgeIndex, Map<String, Value>>,
+    /// Loaded from the merged graph of a system (see `load_system_graph`).
+    pub(super) is_system: bool,
     /// Node entries dropped because an earlier entry had the same id.
     pub duplicate_nodes: usize,
     /// Edges dropped because an endpoint is not a node of the graph.
@@ -121,8 +123,12 @@ impl Graph {
             let in_system = system.map(|m| {
                 // The call site is in the source's repository; an external
                 // source has none, so the target's is used.
-                let repo = repo_extra(node_extra.get(&NodeId::new(src.as_str())))
-                    .or_else(|| repo_extra(node_extra.get(&NodeId::new(tgt.as_str()))));
+                let repo_at = |i: NodeIndex, id: &str| {
+                    (graph[i].kind != NodeKind::External)
+                        .then(|| repo_extra(node_extra.get(&NodeId::new(id))))
+                        .flatten()
+                };
+                let repo = repo_at(s, &src).or_else(|| repo_at(t, &tgt));
                 (m, repo)
             });
             let (edge, extra) = convert_edge(e, src, tgt, roots, in_system);
@@ -149,6 +155,7 @@ impl Graph {
             extra,
             node_extra,
             edge_extra,
+            is_system: system.is_some(),
             duplicate_nodes,
             dangling_edges,
             invalid_edges,
@@ -158,7 +165,7 @@ impl Graph {
     /// The repository of a node of a system: its `repo` extra. `None` for an
     /// external node, an unknown id and every node of a single repository.
     pub fn repo_of(&self, id: &NodeId) -> Option<&str> {
-        if self.node(id)?.kind == NodeKind::External {
+        if !self.is_system || self.node(id)?.kind == NodeKind::External {
             return None;
         }
         repo_extra(self.node_extra.get(id))

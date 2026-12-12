@@ -219,3 +219,23 @@ fn system_roots_locate_by_member_name() {
     }
     assert_eq!(r.root_of("other"), None);
 }
+
+#[test]
+fn a_repeated_member_name_is_refused_and_a_missing_manifest_is_named() {
+    let dir = fixture("system-notes");
+    let m = |n: &str, d: &str| SystemMember {
+        name: n.into(),
+        out_dir: dir.join(d),
+    };
+    let merged = dir.join("merged-graph.json");
+    assert!(load_system_graph(&merged, &[m("core", "core"), m("core", "cli")]).is_err());
+    let g = load_system_graph(&merged, &[m("core", "core"), m("cli", "nowhere")]).unwrap();
+    assert!(
+        g.manifest
+            .as_ref()
+            .unwrap()
+            .hash("core/src/lib.rs")
+            .is_some()
+    );
+    assert!(g.manifest_error.as_deref().unwrap().starts_with("cli:"));
+}
