@@ -241,21 +241,15 @@ pub async fn bake(
         &name,
         readme.as_deref(),
     );
-    let (domains, domain_note) = match domain::ensure(
-        repo,
-        &input,
-        provider,
-        &BuildOptions {
-            repos: analysed.clone(),
-            ..BuildOptions::default()
-        },
-    )
-    .await
-    {
+    let options = BuildOptions {
+        repos: analysed.clone(),
+        ..BuildOptions::default()
+    };
+    let (domains, domain_note) = match domain::ensure(repo, &input, provider, &options).await {
         Ok(ensured) => {
             let kept = ensured.kept();
             let json = serde_json::to_string(kept).unwrap_or_default();
-            // Every member's directory, in a system, and this one.
+            // This directory and, in a system, every member's.
             if analysed
                 .iter()
                 .any(|d| bundle::looks_private(&json, d.to_str()))
