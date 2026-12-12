@@ -813,7 +813,18 @@ fn a_repository_name_is_one_plain_path_segment() {
     let spec = spec();
     let name_schema = &schemas(&spec)["RepoEntry"]["properties"]["name"];
     let admits = |name: &str| violations(&spec, name_schema, &json!(name), name).is_empty();
-    for good in ["core", "cli", "notes-core", "a", "v2.api", "x_y", "9lives"] {
+    for good in [
+        "core",
+        "cli",
+        "notes-core",
+        "a",
+        "v2.api",
+        "x_y",
+        "9lives",
+        "console",
+        "com10",
+        "nul-x",
+    ] {
         assert!(admits(good), "`{good}` is a repository name");
     }
     let too_long = "a".repeat(65);
@@ -829,8 +840,30 @@ fn a_repository_name_is_one_plain_path_segment() {
         ".x",
         "x.",
         "a b",
+        "con",
+        "nul.txt",
+        "com1",
+        "lpt9.x",
         too_long.as_str(),
     ] {
         assert!(!admits(bad), "`{bad}` is not a repository name");
     }
+}
+
+/// A repository entry says what belongs to the repository and nothing about
+/// where it is: a new field is a decision, not an accident (R2, R3).
+#[test]
+fn a_repository_entry_has_no_field_for_where_it_is() {
+    let spec = spec();
+    let fields: BTreeSet<&str> = schemas(&spec)["RepoEntry"]["properties"]
+        .as_object()
+        .expect("RepoEntry has properties")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        fields,
+        BTreeSet::from(["name", "item", "readme", "areas", "entry_points"]),
+        "RepoEntry changed its fields: no field may say where a repository is on the machine"
+    );
 }

@@ -167,8 +167,12 @@ fn assert_repos_divide_the_summary(repo: &RepoSummary, what: &str) {
             "{what}: two repositories are called `{name}`"
         );
         assert!(
-            items.insert(&entry.item) && entry.item != repo.root,
-            "{what}: `{name}` has an item of its own, which is not the root"
+            items.insert(&entry.item),
+            "{what}: `{name}` shares its item with another repository"
+        );
+        assert_ne!(
+            entry.item, repo.root,
+            "{what}: the item of `{name}` is the root"
         );
         for area in &entry.areas {
             assert!(
@@ -234,14 +238,15 @@ fn assert_repos_divide_the_summary(repo: &RepoSummary, what: &str) {
     }
 }
 
-/// The level of the root in a mock: the system in a variant of an operation
-/// whose name starts with `system` (`getRepo.system.json`, and for instance
-/// `getHierarchy.system-core.json` for a repository opened inside a system),
-/// the repository in every other mock.
+/// The level of the root in a mock: the system in the variant `system` of an
+/// operation and in a variant `system-<name>` (for instance
+/// `getHierarchy.system-core.json`, a repository opened inside a system), the
+/// repository in every other mock.
 fn root_level(fixture: &Fixture) -> HierarchyLevel {
     // The name is `<operationId>.<variant>.json`; `getRepo.json` has no variant.
     let parts: Vec<&str> = fixture.name.split('.').collect();
-    if parts.len() == 3 && parts[1].starts_with("system") {
+    let system = |variant: &str| variant == "system" || variant.starts_with("system-");
+    if parts.len() == 3 && system(parts[1]) {
         HierarchyLevel::System
     } else {
         HierarchyLevel::Repo

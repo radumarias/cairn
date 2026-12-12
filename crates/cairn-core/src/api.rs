@@ -41,7 +41,7 @@ pub struct RepoEntry {
     /// `-`, `_` and `.`, starting with a letter or a digit and not ending
     /// with `.`, and never a device name Windows reserves (`con`, `prn`,
     /// `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) whole or before its
-    /// first `.`. The config that declares the system refuses any other.
+    /// first `.`.
     pub name: String,
     /// The hierarchy item for the repository: a child of
     /// [`RepoSummary::root`], at level
@@ -353,7 +353,9 @@ pub const EXPORT_SCHEMA_VERSION: u32 = 1;
 
 /// `exportGraph`: the graph, or the part of it a filter keeps, as a file of
 /// Cairn's own to hand to another tool. It is not graphify's `graph.json`
-/// and Cairn does not read it back.
+/// and Cairn does not read it back. An export of a system is one graph like
+/// any other: its ids and files are those of the system, and it does not list
+/// the repositories.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphExport {
     /// The version of this format, [`EXPORT_SCHEMA_VERSION`]. It goes up when

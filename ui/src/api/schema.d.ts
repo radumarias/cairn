@@ -1594,7 +1594,9 @@ export interface components {
         /**
          * @description The graph, or the part of it a filter keeps, as a file of Cairn's own
          *     to hand to another tool. It is not graphify's `graph.json`, and Cairn
-         *     does not read it back.
+         *     does not read it back. An export of a system is one graph like any
+         *     other: its ids and files are those of the system (see "One
+         *     repository or a system"), and it does not list the repositories.
          * @example {
          *       "schema_version": 1,
          *       "name": "pebble",
