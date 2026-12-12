@@ -769,7 +769,7 @@ fn one_repository_is_not_named() {
 
 /// Two repositories: `a`'s `main` calls its own `helper` and, over an edge
 /// graphify wrote `EXTRACTED` with `score`, `b`'s `target`, which calls on.
-fn extracted_crossing(score: f64) -> (Graph, Hierarchy, Areas) {
+fn extracted_crossing(score: Option<f64>) -> (Graph, Hierarchy, Areas) {
     use crate::hierarchy::testing::{GraphJson, SystemJson};
     let mut a = GraphJson::new();
     let fa = a.file("src/main.rs", Some(0));
@@ -804,7 +804,13 @@ fn extracted_crossing(score: f64) -> (Graph, Hierarchy, Areas) {
         "calls",
         "EXTRACTED",
     );
-    sys.links.last_mut().unwrap()["confidence_score"] = json!(score);
+    let link = sys.links.last_mut().unwrap();
+    match score {
+        Some(s) => link["confidence_score"] = json!(s),
+        None => {
+            link.as_object_mut().unwrap().remove("confidence_score");
+        }
+    }
     let dir = tempfile::tempdir().unwrap();
     let g = sys.graph_in(dir.path());
     let tree = Hierarchy::build_system(&g, "sys", None);
@@ -814,57 +820,62 @@ fn extracted_crossing(score: f64) -> (Graph, Hierarchy, Areas) {
 
 #[test]
 fn a_call_between_repositories_is_never_taken_as_extracted() {
-    // Weak: not a hop, not a dependency, a guess beside `main`.
-    let (g, tree, areas) = extracted_crossing(0.5);
-    let c = Curriculum::new(&g, &tree, &areas);
-    let a = tree
-        .repos()
-        .into_iter()
-        .find(|r| r.label == "a")
-        .unwrap()
-        .id
-        .clone();
-    let f = c.follow_request_in(&a).unwrap();
-    let chain: Vec<&str> = f
-        .path
-        .path
-        .steps
-        .iter()
-        .map(|s| s.focus[0].as_str())
-        .collect();
-    assert_eq!(chain, ["a::src_main_main", "a::src_main_helper"]);
-    let side = &f.steps[0].side[0];
-    assert_eq!(side.node, nid("b::src_lib_target"));
-    assert_eq!(side.reason, SideReason::Guess);
-    assert_eq!(side.hop.confidence, Confidence::Inferred);
-    assert!(c.repo_order().depends_on(&a).is_empty());
+    let chain_of = |f: &super::follow_request::FollowRequest| -> Vec<String> {
+        f.path
+            .path
+            .steps
+            .iter()
+            .map(|s| s.focus[0].to_string())
+            .collect()
+    };
+    // Weak, or with no score: not a hop, not a dependency, a guess beside
+    // `main`.
+    for score in [Some(0.5), None] {
+        let (g, tree, areas) = extracted_crossing(score);
+        let c = Curriculum::new(&g, &tree, &areas);
+        let a = tree.repos()[0].id.clone();
+        assert_eq!(tree.repos()[0].label, "a");
+        let f = c.follow_request_in(&a).unwrap();
+        assert_eq!(
+            chain_of(&f),
+            ["a::src_main_main", "a::src_main_helper"],
+            "{score:?}"
+        );
+        let side = &f.steps[0].side[0];
+        assert_eq!(side.node, nid("b::src_lib_target"));
+        assert_eq!(side.reason, SideReason::Guess);
+        assert_eq!(side.hop.confidence, Confidence::Inferred);
+        assert!(c.repo_order().depends_on(&a).is_empty(), "{score:?}");
+        let crossing = g
+            .edges()
+            .find(|e| {
+                e.source.as_str() == "a::src_main_main" && e.target.as_str() == "b::src_lib_target"
+            })
+            .unwrap();
+        assert_eq!(crossing.confidence, Confidence::Extracted);
+        assert!(crate::order::is_dependency(crossing));
+        assert!(!crate::order::is_dependency_in(&g, crossing));
+    }
 
     // Strong: a hop, shown as inferred with its score, and `b` first.
-    let (g, tree, areas) = extracted_crossing(0.9);
+    let (g, tree, areas) = extracted_crossing(Some(0.9));
     let c = Curriculum::new(&g, &tree, &areas);
-    let a = tree
-        .repos()
-        .into_iter()
-        .find(|r| r.label == "a")
-        .unwrap()
-        .id
-        .clone();
+    let a = tree.repos()[0].id.clone();
     let f = c.follow_request_in(&a).unwrap();
-    let chain: Vec<&str> = f
-        .path
-        .path
-        .steps
-        .iter()
-        .map(|s| s.focus[0].as_str())
-        .collect();
     assert_eq!(
-        chain,
+        chain_of(&f),
         ["a::src_main_main", "b::src_lib_target", "b::src_lib_deep"]
     );
     assert_eq!(
         f.path.path.steps[1].title,
         "main calls target (inferred, 0.90)"
     );
-    assert!(f.path.why[1].contains("INFERRED"), "{}", f.path.why[1]);
+    assert!(
+        f.path.why[1].contains(
+            "INFERRED: graphify linked the call between the repositories, confidence 0.90."
+        ),
+        "{}",
+        f.path.why[1]
+    );
     assert_eq!(c.repo_order().depends_on(&a).len(), 1);
 }

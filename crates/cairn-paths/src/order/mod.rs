@@ -57,7 +57,8 @@
 //!    An edge between two repositories of a system is never taken as
 //!    `EXTRACTED` ([`is_dependency_in`]): the sibling checkout may not be the
 //!    version the code is built against, so it counts as `INFERRED`, from a
-//!    score of [`MIN_INFERRED_SCORE`], whatever it says.
+//!    score of [`MIN_INFERRED_SCORE`], whatever it says; with no score it
+//!    does not count.
 //! 5. **Repositories.** In a system the repositories are ordered too
 //!    ([`repo_order`]): a repository depends on another when an edge leads
 //!    from a node of the first to a node of the second and it is a
@@ -122,20 +123,48 @@ pub fn is_dependency(edge: &Edge) -> bool {
 /// a trusted `crate_depends_on` between two packages. Only edges whose two
 /// ends lie in different repositories are asked.
 pub fn is_repo_dependency(edge: &Edge) -> bool {
-    is_dependency(edge)
-        || (edge.relation.as_str() == Relation::CRATE_DEPENDS_ON && is_trusted(edge))
+    is_trusted(edge) && depends(edge)
 }
 
-/// [`is_dependency`] for an edge of `graph`, which is read as `INFERRED`
-/// at most when it joins two repositories of a system ([`crosses`]).
+/// [`is_dependency`] for an edge of `graph`: an edge that joins two
+/// repositories of a system ([`crosses`]) is read as `INFERRED` whatever it
+/// says, and counts only with a score of at least [`MIN_INFERRED_SCORE`]
+/// (none is not enough).
 pub fn is_dependency_in(graph: &Graph, edge: &Edge) -> bool {
-    is_dependency(&capped(graph, edge))
+    trusted_in(graph, edge)
+        && !edge.relation.is_undirected()
+        && DEPENDENCY_RELATIONS.contains(&edge.relation.as_str())
 }
 
-/// [`is_repo_dependency`] for an edge of `graph`, read as
-/// [`is_dependency_in`] reads it.
+/// [`is_repo_dependency`] for an edge of `graph`, trusted as
+/// [`is_dependency_in`] trusts it.
 pub fn is_repo_dependency_in(graph: &Graph, edge: &Edge) -> bool {
-    is_repo_dependency(&capped(graph, edge))
+    trusted_in(graph, edge) && depends(edge)
+}
+
+/// A relation that makes a repository depend on another: a dependency
+/// relation, or `crate_depends_on`; never an undirected one.
+fn depends(edge: &Edge) -> bool {
+    !edge.relation.is_undirected()
+        && (DEPENDENCY_RELATIONS.contains(&edge.relation.as_str())
+            || edge.relation.as_str() == Relation::CRATE_DEPENDS_ON)
+}
+
+/// [`is_trusted`], but an edge between two repositories needs a score of
+/// at least [`MIN_INFERRED_SCORE`] whatever its confidence says.
+fn trusted_in(graph: &Graph, edge: &Edge) -> bool {
+    if crosses(graph, edge) {
+        trusted_across(edge.confidence, edge.score)
+    } else {
+        is_trusted(edge)
+    }
+}
+
+/// Whether an edge between two repositories, with this confidence and
+/// score, may be relied on: not `AMBIGUOUS`, and scored at least
+/// [`MIN_INFERRED_SCORE`]. It is read as `INFERRED` whatever it says.
+pub fn trusted_across(confidence: Confidence, score: Option<f64>) -> bool {
+    confidence != Confidence::Ambiguous && score.is_some_and(|s| s >= MIN_INFERRED_SCORE)
 }
 
 /// Whether `edge` joins two repositories of a system: both ends lie in a
@@ -155,18 +184,6 @@ pub fn confidence_in(graph: &Graph, edge: &Edge) -> Confidence {
         edge.confidence.min(Confidence::Inferred)
     } else {
         edge.confidence
-    }
-}
-
-fn capped<'e>(graph: &Graph, edge: &'e Edge) -> std::borrow::Cow<'e, Edge> {
-    let confidence = confidence_in(graph, edge);
-    if confidence == edge.confidence {
-        std::borrow::Cow::Borrowed(edge)
-    } else {
-        std::borrow::Cow::Owned(Edge {
-            confidence,
-            ..edge.clone()
-        })
     }
 }
 

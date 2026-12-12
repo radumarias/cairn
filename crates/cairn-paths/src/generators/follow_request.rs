@@ -123,6 +123,9 @@ pub struct Hop {
     pub line: Option<u32>,
     /// The edge's note: for a call Cairn inferred, how it was resolved.
     pub context: Option<String>,
+    /// Whether the call joins two repositories of a system. Such a hop is
+    /// `INFERRED` whatever the edge says, and needs a score.
+    pub crosses: bool,
 }
 
 impl Hop {
@@ -136,6 +139,7 @@ impl Hop {
             file: edge.file.clone(),
             line: edge.line,
             context: edge.context.clone(),
+            crosses: false,
         }
     }
 
@@ -145,8 +149,12 @@ impl Hop {
     }
 
     /// Whether the hop may be on the chain: `EXTRACTED`, or `INFERRED` with
-    /// a score of at least [`MIN_INFERRED_SCORE`] (or no score at all).
+    /// a score of at least [`MIN_INFERRED_SCORE`] (or no score at all). A
+    /// hop between two repositories needs the score.
     pub fn is_trusted(&self) -> bool {
+        if self.crosses {
+            return crate::order::trusted_across(self.confidence, self.score);
+        }
         match self.confidence {
             Confidence::Extracted => true,
             Confidence::Inferred => self.score.is_none_or(|s| s >= MIN_INFERRED_SCORE),
@@ -261,7 +269,7 @@ impl<'a> Curriculum<'a> {
         detectors: &Detectors,
         scope: super::Scope<'_>,
     ) -> Option<FollowRequest> {
-        let calls = Calls::build(self);
+        let calls = self.calls();
         let entry = detectors
             .detect_in(&self.entry_context(), scope.map(|r| r.label.as_str()))
             .into_iter()
@@ -294,7 +302,7 @@ impl<'a> Curriculum<'a> {
     /// reader picks another one. `None` when the node is not in the graph.
     pub fn follow_request_from(&self, entry: EntryPoint) -> Option<FollowRequest> {
         self.node(&entry.node)?;
-        Some(self.named(Calls::build(self).follow(self, entry)))
+        Some(self.named(self.calls().follow(self, entry)))
     }
 
     /// The path named after the repository of its entry point, in a system.
@@ -309,7 +317,7 @@ impl<'a> Curriculum<'a> {
 }
 
 /// The best edge from a caller to each callee, and what the walk needs.
-struct Calls<'g> {
+pub(super) struct Calls<'g> {
     /// Caller to callee to the strongest `calls` edge between them.
     out: HashMap<&'g NodeId, BTreeMap<&'g NodeId, Hop>>,
     /// Callee to how many production callers it has, and in how many files.
@@ -325,7 +333,7 @@ struct Calls<'g> {
 }
 
 impl<'g> Calls<'g> {
-    fn build(c: &Curriculum<'g>) -> Self {
+    pub(super) fn build(c: &Curriculum<'g>) -> Self {
         let graph = c.graph;
         let target_ok = |id: &NodeId| {
             c.node(id).is_some_and(|n| {
@@ -363,6 +371,7 @@ impl<'g> Calls<'g> {
             }
             let mut hop = Hop::new(e);
             // A call between repositories is never taken as `EXTRACTED`.
+            hop.crosses = crate::order::crosses(graph, e);
             hop.confidence = crate::order::confidence_in(graph, e);
             let slot = out.entry(&e.source).or_default();
             match slot.get(&e.target) {
@@ -749,6 +758,12 @@ impl<'g> Calls<'g> {
                     score.unwrap_or_default()
                 )
             }
+            // graphify linked it when it merged the graphs, or read it
+            // from the source; between repositories it counts as inferred.
+            _ if hop.crosses => format!(
+                "INFERRED: graphify linked the call between the repositories{}",
+                score.unwrap_or_default()
+            ),
             _ => format!(
                 "INFERRED: graphify inferred the call{}",
                 score.unwrap_or_default()

@@ -14,7 +14,7 @@ use cairn_core::{
 };
 
 use super::orientation::share;
-use super::step::{dedup, placement, source_of, step_id};
+use super::step::{dedup, is_test, placement, source_of, step_id};
 use super::{Curriculum, GeneratedPath, ORIENTATION_ID, ORIENTATION_MINUTES};
 
 /// How many symbols one repository step cites.
@@ -53,13 +53,17 @@ pub(super) fn generate(c: &Curriculum<'_>) -> GeneratedPath {
         });
         let mut focus: Vec<NodeId> = top.into_iter().map(|(_, n)| n).collect();
         if focus.is_empty() {
-            focus = c
+            // Production code first, test code only when there is no other.
+            let mut under: Vec<(bool, NodeId)> = c
                 .tree
                 .nodes_under(&repo.id)
                 .into_iter()
-                .filter(|n| c.node(n).is_some_and(|n| n.file.is_some()))
-                .cloned()
+                .filter_map(|n| c.node(n))
+                .filter(|n| n.file.is_some())
+                .map(|n| (is_test(c.graph, n), n.id.clone()))
                 .collect();
+            under.sort_by_key(|(test, _)| *test);
+            focus = under.into_iter().map(|(_, n)| n).collect();
         }
         let focus: Vec<NodeId> = dedup(focus).into_iter().take(FOCUS_PER_REPO).collect();
         if focus.is_empty() {

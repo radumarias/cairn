@@ -167,6 +167,9 @@ pub struct Curriculum<'a> {
     files: LearningOrder,
     area_order: Order<AreaId>,
     repo_order: Order<HierarchyId>,
+    /// The call graph Follow a request walks, built once on first use: in a
+    /// system every repository's path walks the same one.
+    calls: std::sync::OnceLock<follow_request::Calls<'a>>,
 }
 
 /// The repository a generator keeps to: its item in a system; `None` for
@@ -197,6 +200,7 @@ impl<'a> Curriculum<'a> {
             files: LearningOrder::build(graph, tree, Granularity::File),
             area_order: area_order(graph, areas),
             repo_order: repo_order(graph, tree),
+            calls: std::sync::OnceLock::new(),
         };
         c.symbols = c.production_symbols();
         c
@@ -220,6 +224,8 @@ impl<'a> Curriculum<'a> {
     /// tell more test code apart.
     pub fn with_nodes(mut self, lookup: NodeLookup<'a>) -> Self {
         self.lookup = Some(lookup);
+        // The call graph reads the enriched nodes.
+        self.calls = std::sync::OnceLock::new();
         // Enrichment can tell more test code apart.
         self.symbols = self.production_symbols();
         self
@@ -404,6 +410,12 @@ impl<'a> Curriculum<'a> {
     /// The hierarchy the paths are built over.
     pub(crate) fn tree(&self) -> &'a Hierarchy {
         self.tree
+    }
+
+    /// The call graph of Follow a request, built on first use.
+    fn calls(&self) -> &follow_request::Calls<'a> {
+        self.calls
+            .get_or_init(|| follow_request::Calls::build(self))
     }
 
     /// The areas the paths are built over.
