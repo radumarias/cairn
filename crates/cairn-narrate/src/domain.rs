@@ -1568,11 +1568,10 @@ mod tests {
     }
 
     /// A stand-in for `claude` that keeps the prompt and prints a recorded
-    /// Claude Code envelope whose `structured_output` is `answer`. Unix only:
-    /// it is a shell script.
-    #[cfg(unix)]
+    /// Claude Code envelope whose `structured_output` is `answer`: a shell
+    /// script (run by Git for Windows' `sh` on Windows).
+    #[cfg(any(unix, windows))]
     fn fake_claude(dir: &Path, answer: &Value) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let envelope = json!({
             "type": "result",
             "subtype": "success",
@@ -1590,18 +1589,13 @@ mod tests {
              echo unexpected >&2; exit 2\n",
             d = dir.display()
         );
-        let tmp = dir.join("claude.tmp");
-        std::fs::write(&tmp, script).unwrap();
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let bin = dir.join("claude");
-        std::fs::rename(&tmp, &bin).unwrap();
-        bin
+        crate::testutil::write_script(dir, "claude", &script)
     }
 
     /// A recorded answer replayed through the real Claude Code adapter: the
     /// fabricated and external ids are dropped, the view is cached, and the
     /// same graph never runs the agent again.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[tokio::test]
     async fn a_replayed_agent_answer_is_checked_cached_and_not_asked_again() {
         use cairn_agent::ClaudeCode;

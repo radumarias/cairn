@@ -661,9 +661,15 @@ mod tests {
         assert_eq!(files.lines(abs.to_str().unwrap(), span), None);
         assert_eq!(files.lines("", span), None);
         assert_eq!(files.lines("src/missing.rs", span), None);
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
-            std::os::unix::fs::symlink(dir.path().join("secret.txt"), repo.join("link")).unwrap();
+            #[cfg(unix)]
+            use std::os::unix::fs::symlink as symlink_file;
+            // Windows: creating a link needs Developer Mode or an
+            // administrator, which CI runners have.
+            #[cfg(windows)]
+            use std::os::windows::fs::symlink_file;
+            symlink_file(dir.path().join("secret.txt"), repo.join("link")).unwrap();
             assert_eq!(files.lines("link", Span { start: 1, end: 1 }), None);
         }
     }

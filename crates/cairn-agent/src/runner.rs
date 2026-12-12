@@ -12,7 +12,9 @@
 //!   network, and nothing that carries a credential. In particular no
 //!   `*_API_KEY`, no `*_TOKEN` and no cloud credential variable is passed.
 //! - On Unix the child leads its own process group. When it exits, times
-//!   out, or the call is dropped, the whole group gets `SIGKILL`.
+//!   out, or the call is dropped, the whole group gets `SIGKILL`. On Windows
+//!   the child starts suspended inside its own job object, and the job is
+//!   terminated at the same points (see `job.rs`).
 //! - Calls to one binary run one at a time ([`call_lock`]).
 
 use std::ffi::{OsStr, OsString};
@@ -176,12 +178,12 @@ impl Scratch {
             dir.path(),
             std::os::unix::fs::PermissionsExt::from_mode(0o700),
         )?;
-        let base = dir.path().canonicalize()?;
+        let base = without_verbatim(dir.path().canonicalize()?);
         let work = base.join("work");
         let input = base.join("input");
         if let Some(repo) = repo {
             let repo = repo.canonicalize().or_else(|_| std::path::absolute(repo))?;
-            if work.starts_with(&repo) {
+            if comparable(&work).starts_with(comparable(&repo)) {
                 return Err(std::io::Error::other(format!(
                     "the scratch directory {} is inside the analysed repository {}",
                     work.display(),
@@ -208,6 +210,45 @@ impl Scratch {
     pub fn path(&self) -> &Path {
         self.dir.path()
     }
+}
+
+/// `path` without the `\\?\` prefix that `canonicalize` adds on Windows,
+/// when the rest is an ordinary drive path short enough to leave room for a
+/// name beneath it within `MAX_PATH`. A child whose working directory keeps
+/// the prefix may not cope: `cmd.exe`, which runs npm's `.cmd` shims, refuses
+/// it and falls back to the Windows directory. Elsewhere `path` is returned
+/// as it is.
+pub fn without_verbatim(path: PathBuf) -> PathBuf {
+    match drive_path(&path) {
+        Some(rest) if rest.encode_utf16().count() <= SHORT_PATH => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
+/// UTF-16 units a path may have and still take a file name beneath it
+/// within `MAX_PATH` (260).
+const SHORT_PATH: usize = 200;
+
+/// `path` with any verbatim drive prefix dropped, however long: two paths in
+/// this form can be compared with `starts_with`.
+fn comparable(path: &Path) -> PathBuf {
+    drive_path(path).map_or_else(|| path.to_path_buf(), PathBuf::from)
+}
+
+/// The drive path behind a `\\?\C:\...` path, on Windows.
+#[cfg(windows)]
+fn drive_path(path: &Path) -> Option<&str> {
+    use std::path::{Component, Prefix};
+    let disk = matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::VerbatimDisk(_))
+    );
+    disk.then(|| path.to_str()?.strip_prefix(r"\\?\"))?
+}
+
+#[cfg(not(windows))]
+fn drive_path(_: &Path) -> Option<&str> {
+    None
 }
 
 /// One process to run.
@@ -281,11 +322,20 @@ pub async fn run(inv: Invocation) -> Result<Output, RunError> {
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
+    #[cfg(windows)]
+    cmd.creation_flags(crate::job::CREATION_FLAGS);
     let mut child = spawn_retrying(&mut cmd).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => RunError::NotFound,
         _ => RunError::Io(e),
     })?;
-    let guard = GroupGuard::new(child.id());
+    // On error the suspended child is dropped, and `kill_on_drop` ends it.
+    // Windows: the guard holds the job's own id, never the pid, which is free
+    // for reuse once the child has been waited for.
+    #[cfg(windows)]
+    let group = Some(contain(&child).map_err(RunError::Io)?);
+    #[cfg(not(windows))]
+    let group = child.id();
+    let guard = GroupGuard::new(group);
     if let Some(mut pipe) = child.stdin.take() {
         let input = inv.stdin;
         tokio::spawn(async move {
@@ -301,6 +351,10 @@ pub async fn run(inv: Invocation) -> Result<Output, RunError> {
         if let Some(pid) = child.id() {
             leader_exited(pid).await.map_err(RunError::Io)?;
         }
+        // Windows: the guard names the job by its own id, not the pid, so
+        // waiting is safe; then end what the child left in the job.
+        #[cfg(windows)]
+        child.wait().await.map_err(RunError::Io)?;
         // The child has exited but is not reaped yet, so its process group id
         // cannot have been reused: end whatever it left in the group.
         drop(guard);
@@ -410,8 +464,8 @@ pub fn kill_running() {
 
 /// Kills the child's whole process group when dropped: after the child
 /// exits, on timeout, on an I/O error, or when the caller drops the call.
-/// `kill_on_drop` covers the child itself, and is all there is on non-Unix
-/// systems.
+/// `kill_on_drop` covers the child itself, and is all there is on systems
+/// other than Unix and Windows.
 struct GroupGuard(Option<u32>);
 
 impl GroupGuard {
@@ -448,7 +502,39 @@ fn kill_group(pgid: u32) {
     }
 }
 
-#[cfg(not(unix))]
+/// Job objects of calls still running, by an id of their own (see
+/// [`contain`]). A job is removed when it is terminated.
+#[cfg(windows)]
+static JOBS: std::sync::Mutex<Vec<(u32, crate::job::Job)>> = std::sync::Mutex::new(Vec::new());
+
+/// Puts the suspended `child` in a new job object, lets it run, and returns
+/// the job's id: a counter, unique while any call could still be running.
+#[cfg(windows)]
+fn contain(child: &tokio::process::Child) -> std::io::Result<u32> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(2);
+    let (Some(pid), Some(handle)) = (child.id(), child.raw_handle()) else {
+        return Err(std::io::Error::other("the agent exited before it started"));
+    };
+    let job = crate::job::Job::contain(handle, pid)?;
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    JOBS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((id, job));
+    Ok(id)
+}
+
+/// Terminates the job with this id: the child and every process it started.
+#[cfg(windows)]
+fn kill_group(id: u32) {
+    let mut jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = jobs.iter().position(|(j, _)| *j == id) {
+        let (_, job) = jobs.swap_remove(i);
+        drop(jobs);
+        job.terminate();
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn kill_group(_pgid: u32) {}
 
 /// One lock per CLI binary, shared by the whole process, so calls to one
@@ -540,6 +626,7 @@ mod tests {
         }
     }
 
+    // Unix only: uses the executable bit. Windows: see below.
     #[cfg(unix)]
     #[test]
     fn locate_prefers_override_then_path() {
@@ -580,6 +667,7 @@ mod tests {
         assert_eq!(locate("claude", None, None), None);
     }
 
+    // Unix only: uses the executable bit. Windows: see below.
     #[cfg(unix)]
     #[test]
     fn relative_path_entries_are_ignored() {
@@ -592,6 +680,66 @@ mod tests {
         let rel = dir.path().strip_prefix(&cwd).unwrap();
         let path = std::env::join_paths([rel, Path::new("")]).unwrap();
         assert_eq!(locate("claude", None, Some(&path)), None);
+    }
+
+    /// Windows counterpart of the two tests above: there is no executable
+    /// bit, so a name counts only with a `PATHEXT` extension.
+    #[cfg(windows)]
+    #[test]
+    fn locate_on_windows_needs_a_pathext_extension_and_an_absolute_path_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().as_os_str();
+        // npm's extensionless sh shim, which Windows cannot start.
+        std::fs::write(dir.path().join("claude"), "#!/bin/sh\n").unwrap();
+        assert_eq!(locate("claude", None, Some(path)), None);
+        let bin = dir.path().join("claude.cmd");
+        std::fs::write(&bin, "@echo off\r\n").unwrap();
+        assert_eq!(locate("claude", None, Some(path)), Some(bin.clone()));
+        assert_eq!(
+            locate("x", Some(OsStr::new("claude")), Some(path)),
+            Some(bin.clone()),
+            "a bare override is looked up in PATH"
+        );
+        assert_eq!(
+            locate("claude", Some(bin.as_os_str()), Some(OsStr::new(""))),
+            Some(bin.clone())
+        );
+        assert_eq!(locate("x", Some(OsStr::new(r".\claude")), Some(path)), None);
+        assert_eq!(
+            locate("x", Some(OsStr::new(r"bin\claude")), Some(path)),
+            None
+        );
+        assert_eq!(locate("claude", None, None), None);
+
+        // A relative PATH entry is ignored.
+        let cwd = std::env::current_dir().unwrap();
+        let near = tempfile::tempdir_in(&cwd).unwrap();
+        std::fs::write(near.path().join("claude.cmd"), "@echo off\r\n").unwrap();
+        let rel = near.path().strip_prefix(&cwd).unwrap();
+        let rel_path = std::env::join_paths([rel, Path::new("")]).unwrap();
+        assert_eq!(locate("claude", None, Some(&rel_path)), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_drive_path_loses_its_prefix() {
+        assert_eq!(
+            without_verbatim(PathBuf::from(r"\\?\C:\Users\a\work")),
+            PathBuf::from(r"C:\Users\a\work")
+        );
+        // A share, or a path too long for MAX_PATH, keeps it.
+        let unc = PathBuf::from(r"\\?\UNC\server\share\x");
+        assert_eq!(without_verbatim(unc.clone()), unc);
+        let long = PathBuf::from(format!(r"\\?\C:\{}", "a".repeat(300)));
+        assert_eq!(without_verbatim(long.clone()), long);
+        // Compared, the two forms of one path agree whatever the length.
+        let short = Path::new(r"C:\");
+        assert!(!long.join("work").starts_with(short));
+        assert!(comparable(&long.join("work")).starts_with(comparable(short)));
+        let dir = tempfile::tempdir().unwrap();
+        let canonical = without_verbatim(dir.path().canonicalize().unwrap());
+        assert!(!canonical.to_string_lossy().starts_with(r"\\?\"));
+        assert!(canonical.is_dir());
     }
 
     #[test]
@@ -612,6 +760,8 @@ mod tests {
             path = s.path().to_path_buf();
             assert_eq!(std::fs::read_dir(s.work()).unwrap().count(), 0);
             assert!(s.input().is_dir());
+            // Unix modes only: on Windows the default root, the temporary
+            // directory, is already private to the user.
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

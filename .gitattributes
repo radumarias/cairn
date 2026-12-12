@@ -1,0 +1,5 @@
+# Check out text files with LF on every OS. Fixtures, goldens and expected
+# outputs are compared byte for byte, and Git for Windows would otherwise turn
+# them into CRLF (core.autocrlf=true is its default). Hashing source text with
+# either ending is issue #187, not this file's job.
+* text=auto eol=lf

@@ -1,7 +1,7 @@
 //! End-to-end tests over a fake `graphify` script; no real graphify, agent or network.
-#![cfg(unix)]
+//! On Windows the script runs under Git for Windows' `sh` (see `write_script`).
+#![cfg(any(unix, windows))]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
@@ -25,12 +25,7 @@ fn fake(dir: &Path, version: &str) -> PathBuf {
     let script = format!(
         "#!/bin/sh\ncase \"$1\" in\n  --version) echo graphify {version};;\n  *) echo \"$1\" >> graphify-calls.log\n     mkdir -p graphify-out && cat > graphify-out/graph.json <<'EOF2'\n{GRAPH}\nEOF2\n;;\nesac\n"
     );
-    let tmp = dir.join(".tmp");
-    std::fs::write(&tmp, script).unwrap();
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let bin = dir.join("graphify");
-    std::fs::rename(&tmp, &bin).unwrap();
-    bin
+    write_script(dir, "graphify", &script)
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -345,15 +340,15 @@ fn serve_rejects_a_bad_dev_url() {
 // ---- `cairn doctor` checks the machine ----
 
 /// A fake `uv` in `dir` whose `uv tool dir --bin` prints `$UV_TOOL_BIN_DIR`, or `default`.
+/// Unix only, with the tests that use it: Windows starts a bare `uv` only as
+/// `uv.exe`, and the fake is a script.
+#[cfg(unix)]
 fn fake_uv(dir: &Path, default: &Path) {
     let script = format!(
         "#!/bin/sh\n[ \"$1 $2 $3\" = \"tool dir --bin\" ] || exit 2\necho \"${{UV_TOOL_BIN_DIR:-{}}}\"\n",
         default.display()
     );
-    let tmp = dir.join(".uv-tmp");
-    std::fs::write(&tmp, script).unwrap();
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::rename(&tmp, dir.join("uv")).unwrap();
+    write_script(dir, "uv", &script);
 }
 
 /// `cairn` with no `CAIRN_GRAPHIFY_BIN` and exactly `path_dirs` on `PATH`.
@@ -427,6 +422,7 @@ fn doctor_without_path_checks_a_repository_it_has_seen() {
     }
 }
 
+#[cfg(unix)] // uses fake_uv
 #[test]
 fn doctor_finds_graphify_that_uv_installed_off_path() {
     let uv_dir = tempfile::tempdir().unwrap();
@@ -457,6 +453,7 @@ fn doctor_finds_graphify_that_uv_installed_off_path() {
     assert!(!repo.path().join("graphify-calls.log").exists());
 }
 
+#[cfg(unix)] // uses fake_uv
 #[test]
 fn doctor_runs_uv_with_the_users_environment() {
     let uv_dir = tempfile::tempdir().unwrap();
@@ -518,6 +515,7 @@ fn doctor_keeps_exit_3_for_bad_paths_and_configs() {
     assert!(stdout(&out).contains("config.toml"), "{}", stdout(&out));
 }
 
+#[cfg(unix)] // uses fake_uv
 #[test]
 fn doctor_blames_a_stale_graphify_bin_not_the_path() {
     let uv_dir = tempfile::tempdir().unwrap();
@@ -553,4 +551,39 @@ fn doctor_ignores_an_absolute_graphify_out_for_the_implicit_directory() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
     assert!(!stdout(&out).contains("graph for"), "{}", stdout(&out));
+}
+
+/// Writes `script` as an executable named `name` in `dir` and returns its
+/// path: a `/bin/sh` script, written under a temporary name, made executable,
+/// then renamed.
+#[cfg(unix)]
+fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::write(&tmp, script).unwrap();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = dir.join(name);
+    std::fs::rename(&tmp, &bin).unwrap();
+    bin
+}
+
+/// Windows: the same script as `<name>.sh`, run by Git for Windows' `sh`
+/// from a `<name>.cmd` that `PATHEXT` lookup finds. `CAIRN_TEST_SH` names
+/// another `sh.exe`.
+#[cfg(windows)]
+fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
+    let sh = std::env::var_os("CAIRN_TEST_SH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Git\bin\sh.exe"));
+    assert!(sh.is_file(), "no sh at {}; set CAIRN_TEST_SH", sh.display());
+    std::fs::write(dir.join(format!("{name}.sh")), script).unwrap();
+    let tmp = dir.join(format!("{name}.tmp"));
+    let cmd = format!(
+        "@\"{}\" \"%~dp0{name}.sh\" %*\r\n@exit /b %ERRORLEVEL%\r\n",
+        sh.display()
+    );
+    std::fs::write(&tmp, cmd).unwrap();
+    let bin = dir.join(format!("{name}.cmd"));
+    std::fs::rename(&tmp, &bin).unwrap();
+    bin
 }
