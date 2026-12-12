@@ -238,9 +238,13 @@ fn escape_characters_are_not_printed() {
         "a",
         "format = 1\ntitle = \"T\\u001b[31m\"\n[[step]]\nid = \"s\"\nfile = \"src/store.rs\"\nsymbol = \"Bad\\u001bSym\"\n[[step]]\nid = \"f\"\nfile = \"src/\\u001bx.rs\"\n",
     );
-    // A plan file whose name holds an escape character.
-    let name = std::ffi::OsString::from("bad\u{1b}name.toml");
-    std::fs::write(fx.repo.path().join(".cairn/plans").join(name), "x").unwrap();
+    // A plan file whose name holds an escape character. Windows refuses
+    // control characters in a file name.
+    #[cfg(unix)]
+    {
+        let name = std::ffi::OsString::from("bad\u{1b}name.toml");
+        std::fs::write(fx.repo.path().join(".cairn/plans").join(name), "x").unwrap();
+    }
     let o = fx.cairn(&["plan", "check"]);
     let text = out(&o);
     assert_eq!(o.status.code(), Some(1));

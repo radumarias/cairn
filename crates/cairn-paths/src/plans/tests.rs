@@ -902,17 +902,20 @@ fn nothing_behind_a_link_is_read() {
 #[test]
 fn a_bad_file_name_is_never_repeated() {
     let text = plan_text("onboarding.toml");
-    let names = [
+    let mut names = vec![
         "Onboarding.toml",
         "on boarding.toml",
-        "on\u{1b}boarding.toml",
         // Distinct from the others on a file system that ignores case.
         "upper.TOML",
     ];
+    // Windows refuses control characters in a file name.
+    if cfg!(unix) {
+        names.push("on\u{1b}boarding.toml");
+    }
     let files: Vec<(&str, &str)> = names.iter().map(|n| (*n, text.as_str())).collect();
     let (_dir, fx) = repo_with_plans(&files);
     let plans = fx.read();
-    assert_eq!(plans.len(), 4);
+    assert_eq!(plans.len(), names.len());
     let mut seen = HashSet::new();
     for plan in &plans {
         let message = unreadable(plan);

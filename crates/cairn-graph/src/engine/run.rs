@@ -76,6 +76,7 @@ pub(super) fn out_dir(repo: &Path, out_env: Option<&OsStr>) -> PathBuf {
 
 fn absolute(repo: &Path) -> Result<PathBuf> {
     repo.canonicalize()
+        .map(super::without_verbatim)
         .map_err(|e| Error::Internal(format!("cannot resolve repo {}: {e}", repo.display())))
 }
 
@@ -262,7 +263,7 @@ esac"#;
         let dotted = repo.path().join(".");
         extract(&e, &dotted, DEFAULT_TIMEOUT).unwrap();
         let args = std::fs::read_to_string(repo.path().join("args.txt")).unwrap();
-        let canon = repo.path().canonicalize().unwrap();
+        let canon = super::super::without_verbatim(repo.path().canonicalize().unwrap());
         assert!(args.contains(canon.to_str().unwrap()), "{args}");
         assert!(!args.contains("/./") && !args.contains("/. "), "{args}");
     }

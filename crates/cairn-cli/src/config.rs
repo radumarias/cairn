@@ -437,9 +437,11 @@ mod tests {
         let home = dir.path().join("home");
         std::fs::create_dir_all(home.join(".cairn")).unwrap();
         std::fs::create_dir(dir.path().join("sibling")).unwrap();
+        // Forward slashes, so a Windows path is no escape in a TOML string.
+        let outside_text = outside.path().to_str().unwrap().replace('\\', "/");
         let text = format!(
             "[system]\n{}",
-            repos(&[("a", outside.path().to_str().unwrap()), ("b", "../sibling"),])
+            repos(&[("a", &outside_text), ("b", "../sibling"),])
         );
         std::fs::write(home.join(CONFIG_PATH), text).unwrap();
         let system = Config::load(&home).unwrap().system(&home).unwrap().unwrap();

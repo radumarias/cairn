@@ -119,7 +119,11 @@ impl Fx {
         let mut cmd = Command::cargo_bin("cairn").unwrap();
         cmd.env_remove("GRAPHIFY_OUT")
             .env("CAIRN_GRAPHIFY_BIN", &self.graphify)
-            .env("CAIRN_CLAUDE_BIN", self.agent_dir.join("claude"))
+            .env(
+                "CAIRN_CLAUDE_BIN",
+                self.agent_dir
+                    .join(format!("claude{}", std::env::consts::EXE_SUFFIX)),
+            )
             // No other agent is found.
             .env("PATH", &self.empty_path)
             .arg("bake")
