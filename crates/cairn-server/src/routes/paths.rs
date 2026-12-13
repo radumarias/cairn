@@ -85,6 +85,10 @@ fn curriculum<'a>(
         .with_repo(snap.roots())
 }
 
+/// The most threads that attach checkpoints, so that a build after a save leaves
+/// cores for the editor and the server's own requests.
+const MAX_THREADS: usize = 4;
+
 fn attach_checkpoints(snap: &Snapshot, paths: &mut [Path]) {
     let generator = Generator::new(snap.graph(), Some(snap.areas()), Options::default());
     let mut steps: Vec<&mut Step> = paths
@@ -97,7 +101,7 @@ fn attach_checkpoints(snap: &Snapshot, paths: &mut [Path]) {
     // does not depend on how. A large graph has hundreds of steps and each
     // question scans all the nodes for wrong choices, and some steps cost far
     // more than others, so threads take the next step as they finish one.
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
     let queue = Mutex::new(steps.drain(..));
     std::thread::scope(|scope| {
         for _ in 0..threads {
@@ -300,7 +304,7 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
 /// `graph_updated`, so that the first request finds them done. On a graph of
 /// 50,000 nodes the build takes seconds, and a save would otherwise make the
 /// next reader wait for it. A request that arrives meanwhile waits for the
-/// build under way; nothing is built twice. The task ends with the process.
+/// build under way; nothing is built twice. The task lives as long as the runtime (the state it holds owns the event channel), so call it once per server.
 pub fn warm_in_background(state: &AppState) {
     use tokio::sync::broadcast::error::RecvError;
     let state = state.clone();

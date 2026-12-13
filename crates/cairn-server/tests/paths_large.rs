@@ -4,7 +4,8 @@
 //! synthetic Rust repository on disk and prints how long the first request
 //! takes with and without the paths warmed in the background (the cold case
 //! first, in its own process: the build is cached per snapshot). Run it with
-//! `cargo test --release -p cairn-server --test paths_large -- --ignored --nocapture`.
+//! `cargo test --release -p cairn-server --test paths_large -- --ignored --nocapture --test-threads 1 <name>`, one test at a
+//! time (they share the process's cache).
 
 mod common;
 
