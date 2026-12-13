@@ -636,7 +636,19 @@ const SOURCE_EXTENSIONS: &[&str] = &[
 /// Whether the repository holds a file graphify reads, so that a graph with no
 /// nodes is a fault and not a repository of prose. Stops at the first one.
 fn holds_source(root: &Path) -> bool {
-    const SKIP: &[&str] = &[".git", ".cairn", "node_modules", "target", "graphify-out"];
+    const SKIP: &[&str] = &[
+        ".git",
+        ".cairn",
+        "node_modules",
+        "target",
+        "graphify-out",
+        ".venv",
+        "venv",
+        "vendor",
+        "dist",
+        "build",
+        "__pycache__",
+    ];
     let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
