@@ -41,7 +41,7 @@ fn a_rebuild_after_an_edit_equals_a_full_build() {
     let rebuilt = same
         .rebuild_system(&sys.home, "notes", roots(), multi::load_merged(&sys))
         .unwrap();
-    let full = multi::fresh_build(&sys, "notes");
+    let full = multi::fresh_build(&sys, "notes", roots());
     multi::assert_same(&rebuilt, &full);
     assert_eq!(rebuilt.files_parsed(), 1, "only core/src/validate.rs");
     assert_eq!(full.files_parsed(), old.files_parsed());

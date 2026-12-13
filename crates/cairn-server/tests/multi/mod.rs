@@ -256,8 +256,9 @@ pub fn load_merged(sys: &System) -> cairn_graph::load::Graph {
     load_system_graph(&sys.home.join(".cairn/system/merged-graph.json"), &loaded).unwrap()
 }
 
-/// A full build of the system's merged graph as it is on disk now.
-pub fn fresh_build(sys: &System, label: &str) -> Snapshot {
-    let roots = SourceRoots::system(sys.members.iter().cloned());
+/// A full build of the system's merged graph as it is on disk now, over
+/// `roots` (the served snapshot's: the watcher spells them as the engine
+/// does, without Windows' `\\?\` prefix).
+pub fn fresh_build(sys: &System, label: &str, roots: SourceRoots) -> Snapshot {
     Snapshot::build_system(&sys.home, label, roots, load_merged(sys)).unwrap()
 }
