@@ -1,0 +1,112 @@
+{
+ "directed": false,
+ "graph": {
+  "graphify_version": "0.9.128",
+  "schema_version": 1
+ },
+ "hyperedges": [],
+ "links": [
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "generic_arg",
+   "relation": "references",
+   "source": "warehouse_app_report_low_stock",
+   "source_file": "warehouse_app/report.py",
+   "source_location": "L4",
+   "target": "stock",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "warehouse_app_report",
+   "source_file": "warehouse_app/report.py",
+   "source_location": "L1",
+   "target": "inventory_stock",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "warehouse_app_report",
+   "source_file": "warehouse_app/report.py",
+   "source_location": "L4",
+   "target": "warehouse_app_report_low_stock",
+   "weight": 1.0
+  }
+ ],
+ "multigraph": false,
+ "nodes": [
+  {
+   "_callable": true,
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "warehouse_app_report_low_stock",
+   "label": "low_stock()",
+   "norm_label": "low_stock()",
+   "source_file": "warehouse_app/report.py",
+   "source_location": "L4"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "warehouse_app_report",
+   "label": "report.py",
+   "norm_label": "report.py",
+   "source_file": "warehouse_app/report.py",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "stock",
+   "label": "Stock",
+   "norm_label": "stock",
+   "source_file": "",
+   "source_location": ""
+  },
+  {
+   "_origin": "ast",
+   "community": 2,
+   "ecosystem": "python",
+   "file_type": "code",
+   "id": "pkg_inventory_app",
+   "label": "inventory-app",
+   "norm_label": "inventory-app",
+   "source_file": "pyproject.toml",
+   "source_location": "L1",
+   "type": "package",
+   "version": "0.1.0"
+  },
+  {
+   "_origin": "ast",
+   "community": 3,
+   "file_type": "code",
+   "id": "warehouse_app_init",
+   "label": "__init__.py",
+   "norm_label": "__init__.py",
+   "source_file": "warehouse_app/__init__.py",
+   "source_location": null
+  },
+  {
+   "community": 0,
+   "external": true,
+   "file_type": "concept",
+   "id": "inventory_stock",
+   "label": "inventory_stock",
+   "norm_label": "inventory_stock",
+   "source_file": "",
+   "type": "external"
+  }
+ ]
+}

@@ -1,0 +1,253 @@
+{
+ "directed": false,
+ "graph": {
+  "graphify_version": "0.9.128",
+  "schema_version": 1
+ },
+ "hyperedges": [],
+ "links": [
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "call",
+   "relation": "calls",
+   "source": "core::inventory_stock_restock",
+   "source_file": "inventory/stock.py",
+   "source_location": "L11",
+   "target": "core::inventory_stock_stock",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "core::inventory_stock",
+   "source_file": "inventory/stock.py",
+   "source_location": "L5",
+   "target": "core::inventory_stock_stock",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "core::inventory_stock",
+   "source_file": "inventory/stock.py",
+   "source_location": "L10",
+   "target": "core::inventory_stock_restock",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "core::inventory_stock",
+   "source_file": "inventory/stock.py",
+   "source_location": "L1",
+   "target": "dataclasses",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "generic_arg",
+   "relation": "references",
+   "source": "app::warehouse_app_report_low_stock",
+   "source_file": "warehouse_app/report.py",
+   "source_location": "L4",
+   "target": "app::stock",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "relation": "contains",
+   "source": "app::warehouse_app_report",
+   "source_file": "warehouse_app/report.py",
+   "source_location": "L4",
+   "target": "app::warehouse_app_report_low_stock",
+   "weight": 1.0
+  },
+  {
+   "_origin": "ast",
+   "confidence": "EXTRACTED",
+   "confidence_score": 1.0,
+   "context": "import",
+   "relation": "imports_from",
+   "source": "app::warehouse_app_report",
+   "source_file": "warehouse_app/report.py",
+   "source_location": "L1",
+   "target": "inventory_stock",
+   "weight": 1.0
+  }
+ ],
+ "multigraph": false,
+ "nodes": [
+  {
+   "_callable": true,
+   "_callable_class": true,
+   "_origin": "ast",
+   "community": 1,
+   "file_type": "code",
+   "id": "core::inventory_stock_stock",
+   "label": "Stock",
+   "local_id": "inventory_stock_stock",
+   "metadata": {
+    "type_path": "Stock"
+   },
+   "norm_label": "stock",
+   "repo": "core",
+   "source_file": "inventory/stock.py",
+   "source_location": "L5"
+  },
+  {
+   "_callable": true,
+   "_origin": "ast",
+   "_py_return_type": "Stock",
+   "community": 1,
+   "file_type": "code",
+   "id": "core::inventory_stock_restock",
+   "label": "restock()",
+   "local_id": "inventory_stock_restock",
+   "norm_label": "restock()",
+   "repo": "core",
+   "source_file": "inventory/stock.py",
+   "source_location": "L10"
+  },
+  {
+   "_origin": "ast",
+   "community": 0,
+   "file_type": "code",
+   "id": "core::inventory_stock",
+   "label": "stock.py",
+   "local_id": "inventory_stock",
+   "norm_label": "stock.py",
+   "repo": "core",
+   "source_file": "inventory/stock.py",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 2,
+   "file_type": "code",
+   "id": "core::inventory_init",
+   "label": "__init__.py",
+   "local_id": "inventory_init",
+   "norm_label": "__init__.py",
+   "repo": "core",
+   "source_file": "inventory/__init__.py",
+   "source_location": null
+  },
+  {
+   "_origin": "ast",
+   "community": 3,
+   "ecosystem": "python",
+   "file_type": "code",
+   "id": "core::pkg_inventory_core",
+   "label": "inventory-core",
+   "local_id": "pkg_inventory_core",
+   "norm_label": "inventory-core",
+   "repo": "core",
+   "source_file": "pyproject.toml",
+   "source_location": "L1",
+   "type": "package",
+   "version": "0.1.0"
+  },
+  {
+   "community": 0,
+   "external": true,
+   "file_type": "concept",
+   "id": "dataclasses",
+   "label": "dataclasses",
+   "norm_label": "dataclasses",
+   "source_file": "",
+   "type": "external"
+  },
+  {
+   "_callable": true,
+   "_origin": "ast",
+   "community": 5,
+   "file_type": "code",
+   "id": "app::warehouse_app_report_low_stock",
+   "label": "low_stock()",
+   "local_community": 1,
+   "local_id": "warehouse_app_report_low_stock",
+   "norm_label": "low_stock()",
+   "repo": "app",
+   "source_file": "warehouse_app/report.py",
+   "source_location": "L4"
+  },
+  {
+   "_origin": "ast",
+   "community": 4,
+   "file_type": "code",
+   "id": "app::warehouse_app_report",
+   "label": "report.py",
+   "local_community": 0,
+   "local_id": "warehouse_app_report",
+   "norm_label": "report.py",
+   "repo": "app",
+   "source_file": "warehouse_app/report.py",
+   "source_location": "L1"
+  },
+  {
+   "_origin": "ast",
+   "community": 5,
+   "file_type": "code",
+   "id": "app::stock",
+   "label": "Stock",
+   "local_community": 1,
+   "local_id": "stock",
+   "norm_label": "stock",
+   "repo": "app",
+   "source_file": "",
+   "source_location": ""
+  },
+  {
+   "_origin": "ast",
+   "community": 6,
+   "ecosystem": "python",
+   "file_type": "code",
+   "id": "app::pkg_inventory_app",
+   "label": "inventory-app",
+   "local_community": 2,
+   "local_id": "pkg_inventory_app",
+   "norm_label": "inventory-app",
+   "repo": "app",
+   "source_file": "pyproject.toml",
+   "source_location": "L1",
+   "type": "package",
+   "version": "0.1.0"
+  },
+  {
+   "_origin": "ast",
+   "community": 7,
+   "file_type": "code",
+   "id": "app::warehouse_app_init",
+   "label": "__init__.py",
+   "local_community": 3,
+   "local_id": "warehouse_app_init",
+   "norm_label": "__init__.py",
+   "repo": "app",
+   "source_file": "warehouse_app/__init__.py",
+   "source_location": null
+  },
+  {
+   "community": 0,
+   "external": true,
+   "file_type": "concept",
+   "id": "inventory_stock",
+   "label": "inventory_stock",
+   "norm_label": "inventory_stock",
+   "source_file": "",
+   "type": "external"
+  }
+ ]
+}

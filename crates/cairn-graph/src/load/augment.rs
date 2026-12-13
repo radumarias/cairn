@@ -148,7 +148,23 @@ impl Graph {
     ///
     /// For one repository nothing is read from disk, and a second run changes
     /// nothing.
+    ///
+    /// In a system two more rules follow, for the imports graphify leaves on
+    /// a stub or a reference node (see [`Graph::resolve_python_imports`] and
+    /// [`Graph::resolve_typescript_imports`]); their edges count in the
+    /// result.
     pub fn resolve_crate_imports(&mut self, roots: &SourceRoots) -> ImportResolution {
+        let mut result = self.resolve_rust_imports(roots);
+        if self.is_system {
+            let python = self.resolve_python_imports(roots);
+            result.edges += python.edges;
+            result.stubs_removed += python.stubs_removed;
+            result.edges += self.resolve_typescript_imports(roots);
+        }
+        result
+    }
+
+    fn resolve_rust_imports(&mut self, roots: &SourceRoots) -> ImportResolution {
         let packages = self.package_nodes();
         if packages.is_empty() {
             return ImportResolution::default();
@@ -231,28 +247,34 @@ impl Graph {
         } else {
             Vec::new()
         };
-        let mut result = ImportResolution::default();
-        if !moves.is_empty() {
-            let stubs: HashSet<NodeIndex> = moves
-                .keys()
-                .filter_map(|&e| self.graph.edge_endpoints(e).map(|(_, t)| t))
-                .collect();
-            let removed: HashSet<NodeIndex> = stubs
-                .into_iter()
-                .filter(|&s| {
-                    self.graph
-                        .edges_directed(s, Incoming)
-                        .chain(self.graph.edges_directed(s, Outgoing))
-                        .all(|e| moves.contains_key(&e.id()))
-                })
-                .collect();
-            result = ImportResolution {
-                edges: moves.len(),
-                stubs_removed: removed.len(),
-            };
-            self.rebuild(&moves, &removed);
-        }
+        let result = self.apply_moves(&moves);
         self.add_inferred_edges(depends);
+        result
+    }
+
+    /// Applies `moves`, removes the stubs left with no edge and counts both.
+    fn apply_moves(&mut self, moves: &HashMap<EdgeIndex, Move>) -> ImportResolution {
+        if moves.is_empty() {
+            return ImportResolution::default();
+        }
+        let stubs: HashSet<NodeIndex> = moves
+            .keys()
+            .filter_map(|&e| self.graph.edge_endpoints(e).map(|(_, t)| t))
+            .collect();
+        let removed: HashSet<NodeIndex> = stubs
+            .into_iter()
+            .filter(|&s| {
+                self.graph
+                    .edges_directed(s, Incoming)
+                    .chain(self.graph.edges_directed(s, Outgoing))
+                    .all(|e| moves.contains_key(&e.id()))
+            })
+            .collect();
+        let result = ImportResolution {
+            edges: moves.len(),
+            stubs_removed: removed.len(),
+        };
+        self.rebuild(moves, &removed);
         result
     }
 
@@ -345,6 +367,213 @@ impl Graph {
             }
         }
         out
+    }
+
+    /// Points a Python import of another member's module at that module.
+    ///
+    /// graphify leaves `from inventory.stock import Stock`, when
+    /// `inventory/stock.py` is in another repository, on an external stub whose
+    /// id (`inventory_stock`) is the `local_id` of that module's file node.
+    /// An `imports_from` edge from a `.py` file to such a stub is moved to the
+    /// file node when exactly one file node of a `.py` file has that
+    /// `local_id`, it is in another member, and the importer's own repository
+    /// has none. It is [`Confidence::Inferred`], scored 0.8 when the
+    /// `pyproject.toml` nearest the importing file declares a dependency on
+    /// the package (`[project] name`) of the member's `pyproject.toml`, and
+    /// 0.5 when it does not. Marked and recorded as for Rust. Only in a
+    /// system.
+    fn resolve_python_imports(&mut self, roots: &SourceRoots) -> ImportResolution {
+        if !self.is_system {
+            return ImportResolution::default();
+        }
+        let mut by_local: HashMap<&str, Vec<NodeIndex>> = HashMap::new();
+        for i in self.graph.node_indices() {
+            let n = &self.graph[i];
+            if self.is_external(i) || !is_file_node(n) || !n.file.as_deref().is_some_and(is_python)
+            {
+                continue;
+            }
+            if let Some(local) = self
+                .node_extra(&n.id)
+                .and_then(|x| x.get("local_id"))
+                .and_then(Value::as_str)
+            {
+                by_local.entry(local).or_default().push(i);
+            }
+        }
+        let mut moves: HashMap<EdgeIndex, Move> = HashMap::new();
+        let mut manifests: HashMap<String, Option<PythonManifest>> = HashMap::new();
+        for e in self.graph.edge_references() {
+            let stub = &self.graph[e.target()];
+            let source = &self.graph[e.source()];
+            if e.weight().relation.as_str() != Relation::IMPORTS_FROM
+                || !self.is_external(e.target())
+                || !source.file.as_deref().is_some_and(is_python)
+            {
+                continue;
+            }
+            let Some(repo) = self.repo_of(&source.id) else {
+                continue;
+            };
+            let Some(fits) = by_local.get(stub.id.as_str()) else {
+                continue;
+            };
+            // One module in the whole system, and not in the importer's own repository
+            // (graphify links those itself).
+            let [there] = fits[..] else { continue };
+            let target = &self.graph[there];
+            let Some(there_repo) = self.repo_of(&target.id) else {
+                continue;
+            };
+            if there_repo == repo {
+                continue;
+            }
+            let wanted = nearest_python(roots, &mut manifests, target.file.as_deref(), there_repo)
+                .and_then(|m| m.name.clone());
+            let declared = wanted.is_some_and(|w| {
+                nearest_python(roots, &mut manifests, source.file.as_deref(), repo)
+                    .is_some_and(|m| m.dependencies.contains(&w))
+            });
+            let (score, how) = if declared {
+                (SCORE_DECLARED, "through a declared dependency")
+            } else {
+                (
+                    SCORE_PATH_ONLY,
+                    "on its path alone, with no declared dependency",
+                )
+            };
+            moves.insert(
+                e.id(),
+                Move {
+                    target: there,
+                    across: Some(Across {
+                        score,
+                        context: format!("cairn: import resolved in {there_repo} {how}"),
+                    }),
+                },
+            );
+        }
+        self.apply_moves(&moves)
+    }
+
+    /// Links a TypeScript or JavaScript import of another member's package to
+    /// that package's entry file, and returns how many edges it added.
+    ///
+    /// graphify keeps `import { Circle } from "shapes-lib"` on a reference
+    /// node of the importing repository, labelled with the specifier, and
+    /// the edge stays. The importer gains one more `imports_from` edge, to the
+    /// entry file of the other member, when the `package.json` nearest the
+    /// importing file lists the specifier as a dependency, exactly one other
+    /// member has a `package.json` whose `name` is the specifier, the
+    /// importer's own repository has none, and the entry file (`main`, else
+    /// `src/index.ts`, found as written or with `.ts`, `.tsx` or `.js` added)
+    /// is one file node. The edge is [`Confidence::Inferred`] 0.8, marked as
+    /// Cairn's. A specifier with a subpath is not followed. Only in a system.
+    fn resolve_typescript_imports(&mut self, roots: &SourceRoots) -> usize {
+        if !self.is_system {
+            return 0;
+        }
+        let mut by_file: HashMap<&str, Vec<NodeIndex>> = HashMap::new();
+        let mut found: Vec<(NodeIndex, JsManifest)> = Vec::new();
+        for i in self.graph.node_indices() {
+            let n = &self.graph[i];
+            let Some(file) = n.file.as_deref() else {
+                continue;
+            };
+            if self.is_external(i) || !is_file_node(n) {
+                continue;
+            }
+            by_file.entry(file).or_default().push(i);
+            if file.rsplit('/').next() == Some("package.json")
+                && let Some(m) = read_manifest(roots, file).and_then(|t| JsManifest::parse(&t))
+            {
+                found.push((i, m));
+            }
+        }
+        let mut by_dir: HashMap<(&str, String), &JsManifest> = HashMap::new();
+        for (i, m) in &found {
+            let (Some(repo), Some(file)) = (
+                self.repo_of(&self.graph[*i].id),
+                self.graph[*i].file.as_deref(),
+            ) else {
+                continue;
+            };
+            by_dir.insert((repo, dir_of(file).to_owned()), m);
+        }
+        let mut add = Vec::new();
+        for e in self.graph.edge_references() {
+            let source = &self.graph[e.source()];
+            let stub = &self.graph[e.target()];
+            if e.weight().relation.as_str() != Relation::IMPORTS_FROM
+                || self.is_external(e.target())
+                || !source.file.as_deref().is_some_and(is_script)
+                || !stub
+                    .file
+                    .as_deref()
+                    .is_some_and(|f| f.rsplit('/').next() == Some("package.json"))
+                || is_file_node(stub)
+            {
+                continue;
+            }
+            let (Some(repo), Some(file)) = (self.repo_of(&source.id), source.file.as_deref())
+            else {
+                continue;
+            };
+            let name = stub.label.as_str();
+            let Some(importer) =
+                nearest_dir(file, repo, |d| by_dir.get(&(repo, d.to_owned())).copied())
+            else {
+                continue;
+            };
+            if !importer.dependencies.contains(name) {
+                continue;
+            }
+            let mut owners = found
+                .iter()
+                .filter(|(i, m)| m.name.as_deref() == Some(name) && self.graph[*i].file.is_some());
+            let (Some((owner, m)), None) = (owners.next(), owners.next()) else {
+                continue;
+            };
+            let Some(there) = self.repo_of(&self.graph[*owner].id) else {
+                continue;
+            };
+            if there == repo {
+                continue;
+            }
+            let base = dir_of(self.graph[*owner].file.as_deref().unwrap_or_default());
+            let main = m
+                .main
+                .as_deref()
+                .map_or_else(|| Some("src/index.ts".to_owned()), clean_relative);
+            let Some(main) = main else { continue };
+            let wanted: Vec<String> = [
+                main.clone(),
+                format!("{main}.ts"),
+                format!("{main}.tsx"),
+                format!("{main}.js"),
+            ]
+            .into_iter()
+            .map(|f| format!("{base}{f}"))
+            .collect();
+            let fits: Vec<NodeIndex> = wanted
+                .iter()
+                .flat_map(|f| by_file.get(f.as_str()).into_iter().flatten().copied())
+                .collect();
+            let [entry] = fits[..] else { continue };
+            add.push(Edge {
+                source: source.id.clone(),
+                target: self.graph[entry].id.clone(),
+                relation: Relation::new(Relation::IMPORTS_FROM),
+                confidence: Confidence::Inferred,
+                score: Some(SCORE_DECLARED),
+                context: Some(format!(
+                    "cairn: import resolved in {there} through a declared dependency"
+                )),
+                file: e.weight().file.clone(),
+                line: e.weight().line,
+            });
+        }
+        self.add_inferred_edges(add)
     }
 
     fn is_external(&self, i: NodeIndex) -> bool {
@@ -589,6 +818,188 @@ fn only_other<'p>(packages: &'p [Package], repo: &str, name: &str) -> Option<&'p
         }
     }
     found
+}
+
+/// A Python source file.
+fn is_python(file: &str) -> bool {
+    file.ends_with(".py")
+}
+
+/// A TypeScript or JavaScript source file.
+fn is_script(file: &str) -> bool {
+    file.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(
+            ext,
+            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
+        )
+    })
+}
+
+/// The directory of a graph file, `""` or ending in `/`.
+fn dir_of(file: &str) -> &str {
+    file.rsplit_once('/').map_or("", |(d, _)| &file[..=d.len()])
+}
+
+/// Calls `find` with each directory from the one that holds `file` up to the
+/// repository's own (`repo/`), nearest first, and returns the first answer.
+fn nearest_dir<T>(file: &str, repo: &str, mut find: impl FnMut(&str) -> Option<T>) -> Option<T> {
+    let mut dir = dir_of(file);
+    loop {
+        if let Some(found) = find(dir) {
+            return Some(found);
+        }
+        let parent = dir.strip_suffix('/')?;
+        if parent == repo || parent.is_empty() {
+            return None;
+        }
+        dir = dir_of(parent);
+    }
+}
+
+/// A path written in a manifest (`./src/index.ts`) as one inside its directory,
+/// `None` if it climbs out or is empty.
+fn clean_relative(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    if parts.is_empty() || parts.contains(&"..") || path.starts_with('/') {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
+/// What the `package.json` of a package says that Cairn uses.
+struct JsManifest {
+    name: Option<String>,
+    main: Option<String>,
+    /// Names under `dependencies`, `devDependencies`, `peerDependencies` and
+    /// `optionalDependencies`.
+    dependencies: HashSet<String>,
+}
+
+impl JsManifest {
+    fn parse(text: &str) -> Option<Self> {
+        let doc: Value = serde_json::from_str(text).ok()?;
+        let text = |k: &str| doc.get(k).and_then(Value::as_str).map(str::to_owned);
+        let dependencies = [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "optionalDependencies",
+        ]
+        .iter()
+        .filter_map(|k| doc.get(k).and_then(Value::as_object))
+        .flat_map(|t| t.keys().cloned())
+        .collect();
+        Some(Self {
+            name: text("name"),
+            main: text("main"),
+            dependencies,
+        })
+    }
+}
+
+/// What the `pyproject.toml` of a project says that Cairn uses.
+struct PythonManifest {
+    /// `[project] name` (or Poetry's), normalised.
+    name: Option<String>,
+    /// The distribution names it depends on, normalised.
+    dependencies: HashSet<String>,
+}
+
+/// A distribution name as PEP 503 compares it: lower case, runs of `-`, `_`
+/// and `.` as one `-`.
+fn normalise_distribution(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().chars().flat_map(char::to_lowercase) {
+        if matches!(c, '-' | '_' | '.') {
+            if !out.ends_with('-') {
+                out.push('-');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The distribution a PEP 508 requirement (`inventory-core>=0.1; python_version
+/// > "3.9"`) names.
+fn requirement_name(req: &str) -> Option<String> {
+    let name: String = req
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    (!name.is_empty()).then(|| normalise_distribution(&name))
+}
+
+impl PythonManifest {
+    fn parse(text: &str) -> Option<Self> {
+        let doc: toml::Table = text.parse().ok()?;
+        let table = |t: &toml::Table, k: &str| t.get(k).and_then(toml::Value::as_table).cloned();
+        let project = table(&doc, "project").unwrap_or_default();
+        let poetry = table(&doc, "tool")
+            .and_then(|t| table(&t, "poetry"))
+            .unwrap_or_default();
+        let name = [&project, &poetry]
+            .iter()
+            .find_map(|t| t.get("name").and_then(toml::Value::as_str))
+            .map(normalise_distribution);
+        let mut dependencies = HashSet::new();
+        let mut list = |v: Option<&toml::Value>| {
+            for r in v.and_then(toml::Value::as_array).into_iter().flatten() {
+                dependencies.extend(r.as_str().and_then(requirement_name));
+            }
+        };
+        list(project.get("dependencies"));
+        for t in [
+            project.get("optional-dependencies"),
+            doc.get("dependency-groups"),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_table)
+        {
+            for v in t.values() {
+                list(Some(v));
+            }
+        }
+        // Poetry: the keys of its dependency tables.
+        let mut poetry_tables: Vec<toml::Table> = ["dependencies", "dev-dependencies"]
+            .iter()
+            .filter_map(|k| table(&poetry, k))
+            .collect();
+        poetry_tables.extend(table(&poetry, "group").into_iter().flat_map(|g| {
+            g.values()
+                .filter_map(|v| v.as_table().and_then(|g| table(g, "dependencies")))
+                .collect::<Vec<_>>()
+        }));
+        for t in poetry_tables {
+            dependencies.extend(t.keys().map(|k| normalise_distribution(k)));
+        }
+        Some(Self { name, dependencies })
+    }
+}
+
+/// The `pyproject.toml` nearest `file` inside `repo`, read once.
+fn nearest_python<'m>(
+    roots: &SourceRoots,
+    cache: &'m mut HashMap<String, Option<PythonManifest>>,
+    file: Option<&str>,
+    repo: &str,
+) -> Option<&'m PythonManifest> {
+    let file = file?;
+    let key = nearest_dir(file, repo, |d| {
+        let path = format!("{d}pyproject.toml");
+        if !cache.contains_key(&path) {
+            let m = read_manifest(roots, &path).and_then(|t| PythonManifest::parse(&t));
+            cache.insert(path.clone(), m);
+        }
+        cache[&path].is_some().then_some(path)
+    })?;
+    cache.get(&key)?.as_ref()
 }
 
 /// A package or dependency name as code writes it: `notes_core` for

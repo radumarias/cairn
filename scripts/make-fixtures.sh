@@ -23,7 +23,7 @@ TREES=("rust-notes:--cargo" "py-inventory:" "ts-shapes:")
 
 # system dir -> "short=member-dir" pairs (staged under the short names, so the
 # merged graph's repository tags are core, cli, lib and app) and extract flags.
-SYSTEMS=("system-notes:core=notes-core,cli=notes-cli:--cargo" "system-shapes:lib=shapes-lib,app=shapes-app:")
+SYSTEMS=("system-notes:core=notes-core,cli=notes-cli:--cargo" "system-shapes:lib=shapes-lib,app=shapes-app:" "system-inventory:core=inventory-core,app=inventory-app:")
 
 # name|kind|args...   (queries recorded for cairn-graph to cross-check). Every
 # endpoint is a unique symbol name; each query must exit 0 or the script fails.
@@ -48,6 +48,8 @@ QUERIES=(
   "notes-cli|callers|check_args"
   "shapes-lib|callers|totalArea"
   "shapes-app|callers|report"
+  "inventory-core|callers|restock"
+  "inventory-app|callers|low_stock"
 )
 
 work="$(mktemp -d)"

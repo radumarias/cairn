@@ -1,0 +1,14 @@
+{
+ "inventory/__init__.py": {
+  "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+  "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+ },
+ "inventory/stock.py": {
+  "ast_hash": "6d76decefdc0ef42904f235362dbb38c",
+  "semantic_hash": "6d76decefdc0ef42904f235362dbb38c"
+ },
+ "pyproject.toml": {
+  "ast_hash": "f6d959f29e94ed6d332df36f706b2736",
+  "semantic_hash": "f6d959f29e94ed6d332df36f706b2736"
+ }
+}
