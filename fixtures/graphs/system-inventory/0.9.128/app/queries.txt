@@ -1,0 +1,13 @@
+# $ graphify explain low_stock --all
+# Node: low_stock()
+#   ID:        warehouse_app_report_low_stock
+#   Source:    warehouse_app/report.py L4
+#   Type:      code
+#   Community: 1
+#   Degree:    2
+#
+# Connections (2):
+#   <-- report.py [contains] [EXTRACTED] warehouse_app/report.py:L4
+#   --> Stock [references] [EXTRACTED] warehouse_app/report.py:L4
+callers warehouse_app_report_low_stock -
+

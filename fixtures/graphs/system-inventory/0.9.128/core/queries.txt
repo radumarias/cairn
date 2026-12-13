@@ -1,0 +1,13 @@
+# $ graphify explain restock --all
+# Node: restock()
+#   ID:        inventory_stock_restock
+#   Source:    inventory/stock.py L10
+#   Type:      code
+#   Community: 1
+#   Degree:    2
+#
+# Connections (2):
+#   <-- stock.py [contains] [EXTRACTED] inventory/stock.py:L10
+#   --> Stock [calls] [EXTRACTED] inventory/stock.py:L11
+callers inventory_stock_restock -
+

@@ -1,0 +1,7 @@
+[project]
+name = "inventory-app"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "inventory-core>=0.1",
+]
