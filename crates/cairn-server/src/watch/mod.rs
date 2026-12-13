@@ -20,11 +20,12 @@
 //! update, the merge, the load or the build fails, the previous snapshot
 //! stays in place and `Event::UpdateFailed` is sent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use cairn_core::Node;
 use cairn_core::NodeId;
 use cairn_core::api::Event;
 use cairn_graph::engine::{self, Engine};
@@ -301,11 +302,49 @@ fn refresh(
     Ok(changed)
 }
 
-/// The ids of the nodes that differ between two snapshots, sorted.
+/// Whether two versions of a node read the same. graphify renumbers the
+/// communities of a whole repository on every update, so `community` says
+/// nothing about the node itself and is left out.
+fn same_content(a: &Node, b: &Node) -> bool {
+    // Destructured, so a field added to `Node` fails to compile here until it
+    // is decided whether it counts.
+    let Node {
+        id,
+        label,
+        kind,
+        file,
+        span,
+        signature,
+        doc,
+        community: _,
+        content_hash,
+        category,
+        complexity,
+        summary,
+    } = a;
+    *id == b.id
+        && *label == b.label
+        && *kind == b.kind
+        && *file == b.file
+        && *span == b.span
+        && *signature == b.signature
+        && *doc == b.doc
+        && *content_hash == b.content_hash
+        && *category == b.category
+        && *complexity == b.complexity
+        && *summary == b.summary
+}
+
+/// The ids of the nodes that differ between two snapshots, sorted. A node whose
+/// only difference is its community number is not listed.
 fn diff(old: &Snapshot, new: &Snapshot) -> Vec<NodeId> {
     let mut ids: BTreeSet<NodeId> = BTreeSet::new();
     for n in new.graph().nodes() {
-        if old.node(&n.id) != new.node(&n.id) {
+        let same = match (old.node(&n.id), new.node(&n.id)) {
+            (Some(o), Some(m)) => same_content(o, m),
+            _ => false,
+        };
+        if !same {
             ids.insert(n.id.clone());
         }
     }
@@ -314,7 +353,53 @@ fn diff(old: &Snapshot, new: &Snapshot) -> Vec<NodeId> {
             ids.insert(n.id.clone());
         }
     }
+    ids.extend(regrouped(old, new));
     ids.into_iter().collect()
+}
+
+/// The nodes that graphify moved to another community, as opposed to the ones
+/// that only got a new number with their whole community. Each old community is
+/// matched to the new one that holds most of it, and the other way round; a node
+/// is regrouped when its pair is not the best match of its old community or of
+/// its new one, or when it gained or lost its community. A renumbering lists no
+/// node; a merge or a split lists the smaller side. When two matches tie, the
+/// lower number wins, so which side is listed can vary; the views reload either
+/// way.
+fn regrouped(old: &Snapshot, new: &Snapshot) -> Vec<NodeId> {
+    let mut pairs: Vec<(NodeId, u32, u32)> = Vec::new();
+    let mut lost: Vec<NodeId> = Vec::new();
+    for n in new.graph().nodes() {
+        if let (Some(o), Some(m)) = (old.node(&n.id), new.node(&n.id)) {
+            match (o.community, m.community) {
+                (Some(a), Some(b)) => pairs.push((n.id.clone(), a, b)),
+                // Into or out of having a community at all.
+                (None, Some(_)) | (Some(_), None) => lost.push(n.id.clone()),
+                (None, None) => {}
+            }
+        }
+    }
+    let mut count: HashMap<(u32, u32), usize> = HashMap::new();
+    for (_, a, b) in &pairs {
+        *count.entry((*a, *b)).or_default() += 1;
+    }
+    let best = |key: fn(&(u32, u32)) -> u32| {
+        let mut best: HashMap<u32, ((u32, u32), usize)> = HashMap::new();
+        for (pair, c) in &count {
+            let slot = best.entry(key(pair)).or_insert((*pair, 0));
+            if *c > slot.1 || (*c == slot.1 && *pair < slot.0) {
+                *slot = (*pair, *c);
+            }
+        }
+        best
+    };
+    let by_old = best(|p| p.0);
+    let by_new = best(|p| p.1);
+    pairs
+        .into_iter()
+        .filter(|(_, a, b)| by_old[a].0 != (*a, *b) || by_new[b].0 != (*a, *b))
+        .map(|(id, _, _)| id)
+        .chain(lost)
+        .collect()
 }
 
 /// What a watcher callback hands to the task: the index of the watched
@@ -399,5 +484,101 @@ mod tests {
         );
         assert_eq!(f.relative(&root), None);
         assert_eq!(f.relative(Path::new("/elsewhere/x.rs")), None);
+    }
+
+    #[test]
+    fn a_new_community_number_is_not_a_change() {
+        let node = Node {
+            id: NodeId::from("a"),
+            label: "a".into(),
+            kind: cairn_core::NodeKind::Function,
+            file: Some("src/a.rs".into()),
+            span: None,
+            signature: None,
+            doc: None,
+            community: Some(1),
+            content_hash: Some("h".into()),
+            category: Default::default(),
+            complexity: None,
+            summary: None,
+        };
+        let mut renumbered = node.clone();
+        renumbered.community = Some(2);
+        assert!(same_content(&node, &renumbered));
+        renumbered.content_hash = Some("other".into());
+        assert!(!same_content(&node, &renumbered));
+    }
+
+    /// A graph of nodes `n0..`, one per entry: its community and the line it is on.
+    fn snapshot(nodes: &[(u32, u32)]) -> Snapshot {
+        let nodes: Vec<_> = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, (community, line))| {
+                serde_json::json!({"id": format!("n{i}"), "label": format!("f{i}()"),
+                    "source_file": format!("src/f{i}.rs"),
+                    "source_location": format!("L{line}"), "community": community})
+            })
+            .collect();
+        let graph = serde_json::json!({
+            "directed": true,
+            "graph": {"schema_version": 1, "graphify_version": "0.9.128"},
+            "nodes": nodes,
+            "links": [],
+        });
+        let graph = cairn_graph::load::parse_graph(graph.to_string().as_bytes()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        Snapshot::build(dir.path(), graph).unwrap()
+    }
+
+    fn ids(v: Vec<NodeId>) -> Vec<String> {
+        v.iter().map(|i| i.as_str().to_owned()).collect()
+    }
+
+    #[test]
+    fn diff_lists_moved_nodes_and_not_renumbered_ones() {
+        // Every community is renumbered. Only n1's code moved, then only n2's
+        // community.
+        let old = snapshot(&[(1, 1), (1, 5), (1, 1), (2, 1), (2, 1)]);
+        assert_eq!(
+            ids(diff(
+                &old,
+                &snapshot(&[(9, 1), (9, 6), (9, 1), (4, 1), (4, 1)])
+            )),
+            ["n1"]
+        );
+        assert!(diff(&old, &snapshot(&[(9, 1), (9, 5), (9, 1), (4, 1), (4, 1)])).is_empty());
+        assert_eq!(
+            ids(diff(
+                &old,
+                &snapshot(&[(9, 1), (9, 5), (4, 1), (4, 1), (4, 1)])
+            )),
+            ["n2"]
+        );
+    }
+
+    #[test]
+    fn diff_lists_added_and_removed_nodes() {
+        let old = snapshot(&[(1, 1), (1, 1)]);
+        assert_eq!(ids(diff(&old, &snapshot(&[(1, 1)]))), ["n1"]);
+        assert_eq!(
+            ids(diff(&old, &snapshot(&[(1, 1), (1, 1), (1, 1)]))),
+            ["n2"]
+        );
+    }
+
+    #[test]
+    fn diff_lists_the_smaller_side_of_a_merge_or_split() {
+        // Communities 1 (n0..n2) and 2 (n3) merge: n3 changed group.
+        let old = snapshot(&[(1, 1), (1, 1), (1, 1), (2, 1)]);
+        assert_eq!(
+            ids(diff(&old, &snapshot(&[(5, 1), (5, 1), (5, 1), (5, 1)]))),
+            ["n3"]
+        );
+        // Community 1 splits: n2 leaves.
+        assert_eq!(
+            ids(diff(&old, &snapshot(&[(7, 1), (7, 1), (8, 1), (9, 1)]))),
+            ["n2"]
+        );
     }
 }
