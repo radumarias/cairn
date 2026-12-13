@@ -164,7 +164,7 @@ pub fn merge_current(engine: &Engine, system: &System, timeout: Duration) -> Res
     build(
         engine,
         system,
-        Run::None,
+        Run::Nothing,
         std::env::var_os(OUT_ENV).as_deref(),
         timeout,
     )
@@ -177,8 +177,8 @@ enum Run<'a> {
     All,
     /// The one of this name; the others' graphs are read as they are.
     One(&'a str),
-    /// None; every graph is read as it is.
-    None,
+    /// No repository; every graph is read as it is.
+    Nothing,
 }
 
 /// `None` runs every repository, `Some(name)` the one.
@@ -193,7 +193,7 @@ impl Run<'_> {
         match self {
             Run::All => true,
             Run::One(only) => only == name,
-            Run::None => false,
+            Run::Nothing => false,
         }
     }
 }
@@ -247,27 +247,7 @@ fn build<'a>(
             "the repository to refresh is not declared".into(),
         ));
     }
-    check_out_env(out_env)?;
-    let home = system.home.canonicalize().map_err(|e| {
-        Error::Internal(format!(
-            "cannot resolve the directory that holds .cairn/: {e}"
-        ))
-    })?;
-    let roots = members
-        .iter()
-        .map(|m| {
-            m.root.canonicalize().map_err(|e| {
-                Error::Internal(format!(
-                    "repository `{}`: cannot resolve its directory: {e}",
-                    m.name
-                ))
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    check_roots(&members, &roots, &home)?;
-    // Before graphify writes through a link, and again for what it created.
-    checked_out_dirs(&members, &roots, out_env, false)?;
+    let (home, roots) = checked_dirs(system, &members, out_env)?;
     // A refresh reads the others' graphs as they are: they must exist
     // before graphify runs for the one.
     if !matches!(run, Run::All) {
@@ -339,6 +319,48 @@ fn build<'a>(
             .collect(),
         merged: !current,
     })
+}
+
+/// The canonical home and member roots (in the order of `members`), after
+/// every check made before graphify may write: a `GRAPHIFY_OUT` that leads
+/// out of the members, members that share, nest or hold the home's
+/// `.cairn/`, and an output directory that leads out of its member.
+fn checked_dirs(
+    system: &System,
+    members: &[Member],
+    out_env: Option<&OsStr>,
+) -> Result<(PathBuf, Vec<PathBuf>)> {
+    check_out_env(out_env)?;
+    let home = system.home.canonicalize().map_err(|e| {
+        Error::Internal(format!(
+            "cannot resolve the directory that holds .cairn/: {e}"
+        ))
+    })?;
+    let roots = members
+        .iter()
+        .map(|m| {
+            m.root.canonicalize().map_err(|e| {
+                Error::Internal(format!(
+                    "repository `{}`: cannot resolve its directory: {e}",
+                    m.name
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    check_roots(members, &roots, &home)?;
+    // Before graphify writes through a link, and again for what it created.
+    checked_out_dirs(members, &roots, out_env, false)?;
+    Ok((home, roots))
+}
+
+/// Makes the checks [`merge_system`] and [`refresh_member`] make before
+/// graphify writes in any repository (names, directories, output
+/// directories), and runs nothing. For a caller that runs graphify itself
+/// before [`merge_current`].
+pub fn check_system(system: &System) -> Result<()> {
+    let members = checked_members(system)?;
+    checked_dirs(system, &members, std::env::var_os(OUT_ENV).as_deref()).map(|_| ())
 }
 
 /// What `inputs.json` holds for the merge of `repos` by graphify `version`.
@@ -902,7 +924,13 @@ esac"#,
         }
 
         fn merge_current(&self) -> Result<Merged> {
-            build(&self.engine, &self.system, Run::None, None, DEFAULT_TIMEOUT)
+            build(
+                &self.engine,
+                &self.system,
+                Run::Nothing,
+                None,
+                DEFAULT_TIMEOUT,
+            )
         }
 
         /// The logged commands since the last call, with the temp dir shortened to `$T`.
@@ -1222,6 +1250,10 @@ esac"#,
         std::fs::create_dir(&inner).unwrap();
         fx.system.members[0].root = inner;
         let err = fx.run().unwrap_err();
+        assert!(err.to_string().contains("`alpha` and `zeta`"), "{err}");
+        assert!(fx.take_log().is_empty());
+        // `check_system` refuses the same, running nothing.
+        let err = check_system(&fx.system).unwrap_err();
         assert!(err.to_string().contains("`alpha` and `zeta`"), "{err}");
         assert!(fx.take_log().is_empty());
         fx.system.members[0].root = fx.member("alpha").root.clone();

@@ -208,6 +208,34 @@ async fn a_change_in_one_member_updates_that_member_only_then_merges_and_swaps()
     assert_eq!(b.calls().len(), 2);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_failed_merge_the_changed_member_runs_again() {
+    let mut b = start(150, Some("fail-merge")).await;
+    let (cli, core) = (
+        b.sys.root("cli").to_path_buf(),
+        b.sys.root("core").to_path_buf(),
+    );
+    edit(&cli, "src/main.rs");
+    assert!(matches!(b.next().await, Event::UpdateStarted { .. }));
+    assert!(matches!(b.next().await, Event::UpdateFailed { .. }));
+
+    // The graph graphify wrote for `cli` may be what the merge refused: it
+    // runs again with the next change, wherever that is.
+    fs::remove_file(b.bin.path().join("fail-merge")).unwrap();
+    fs::remove_file(b.bin.path().join("calls.log")).unwrap();
+    edit(&core, "src/lib.rs");
+    assert!(matches!(b.next().await, Event::UpdateStarted { .. }));
+    assert!(matches!(b.next().await, Event::GraphUpdated { .. }));
+    let calls = b.calls();
+    let updates: Vec<&String> = calls.iter().filter(|c| c.starts_with("update ")).collect();
+    assert_eq!(updates.len(), 2, "{calls:?}");
+    assert!(
+        updates.iter().any(|c| ends_with_dir(c, "app-dir")),
+        "{calls:?}"
+    );
+    assert!(has_added(&b.sys.router).await);
+}
+
 /// The live refresh rebuilds from what the previous snapshot parsed; what it
 /// serves is what a full build of the new merged graph gives (#226).
 #[tokio::test(flavor = "multi_thread")]

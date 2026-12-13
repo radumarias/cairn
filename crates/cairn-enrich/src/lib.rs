@@ -91,9 +91,16 @@ pub(crate) fn file_hash(bytes: &[u8]) -> ContentHash {
 /// One cell per key: the first thread to reach it computes, any other waits
 /// for that result, so each content is computed once in a run and the counts
 /// do not depend on scheduling.
-#[derive(Debug)]
 pub(crate) struct Memo<K, V> {
     map: Mutex<HashMap<K, Arc<OnceLock<Arc<V>>>>>,
+}
+
+/// The number of entries only: a cache of a whole system is long.
+impl<K, V> fmt::Debug for Memo<K, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let entries = self.map.lock().map_or(0, |m| m.len());
+        f.debug_struct("Memo").field("entries", &entries).finish()
+    }
 }
 
 impl<K, V> Default for Memo<K, V> {

@@ -62,22 +62,15 @@ pub(super) fn refresh(
         return Ok(Vec::new());
     }
 
-    preflight(old.roots(), std::env::var_os(engine::OUT_ENV).as_deref())
-        .map_err(|e| failure(changed, &e, changed))?;
-    let failed: Vec<(String, &str)> = update_all(old.roots(), changed, |root| {
-        engine::ensure_graph(engine, root, timeout)
-    })
-    .into_iter()
-    .map(|(name, e)| (hide.message(&[name], &said(&e)), name))
-    .collect();
-    if !failed.is_empty() {
-        // No merge: every graph that ran is current, and the next refresh
-        // runs the failed ones again.
-        let message: Vec<&str> = failed.iter().map(|(m, _)| m.as_str()).collect();
-        return Err(Failure {
-            message: message.join("; "),
-            stale: failed.iter().map(|(_, n)| (*n).to_owned()).collect(),
-        });
+    if changed
+        .iter()
+        .any(|name| old.roots().root_of(name).is_none())
+    {
+        return Err(failure(
+            changed,
+            "the repository to refresh is not declared",
+            changed,
+        ));
     }
     let system = System {
         home: home.clone(),
@@ -93,10 +86,30 @@ pub(super) fn refresh(
             })
             .collect(),
     };
-    // Every changed graph is current on disk: a failure here needs no member
-    // run again, the next refresh merges what differs from its staged copy.
+    // Every check the engine makes before graphify writes, before it runs
+    // for any member.
+    preflight(old.roots(), std::env::var_os(engine::OUT_ENV).as_deref())
+        .map_err(|e| failure(changed, &e, changed))?;
+    engine::check_system(&system).map_err(|e| failure(changed, &said(&e), changed))?;
+    let failed: Vec<(String, &str)> = update_all(old.roots(), changed, |root| {
+        engine::ensure_graph(engine, root, timeout)
+    })
+    .into_iter()
+    .map(|(name, e)| (hide.message(&[name], &said(&e)), name))
+    .collect();
+    if !failed.is_empty() {
+        // No merge: every graph that ran is current, and the next refresh
+        // runs the failed ones again.
+        let message: Vec<&str> = failed.iter().map(|(m, _)| m.as_str()).collect();
+        return Err(Failure {
+            message: message.join("; "),
+            stale: failed.iter().map(|(_, n)| (*n).to_owned()).collect(),
+        });
+    }
+    // A failure here may be in a graph graphify just wrote (an invalid
+    // `graph.json`): the changed members run again with the next change.
     let merged = engine::merge_current(engine, &system, timeout)
-        .map_err(|e| failure(changed, &said(&e), &[]))?;
+        .map_err(|e| failure(changed, &said(&e), changed))?;
 
     let loaded: Vec<SystemMember> = merged
         .members
@@ -187,9 +200,9 @@ fn names_a_repository(text: &str) -> bool {
 /// `GRAPHIFY_OUT` that is relative and has no `..`, and an output directory
 /// that lies inside its member (a link must not lead it out) and is no other
 /// member's. A directory not created yet is checked through its deepest
-/// existing ancestor, where graphify would create it. The members' names
-/// and directories were checked when the system was built at start, and
-/// `refresh_member` checks them all again before it runs graphify.
+/// existing ancestor, where graphify would create it. The refresh then has
+/// `engine::check_system` make these checks and the rest (names, directories
+/// that nest or share) again, before graphify runs for any member.
 fn preflight(roots: &SourceRoots, out_env: Option<&OsStr>) -> Result<(), String> {
     let out = Path::new(
         out_env
