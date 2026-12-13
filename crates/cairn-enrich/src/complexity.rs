@@ -214,8 +214,8 @@ pub(crate) fn grade_with<'a>(
         .par_iter()
         .map(|(file, indices)| {
             let callable = indices.iter().any(|&i| is_callable(&view[i]));
-            match crate::read_inside(&root, file) {
-                Ok(bytes) if callable => {
+            match callable.then(|| crate::read_inside(&root, file)) {
+                Some(Ok(bytes)) => {
                     let is_rust = crate::lang::for_path(file).is_some_and(|l| l.name() == "rust");
                     let key = (is_rust, crate::file_hash(&bytes));
                     let (lines, _) = memo.get_or(key, || {

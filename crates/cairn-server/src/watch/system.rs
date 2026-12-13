@@ -62,16 +62,6 @@ pub(super) fn refresh(
         return Ok(Vec::new());
     }
 
-    if changed
-        .iter()
-        .any(|name| old.roots().root_of(name).is_none())
-    {
-        return Err(failure(
-            changed,
-            "the repository to refresh is not declared",
-            changed,
-        ));
-    }
     let system = System {
         home: home.clone(),
         members: old
