@@ -459,10 +459,12 @@ impl Graph {
                 .and_then(|m| m.name.clone());
             let importer = nearest_python(roots, &mut manifests, source.file.as_deref(), repo);
             // A distribution the importer declares under the import's name (or
-            // the name of a package it lies in) could hold the module.
-            let shadowed = importer.is_some_and(|m| {
+            // the name of a package it lies in), other than the member's own,
+            // could hold the module. With the member's name unknown nothing
+            // tells them apart, and the move stays at 0.5.
+            let shadowed = importer.zip(wanted.as_ref()).is_some_and(|(m, w)| {
                 distribution_prefixes(stub.id.as_str())
-                    .any(|d| m.dependencies.contains(&d) && wanted.as_ref() != Some(&d))
+                    .any(|d| m.dependencies.contains(&d) && d != *w)
             });
             if shadowed {
                 continue;
@@ -470,6 +472,16 @@ impl Graph {
             let declared = wanted
                 .as_ref()
                 .is_some_and(|w| importer.is_some_and(|m| m.dependencies.contains(w)));
+            // Python finds a top-level module of the standard library
+            // (`email`) before any installed package, so such an import never
+            // names another member's module. One that may be a submodule of
+            // it (`os_path`, or a module `os_path.py`) moves only through a
+            // declared dependency.
+            match stdlib_import(stub.id.as_str()) {
+                Some(Stdlib::Module) => continue,
+                Some(Stdlib::Under) if !declared => continue,
+                _ => {}
+            }
             let (score, how) = if declared {
                 (SCORE_DECLARED, "through a declared dependency")
             } else {
@@ -591,15 +603,15 @@ impl Graph {
             };
             let mut entry = match m.main.as_deref().map(clean_relative) {
                 // A `main` that climbs out of the package names nothing of it.
-                Some(Err(())) => continue,
-                Some(Ok(Some(main))) => fits(entry_files(&main)),
+                Some(InPackage::Outside) => continue,
+                Some(InPackage::Path(main)) => fits(entry_files(&main)),
                 // No `main`, or `.`: the package's own directory.
-                Some(Ok(None)) | None => fits(entry_files("")),
+                Some(InPackage::Root) | None => fits(entry_files("")),
             };
             if entry.is_empty() {
                 // `main` is built output (`dist/index.js`) the graph does not
                 // hold: the source entry by convention.
-                entry = fits(vec!["src/index.ts".to_owned()]);
+                entry = fits(vec!["src/index.ts".to_owned(), "src/index.tsx".to_owned()]);
             }
             let [entry] = entry[..] else { continue };
             add.push(Edge {
@@ -891,6 +903,249 @@ fn python_module_ids<'a>(local: &'a str, file: &str) -> Vec<&'a str> {
     ids
 }
 
+/// The top-level modules of the Python standard library, lower case as
+/// graphify writes a stub id (`sys.stdlib_module_names` of Python 3.13
+/// without the private ones, and the modules removed since 3.10).
+const PYTHON_STDLIB: &[&str] = &[
+    "abc",
+    "antigravity",
+    "argparse",
+    "array",
+    "ast",
+    "asynchat",
+    "asyncio",
+    "asyncore",
+    "atexit",
+    "base64",
+    "bdb",
+    "binascii",
+    "binhex",
+    "bisect",
+    "builtins",
+    "bz2",
+    "calendar",
+    "cgi",
+    "cgitb",
+    "chunk",
+    "cmath",
+    "cmd",
+    "code",
+    "codecs",
+    "codeop",
+    "collections",
+    "colorsys",
+    "compileall",
+    "concurrent",
+    "configparser",
+    "contextlib",
+    "contextvars",
+    "copy",
+    "copyreg",
+    "cprofile",
+    "crypt",
+    "csv",
+    "ctypes",
+    "curses",
+    "dataclasses",
+    "datetime",
+    "dbm",
+    "decimal",
+    "difflib",
+    "dis",
+    "distutils",
+    "doctest",
+    "email",
+    "encodings",
+    "ensurepip",
+    "enum",
+    "errno",
+    "faulthandler",
+    "fcntl",
+    "filecmp",
+    "fileinput",
+    "fnmatch",
+    "fractions",
+    "ftplib",
+    "functools",
+    "gc",
+    "genericpath",
+    "getopt",
+    "getpass",
+    "gettext",
+    "glob",
+    "graphlib",
+    "grp",
+    "gzip",
+    "hashlib",
+    "heapq",
+    "hmac",
+    "html",
+    "http",
+    "idlelib",
+    "imaplib",
+    "imghdr",
+    "imp",
+    "importlib",
+    "inspect",
+    "io",
+    "ipaddress",
+    "itertools",
+    "json",
+    "keyword",
+    "lib2to3",
+    "linecache",
+    "locale",
+    "logging",
+    "lzma",
+    "mailbox",
+    "mailcap",
+    "marshal",
+    "math",
+    "mimetypes",
+    "mmap",
+    "modulefinder",
+    "msilib",
+    "msvcrt",
+    "multiprocessing",
+    "netrc",
+    "nis",
+    "nntplib",
+    "nt",
+    "ntpath",
+    "nturl2path",
+    "numbers",
+    "opcode",
+    "operator",
+    "optparse",
+    "os",
+    "ossaudiodev",
+    "pathlib",
+    "pdb",
+    "pickle",
+    "pickletools",
+    "pipes",
+    "pkgutil",
+    "platform",
+    "plistlib",
+    "poplib",
+    "posix",
+    "posixpath",
+    "pprint",
+    "profile",
+    "pstats",
+    "pty",
+    "pwd",
+    "py_compile",
+    "pyclbr",
+    "pydoc",
+    "pydoc_data",
+    "pyexpat",
+    "queue",
+    "quopri",
+    "random",
+    "re",
+    "readline",
+    "reprlib",
+    "resource",
+    "rlcompleter",
+    "runpy",
+    "sched",
+    "secrets",
+    "select",
+    "selectors",
+    "shelve",
+    "shlex",
+    "shutil",
+    "signal",
+    "site",
+    "smtpd",
+    "smtplib",
+    "sndhdr",
+    "socket",
+    "socketserver",
+    "spwd",
+    "sqlite3",
+    "sre_compile",
+    "sre_constants",
+    "sre_parse",
+    "ssl",
+    "stat",
+    "statistics",
+    "string",
+    "stringprep",
+    "struct",
+    "subprocess",
+    "sunau",
+    "symtable",
+    "sys",
+    "sysconfig",
+    "syslog",
+    "tabnanny",
+    "tarfile",
+    "telnetlib",
+    "tempfile",
+    "termios",
+    "textwrap",
+    "this",
+    "threading",
+    "time",
+    "timeit",
+    "tkinter",
+    "token",
+    "tokenize",
+    "tomllib",
+    "trace",
+    "traceback",
+    "tracemalloc",
+    "tty",
+    "turtle",
+    "turtledemo",
+    "types",
+    "typing",
+    "unicodedata",
+    "unittest",
+    "urllib",
+    "uu",
+    "uuid",
+    "venv",
+    "warnings",
+    "wave",
+    "weakref",
+    "webbrowser",
+    "winreg",
+    "winsound",
+    "wsgiref",
+    "xdrlib",
+    "xml",
+    "xmlrpc",
+    "zipapp",
+    "zipfile",
+    "zipimport",
+    "zlib",
+    "zoneinfo",
+];
+
+/// How a Python import's stub id relates to the standard library.
+enum Stdlib {
+    /// It is a top-level module of it: `email`.
+    Module,
+    /// It starts with one and `_`, so it may be a submodule: `os_path`.
+    Under,
+}
+
+fn stdlib_import(stub: &str) -> Option<Stdlib> {
+    if PYTHON_STDLIB.contains(&stub) {
+        return Some(Stdlib::Module);
+    }
+    PYTHON_STDLIB
+        .iter()
+        .any(|m| {
+            stub.strip_prefix(m)
+                .is_some_and(|rest| rest.starts_with('_'))
+        })
+        .then_some(Stdlib::Under)
+}
+
 /// The distribution names a Python import's stub id could stand for, cut at
 /// each `_`: `inventory` and `inventory-stock` for `inventory_stock`,
 /// normalised.
@@ -933,24 +1188,47 @@ fn nearest_dir<T>(file: &str, repo: &str, mut find: impl FnMut(&str) -> Option<T
     }
 }
 
-/// A path written in a manifest (`./src/index.ts`) as one inside its
-/// directory: `Ok(None)` for the directory itself (`.`, `./`, `""`), `Err` if
-/// it climbs out or is absolute.
-fn clean_relative(path: &str) -> Result<Option<String>, ()> {
-    let parts: Vec<&str> = path
-        .split('/')
-        .filter(|p| !p.is_empty() && *p != ".")
-        .collect();
-    if parts.contains(&"..") || path.starts_with('/') || path.contains('\\') {
-        return Err(());
+/// What a path written in a manifest (`./src/index.ts`) names, relative to
+/// the manifest's directory.
+#[derive(Debug, PartialEq, Eq)]
+enum InPackage {
+    /// The directory itself: `.`, `./`, `""`.
+    Root,
+    /// A path inside it, `/`-separated, with no `.` or `..` left.
+    Path(String),
+    /// Somewhere outside it: absolute, or climbing above it.
+    Outside,
+}
+
+fn clean_relative(path: &str) -> InPackage {
+    if path.starts_with('/') || path.contains('\\') {
+        return InPackage::Outside;
     }
-    Ok((!parts.is_empty()).then(|| parts.join("/")))
+    let mut parts: Vec<&str> = Vec::new();
+    for p in path.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() {
+                    return InPackage::Outside;
+                }
+            }
+            p => parts.push(p),
+        }
+    }
+    if parts.is_empty() {
+        InPackage::Root
+    } else {
+        InPackage::Path(parts.join("/"))
+    }
 }
 
 /// The files a `main` of `main` (`""` for none, or the package's directory)
 /// may name, in the order they are tried: itself, with `.ts`, `.tsx` or `.js`
-/// added, then the `index` file of the directory it names; with no `main`,
-/// `src/index.ts` and then an `index` file of the package's directory.
+/// added, the TypeScript source of a `.js`, `.mjs` or `.cjs` file compiled in
+/// place (`index.js` from `index.ts`), then the `index` file of the directory
+/// it names; with no `main`, `src/index.ts` and then an `index` file of the
+/// package's directory.
 fn entry_files(main: &str) -> Vec<String> {
     if main.is_empty() {
         return ["src/index.ts", "index.ts", "index.tsx", "index.js"]
@@ -960,6 +1238,18 @@ fn entry_files(main: &str) -> Vec<String> {
     let mut out = vec![main.to_owned()];
     for ext in ["ts", "tsx", "js"] {
         out.push(format!("{main}.{ext}"));
+    }
+    if let Some((stem, ext)) = main.rsplit_once('.')
+        && matches!(ext, "js" | "mjs" | "cjs")
+        && !stem.ends_with('/')
+    {
+        let ts = match ext {
+            "mjs" => "mts",
+            "cjs" => "cts",
+            _ => "ts",
+        };
+        out.push(format!("{stem}.{ts}"));
+        out.push(format!("{stem}.tsx"));
     }
     for ext in ["ts", "tsx", "js"] {
         out.push(format!("{main}/index.{ext}"));
@@ -1079,7 +1369,12 @@ impl PythonManifest {
                 .collect::<Vec<_>>()
         }));
         for t in poetry_tables {
-            dependencies.extend(t.keys().map(|k| normalise_distribution(k)));
+            // `python` there is the interpreter's version, no distribution.
+            dependencies.extend(
+                t.keys()
+                    .filter(|k| k.as_str() != "python")
+                    .map(|k| normalise_distribution(k)),
+            );
         }
         Some(Self { name, dependencies })
     }

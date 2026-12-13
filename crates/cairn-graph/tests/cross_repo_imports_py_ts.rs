@@ -361,6 +361,85 @@ fn a_pyproject_of_tool_settings_only_does_not_hide_the_project() {
     assert_eq!(import_to(&s.graph, APP, STOCK).unwrap().0.score, Some(0.8));
 }
 
+/// A file node of `core` at `file` with `local_id`.
+fn core_file(doc: &mut Value, local: &str, file: &str) {
+    let label = file.rsplit('/').next().unwrap();
+    doc["nodes"].as_array_mut().unwrap().push(json!({
+        "file_type": "code", "id": format!("core::{local}"), "label": label,
+        "local_id": local, "norm_label": label, "repo": "core",
+        "source_file": file, "source_location": "L1"
+    }));
+}
+
+#[test]
+fn an_import_of_the_standard_library_stays_on_its_stub() {
+    // `core` has a package `email`; `from email import x` is the standard
+    // library's, declared dependency or not.
+    let mut s = inventory(&[], |doc| {
+        core_file(doc, "email_init", "email/__init__.py");
+        import_of("email", "imports_from")(doc);
+    });
+    assert_eq!(
+        s.graph.resolve_crate_imports(&s.roots),
+        ImportResolution::default()
+    );
+    // A name under a standard module (`os_tools`, which may be `os.tools`)
+    // moves through the declared dependency only.
+    let mut s = inventory(&[], |doc| {
+        core_file(doc, "os_tools", "os_tools.py");
+        import_of("os_tools", "imports_from")(doc);
+    });
+    assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 1);
+    assert_eq!(
+        import_to(&s.graph, APP, "core::os_tools").unwrap().0.score,
+        Some(0.8)
+    );
+    let none = "[project]\nname = \"inventory-app\"\n";
+    let mut s = inventory(&[("inventory-app/pyproject.toml", none)], |doc| {
+        core_file(doc, "os_tools", "os_tools.py");
+        import_of("os_tools", "imports_from")(doc);
+    });
+    assert_eq!(
+        s.graph.resolve_crate_imports(&s.roots),
+        ImportResolution::default()
+    );
+}
+
+#[test]
+fn a_member_with_no_project_name_is_not_shadowed_by_its_own_declaration() {
+    // `core` has no `[project] name`; `app` declares `inventory`, which may
+    // be `core`: the import moves, at 0.5 as nothing names `core`.
+    let app = "[project]\nname = \"inventory-app\"\ndependencies = [\"inventory\"]\n";
+    let mut s = inventory(
+        &[
+            ("inventory-app/pyproject.toml", app),
+            ("inventory-core/pyproject.toml", "[tool.ruff]\n"),
+        ],
+        |_| {},
+    );
+    assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 1);
+    assert_eq!(import_to(&s.graph, APP, STOCK).unwrap().0.score, Some(0.5));
+}
+
+#[test]
+fn poetrys_python_key_is_no_distribution() {
+    // `python = "^3.10"` must not shadow an import of a package `python`.
+    let poetry = "[tool.poetry]\nname = \"inventory-app\"\n\
+        [tool.poetry.dependencies]\npython = \"^3.10\"\ninventory-core = \"*\"\n";
+    let mut s = inventory(&[("inventory-app/pyproject.toml", poetry)], |doc| {
+        core_file(doc, "python_tools", "python/tools.py");
+        import_of("python_tools", "imports_from")(doc);
+    });
+    assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 1);
+    assert_eq!(
+        import_to(&s.graph, APP, "core::python_tools")
+            .unwrap()
+            .0
+            .score,
+        Some(0.8)
+    );
+}
+
 #[test]
 fn one_repository_is_untouched() {
     let dir = fixtures().join("graphs/py-inventory/0.9.128");
@@ -433,7 +512,14 @@ fn the_main_field_names_the_entry_file() {
     // A `main` that is built output the graph does not hold (`dist/`), or
     // the package's directory, falls back to `src/index.ts`; a directory
     // names its `index` file.
-    for main in ["dist/index.js", ".", "./", "src"] {
+    for main in [
+        "dist/index.js",
+        ".",
+        "./",
+        "src",
+        "lib/../src/index.ts",
+        "src/index.js",
+    ] {
         let mut s = shapes(
             &[(
                 "shapes-lib/package.json",
