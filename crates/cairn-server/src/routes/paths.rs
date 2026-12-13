@@ -4,7 +4,8 @@
 //! can have a question gets one from `cairn_paths::checkpoints::Generator`
 //! (`INFERRED` calls at 0.8 or better are allowed, and the edges that back an
 //! answer carry their confidence). They are built once for each snapshot and
-//! kept until the snapshot is replaced. An answer is graded by
+//! kept until the snapshot is replaced; `warm_in_background` builds them when the
+//! server starts and after each `graph_updated`. An answer is graded by
 //! `cairn_paths::checkpoints::grade` and by nothing else, against the
 //! checkpoint the server holds, not one the client sends.
 
@@ -58,6 +59,7 @@ impl Built {
 
 /// The generated paths of one snapshot, checkpoints attached.
 fn build(snap: &Snapshot) -> Built {
+    BUILDS.fetch_add(1, Ordering::Relaxed);
     let nodes: Nodes = snap
         .graph()
         .nodes()
@@ -85,15 +87,33 @@ fn curriculum<'a>(
 
 fn attach_checkpoints(snap: &Snapshot, paths: &mut [Path]) {
     let generator = Generator::new(snap.graph(), Some(snap.areas()), Options::default());
-    for step in paths.iter_mut().flat_map(|p| &mut p.steps) {
-        if step.checkpoint.is_none() {
-            let seed = fnv(step.id.as_str());
-            step.checkpoint = step
-                .focus
-                .iter()
-                .find_map(|f| generator.generate_any(f, seed));
+    let mut steps: Vec<&mut Step> = paths
+        .iter_mut()
+        .flat_map(|p| &mut p.steps)
+        .filter(|s| s.checkpoint.is_none())
+        .collect();
+    // Each question reads the graph and nothing else, and its seed comes from
+    // the step's id, so the steps can be shared between threads and the result
+    // does not depend on how. A large graph has hundreds of steps and each
+    // question scans all the nodes for wrong choices, and some steps cost far
+    // more than others, so threads take the next step as they finish one.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let queue = Mutex::new(steps.drain(..));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+                    let Some(step) = next else { break };
+                    let seed = fnv(step.id.as_str());
+                    step.checkpoint = step
+                        .focus
+                        .iter()
+                        .find_map(|f| generator.generate_any(f, seed));
+                }
+            });
         }
-    }
+    });
 }
 
 /// The plans of the repository composed over `base`, then `base`'s paths:
@@ -121,6 +141,12 @@ fn with_plans(snap: &Snapshot, root: &std::path::Path, base: &Arc<Built>) -> Arc
         nodes: base.nodes.clone(),
     })
 }
+
+/// How many times the generated paths of a snapshot were built since the
+/// process began. Read by the tests: a request after the background build must
+/// not add to it.
+#[doc(hidden)]
+pub static BUILDS: AtomicUsize = AtomicUsize::new(0);
 
 /// How many times plans were composed since the process began. Read by the
 /// tests: an unchanged plan directory must not add to it.
@@ -268,6 +294,32 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
     .await
     .map_err(|e| Error::Internal(e.to_string()))?;
     Ok((snap, built))
+}
+
+/// Builds the paths of the current snapshot now and again after each
+/// `graph_updated`, so that the first request finds them done. On a graph of
+/// 50,000 nodes the build takes seconds, and a save would otherwise make the
+/// next reader wait for it. A request that arrives meanwhile waits for the
+/// build under way; nothing is built twice. The task ends with the process.
+pub fn warm_in_background(state: &AppState) {
+    use tokio::sync::broadcast::error::RecvError;
+    let state = state.clone();
+    let mut events = state.events().subscribe();
+    tokio::spawn(async move {
+        loop {
+            // A failure is the next request's to report.
+            let _ = built(&state).await;
+            loop {
+                match events.recv().await {
+                    Ok(cairn_core::api::Event::GraphUpdated { .. }) | Err(RecvError::Lagged(_)) => {
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        }
+    });
 }
 
 /// `Query` whose failure is an `invalid_request` `ErrorBody`.
