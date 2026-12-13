@@ -265,6 +265,102 @@ fn a_python_stub_that_names_no_module_stays() {
     );
 }
 
+/// Points `app`'s import at the stub `to`, with `relation`, after adding the
+/// stub.
+fn import_of(to: &'static str, relation: &'static str) -> impl FnOnce(&mut Value) {
+    move |doc| {
+        doc["nodes"].as_array_mut().unwrap().push(json!({
+            "external": true, "file_type": "concept", "id": to, "label": to,
+            "norm_label": to, "source_file": "", "type": "external"
+        }));
+        for e in doc["links"].as_array_mut().unwrap() {
+            if e["target"] == "inventory_stock" {
+                e["target"] = to.into();
+                e["relation"] = relation.into();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_plain_python_import_moves_too() {
+    // `import inventory.stock` is graphify's `imports`, to the same stub.
+    let mut s = inventory(&[], |doc| {
+        for e in doc["links"].as_array_mut().unwrap() {
+            if e["target"] == "inventory_stock" {
+                e["relation"] = "imports".into();
+            }
+        }
+    });
+    let r = s.graph.resolve_crate_imports(&s.roots);
+    assert_eq!(r.edges, 1);
+    assert_eq!(r.stubs_removed, 1);
+    let to: Vec<_> = s
+        .graph
+        .edges()
+        .filter(|e| e.source.as_str() == APP && e.relation.as_str() == "imports")
+        .collect();
+    assert_eq!(to.len(), 1);
+    assert_eq!(to[0].target.as_str(), STOCK);
+    assert_eq!(to[0].score, Some(0.8));
+}
+
+#[test]
+fn an_import_of_a_package_moves_to_its_init_file() {
+    // `from inventory import Stock` points at the stub `inventory`.
+    let mut s = inventory(&[], import_of("inventory", "imports_from"));
+    assert_eq!(
+        s.graph.resolve_crate_imports(&s.roots),
+        ImportResolution {
+            edges: 1,
+            stubs_removed: 1
+        }
+    );
+    let (e, extra) = import_to(&s.graph, APP, "core::inventory_init").expect("moved");
+    assert_eq!(e.score, Some(0.8));
+    assert_eq!(extra[RESOLVED_FROM], "inventory");
+}
+
+#[test]
+fn a_module_under_src_is_found_by_its_import_name() {
+    let mut s = inventory(&[], |doc| {
+        for n in doc["nodes"].as_array_mut().unwrap() {
+            if n["source_file"] == "inventory/stock.py" && n["repo"] == "core" {
+                n["source_file"] = "src/inventory/stock.py".into();
+            }
+            if n["id"] == "core::inventory_stock" {
+                n["local_id"] = "src_inventory_stock".into();
+            }
+        }
+    });
+    assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 1);
+    assert_eq!(import_to(&s.graph, APP, STOCK).unwrap().0.score, Some(0.8));
+}
+
+#[test]
+fn a_distribution_the_importer_declares_under_the_import_name_keeps_the_import() {
+    // `inventory` from PyPI could be what `inventory.stock` names.
+    let text = "[project]\nname = \"inventory-app\"\n\
+        dependencies = [\"inventory-core\", \"Inventory>=2\"]\n";
+    let mut s = inventory(&[("inventory-app/pyproject.toml", text)], |_| {});
+    assert_eq!(
+        s.graph.resolve_crate_imports(&s.roots),
+        ImportResolution::default()
+    );
+    assert!(import_to(&s.graph, APP, "inventory_stock").is_some());
+}
+
+#[test]
+fn a_pyproject_of_tool_settings_only_does_not_hide_the_project() {
+    let ruff = "[tool.ruff]\nline-length = 100\n";
+    let mut s = inventory(
+        &[("inventory-app/warehouse_app/pyproject.toml", ruff)],
+        |_| {},
+    );
+    s.graph.resolve_crate_imports(&s.roots);
+    assert_eq!(import_to(&s.graph, APP, STOCK).unwrap().0.score, Some(0.8));
+}
+
 #[test]
 fn one_repository_is_untouched() {
     let dir = fixtures().join("graphs/py-inventory/0.9.128");
@@ -334,15 +430,20 @@ fn the_main_field_names_the_entry_file() {
     );
     assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 1);
     assert!(import_to(&s.graph, MAIN, "lib::src_circle").is_some());
-    // A `main` that is no file of the graph adds nothing.
-    let mut s = shapes(
-        &[(
-            "shapes-lib/package.json",
-            &lib.replace("src/index.ts", "dist/index.js"),
-        )],
-        |_| {},
-    );
-    assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 0);
+    // A `main` that is built output the graph does not hold (`dist/`), or
+    // the package's directory, falls back to `src/index.ts`; a directory
+    // names its `index` file.
+    for main in ["dist/index.js", ".", "./", "src"] {
+        let mut s = shapes(
+            &[(
+                "shapes-lib/package.json",
+                &lib.replace("src/index.ts", main),
+            )],
+            |_| {},
+        );
+        assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 1, "{main}");
+        assert!(import_to(&s.graph, MAIN, INDEX).is_some(), "{main}");
+    }
     // With no `main`, `src/index.ts`.
     let mut s = shapes(
         &[(
