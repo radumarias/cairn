@@ -193,3 +193,72 @@ pub fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
     fs::rename(&tmp, &bin).unwrap();
     bin
 }
+
+/// Fails unless two snapshots serve the same: the graph with Cairn's
+/// additions, every enriched node, the hierarchy (items, sizes, links, the
+/// item of each node), the areas (and the area of each node), the summary,
+/// the files `getSource` may serve and the roots.
+pub fn assert_same(a: &Snapshot, b: &Snapshot) {
+    let (ga, gb) = (a.graph(), b.graph());
+    assert!(ga.nodes().eq(gb.nodes()), "graph nodes differ");
+    assert!(ga.edges().eq(gb.edges()), "graph edges differ");
+    for n in ga.nodes() {
+        assert_eq!(a.node(&n.id), b.node(&n.id), "node {}", n.id);
+        assert_eq!(
+            a.hierarchy().item_of_node(&n.id),
+            b.hierarchy().item_of_node(&n.id),
+            "item of {}",
+            n.id
+        );
+        assert_eq!(
+            a.areas().area_of(&n.id),
+            b.areas().area_of(&n.id),
+            "area of {}",
+            n.id
+        );
+    }
+    assert!(
+        a.hierarchy().items().eq(b.hierarchy().items()),
+        "hierarchy items differ"
+    );
+    for item in a.hierarchy().items() {
+        assert_eq!(
+            a.hierarchy().size(&item.id),
+            b.hierarchy().size(&item.id),
+            "size of {}",
+            item.id
+        );
+        assert_eq!(
+            a.hierarchy().links_at(&item.id),
+            b.hierarchy().links_at(&item.id),
+            "links at {}",
+            item.id
+        );
+    }
+    assert_eq!(a.areas().areas, b.areas().areas, "areas differ");
+    assert_eq!(a.areas().links, b.areas().links, "area links differ");
+    assert_eq!(a.summary(), b.summary(), "summaries differ");
+    assert_eq!(a.files(), b.files(), "files differ");
+    assert_eq!(a.roots(), b.roots(), "roots differ");
+}
+
+/// The merged graph in `home`'s `.cairn/system/`, loaded as the server
+/// loads it.
+pub fn load_merged(sys: &System) -> cairn_graph::load::Graph {
+    let loaded: Vec<SystemMember> = sys
+        .members
+        .iter()
+        .map(|(name, root)| SystemMember {
+            name: name.clone(),
+            out_dir: root.join("graphify-out"),
+        })
+        .collect();
+    load_system_graph(&sys.home.join(".cairn/system/merged-graph.json"), &loaded).unwrap()
+}
+
+/// A full build of the system's merged graph as it is on disk now, over
+/// `roots` (the served snapshot's: the watcher spells them as the engine
+/// does, without Windows' `\\?\` prefix).
+pub fn fresh_build(sys: &System, label: &str, roots: SourceRoots) -> Snapshot {
+    Snapshot::build_system(&sys.home, label, roots, load_merged(sys)).unwrap()
+}

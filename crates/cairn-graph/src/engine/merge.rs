@@ -58,7 +58,7 @@ const GITIGNORE: &str = "*\n";
 /// Changes when the shape of `inputs.json` changes, so an old record never matches.
 const INPUTS_FORMAT: u64 = 1;
 /// How many graphify runs go at once.
-const PARALLEL_RUNS: usize = 4;
+pub const PARALLEL_RUNS: usize = 4;
 
 /// One repository: the name it is declared under and its directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,7 +104,7 @@ pub struct MemberGraph {
     pub ran: Option<GraphOutcome>,
 }
 
-/// What [`merge_system`] and [`refresh_member`] leave behind.
+/// What [`merge_system`], [`refresh_member`] and [`merge_current`] leave behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Merged {
     /// The merged graph.
@@ -139,7 +139,7 @@ pub fn merge_system(engine: &Engine, system: &System, timeout: Duration) -> Resu
 /// Refreshes one repository: graphify runs for it alone, then its graph is
 /// restaged and the graphs are merged when anything changed. The other
 /// repositories' graphs are read as they are (restaged only if they differ
-/// from their copies). For the watcher.
+/// from their copies).
 pub fn refresh_member(
     engine: &Engine,
     system: &System,
@@ -153,6 +153,49 @@ pub fn refresh_member(
         std::env::var_os(OUT_ENV).as_deref(),
         timeout,
     )
+}
+
+/// Stages every repository's graph as it is and merges the graphs when
+/// anything changed; graphify runs for none of them. For the watcher, once
+/// it has brought the changed repositories up to date itself (several at
+/// once). Fails, before anything is written, when a repository has no graph
+/// yet.
+pub fn merge_current(engine: &Engine, system: &System, timeout: Duration) -> Result<Merged> {
+    build(
+        engine,
+        system,
+        Run::Nothing,
+        std::env::var_os(OUT_ENV).as_deref(),
+        timeout,
+    )
+}
+
+/// Which repositories graphify runs for before the merge.
+#[derive(Debug, Clone, Copy)]
+enum Run<'a> {
+    /// Every one.
+    All,
+    /// The one of this name; the others' graphs are read as they are.
+    One(&'a str),
+    /// No repository; every graph is read as it is.
+    Nothing,
+}
+
+/// `None` runs every repository, `Some(name)` the one.
+impl<'a> From<Option<&'a str>> for Run<'a> {
+    fn from(only: Option<&'a str>) -> Self {
+        only.map_or(Run::All, Run::One)
+    }
+}
+
+impl Run<'_> {
+    fn runs(self, name: &str) -> bool {
+        match self {
+            Run::All => true,
+            Run::One(only) => only == name,
+            Run::Nothing => false,
+        }
+    }
 }
 
 /// Whether `name` may name a repository: 1 to [`MAX_NAME_LEN`] characters of
@@ -187,15 +230,16 @@ fn is_reserved_device(stem: &str) -> bool {
     }
 }
 
-fn build(
+fn build<'a>(
     engine: &Engine,
     system: &System,
-    only: Option<&str>,
+    run: impl Into<Run<'a>>,
     out_env: Option<&OsStr>,
     timeout: Duration,
 ) -> Result<Merged> {
+    let run = run.into();
     let members = checked_members(system)?;
-    if let Some(name) = only
+    if let Run::One(name) = run
         && !members.iter().any(|m| m.name == name)
     {
         // Not shown: the caller's text may be anything.
@@ -203,32 +247,12 @@ fn build(
             "the repository to refresh is not declared".into(),
         ));
     }
-    check_out_env(out_env)?;
-    let home = system.home.canonicalize().map_err(|e| {
-        Error::Internal(format!(
-            "cannot resolve the directory that holds .cairn/: {e}"
-        ))
-    })?;
-    let roots = members
-        .iter()
-        .map(|m| {
-            m.root.canonicalize().map_err(|e| {
-                Error::Internal(format!(
-                    "repository `{}`: cannot resolve its directory: {e}",
-                    m.name
-                ))
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    check_roots(&members, &roots, &home)?;
-    // Before graphify writes through a link, and again for what it created.
-    checked_out_dirs(&members, &roots, out_env, false)?;
+    let (home, roots) = checked_dirs(system, &members, out_env)?;
     // A refresh reads the others' graphs as they are: they must exist
     // before graphify runs for the one.
-    if let Some(name) = only {
+    if !matches!(run, Run::All) {
         for (m, root) in members.iter().zip(&roots) {
-            if m.name != name && !out_dir(root, out_env).join(GRAPH_FILE).is_file() {
+            if !run.runs(&m.name) && !out_dir(root, out_env).join(GRAPH_FILE).is_file() {
                 return Err(Error::Internal(format!(
                     "repository `{}`: it has no graph yet; build every repository first",
                     m.name
@@ -236,7 +260,7 @@ fn build(
             }
         }
     }
-    let ran = run_graphify(engine, &members, &roots, only, out_env, timeout)?;
+    let ran = run_graphify(engine, &members, &roots, run, out_env, timeout)?;
     let out_dirs: Vec<PathBuf> = checked_out_dirs(&members, &roots, out_env, true)?
         .into_iter()
         .flatten()
@@ -295,6 +319,48 @@ fn build(
             .collect(),
         merged: !current,
     })
+}
+
+/// The canonical home and member roots (in the order of `members`), after
+/// every check made before graphify may write: a `GRAPHIFY_OUT` that leads
+/// out of the members, members that share, nest or hold the home's
+/// `.cairn/`, and an output directory that leads out of its member.
+fn checked_dirs(
+    system: &System,
+    members: &[Member],
+    out_env: Option<&OsStr>,
+) -> Result<(PathBuf, Vec<PathBuf>)> {
+    check_out_env(out_env)?;
+    let home = system.home.canonicalize().map_err(|e| {
+        Error::Internal(format!(
+            "cannot resolve the directory that holds .cairn/: {e}"
+        ))
+    })?;
+    let roots = members
+        .iter()
+        .map(|m| {
+            m.root.canonicalize().map_err(|e| {
+                Error::Internal(format!(
+                    "repository `{}`: cannot resolve its directory: {e}",
+                    m.name
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    check_roots(members, &roots, &home)?;
+    // Before graphify writes through a link, and again for what it created.
+    checked_out_dirs(members, &roots, out_env, false)?;
+    Ok((home, roots))
+}
+
+/// Makes the checks [`merge_system`] and [`refresh_member`] make before
+/// graphify writes in any repository (names, directories, output
+/// directories), and runs nothing. For a caller that runs graphify itself
+/// before [`merge_current`].
+pub fn check_system(system: &System) -> Result<()> {
+    let members = checked_members(system)?;
+    checked_dirs(system, &members, std::env::var_os(OUT_ENV).as_deref()).map(|_| ())
 }
 
 /// What `inputs.json` holds for the merge of `repos` by graphify `version`.
@@ -421,19 +487,19 @@ fn check_out_env(out_env: Option<&OsStr>) -> Result<()> {
     Ok(())
 }
 
-/// Runs graphify for every member, or for `only`, a few at a time. The
+/// Runs graphify for the members `run` names, a few at a time. The
 /// result is in member order; `None` where graphify was not run. The first
 /// failure in member order is returned.
 fn run_graphify(
     engine: &Engine,
     members: &[Member],
     roots: &[PathBuf],
-    only: Option<&str>,
+    run: Run<'_>,
     out_env: Option<&OsStr>,
     timeout: Duration,
 ) -> Result<Vec<Option<GraphOutcome>>> {
     let todo: Vec<usize> = (0..members.len())
-        .filter(|&i| only.is_none_or(|name| members[i].name == name))
+        .filter(|&i| run.runs(&members[i].name))
         .collect();
     let results: Mutex<Vec<Option<Result<GraphOutcome>>>> =
         Mutex::new((0..members.len()).map(|_| None).collect());
@@ -857,6 +923,16 @@ esac"#,
             )
         }
 
+        fn merge_current(&self) -> Result<Merged> {
+            build(
+                &self.engine,
+                &self.system,
+                Run::Nothing,
+                None,
+                DEFAULT_TIMEOUT,
+            )
+        }
+
         /// The logged commands since the last call, with the temp dir shortened to `$T`.
         fn take_log(&self) -> Vec<String> {
             let text = std::fs::read_to_string(&self.log).unwrap_or_default();
@@ -1032,6 +1108,31 @@ esac"#,
     }
 
     #[test]
+    fn merge_current_runs_no_graphify_and_merges_what_changed() {
+        let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
+        // No graph yet: nothing runs and nothing is written.
+        let err = fx.merge_current().unwrap_err();
+        assert!(err.to_string().contains("repository `alpha`"), "{err}");
+        assert!(fx.take_log().is_empty());
+        assert!(!fx.derived(MERGED_GRAPH).exists());
+
+        fx.run().unwrap();
+        fx.take_log();
+        // As if the watcher had updated both graphs itself.
+        fx.set_graph("zeta", &graph("edited z"));
+        fx.set_graph("alpha", &graph("edited a"));
+        let merged = fx.merge_current().unwrap();
+        assert_eq!(fx.take_log(), [MERGE_ARGS]);
+        assert!(merged.merged);
+        assert!(merged.members.iter().all(|m| m.ran.is_none()));
+        assert_eq!(read(&fx.staged("zeta")), graph("edited z").as_bytes());
+        assert_eq!(read(&fx.staged("alpha")), graph("edited a").as_bytes());
+        // Nothing changed since: no merge.
+        assert!(!fx.merge_current().unwrap().merged);
+        assert!(fx.take_log().is_empty());
+    }
+
+    #[test]
     fn refresh_of_an_undeclared_name_runs_nothing() {
         let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
         let err = fx.refresh("SECRET").unwrap_err();
@@ -1149,6 +1250,10 @@ esac"#,
         std::fs::create_dir(&inner).unwrap();
         fx.system.members[0].root = inner;
         let err = fx.run().unwrap_err();
+        assert!(err.to_string().contains("`alpha` and `zeta`"), "{err}");
+        assert!(fx.take_log().is_empty());
+        // `check_system` refuses the same, running nothing.
+        let err = check_system(&fx.system).unwrap_err();
         assert!(err.to_string().contains("`alpha` and `zeta`"), "{err}");
         assert!(fx.take_log().is_empty());
         fx.system.members[0].root = fx.member("alpha").root.clone();

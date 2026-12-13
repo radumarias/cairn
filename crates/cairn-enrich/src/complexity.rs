@@ -37,7 +37,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cairn_core::{Complexity, Edge, Node, NodeId, NodeKind};
 
-use crate::{Roots, SourceRoots};
+use std::sync::Arc;
+
+use rayon::prelude::*;
+
+use crate::{ContentHash, Memo, Roots, SourceRoots};
 
 /// Lines at which a node starts to earn a point.
 pub const LINES_MID: u32 = 20;
@@ -181,6 +185,17 @@ pub fn grade_nodes<'a>(
     nodes: &mut [Node],
     edges: impl IntoIterator<Item = &'a Edge>,
 ) {
+    grade_with(&Memo::default(), roots, nodes, edges);
+}
+
+/// [`grade_nodes`], with each file's branch points taken from `memo` when
+/// its content was counted before. Files are read and counted in parallel.
+pub(crate) fn grade_with<'a>(
+    memo: &Memo<BranchKey, BranchLines>,
+    roots: &SourceRoots,
+    nodes: &mut [Node],
+    edges: impl IntoIterator<Item = &'a Edge>,
+) {
     let links = Links::new(edges);
     let root = Roots::new(roots);
     let mut by_file: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -193,26 +208,39 @@ pub fn grade_nodes<'a>(
         }
     }
 
-    for (file, indices) in &by_file {
-        let source = crate::read_inside(&root, file)
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .ok();
-        let is_rust = crate::lang::for_path(file).is_some_and(|l| l.name() == "rust");
-        let counter = match (&source, is_rust) {
-            (Some(s), true) => BranchCounter::rust(s),
-            (Some(s), false) => BranchCounter::keywords(s),
-            (None, _) => BranchCounter::none(),
-        };
+    // Only a file with a callable node needs its branches counted.
+    let view: &[Node] = nodes;
+    let counted: Vec<(Option<BranchKey>, Arc<BranchLines>)> = by_file
+        .par_iter()
+        .map(|(file, indices)| {
+            let callable = indices.iter().any(|&i| is_callable(&view[i]));
+            match callable.then(|| crate::read_inside(&root, file)) {
+                Some(Ok(bytes)) => {
+                    let is_rust = crate::lang::for_path(file).is_some_and(|l| l.name() == "rust");
+                    let key = (is_rust, crate::file_hash(&bytes));
+                    let (lines, _) = memo.get_or(key, || {
+                        let source = String::from_utf8_lossy(&bytes);
+                        if is_rust {
+                            BranchLines::rust(&source)
+                        } else {
+                            BranchLines::keywords(&source)
+                        }
+                    });
+                    (Some(key), lines)
+                }
+                _ => (None, Arc::new(BranchLines::none())),
+            }
+        })
+        .collect();
+    memo.keep_only(&counted.iter().filter_map(|(key, _)| *key).collect());
+
+    for ((_, indices), (_, counter)) in by_file.iter().zip(&counted) {
         for &i in indices {
             let n = &nodes[i];
             if is_file_node(n) {
                 continue;
             }
             let span = n.span;
-            let callable = matches!(
-                n.kind,
-                NodeKind::Function | NodeKind::Method | NodeKind::Test
-            );
             let m = Metrics {
                 // A node enrichment could not match has only a start line, no
                 // real size: it is graded by its links alone.
@@ -221,7 +249,7 @@ pub fn grade_nodes<'a>(
                     _ => 0,
                 },
                 branches: match span {
-                    Some(s) if callable => counter.count(s.start, s.end),
+                    Some(s) if is_callable(n) => counter.count(s.start, s.end),
                     _ => 0,
                 },
                 fan_in: links.fan_in(&n.id),
@@ -244,13 +272,27 @@ pub fn grade_nodes<'a>(
     }
 }
 
-/// Counts branch points by line range.
-struct BranchCounter(
+/// Whether a node has branches: a function, method or test that is not the
+/// file itself.
+fn is_callable(n: &Node) -> bool {
+    matches!(
+        n.kind,
+        NodeKind::Function | NodeKind::Method | NodeKind::Test
+    ) && !is_file_node(n)
+}
+
+/// What a file's branch points are cached by: whether it is Rust (counted
+/// by tree-sitter, not by keywords) and the hash of its bytes.
+pub(crate) type BranchKey = (bool, ContentHash);
+
+/// Branch points of one file, by line.
+#[derive(Debug)]
+pub(crate) struct BranchLines(
     /// Lines (1-based) of each branch point, sorted.
     Vec<u32>,
 );
 
-impl BranchCounter {
+impl BranchLines {
     fn none() -> Self {
         Self(Vec::new())
     }
@@ -374,7 +416,7 @@ mod tests {
     #[test]
     fn rust_branches_are_counted_by_line() {
         let src = "fn f(x: i32) -> i32 {\n    if x > 1 && x < 5 {\n        return 1;\n    }\n    match x {\n        1 => 1,\n        _ => 2,\n    }\n}\n";
-        let c = BranchCounter::rust(src);
+        let c = BranchLines::rust(src);
         // if, &&, two match arms
         assert_eq!(c.count(1, 9), 4);
         assert_eq!(c.count(5, 8), 2);
@@ -383,7 +425,7 @@ mod tests {
 
     #[test]
     fn keyword_branches_ignore_substrings() {
-        let c = BranchCounter::keywords(
+        let c = BranchLines::keywords(
             "def f(x):\n    if x and y:\n        notify(x)\n    for i in z: pass\n",
         );
         assert_eq!(c.count(1, 4), 3);
