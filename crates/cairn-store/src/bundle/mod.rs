@@ -130,13 +130,37 @@ pub struct Exported {
     pub skipped: usize,
 }
 
-/// What [`import`] did.
+/// What [`import`] or [`import_member`] did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Imported {
     /// Narrations added to the cache.
     pub added: usize,
-    /// Entries already cached, or not valid, left alone.
+    /// Entries already cached, left alone.
     pub skipped: usize,
+    /// Entries refused: an unknown slot kind, no content hash, text that is
+    /// not a narration, or (from a member) a citation that is not a plain
+    /// path inside the repository.
+    pub invalid: usize,
+    /// Entries of a member's bundle with no place in the system: not a node
+    /// slot, or a node the member does not have. Always 0 for [`import`].
+    pub unmapped: usize,
+}
+
+/// A member of a system whose bundle [`import_member`] reads.
+pub struct Member<'a> {
+    /// The member's name: the first segment of its files in the system.
+    pub name: &'a str,
+    /// The system's id of the member's node with this id of its own
+    /// (graphify's `local_id`); `None` when the member has no such node.
+    pub node: &'a dyn Fn(&str) -> Option<String>,
+}
+
+impl std::fmt::Debug for Member<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Member")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
 }
 
 /// True when `s` holds something that ties it to one machine or person: an
@@ -144,7 +168,8 @@ pub struct Imported {
 /// path), `root` (the repository's absolute path), or an email address. A
 /// directory name only counts at the start of a path: `src/pages/home/` is fine.
 pub fn looks_private(s: &str, root: Option<&str>) -> bool {
-    if root.is_some_and(|r| r.len() > 1 && s.contains(r)) {
+    // The text as given, where a root can hold `\n` itself (`C:\new`).
+    if root.is_some_and(|r| names_root(s, r)) {
         return true;
     }
     // JSON escapes for whitespace would otherwise glue onto the next word.
@@ -152,6 +177,9 @@ pub fn looks_private(s: &str, root: Option<&str>) -> bool {
         .replace("\\n", " ")
         .replace("\\t", " ")
         .replace("\\r", " ");
+    if root.is_some_and(|r| names_root(&s, r)) {
+        return true;
+    }
     const PREFIXES: [&str; 13] = [
         "/home/",
         "/Users/",
@@ -193,6 +221,53 @@ pub fn looks_private(s: &str, root: Option<&str>) -> bool {
         .match_indices("\\\\")
         .any(|(i, _)| b.get(i + 2).is_some_and(|c| c.is_ascii_alphanumeric()));
     drive || unc || has_email(&s)
+}
+
+/// Whether `s` names `root`. A root of two or more segments (`/data/app`)
+/// counts anywhere in `s`, as plain text. A root of one segment, such as a
+/// container's `/app`, is not counted inside a relative path
+/// (`src/app/main.rs`, `my-app/x`, `src/(auth)/app`): right after a name character it counts
+/// only when the word it ends is a URL (`vscode://file/app`) or a JSON escape
+/// (`\n`, `\u00a0`). Whatever follows the root counts (`/app2` is a sibling
+/// directory, as private as the root).
+fn names_root(s: &str, root: &str) -> bool {
+    let root = root.trim_end_matches(['/', '\\']);
+    let segments = root.split(['/', '\\']).filter(|p| !p.is_empty()).count();
+    // `/` or `C:\` names nothing of its own.
+    if !root.contains(['/', '\\']) || segments == 0 {
+        return false;
+    }
+    if segments >= 2 {
+        return s.contains(root);
+    }
+    s.match_indices(root).any(|(i, _)| {
+        let before = &s[..i];
+        let word = before
+            .rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '<' | '`'))
+            .next()
+            .unwrap_or_default();
+        let mut back = before.chars().rev();
+        let in_name = match back.next() {
+            None => false,
+            // `lib.app`, not `.../app`.
+            Some('.') => back.next().is_some_and(char::is_alphanumeric),
+            Some(c) => c.is_alphanumeric() || matches!(c, '_' | '-' | ')' | ']' | '}'),
+        };
+        !in_name || after_escape(before) || word.contains("://")
+    })
+}
+
+/// Whether `s` ends with a JSON escape: `\b`, `\f`, `\n`, `\r`, `\t` or
+/// `\u` and four hex digits.
+fn after_escape(s: &str) -> bool {
+    let b = s.as_bytes();
+    let n = b.len();
+    let short = n >= 2 && b[n - 2] == b'\\' && matches!(b[n - 1], b'b' | b'f' | b'n' | b'r' | b't');
+    let unicode = n >= 6
+        && b[n - 6] == b'\\'
+        && b[n - 5] == b'u'
+        && b[n - 4..].iter().all(u8::is_ascii_hexdigit);
+    short || unicode
 }
 
 fn has_email(s: &str) -> bool {
@@ -381,17 +456,123 @@ pub fn import(store: &Store, dir: &Path) -> Result<Imported, BundleError> {
     let Some(file) = read_json::<Narrations>(&dir.join(NARRATIONS_FILE), |n| n.format)? else {
         return Ok(Imported::default());
     };
+    insert(store, file.narrations, Imported::default())
+}
+
+/// Fills the cache of a system's `store` from the bundle a member baked
+/// while it was served alone, in `dir` (the member's `.cairn/bundle/`), as
+/// [`import`] does, with each entry moved into the system first: a node
+/// slot's id becomes the system's id of that node (`member.node`), and each
+/// citation's file gains `<member.name>/`. The content hash is kept: a node
+/// of a member hashes the same in a system as alone. An entry of another
+/// slot kind, or of a node the member does not have, is counted in
+/// [`Imported::unmapped`]. Call it after [`import`] of the system's own
+/// bundle, so that one wins for a key both hold. A missing bundle imports
+/// nothing; one too large or of a newer format is an error, as for [`import`].
+pub fn import_member(
+    store: &Store,
+    dir: &Path,
+    member: &Member<'_>,
+) -> Result<Imported, BundleError> {
+    let Some(file) = read_json::<Narrations>(&dir.join(NARRATIONS_FILE), |n| n.format)? else {
+        return Ok(Imported::default());
+    };
     let mut out = Imported::default();
+    let mut entries = Vec::with_capacity(file.narrations.len());
+    for e in file.narrations {
+        match into_system(e, member) {
+            Ok(e) => entries.push(e),
+            Err(Left::Unmapped) => out.unmapped += 1,
+            Err(Left::Invalid) => out.invalid += 1,
+        }
+    }
+    insert(store, entries, out)
+}
+
+/// Why a member's entry is left out.
+enum Left {
+    /// Not a node slot, or not a node of the member.
+    Unmapped,
+    /// Not a narration, or it cites a path that is not plain.
+    Invalid,
+}
+
+/// `e` with the system's slot id and citations that name the member.
+fn into_system(mut e: Entry, member: &Member<'_>) -> Result<Entry, Left> {
+    if !SLOT_KINDS.contains(&e.slot_kind.as_str()) {
+        return Err(Left::Invalid);
+    }
+    if e.slot_kind != "node" {
+        return Err(Left::Unmapped);
+    }
+    let Some(id) = (member.node)(&e.slot_id) else {
+        return Err(Left::Unmapped);
+    };
+    // Read as a narration, then edited as JSON, so fields this build does
+    // not know are kept.
+    if serde_json::from_str::<cairn_core::Narration>(&e.text).is_err() {
+        return Err(Left::Invalid);
+    }
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&e.text) else {
+        return Err(Left::Invalid);
+    };
+    // The narration may be written in serde's array form too: only the
+    // object form is moved, and nothing here indexes into an array by name.
+    let Some(sentences) = value
+        .get_mut("sentences")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return Err(Left::Invalid);
+    };
+    for s in sentences {
+        let Some(citations) = s
+            .get_mut("citations")
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            return Err(Left::Invalid);
+        };
+        for c in citations {
+            let Some(c) = c.as_object_mut() else {
+                return Err(Left::Invalid);
+            };
+            let file = match c.get("file").and_then(serde_json::Value::as_str) {
+                Some(file) if plain_relative(file) => format!("{}/{file}", member.name),
+                _ => return Err(Left::Invalid),
+            };
+            c.insert("file".into(), file.into());
+        }
+    }
+    let Ok(text) = serde_json::to_string(&value) else {
+        return Err(Left::Invalid);
+    };
+    e.slot_id = id;
+    e.text = text;
+    Ok(e)
+}
+
+/// A path inside a repository with `/` between segments: no root, drive,
+/// backslash, empty, `.` or `..` segment.
+fn plain_relative(file: &str) -> bool {
+    let b = file.as_bytes();
+    let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    !file.is_empty()
+        && !drive
+        && !file.contains(['\\', '\0'])
+        && file.split('/').all(|seg| !matches!(seg, "" | "." | ".."))
+}
+
+/// Adds `entries` to the cache of `store` (see [`import`]), counting into `out`.
+fn insert(store: &Store, entries: Vec<Entry>, mut out: Imported) -> Result<Imported, BundleError> {
     let mut conn = store.conn();
     let tx = conn.transaction().map_err(StoreError::from)?;
-    for e in file.narrations {
+    for e in entries {
         let valid = SLOT_KINDS.contains(&e.slot_kind.as_str())
             && e.content_hash != LATEST_MARKER
             && !e.content_hash.is_empty()
             && serde_json::from_str::<cairn_core::Narration>(&e.text)
                 .is_ok_and(|n| !n.sentences.is_empty());
         if !valid {
-            out.skipped += 1;
+            out.invalid += 1;
             continue;
         }
         let now = now_secs();

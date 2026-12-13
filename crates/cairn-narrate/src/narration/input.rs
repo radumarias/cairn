@@ -39,6 +39,10 @@ pub struct SourceSlice {
     pub span: Span,
     /// The text of those lines, joined with `\n`.
     pub text: String,
+    /// The part of `file` that names its repository: empty for one
+    /// repository, `<name>/` for a member of a system (see
+    /// [`SourceText::path_in_repo`]). Only the content hash reads it.
+    repo: String,
 }
 
 impl SourceSlice {
@@ -62,7 +66,14 @@ impl SourceSlice {
                 end: start.checked_add(lines - 1)?,
             },
             text,
+            repo: String::new(),
         })
+    }
+
+    /// The file as a path inside its repository: `src/lib.rs` for
+    /// `core/src/lib.rs` in a system; `file` for one repository.
+    fn file_in_repo(&self) -> &str {
+        self.file.strip_prefix(&self.repo).unwrap_or(&self.file)
     }
 
     /// Whether `line` is inside the slice.
@@ -182,6 +193,14 @@ pub trait SourceText {
     /// file is shorter), joined with `\n`. `None` when the file cannot be
     /// read or the lines do not exist.
     fn lines(&self, file: &str, span: Span) -> Option<String>;
+
+    /// The path of `file` inside its repository, a suffix of `file`: `file`
+    /// itself for one repository, the part after `<name>/` for a file of a
+    /// system. The content hash is taken over it, so a slot whose source lies
+    /// in one repository has the same hash in a system as alone.
+    fn path_in_repo<'f>(&self, file: &'f str) -> &'f str {
+        file
+    }
 }
 
 /// Reads source from the repositories on disk. A file of one repository is
@@ -231,6 +250,10 @@ impl SourceText for RepoFiles {
         let path = self.resolve(file)?;
         let bytes = std::fs::read(path).ok()?;
         take_lines(&String::from_utf8_lossy(&bytes), span)
+    }
+
+    fn path_in_repo<'f>(&self, file: &'f str) -> &'f str {
+        self.locate(file).map_or(file, |(_, rest)| rest)
     }
 }
 
@@ -293,7 +316,10 @@ impl<'a> Slices<'a> {
             return;
         };
         let text = cut_to_bytes(&text, MAX_SOURCE_BYTES.saturating_sub(self.bytes));
-        if let Some(slice) = SourceSlice::new(file, span.start, text) {
+        if let Some(mut slice) = SourceSlice::new(file, span.start, text) {
+            // A suffix of `file` (anything else is taken as the whole file).
+            let rest = self.src.path_in_repo(file);
+            slice.repo = file.strip_suffix(rest).unwrap_or_default().to_owned();
             self.bytes += slice.text.len();
             self.out.push(slice);
         }
@@ -513,10 +539,17 @@ impl SlotInput {
         }
         let mut about = vec![step.title.clone()];
         about.extend(focus.iter().flat_map(about_node));
+        // A step narrated as itself hashes its files with their members'
+        // names, even under a node slot (one no longer in the graph): its
+        // source need not lie in that node's member.
+        let mut sources = slices.out;
+        for s in &mut sources {
+            s.repo.clear();
+        }
         SlotInput {
             slot: step.slot.clone(),
             facts,
-            sources: slices.out,
+            sources,
             about,
             fallback: focus.first().map(Fallback::of_node).unwrap_or_default(),
         }
@@ -599,7 +632,27 @@ impl SlotInput {
     /// text, so equal hashes mean the same code at the same lines and a
     /// cached narration's citations still hold, and [`SlotInput::about`].
     /// BLAKE3, first 16 bytes in hex.
+    ///
+    /// For a node's own input ([`SlotInput::node`]) whose slices lie in one
+    /// repository, a slice's file is hashed as its path inside that repository, so a node of a member
+    /// has the same hash in a system as when the member is served alone,
+    /// and a lesson baked there is found here (its citations gain the
+    /// member's name on import, see `cairn_store::bundle::import_member`).
+    /// A node's id names its member, so the member cannot change under the
+    /// same key. For one repository that path is the file itself, so its
+    /// hashes are what they always were.
+    ///
+    /// Every other slot (a step, an area, a path's opening, a node with
+    /// slices in several members) hashes each file with its member's name:
+    /// their ids are minted by Cairn and need not name a member, so the same
+    /// text at the same lines in another member's file is not the same code
+    /// (the lesson would cite the other file). No member bundle holds them.
+    ///
+    /// Facts (callers, callees, tests, where the subject is defined) are not
+    /// hashed: callers in another repository do not make a lesson stale.
     pub fn content_hash(&self) -> String {
+        let in_repo = self.slot.kind == SlotKind::Node
+            && self.sources.windows(2).all(|w| w[0].repo == w[1].repo);
         let mut h = blake3::Hasher::new();
         for item in &self.about {
             h.update(&(item.len() as u64).to_le_bytes());
@@ -607,8 +660,9 @@ impl SlotInput {
         }
         h.update(&(self.about.len() as u64).to_le_bytes());
         for s in &self.sources {
+            let file = if in_repo { s.file_in_repo() } else { &s.file };
             for part in [
-                s.file.as_bytes(),
+                file.as_bytes(),
                 &s.span.start.to_le_bytes(),
                 &s.span.end.to_le_bytes(),
                 &(s.text.len() as u64).to_le_bytes(),
@@ -748,11 +802,199 @@ mod tests {
             fallback: Fallback::default(),
         };
         let base = input("a.rs", 1, "fn a() {}").content_hash();
-        assert_eq!(base.len(), 32);
+        // Pinned: the hash of one repository did not change with systems.
+        assert_eq!(base, "a234e1c991a2b1087cfd9bf506680281");
         assert_eq!(base, input("a.rs", 1, "fn a() {}").content_hash());
         assert_ne!(base, input("a.rs", 1, "fn b() {}").content_hash());
         assert_ne!(base, input("a.rs", 2, "fn a() {}").content_hash());
         assert_ne!(base, input("b.rs", 1, "fn a() {}").content_hash());
+    }
+
+    type Enriched = (Graph, HashMap<NodeId, Node>, RepoFiles);
+
+    /// `notes-core` of `fixtures/system-notes`, served alone and as the
+    /// member `core` of the system, each enriched as the server does it.
+    fn notes_core_alone_and_in_the_system() -> (Enriched, Enriched) {
+        use cairn_graph::load::{SystemMember, load_graph, load_system_graph};
+        let fixtures = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let graphs = fixtures.join("graphs/system-notes/0.9.128");
+        let repos = fixtures.join("repos/system-notes");
+        let enriched = |graph: Graph, roots: SourceRoots| {
+            let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
+            cairn_enrich::enrich(&roots, &mut nodes);
+            let nodes = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
+            (graph, nodes, RepoFiles::new(roots))
+        };
+        let alone = enriched(
+            load_graph(&graphs.join("core")).unwrap(),
+            SourceRoots::single(repos.join("notes-core")),
+        );
+        let members = [
+            SystemMember {
+                name: "core".into(),
+                out_dir: graphs.join("core"),
+            },
+            SystemMember {
+                name: "cli".into(),
+                out_dir: graphs.join("cli"),
+            },
+        ];
+        let system = enriched(
+            load_system_graph(&graphs.join("merged-graph.json"), &members).unwrap(),
+            SourceRoots::system([
+                ("core", repos.join("notes-core")),
+                ("cli", repos.join("notes-cli")),
+            ]),
+        );
+        (alone, system)
+    }
+
+    #[test]
+    fn a_node_of_a_member_hashes_the_same_alone_and_in_its_system() {
+        let ((g1, n1, f1), (g2, n2, f2)) = notes_core_alone_and_in_the_system();
+        let alone = Context {
+            graph: &g1,
+            nodes: &n1,
+            areas: &[],
+            source: &f1,
+        };
+        let system = Context {
+            graph: &g2,
+            nodes: &n2,
+            areas: &[],
+            source: &f2,
+        };
+        let mut with_source = 0;
+        for node in g2.nodes().filter(|n| g2.repo_of(&n.id) == Some("core")) {
+            let local = g2.node_extra(&node.id).unwrap()["local_id"]
+                .as_str()
+                .unwrap();
+            let a = SlotInput::node(&alone, &NodeId::new(local)).unwrap();
+            let s = SlotInput::node(&system, &node.id).unwrap();
+            assert_eq!(a.content_hash(), s.content_hash(), "{local}");
+            // What differs is outside the hash: the files the narration
+            // cites and the facts carry the member's name.
+            assert_eq!(a.about, s.about, "{local}");
+            assert_eq!(a.sources.len(), s.sources.len(), "{local}");
+            for (x, y) in a.sources.iter().zip(&s.sources) {
+                assert_eq!(y.file, format!("core/{}", x.file));
+                assert_eq!(y.file_in_repo(), x.file);
+                assert_eq!((x.span, &x.text), (y.span, &y.text));
+            }
+            with_source += usize::from(!s.sources.is_empty());
+        }
+        assert!(with_source >= 10, "{with_source}");
+        // The hash of one repository is what it was before systems: the
+        // cache of a repository served alone still hits.
+        let id = NodeId::new("src_validate_check_title");
+        let a = SlotInput::node(&alone, &id).unwrap();
+        assert!(
+            a.facts
+                .contains(&"defined in: src/validate.rs, lines 2-11".to_owned()),
+            "{:?}",
+            a.facts
+        );
+        assert_eq!(a.content_hash(), "a8ec921d740670d9c60ec7fff58c0ada");
+        let s = SlotInput::node(&system, &NodeId::new("core::src_validate_check_title")).unwrap();
+        assert_ne!(a.facts, s.facts);
+    }
+
+    #[test]
+    fn only_a_node_of_one_member_drops_the_member_name_from_the_hash() {
+        // Two members with the same file, line for line, and the repository
+        // `core` alone.
+        let dir = tempfile::tempdir().unwrap();
+        for m in ["core", "cli"] {
+            std::fs::create_dir_all(dir.path().join(m).join("src")).unwrap();
+            std::fs::write(dir.path().join(m).join("src/x.rs"), "fn x() {}\n").unwrap();
+        }
+        let alone = RepoFiles::new(SourceRoots::single(dir.path().join("core")));
+        let system = RepoFiles::new(SourceRoots::system([
+            ("core", dir.path().join("core")),
+            ("cli", dir.path().join("cli")),
+        ]));
+        let span = Span { start: 1, end: 1 };
+        let input = |kind: SlotKind, src: &dyn SourceText, files: &[&str]| {
+            let mut slices = Slices::new(src);
+            for f in files {
+                slices.add(f, span, MAX_SLICE_LINES);
+            }
+            assert_eq!(slices.out.len(), files.len());
+            SlotInput {
+                slot: NarrationSlot {
+                    kind,
+                    id: "s".into(),
+                },
+                facts: vec![],
+                sources: slices.out,
+                about: vec![],
+                fallback: Fallback::default(),
+            }
+        };
+        let hash =
+            |kind, src: &dyn SourceText, files: &[&str]| input(kind, src, files).content_hash();
+        let node = SlotKind::Node;
+        assert_eq!(
+            hash(node, &alone, &["src/x.rs"]),
+            hash(node, &system, &["core/src/x.rs"])
+        );
+        assert_eq!(
+            input(node, &system, &["core/src/x.rs"]).sources[0].file_in_repo(),
+            "src/x.rs"
+        );
+        // A step's id does not name a member: the same code in another
+        // member's file is another hash, or its lesson would cite `core`.
+        for kind in [SlotKind::Step, SlotKind::Area, SlotKind::PathIntro] {
+            assert_ne!(
+                hash(kind, &system, &["core/src/x.rs"]),
+                hash(kind, &system, &["cli/src/x.rs"])
+            );
+        }
+        // A step under a node slot whose node is gone is narrated as itself:
+        // its source keeps the member's name.
+        let graph = cairn_graph::load::parse_graph(
+            br#"{"graph":{"schema_version":1},"nodes":[],"links":[]}"#,
+        )
+        .unwrap();
+        let step = |file: &str| Step {
+            id: cairn_core::StepId::new("s1"),
+            title: "Read x".into(),
+            focus: vec![],
+            source: Some(cairn_core::SourceSpan {
+                file: file.into(),
+                span,
+            }),
+            slot: NarrationSlot {
+                kind: SlotKind::Node,
+                id: "core::gone".into(),
+            },
+            checkpoint: None,
+            minutes: 1,
+            note: None,
+        };
+        let empty: HashMap<NodeId, Node> = HashMap::new();
+        let cx = Context {
+            graph: &graph,
+            nodes: &empty,
+            areas: &[],
+            source: &system,
+        };
+        let (a, b) = (
+            SlotInput::step(&cx, &step("core/src/x.rs")),
+            SlotInput::step(&cx, &step("cli/src/x.rs")),
+        );
+        assert_eq!((a.slot.kind, a.sources.len()), (SlotKind::Node, 1));
+        assert_ne!(a.content_hash(), b.content_hash());
+        // Slices of several members keep their names, even for a node.
+        let both = hash(node, &system, &["core/src/x.rs", "cli/src/x.rs"]);
+        assert_ne!(
+            both,
+            hash(node, &system, &["cli/src/x.rs", "core/src/x.rs"])
+        );
+        // A file the slice was not built from is hashed as it is.
+        let mut moved = input(node, &system, &["core/src/x.rs"]);
+        moved.sources[0].file = "x.rs".into();
+        assert_eq!(moved.sources[0].file_in_repo(), "x.rs");
     }
 
     #[test]
