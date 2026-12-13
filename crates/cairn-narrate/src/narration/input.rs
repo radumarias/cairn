@@ -39,6 +39,10 @@ pub struct SourceSlice {
     pub span: Span,
     /// The text of those lines, joined with `\n`.
     pub text: String,
+    /// Where the path inside the file's repository starts in `file`: 0 for
+    /// one repository, after `<name>/` for a member of a system (see
+    /// [`SourceText::path_in_repo`]). Only the content hash reads it.
+    repo_start: usize,
 }
 
 impl SourceSlice {
@@ -62,7 +66,20 @@ impl SourceSlice {
                 end: start.checked_add(lines - 1)?,
             },
             text,
+            repo_start: 0,
         })
+    }
+
+    /// The file as a path inside its repository: `src/lib.rs` for
+    /// `core/src/lib.rs` in a system; `file` for one repository.
+    pub fn file_in_repo(&self) -> &str {
+        &self.file[self.repo_start..]
+    }
+
+    /// The repository part of `file`: `core/` in a system, empty for one
+    /// repository.
+    fn repo_part(&self) -> &str {
+        &self.file[..self.repo_start]
     }
 
     /// Whether `line` is inside the slice.
@@ -182,6 +199,14 @@ pub trait SourceText {
     /// file is shorter), joined with `\n`. `None` when the file cannot be
     /// read or the lines do not exist.
     fn lines(&self, file: &str, span: Span) -> Option<String>;
+
+    /// The path of `file` inside its repository, a suffix of `file`: `file`
+    /// itself for one repository, the part after `<name>/` for a file of a
+    /// system. The content hash is taken over it, so a slot whose source lies
+    /// in one repository has the same hash in a system as alone.
+    fn path_in_repo<'f>(&self, file: &'f str) -> &'f str {
+        file
+    }
 }
 
 /// Reads source from the repositories on disk. A file of one repository is
@@ -231,6 +256,10 @@ impl SourceText for RepoFiles {
         let path = self.resolve(file)?;
         let bytes = std::fs::read(path).ok()?;
         take_lines(&String::from_utf8_lossy(&bytes), span)
+    }
+
+    fn path_in_repo<'f>(&self, file: &'f str) -> &'f str {
+        self.locate(file).map_or(file, |(_, rest)| rest)
     }
 }
 
@@ -293,7 +322,10 @@ impl<'a> Slices<'a> {
             return;
         };
         let text = cut_to_bytes(&text, MAX_SOURCE_BYTES.saturating_sub(self.bytes));
-        if let Some(slice) = SourceSlice::new(file, span.start, text) {
+        if let Some(mut slice) = SourceSlice::new(file, span.start, text) {
+            // A suffix of `file` (anything else is taken as the whole file).
+            let rest = self.src.path_in_repo(file);
+            slice.repo_start = file.strip_suffix(rest).map_or(0, str::len);
             self.bytes += slice.text.len();
             self.out.push(slice);
         }
@@ -599,7 +631,23 @@ impl SlotInput {
     /// text, so equal hashes mean the same code at the same lines and a
     /// cached narration's citations still hold, and [`SlotInput::about`].
     /// BLAKE3, first 16 bytes in hex.
+    ///
+    /// When every slice lies in one repository, a slice's file is hashed as
+    /// its path inside that repository ([`SourceSlice::file_in_repo`]), so a
+    /// slot of a member has the same hash in a system as when the member is
+    /// served alone, and a lesson baked there is found here (the citations
+    /// then gain the member's name, see `cairn_store::bundle`). For one
+    /// repository that path is the file itself, so its hashes are what they
+    /// always were. Slices from several members are hashed with their
+    /// names, so the same text moved to another member is not the same code.
+    ///
+    /// Facts (callers, callees, tests, where the subject is defined) are not
+    /// hashed: callers in another repository do not make a lesson stale.
     pub fn content_hash(&self) -> String {
+        let one_repo = self
+            .sources
+            .windows(2)
+            .all(|w| w[0].repo_part() == w[1].repo_part());
         let mut h = blake3::Hasher::new();
         for item in &self.about {
             h.update(&(item.len() as u64).to_le_bytes());
@@ -607,8 +655,9 @@ impl SlotInput {
         }
         h.update(&(self.about.len() as u64).to_le_bytes());
         for s in &self.sources {
+            let file = if one_repo { s.file_in_repo() } else { &s.file };
             for part in [
-                s.file.as_bytes(),
+                file.as_bytes(),
                 &s.span.start.to_le_bytes(),
                 &s.span.end.to_le_bytes(),
                 &(s.text.len() as u64).to_le_bytes(),
@@ -748,11 +797,135 @@ mod tests {
             fallback: Fallback::default(),
         };
         let base = input("a.rs", 1, "fn a() {}").content_hash();
-        assert_eq!(base.len(), 32);
+        // Pinned: the hash of one repository did not change with systems.
+        assert_eq!(base, "a234e1c991a2b1087cfd9bf506680281");
         assert_eq!(base, input("a.rs", 1, "fn a() {}").content_hash());
         assert_ne!(base, input("a.rs", 1, "fn b() {}").content_hash());
         assert_ne!(base, input("a.rs", 2, "fn a() {}").content_hash());
         assert_ne!(base, input("b.rs", 1, "fn a() {}").content_hash());
+    }
+
+    type Enriched = (Graph, HashMap<NodeId, Node>, RepoFiles);
+
+    /// `notes-core` of `fixtures/system-notes`, served alone and as the
+    /// member `core` of the system, each enriched as the server does it.
+    fn notes_core_alone_and_in_the_system() -> (Enriched, Enriched) {
+        use cairn_graph::load::{SystemMember, load_graph, load_system_graph};
+        let fixtures = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let graphs = fixtures.join("graphs/system-notes/0.9.128");
+        let repos = fixtures.join("repos/system-notes");
+        let enriched = |graph: Graph, roots: SourceRoots| {
+            let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
+            cairn_enrich::enrich(&roots, &mut nodes);
+            let nodes = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
+            (graph, nodes, RepoFiles::new(roots))
+        };
+        let alone = enriched(
+            load_graph(&graphs.join("core")).unwrap(),
+            SourceRoots::single(repos.join("notes-core")),
+        );
+        let members = [
+            SystemMember {
+                name: "core".into(),
+                out_dir: graphs.join("core"),
+            },
+            SystemMember {
+                name: "cli".into(),
+                out_dir: graphs.join("cli"),
+            },
+        ];
+        let system = enriched(
+            load_system_graph(&graphs.join("merged-graph.json"), &members).unwrap(),
+            SourceRoots::system([
+                ("core", repos.join("notes-core")),
+                ("cli", repos.join("notes-cli")),
+            ]),
+        );
+        (alone, system)
+    }
+
+    #[test]
+    fn a_node_of_a_member_hashes_the_same_alone_and_in_its_system() {
+        let ((g1, n1, f1), (g2, n2, f2)) = notes_core_alone_and_in_the_system();
+        let alone = Context {
+            graph: &g1,
+            nodes: &n1,
+            areas: &[],
+            source: &f1,
+        };
+        let system = Context {
+            graph: &g2,
+            nodes: &n2,
+            areas: &[],
+            source: &f2,
+        };
+        let mut with_source = 0;
+        for node in g2.nodes().filter(|n| g2.repo_of(&n.id) == Some("core")) {
+            let local = g2.node_extra(&node.id).unwrap()["local_id"]
+                .as_str()
+                .unwrap();
+            let a = SlotInput::node(&alone, &NodeId::new(local)).unwrap();
+            let s = SlotInput::node(&system, &node.id).unwrap();
+            assert_eq!(a.content_hash(), s.content_hash(), "{local}");
+            // What differs is outside the hash: the files the narration
+            // cites and the facts carry the member's name.
+            assert_eq!(a.about, s.about, "{local}");
+            assert_eq!(a.sources.len(), s.sources.len(), "{local}");
+            for (x, y) in a.sources.iter().zip(&s.sources) {
+                assert_eq!(y.file, format!("core/{}", x.file));
+                assert_eq!(y.file_in_repo(), x.file);
+                assert_eq!((x.span, &x.text), (y.span, &y.text));
+            }
+            with_source += usize::from(!s.sources.is_empty());
+        }
+        assert!(with_source >= 10, "{with_source}");
+        // The hash of one repository is what it was before systems: the
+        // cache of a repository served alone still hits.
+        let id = NodeId::new("src_validate_check_title");
+        let a = SlotInput::node(&alone, &id).unwrap();
+        assert!(
+            a.facts
+                .contains(&"defined in: src/validate.rs, lines 2-11".to_owned()),
+            "{:?}",
+            a.facts
+        );
+        assert_eq!(a.content_hash(), "a8ec921d740670d9c60ec7fff58c0ada");
+        let s = SlotInput::node(&system, &NodeId::new("core::src_validate_check_title")).unwrap();
+        assert_ne!(a.facts, s.facts);
+    }
+
+    #[test]
+    fn slices_of_several_members_are_hashed_with_their_names() {
+        let ((_, _, files), _) = notes_core_alone_and_in_the_system();
+        let (_, (_, _, system)) = notes_core_alone_and_in_the_system();
+        let span = Span { start: 1, end: 2 };
+        let input = |src: &dyn SourceText, files: &[&str]| {
+            let mut slices = Slices::new(src);
+            for f in files {
+                slices.add(f, span, MAX_SLICE_LINES);
+            }
+            SlotInput {
+                slot: NarrationSlot {
+                    kind: SlotKind::Step,
+                    id: "s".into(),
+                },
+                facts: vec![],
+                sources: slices.out,
+                about: vec![],
+                fallback: Fallback::default(),
+            }
+        };
+        let alone = input(&files, &["src/validate.rs"]);
+        let core = input(&system, &["core/src/validate.rs"]);
+        let cli = input(&system, &["cli/src/validate.rs"]);
+        assert_eq!(alone.content_hash(), core.content_hash());
+        assert_eq!(core.sources[0].file_in_repo(), "src/validate.rs");
+        // Both members have `src/validate.rs`; across members the names count.
+        let both = input(&system, &["core/src/validate.rs", "cli/src/validate.rs"]);
+        let swapped = input(&system, &["cli/src/validate.rs", "core/src/validate.rs"]);
+        assert_eq!(both.sources.len(), 2);
+        assert_ne!(both.content_hash(), swapped.content_hash());
+        assert_ne!(core.content_hash(), cli.content_hash());
     }
 
     #[test]
