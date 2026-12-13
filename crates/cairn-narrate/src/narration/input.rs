@@ -539,10 +539,17 @@ impl SlotInput {
         }
         let mut about = vec![step.title.clone()];
         about.extend(focus.iter().flat_map(about_node));
+        // A step narrated as itself hashes its files with their members'
+        // names, even under a node slot (one no longer in the graph): its
+        // source need not lie in that node's member.
+        let mut sources = slices.out;
+        for s in &mut sources {
+            s.repo.clear();
+        }
         SlotInput {
             slot: step.slot.clone(),
             facts,
-            sources: slices.out,
+            sources,
             about,
             fallback: focus.first().map(Fallback::of_node).unwrap_or_default(),
         }
@@ -626,8 +633,8 @@ impl SlotInput {
     /// cached narration's citations still hold, and [`SlotInput::about`].
     /// BLAKE3, first 16 bytes in hex.
     ///
-    /// For a node slot whose slices lie in one repository, a slice's file
-    /// is hashed as its path inside that repository, so a node of a member
+    /// For a node's own input ([`SlotInput::node`]) whose slices lie in one
+    /// repository, a slice's file is hashed as its path inside that repository, so a node of a member
     /// has the same hash in a system as when the member is served alone,
     /// and a lesson baked there is found here (its citations gain the
     /// member's name on import, see `cairn_store::bundle::import_member`).
@@ -943,6 +950,41 @@ mod tests {
                 hash(kind, &system, &["cli/src/x.rs"])
             );
         }
+        // A step under a node slot whose node is gone is narrated as itself:
+        // its source keeps the member's name.
+        let graph = cairn_graph::load::parse_graph(
+            br#"{"graph":{"schema_version":1},"nodes":[],"links":[]}"#,
+        )
+        .unwrap();
+        let step = |file: &str| Step {
+            id: cairn_core::StepId::new("s1"),
+            title: "Read x".into(),
+            focus: vec![],
+            source: Some(cairn_core::SourceSpan {
+                file: file.into(),
+                span,
+            }),
+            slot: NarrationSlot {
+                kind: SlotKind::Node,
+                id: "core::gone".into(),
+            },
+            checkpoint: None,
+            minutes: 1,
+            note: None,
+        };
+        let empty: HashMap<NodeId, Node> = HashMap::new();
+        let cx = Context {
+            graph: &graph,
+            nodes: &empty,
+            areas: &[],
+            source: &system,
+        };
+        let (a, b) = (
+            SlotInput::step(&cx, &step("core/src/x.rs")),
+            SlotInput::step(&cx, &step("cli/src/x.rs")),
+        );
+        assert_eq!((a.slot.kind, a.sources.len()), (SlotKind::Node, 1));
+        assert_ne!(a.content_hash(), b.content_hash());
         // Slices of several members keep their names, even for a node.
         let both = hash(node, &system, &["core/src/x.rs", "cli/src/x.rs"]);
         assert_ne!(

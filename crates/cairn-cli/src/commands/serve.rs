@@ -123,10 +123,14 @@ fn import_member_bundles(
         // The config keeps the system's directory out of every member; its
         // own bundle is not read again as a member's.
         .filter(|(_, root)| !same_dir(root, home))
+        // A bundle that cannot be checked is read, so its error is a warning.
         .filter(|(_, root)| {
-            super::bake::bundle_dir(root)
-                .join(bundle::NARRATIONS_FILE)
-                .exists()
+            !matches!(
+                super::bake::bundle_dir(root)
+                    .join(bundle::NARRATIONS_FILE)
+                    .try_exists(),
+                Ok(false)
+            )
         })
         .collect();
     if members.is_empty() {
@@ -209,7 +213,7 @@ fn member_bundle_lines(results: &[MemberImport]) -> Vec<Result<String, String>> 
                 }
                 if n.invalid > 0 {
                     lines.push(Err(format!(
-                        "warning: bundle of {name}: {} narrations refused (not a narration, or citing a path outside {name})",
+                        "warning: bundle of {name}: {} narrations refused as malformed or unsafe",
                         n.invalid
                     )));
                 }
@@ -551,7 +555,12 @@ mod tests {
                 .is_err_and(|w| w.starts_with("warning: cannot read the bundle of core"))),
             "{lines:?}"
         );
-        assert!(lines.contains(&Err("warning: bundle of cli: 1 narrations refused (not a narration, or citing a path outside cli)".to_owned())), "{lines:?}");
+        assert!(
+            lines.contains(&Err(
+                "warning: bundle of cli: 1 narrations refused as malformed or unsafe".to_owned()
+            )),
+            "{lines:?}"
+        );
         assert!(lines.contains(&Ok("bundle of cli: 2 narrations kept to cli alone (areas, paths and steps, or symbols not in this system)".to_owned())), "{lines:?}");
         // The next serve adds nothing and does not repeat what stays with cli.
         let again =
