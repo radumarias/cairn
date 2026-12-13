@@ -23,6 +23,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use cairn_core::Node;
 use cairn_core::NodeId;
 use cairn_core::api::Event;
 use cairn_graph::engine::{self, Engine};
@@ -299,11 +300,49 @@ fn refresh(
     Ok(changed)
 }
 
-/// The ids of the nodes that differ between two snapshots, sorted.
+/// Whether two versions of a node read the same. graphify renumbers the
+/// communities of a whole repository on every update, so `community` says
+/// nothing about the node itself and is left out.
+fn same_content(a: &Node, b: &Node) -> bool {
+    // Destructured, so a field added to `Node` fails to compile here until it
+    // is decided whether it counts.
+    let Node {
+        id,
+        label,
+        kind,
+        file,
+        span,
+        signature,
+        doc,
+        community: _,
+        content_hash,
+        category,
+        complexity,
+        summary,
+    } = a;
+    *id == b.id
+        && *label == b.label
+        && *kind == b.kind
+        && *file == b.file
+        && *span == b.span
+        && *signature == b.signature
+        && *doc == b.doc
+        && *content_hash == b.content_hash
+        && *category == b.category
+        && *complexity == b.complexity
+        && *summary == b.summary
+}
+
+/// The ids of the nodes that differ between two snapshots, sorted. A node whose
+/// only difference is its community number is not listed.
 fn diff(old: &Snapshot, new: &Snapshot) -> Vec<NodeId> {
     let mut ids: BTreeSet<NodeId> = BTreeSet::new();
     for n in new.graph().nodes() {
-        if old.node(&n.id) != new.node(&n.id) {
+        let same = match (old.node(&n.id), new.node(&n.id)) {
+            (Some(o), Some(m)) => same_content(o, m),
+            (o, m) => o.is_none() && m.is_none(),
+        };
+        if !same {
             ids.insert(n.id.clone());
         }
     }
@@ -397,5 +436,55 @@ mod tests {
         );
         assert_eq!(f.relative(&root), None);
         assert_eq!(f.relative(Path::new("/elsewhere/x.rs")), None);
+    }
+
+    #[test]
+    fn a_new_community_number_is_not_a_change() {
+        let node = Node {
+            id: NodeId::from("a"),
+            label: "a".into(),
+            kind: cairn_core::NodeKind::Function,
+            file: Some("src/a.rs".into()),
+            span: None,
+            signature: None,
+            doc: None,
+            community: Some(1),
+            content_hash: Some("h".into()),
+            category: Default::default(),
+            complexity: None,
+            summary: None,
+        };
+        let mut renumbered = node.clone();
+        renumbered.community = Some(2);
+        assert!(same_content(&node, &renumbered));
+        renumbered.content_hash = Some("other".into());
+        assert!(!same_content(&node, &renumbered));
+    }
+
+    fn snapshot(community: u32, line: u32) -> Snapshot {
+        let graph = serde_json::json!({
+            "directed": true,
+            "graph": {"schema_version": 1, "graphify_version": "0.9.128"},
+            "nodes": [
+                {"id": "a", "label": "a()", "source_file": "src/a.rs",
+                 "source_location": "L1", "community": community},
+                {"id": "b", "label": "b()", "source_file": "src/b.rs",
+                 "source_location": format!("L{line}"), "community": community},
+            ],
+            "links": [],
+        });
+        let graph = cairn_graph::load::parse_graph(graph.to_string().as_bytes()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        Snapshot::build(dir.path(), graph).unwrap()
+    }
+
+    #[test]
+    fn diff_lists_moved_nodes_and_not_renumbered_ones() {
+        // Every community is renumbered; only `b` moved.
+        assert_eq!(
+            diff(&snapshot(1, 5), &snapshot(9, 6)),
+            vec![NodeId::from("b")]
+        );
+        assert!(diff(&snapshot(1, 5), &snapshot(9, 5)).is_empty());
     }
 }
