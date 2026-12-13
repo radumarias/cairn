@@ -41,8 +41,8 @@ const SCORE_DECLARED: f64 = 0.8;
 /// importer's manifest declares no dependency on that member's package.
 const SCORE_PATH_ONLY: f64 = 0.5;
 
-/// A manifest (`Cargo.toml`, `pyproject.toml`, `package.json`) larger than
-/// this is not read.
+/// A manifest (`Cargo.toml`, `pyproject.toml`, `package.json`), or a script
+/// read for its import specifiers, larger than this is not read.
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
 /// The tables of a manifest that declare dependencies, at the top level and
@@ -520,7 +520,9 @@ impl Graph {
     /// of (built output such as `dist/index.js`), `src/index.ts`. A `main`
     /// that climbs out of the package names nothing. The edge is
     /// [`Confidence::Inferred`] 0.8, marked as Cairn's. A specifier with a
-    /// subpath is not followed. Only in a system.
+    /// subpath is not followed: graphify gives `"shapes-lib/circle"` the same
+    /// reference node, so the importing file is read and must name the
+    /// package itself, in quotes. Only in a system.
     fn resolve_typescript_imports(&mut self, roots: &SourceRoots) -> usize {
         if !self.is_system {
             return 0;
@@ -553,6 +555,7 @@ impl Graph {
             by_dir.insert((repo, dir_of(file).to_owned()), m);
         }
         let mut add = Vec::new();
+        let mut sources: HashMap<&str, Option<String>> = HashMap::new();
         for e in self.graph.edge_references() {
             let source = &self.graph[e.source()];
             let stub = &self.graph[e.target()];
@@ -614,6 +617,15 @@ impl Graph {
                 entry = fits(vec!["src/index.ts".to_owned(), "src/index.tsx".to_owned()]);
             }
             let [entry] = entry[..] else { continue };
+            // graphify points `"shapes-lib/circle"` at the same reference node
+            // as `"shapes-lib"`: only a file that names the package itself
+            // imports its entry file.
+            let text = sources
+                .entry(file)
+                .or_insert_with(|| read_manifest(roots, file));
+            if !text.as_deref().is_some_and(|t| names_package(t, name)) {
+                continue;
+            }
             add.push(Edge {
                 source: source.id.clone(),
                 target: self.graph[entry].id.clone(),
@@ -905,9 +917,10 @@ fn python_module_ids<'a>(local: &'a str, file: &str) -> Vec<&'a str> {
 
 /// The top-level modules of the Python standard library, lower case as
 /// graphify writes a stub id (`sys.stdlib_module_names` of Python 3.13
-/// without the private ones, and the modules removed since 3.10).
+/// without the private ones, and the modules 3.11 to 3.13 removed).
 const PYTHON_STDLIB: &[&str] = &[
     "abc",
+    "aifc",
     "antigravity",
     "argparse",
     "array",
@@ -916,6 +929,7 @@ const PYTHON_STDLIB: &[&str] = &[
     "asyncio",
     "asyncore",
     "atexit",
+    "audioop",
     "base64",
     "bdb",
     "binascii",
@@ -1188,6 +1202,15 @@ fn nearest_dir<T>(file: &str, repo: &str, mut find: impl FnMut(&str) -> Option<T
     }
 }
 
+/// Whether a script names the package `name` itself, in quotes
+/// (`from "shapes-lib"`, `require('shapes-lib')`), not only a subpath of it
+/// (`"shapes-lib/circle"`).
+fn names_package(text: &str, name: &str) -> bool {
+    ['"', '\'', '`']
+        .iter()
+        .any(|q| text.contains(&format!("{q}{name}{q}")))
+}
+
 /// What a path written in a manifest (`./src/index.ts`) names, relative to
 /// the manifest's directory.
 #[derive(Debug, PartialEq, Eq)]
@@ -1434,10 +1457,10 @@ impl<'r> Manifests<'r> {
     }
 }
 
-/// Reads a manifest of the graph (`cli/Cargo.toml`) under the root of its
-/// repository: `None` for a file of no member, one whose canonical path is
-/// outside that root, one that is not a regular file, one larger than
-/// [`MAX_MANIFEST_BYTES`], and one that cannot be read.
+/// Reads a manifest or a source file of the graph (`cli/Cargo.toml`) under
+/// the root of its repository: `None` for a file of no member, one whose
+/// canonical path is outside that root, one that is not a regular file, one
+/// larger than [`MAX_MANIFEST_BYTES`], and one that cannot be read.
 fn read_manifest(roots: &SourceRoots, file: &str) -> Option<String> {
     let (root, rel) = roots.locate(file)?;
     let root = root.canonicalize().ok()?;

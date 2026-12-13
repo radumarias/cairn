@@ -560,6 +560,22 @@ fn a_typescript_import_the_importer_does_not_declare_gains_nothing() {
 }
 
 #[test]
+fn a_typescript_import_of_a_subpath_only_gains_nothing() {
+    // graphify points `"shapes-lib/circle"` at `ref_shapes_lib` too; the entry
+    // file is not what it imports.
+    let main = fs::read_to_string(fixtures().join("repos/system-shapes/shapes-app/src/main.ts"))
+        .unwrap()
+        .replace("\"shapes-lib\"", "'shapes-lib/circle'");
+    let mut s = shapes(&[("shapes-app/src/main.ts", &main)], |_| {});
+    assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 0);
+    assert!(import_to(&s.graph, MAIN, INDEX).is_none());
+    // Single quotes name the package as well as double ones.
+    let main = main.replace("'shapes-lib/circle'", "'shapes-lib'");
+    let mut s = shapes(&[("shapes-app/src/main.ts", &main)], |_| {});
+    assert_eq!(s.graph.resolve_crate_imports(&s.roots).edges, 1);
+}
+
+#[test]
 fn two_typescript_members_that_could_answer_leave_the_import_alone() {
     let copy = "{ \"name\": \"shapes-lib\", \"main\": \"src/index.ts\" }";
     let mut s = load(
