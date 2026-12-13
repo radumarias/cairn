@@ -634,7 +634,8 @@ const SOURCE_EXTENSIONS: &[&str] = &[
 ];
 
 /// Whether the repository holds a file graphify reads, so that a graph with no
-/// nodes is a fault and not a repository of prose. Stops at the first one.
+/// nodes is a fault and not a repository of prose. Hidden directories are not
+/// searched. Stops at the first one.
 fn holds_source(root: &Path) -> bool {
     const SKIP: &[&str] = &[
         ".git",
@@ -658,13 +659,15 @@ fn holds_source(root: &Path) -> bool {
             let path = e.path();
             let Ok(kind) = e.file_type() else { continue };
             if kind.is_dir() {
-                if !SKIP.iter().any(|s| e.file_name() == *s) {
+                let name = e.file_name();
+                let hidden = name.as_encoded_bytes().first() == Some(&b'.');
+                if !hidden && !SKIP.iter().any(|s| name == *s) {
                     dirs.push(path);
                 }
             } else if path
                 .extension()
                 .and_then(|x| x.to_str())
-                .is_some_and(|x| SOURCE_EXTENSIONS.contains(&x))
+                .is_some_and(|x| SOURCE_EXTENSIONS.contains(&x.to_ascii_lowercase().as_str()))
             {
                 return true;
             }
