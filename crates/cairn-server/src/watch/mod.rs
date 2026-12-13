@@ -359,15 +359,21 @@ fn diff(old: &Snapshot, new: &Snapshot) -> Vec<NodeId> {
 /// that only got a new number with their whole community. Each old community is
 /// matched to the new one that holds most of it, and the other way round; a node
 /// is regrouped when its pair is not the best match of its old community or of
-/// its new one. A renumbering lists no node; a merge or a split lists the
-/// smaller side.
+/// its new one, or when it gained or lost its community. A renumbering lists no
+/// node; a merge or a split lists the smaller side. When two matches tie, the
+/// lower number wins, so which side is listed can vary; the views reload either
+/// way.
 fn regrouped(old: &Snapshot, new: &Snapshot) -> Vec<NodeId> {
     let mut pairs: Vec<(NodeId, u32, u32)> = Vec::new();
+    let mut lost: Vec<NodeId> = Vec::new();
     for n in new.graph().nodes() {
-        if let (Some(o), Some(m)) = (old.node(&n.id), new.node(&n.id))
-            && let (Some(a), Some(b)) = (o.community, m.community)
-        {
-            pairs.push((n.id.clone(), a, b));
+        if let (Some(o), Some(m)) = (old.node(&n.id), new.node(&n.id)) {
+            match (o.community, m.community) {
+                (Some(a), Some(b)) => pairs.push((n.id.clone(), a, b)),
+                // Into or out of having a community at all.
+                (None, Some(_)) | (Some(_), None) => lost.push(n.id.clone()),
+                (None, None) => {}
+            }
         }
     }
     let mut count: HashMap<(u32, u32), usize> = HashMap::new();
@@ -390,6 +396,7 @@ fn regrouped(old: &Snapshot, new: &Snapshot) -> Vec<NodeId> {
         .into_iter()
         .filter(|(_, a, b)| by_old[a].0 != (*a, *b) || by_new[b].0 != (*a, *b))
         .map(|(id, _, _)| id)
+        .chain(lost)
         .collect()
 }
 
@@ -528,13 +535,24 @@ mod tests {
 
     #[test]
     fn diff_lists_moved_nodes_and_not_renumbered_ones() {
-        // Every community is renumbered; only n1 moved.
-        let old = snapshot(&[(1, 1), (1, 5), (2, 1)]);
+        // Every community is renumbered. Only n1's code moved, then only n2's
+        // community.
+        let old = snapshot(&[(1, 1), (1, 5), (1, 1), (2, 1), (2, 1)]);
         assert_eq!(
-            ids(diff(&old, &snapshot(&[(9, 1), (9, 6), (4, 1)]))),
+            ids(diff(
+                &old,
+                &snapshot(&[(9, 1), (9, 6), (9, 1), (4, 1), (4, 1)])
+            )),
             ["n1"]
         );
-        assert!(diff(&old, &snapshot(&[(9, 1), (9, 5), (4, 1)])).is_empty());
+        assert!(diff(&old, &snapshot(&[(9, 1), (9, 5), (9, 1), (4, 1), (4, 1)])).is_empty());
+        assert_eq!(
+            ids(diff(
+                &old,
+                &snapshot(&[(9, 1), (9, 5), (4, 1), (4, 1), (4, 1)])
+            )),
+            ["n2"]
+        );
     }
 
     #[test]
