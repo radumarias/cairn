@@ -896,8 +896,7 @@ mod tests {
 
     #[test]
     fn slices_of_several_members_are_hashed_with_their_names() {
-        let ((_, _, files), _) = notes_core_alone_and_in_the_system();
-        let (_, (_, _, system)) = notes_core_alone_and_in_the_system();
+        let ((_, _, files), (_, _, system)) = notes_core_alone_and_in_the_system();
         let span = Span { start: 1, end: 2 };
         let input = |src: &dyn SourceText, files: &[&str]| {
             let mut slices = Slices::new(src);

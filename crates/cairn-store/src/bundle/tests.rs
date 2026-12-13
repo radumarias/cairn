@@ -51,7 +51,8 @@ fn round_trip_keeps_hash_and_marks_changed_code_stale() {
         got,
         Imported {
             added: 2,
-            skipped: 0
+            skipped: 0,
+            unmapped: 0
         }
     );
     assert_eq!(
@@ -71,7 +72,8 @@ fn round_trip_keeps_hash_and_marks_changed_code_stale() {
         import(&dst, &dir).unwrap(),
         Imported {
             added: 0,
-            skipped: 2
+            skipped: 2,
+            unmapped: 0
         }
     );
 }
@@ -184,7 +186,8 @@ fn hostile_entries_are_skipped() {
         import(&s, a.path()).unwrap(),
         Imported {
             added: 0,
-            skipped: 3
+            skipped: 3,
+            unmapped: 0
         }
     );
 }
@@ -258,7 +261,8 @@ fn text_that_is_not_a_narration_is_not_imported() {
         import(&dst, a.path()).unwrap(),
         Imported {
             added: 0,
-            skipped: 1
+            skipped: 1,
+            unmapped: 0
         }
     );
 }
@@ -313,4 +317,221 @@ fn several_roots_are_refused_before_the_newest_per_key_are_kept() {
     // With only the first root the second is not known to be private.
     let out = export(&s, a.path(), &[first]).unwrap();
     assert_eq!(out.skipped, 0);
+}
+
+/// A member's bundle in `dir` with these entries.
+fn member_bundle(dir: &Path, entries: Vec<Entry>) {
+    write_json(
+        &dir.join(NARRATIONS_FILE),
+        &Narrations {
+            format: FORMAT,
+            narrations: entries,
+        },
+    )
+    .unwrap();
+}
+
+fn entry(kind: &str, id: &str, hash: &str, text: String) -> Entry {
+    let k = key(id, hash);
+    Entry {
+        slot_kind: kind.into(),
+        slot_id: id.into(),
+        content_hash: hash.into(),
+        prompt_version: k.prompt_version,
+        provider: k.provider,
+        model: k.model,
+        level: k.level,
+        language: k.language,
+        text,
+        latest: true,
+    }
+}
+
+/// `core`'s nodes in the system: graphify's `local_id` to the system id.
+fn core_node(local: &str) -> Option<String> {
+    ["src_lib", "src_lib_run"]
+        .contains(&local)
+        .then(|| format!("core::{local}"))
+}
+
+const CORE: Member<'static> = Member {
+    name: "core",
+    node: &core_node,
+};
+
+#[test]
+fn a_member_bundle_moves_into_the_system() {
+    let (m, sys) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let cited = r#"{"sentences":[{"text":"Runs.","citations":[{"file":"src/lib.rs","line":3},{"file":"src/lib.rs","line":4}]}]}"#;
+    member_bundle(
+        m.path(),
+        vec![
+            entry("node", "src_lib_run", "h1", cited.into()),
+            // Not a node of the member, and slots whose ids Cairn mints.
+            entry("node", "src_gone", "h1", n("gone")),
+            entry("area", "area:mod:src", "h1", n("area")),
+            entry("step", "s1", "h1", n("step")),
+            entry("path_intro", "p1", "h1", n("path")),
+        ],
+    );
+    let dst = Store::open(sys.path()).unwrap();
+    let got = import_member(&dst, m.path(), &CORE).unwrap();
+    assert_eq!(
+        got,
+        Imported {
+            added: 1,
+            skipped: 0,
+            unmapped: 4
+        }
+    );
+    let text = dst
+        .get_narration(&key("core::src_lib_run", "h1"))
+        .unwrap()
+        .unwrap();
+    let narration: cairn_core::Narration = serde_json::from_str(&text).unwrap();
+    let files: Vec<_> = narration.sentences[0]
+        .citations
+        .iter()
+        .map(|c| (c.file.as_str(), c.line))
+        .collect();
+    assert_eq!(files, [("core/src/lib.rs", 3), ("core/src/lib.rs", 4)]);
+    // Nothing is stored under the member's own id.
+    assert_eq!(dst.get_narration(&key("src_lib_run", "h1")).unwrap(), None);
+    // Changed code: the lesson is the latest of its key, so it shows as stale.
+    assert_eq!(
+        dst.get_narration(&key("core::src_lib_run", LATEST_MARKER))
+            .unwrap()
+            .as_deref(),
+        Some("h1")
+    );
+    // A second serve adds nothing.
+    let again = import_member(&dst, m.path(), &CORE).unwrap();
+    assert_eq!((again.added, again.skipped, again.unmapped), (0, 1, 4));
+}
+
+#[test]
+fn the_system_bundle_wins_over_a_member_bundle() {
+    let (m, sys) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let own = sys.path().join(".cairn/bundle");
+    let src = Store::open(sys.path()).unwrap();
+    put(&src, "core::src_lib", "h1", "the system's");
+    put(&src, "core::src_lib_run", "h2", "the system's newer");
+    export(&src, &own, &[sys.path()]).unwrap();
+    member_bundle(
+        m.path(),
+        vec![
+            entry("node", "src_lib", "h1", n("the member's")),
+            entry("node", "src_lib_run", "h1", n("the member's older")),
+        ],
+    );
+    let other = tempfile::tempdir().unwrap();
+    let dst = Store::open(other.path()).unwrap();
+    import(&dst, &own).unwrap();
+    let got = import_member(&dst, m.path(), &CORE).unwrap();
+    assert_eq!((got.added, got.skipped), (1, 1));
+    assert_eq!(
+        dst.get_narration(&key("core::src_lib", "h1"))
+            .unwrap()
+            .as_deref(),
+        Some(n("the system's").as_str())
+    );
+    // The member's older lesson is kept, but the system's says what is latest.
+    assert!(
+        dst.get_narration(&key("core::src_lib_run", "h1"))
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        dst.get_narration(&key("core::src_lib_run", LATEST_MARKER))
+            .unwrap()
+            .as_deref(),
+        Some("h2")
+    );
+}
+
+#[test]
+fn a_member_citation_that_is_not_a_plain_path_is_refused() {
+    let (m, sys) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let cite = |file: &str| {
+        format!(r#"{{"sentences":[{{"text":"x","citations":[{{"file":{file:?},"line":1}}]}}]}}"#)
+    };
+    member_bundle(
+        m.path(),
+        vec![
+            entry("node", "src_lib", "a", cite("../cli/src/main.rs")),
+            entry("node", "src_lib", "b", cite("/etc/passwd")),
+            entry("node", "src_lib", "c", cite(r"src\lib.rs")),
+            entry("node", "src_lib", "d", cite("C:/x")),
+            entry("node", "src_lib", "e", cite("src//lib.rs")),
+            entry("node", "src_lib", "f", "not a narration".into()),
+            entry("node", "src_lib", "g", r#"{"sentences":[]}"#.into()),
+        ],
+    );
+    let dst = Store::open(sys.path()).unwrap();
+    let got = import_member(&dst, m.path(), &CORE).unwrap();
+    assert_eq!(
+        got,
+        Imported {
+            added: 0,
+            skipped: 7,
+            unmapped: 0
+        }
+    );
+}
+
+#[test]
+fn an_unreadable_member_bundle_is_an_error_and_a_missing_one_is_empty() {
+    let (m, sys) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let dst = Store::open(sys.path()).unwrap();
+    assert_eq!(
+        import_member(&dst, m.path(), &CORE).unwrap(),
+        Imported::default()
+    );
+    std::fs::write(
+        m.path().join(NARRATIONS_FILE),
+        r#"{"format":2,"narrations":[]}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        import_member(&dst, m.path(), &CORE),
+        Err(BundleError::UnsupportedFormat { found: 2, .. })
+    ));
+    // Over the size limit: refused before it is read (a sparse file).
+    std::fs::File::create(m.path().join(NARRATIONS_FILE))
+        .unwrap()
+        .set_len(MAX_FILE_BYTES + 1)
+        .unwrap();
+    assert!(matches!(
+        import_member(&dst, m.path(), &CORE),
+        Err(BundleError::Malformed { .. })
+    ));
+}
+
+#[test]
+fn a_root_counts_only_as_a_whole_path() {
+    let root = Some("/data/app");
+    for bad in [
+        "see /data/app/src/a.rs",
+        "it lives in /data/app.",
+        "\"/data/app\"",
+        "(/data/app)",
+        "file:///data/app/x",
+        "/data/app",
+    ] {
+        assert!(looks_private(bad, root), "{bad}");
+    }
+    // A trailing separator on the root changes nothing.
+    assert!(looks_private("at /data/app/x", Some("/data/app/")));
+    for ok in [
+        "/data/application",
+        "/data/app2/x",
+        "/data/app.old",
+        "/data/app_v2",
+        "https://example.dev/data/app/x",
+        "mirror.data/app",
+    ] {
+        assert!(!looks_private(ok, root), "{ok}");
+    }
+    assert!(!looks_private("/ and /x", Some("/")));
+    assert!(!looks_private("Case C: then", Some(r"C:\")));
 }
