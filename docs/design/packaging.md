@@ -420,6 +420,8 @@ The e2e browser gate stays Linux-only. Windows arm64 waits for demand.
 
 ## Open questions for the owner
 
+**Answered on 2026-12-12.** The owner asked Claude to decide: no desktop app for now; Windows x64 ships as a preview; the binary and formula keep the name "cairn", and a crates.io name is chosen later; users get the ranged graphify install line. Still with the owner: creating the Homebrew tap and its secret, and when to tag v0.1.0.
+
 1. **Desktop app.** This note recommends none for now (section 4). Confirm, or name
    the users it is for.
 2. **Windows.** Ship Windows x64 as a preview once CI is green (section 6), or keep
