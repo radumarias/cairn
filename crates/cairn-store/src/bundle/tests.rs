@@ -366,7 +366,7 @@ const CORE: Member<'static> = Member {
 #[test]
 fn a_member_bundle_moves_into_the_system() {
     let (m, sys) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let cited = r#"{"sentences":[{"text":"Runs.","citations":[{"file":"src/lib.rs","line":3},{"file":"src/lib.rs","line":4}]}]}"#;
+    let cited = r#"{"sentences":[{"text":"Runs.","citations":[{"file":"src/lib.rs","line":3},{"file":"src/lib.rs","line":4}],"later":1}]}"#;
     member_bundle(
         m.path(),
         vec![
@@ -400,6 +400,8 @@ fn a_member_bundle_moves_into_the_system() {
         .map(|c| (c.file.as_str(), c.line))
         .collect();
     assert_eq!(files, [("core/src/lib.rs", 3), ("core/src/lib.rs", 4)]);
+    // A field this build does not know is kept.
+    assert!(text.contains(r#""later":1"#), "{text}");
     // Nothing is stored under the member's own id.
     assert_eq!(dst.get_narration(&key("src_lib_run", "h1")).unwrap(), None);
     // Changed code: the lesson is the latest of its key, so it shows as stale.
@@ -541,7 +543,6 @@ fn a_short_root_counts_only_where_a_path_can_start() {
         "see web/app/README.md",
         "lib.app/x",
         "my-app/x",
-        "https://example.dev/app",
     ] {
         assert!(!looks_private(ok, app), "{ok}");
     }
@@ -552,6 +553,10 @@ fn a_short_root_counts_only_where_a_path_can_start() {
         r"a\u00a0/app/x",
         r"a\f/app/x",
         r"line\n/app/x",
+        // Inside a URL, the root is still the root.
+        "open vscode://file/app/src/main.rs:3",
+        "file://localhost/app/x",
+        "(https://example.dev/app)",
     ] {
         assert!(looks_private(bad, app), "{bad}");
     }

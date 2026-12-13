@@ -122,7 +122,7 @@ fn import_member_bundles(
         .filter_map(|(name, root)| Some((name?, root)))
         // The config keeps the system's directory out of every member; its
         // own bundle is not read again as a member's.
-        .filter(|(_, root)| *root != home)
+        .filter(|(_, root)| !same_dir(root, home))
         .filter(|(_, root)| {
             super::bake::bundle_dir(root)
                 .join(bundle::NARRATIONS_FILE)
@@ -149,6 +149,15 @@ fn import_member_bundles(
             )
         })
         .collect())
+}
+
+/// Whether `a` and `b` are the same directory, links resolved.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (a.canonicalize(), b.canonicalize()),
+            (Ok(x), Ok(y)) if x == y
+        )
 }
 
 /// Per member, graphify's `local_id` of each of its nodes to the node's id in
@@ -190,7 +199,9 @@ fn member_bundle_lines(results: &[MemberImport]) -> Vec<Result<String, String>> 
                         n.added
                     )));
                 }
-                if n.unmapped > 0 {
+                // Said once, when the bundle brought something new, not on
+                // every serve.
+                if n.unmapped > 0 && n.added > 0 {
                     lines.push(Ok(format!(
                         "bundle of {name}: {} narrations kept to {name} alone (areas, paths and steps, or symbols not in this system)",
                         n.unmapped
@@ -231,8 +242,12 @@ pub fn run(engine: &Engine, path: &Path, options: &ServeOptions) -> Result<()> {
 fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Result<()> {
     super::bake::import_bundle(&prepared.repo);
     // After the system's own bundle, so that one wins for a key both hold.
-    let members = import_member_bundles(&prepared.repo, &prepared.graph, &prepared.roots)
-        .map_err(|e| format!("warning: cannot read the bundles of the repositories: {e}"));
+    let members =
+        import_member_bundles(&prepared.repo, &prepared.graph, &prepared.roots).map_err(|e| {
+            format!(
+                "warning: cannot open the system's cache, so no repository's bundle is read: {e}"
+            )
+        });
     for line in members.map_or_else(|e| vec![Err(e)], |m| member_bundle_lines(&m)) {
         match line {
             Ok(l) => say(&l),
@@ -538,6 +553,13 @@ mod tests {
         );
         assert!(lines.contains(&Err("warning: bundle of cli: 1 narrations refused (not a narration, or citing a path outside cli)".to_owned())), "{lines:?}");
         assert!(lines.contains(&Ok("bundle of cli: 2 narrations kept to cli alone (areas, paths and steps, or symbols not in this system)".to_owned())), "{lines:?}");
+        // The next serve adds nothing and does not repeat what stays with cli.
+        let again =
+            import_member_bundles(&home, &system_graph(), &system_roots(&core, &cli)).unwrap();
+        assert!(
+            member_bundle_lines(&again).iter().all(|l| l.is_err()),
+            "{again:?}"
+        );
         // Stored under the system's id of `cli`'s node.
         let store = Store::open(&home).unwrap();
         let key = cairn_store::NarrationKey {

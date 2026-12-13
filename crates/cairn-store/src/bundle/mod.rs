@@ -221,10 +221,10 @@ pub fn looks_private(s: &str, root: Option<&str>) -> bool {
 
 /// Whether `s` names `root`. A root of two or more segments (`/data/app`)
 /// counts anywhere in `s`, as plain text. A root of one segment, such as a
-/// container's `/app`, counts only where a path can start, not right after a
-/// name character, so it is not found in `src/app/main.rs` or
-/// `https://example.dev/app`; a JSON escape before it (`\n`, `\u00a0`) is
-/// not a name. Whatever follows the root counts (`/app2` is a sibling
+/// container's `/app`, is not counted inside a relative path
+/// (`src/app/main.rs`, `my-app/x`): right after a name character it counts
+/// only when the word it ends is a URL (`vscode://file/app`) or a JSON escape
+/// (`\n`, `\u00a0`). Whatever follows the root counts (`/app2` is a sibling
 /// directory, as private as the root).
 fn names_root(s: &str, root: &str) -> bool {
     let root = root.trim_end_matches(['/', '\\']);
@@ -238,11 +238,16 @@ fn names_root(s: &str, root: &str) -> bool {
     }
     s.match_indices(root).any(|(i, _)| {
         let before = &s[..i];
+        let word = before
+            .rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '<' | '`'))
+            .next()
+            .unwrap_or_default();
         before
             .chars()
             .next_back()
             .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
             || after_escape(before)
+            || word.contains("://")
     })
 }
 
@@ -497,20 +502,29 @@ fn into_system(mut e: Entry, member: &Member<'_>) -> Result<Entry, Left> {
     let Some(id) = (member.node)(&e.slot_id) else {
         return Err(Left::Unmapped);
     };
-    let Ok(mut narration) = serde_json::from_str::<cairn_core::Narration>(&e.text) else {
+    // Read as a narration, then edited as JSON, so fields this build does
+    // not know are kept.
+    if serde_json::from_str::<cairn_core::Narration>(&e.text).is_err() {
+        return Err(Left::Invalid);
+    }
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&e.text) else {
         return Err(Left::Invalid);
     };
-    for c in narration
-        .sentences
-        .iter_mut()
-        .flat_map(|s| &mut s.citations)
-    {
-        if !plain_relative(&c.file) {
-            return Err(Left::Invalid);
+    let citations = value["sentences"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s["citations"].as_array_mut())
+        .flatten();
+    for c in citations {
+        match c["file"].as_str() {
+            Some(file) if plain_relative(file) => {
+                c["file"] = format!("{}/{file}", member.name).into();
+            }
+            _ => return Err(Left::Invalid),
         }
-        c.file = format!("{}/{}", member.name, c.file);
     }
-    let Ok(text) = serde_json::to_string(&narration) else {
+    let Ok(text) = serde_json::to_string(&value) else {
         return Err(Left::Invalid);
     };
     e.slot_id = id;
