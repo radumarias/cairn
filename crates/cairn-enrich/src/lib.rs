@@ -73,7 +73,7 @@ pub fn enrich(roots: &SourceRoots, nodes: &mut [Node]) -> EnrichReport {
 pub struct Enricher {
     outlines: Memo<CacheKey, Result<Outline, OutlineError>>,
     calls: Memo<ContentHash, lang::rust::FileCalls>,
-    branches: Memo<(bool, ContentHash), complexity::BranchLines>,
+    branches: Memo<complexity::BranchKey, complexity::BranchLines>,
 }
 
 /// A blake3 hash of a file's bytes.

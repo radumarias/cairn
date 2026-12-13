@@ -191,7 +191,7 @@ pub fn grade_nodes<'a>(
 /// [`grade_nodes`], with each file's branch points taken from `memo` when
 /// its content was counted before. Files are read and counted in parallel.
 pub(crate) fn grade_with<'a>(
-    memo: &Memo<(bool, ContentHash), BranchLines>,
+    memo: &Memo<BranchKey, BranchLines>,
     roots: &SourceRoots,
     nodes: &mut [Node],
     edges: impl IntoIterator<Item = &'a Edge>,
@@ -210,7 +210,7 @@ pub(crate) fn grade_with<'a>(
 
     // Only a file with a callable node needs its branches counted.
     let view: &[Node] = nodes;
-    let counted: Vec<(Option<(bool, ContentHash)>, Arc<BranchLines>)> = by_file
+    let counted: Vec<(Option<BranchKey>, Arc<BranchLines>)> = by_file
         .par_iter()
         .map(|(file, indices)| {
             let callable = indices.iter().any(|&i| is_callable(&view[i]));
@@ -280,6 +280,10 @@ fn is_callable(n: &Node) -> bool {
         NodeKind::Function | NodeKind::Method | NodeKind::Test
     ) && !is_file_node(n)
 }
+
+/// What a file's branch points are cached by: whether it is Rust (counted
+/// by tree-sitter, not by keywords) and the hash of its bytes.
+pub(crate) type BranchKey = (bool, ContentHash);
 
 /// Branch points of one file, by line.
 #[derive(Debug)]
