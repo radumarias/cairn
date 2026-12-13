@@ -578,9 +578,15 @@ fn a_short_root_counts_only_where_a_path_can_start() {
         "open vscode://file/app/src/main.rs:3",
         "file://localhost/app/x",
         "(https://example.dev/app)",
+        "under.../app/config",
+        "./app/x",
     ] {
         assert!(looks_private(bad, app), "{bad}");
     }
     assert!(!looks_private("/ and /x", Some("/")));
+    // A root that holds `\n`, `\t` or `\r` as written, as in a slot id.
+    for root in [r"D:\repos\new", r"D:\work\tmp\rel"] {
+        assert!(looks_private(&format!("id {root}"), Some(root)), "{root}");
+    }
     assert!(!looks_private("Case C: then", Some(r"C:\")));
 }

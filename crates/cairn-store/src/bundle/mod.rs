@@ -168,6 +168,10 @@ impl std::fmt::Debug for Member<'_> {
 /// path), `root` (the repository's absolute path), or an email address. A
 /// directory name only counts at the start of a path: `src/pages/home/` is fine.
 pub fn looks_private(s: &str, root: Option<&str>) -> bool {
+    // The text as given, where a root can hold `\n` itself (`C:\new`).
+    if root.is_some_and(|r| names_root(s, r)) {
+        return true;
+    }
     // JSON escapes for whitespace would otherwise glue onto the next word.
     let s = s
         .replace("\\n", " ")
@@ -242,10 +246,14 @@ fn names_root(s: &str, root: &str) -> bool {
             .rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '<' | '`'))
             .next()
             .unwrap_or_default();
-        before.chars().next_back().is_none_or(|c| {
-            !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ')' | ']' | '}'))
-        }) || after_escape(before)
-            || word.contains("://")
+        let mut back = before.chars().rev();
+        let in_name = match back.next() {
+            None => false,
+            // `lib.app`, not `.../app`.
+            Some('.') => back.next().is_some_and(char::is_alphanumeric),
+            Some(c) => c.is_alphanumeric() || matches!(c, '_' | '-' | ')' | ']' | '}'),
+        };
+        !in_name || after_escape(before) || word.contains("://")
     })
 }
 
