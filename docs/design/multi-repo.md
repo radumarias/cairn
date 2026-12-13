@@ -213,7 +213,10 @@ Steps, at start and again after a change:
    directories are checked to be distinct and inside their members. Staging, the manifests and the watcher find a member's output
    through the engine's one `out_dir` rule.
 3. **Check** each member's `graph.schema_version` before merging, so the error
-   names the repository.
+   names the repository. A member whose graph holds no nodes, though its directory holds
+   source files, is refused the same way, with the advice to delete its graphify output and run again: graphify can
+   leave an empty graph (a hand-run `update` did, #229), and Cairn does not serve
+   part of a system.
 4. **Stage**: copy each `graph.json` to `system/graphs/<name>/graphify-out/` when
    its hash differs from the staged copy. A copy, not a symbolic link: it works on
    Windows, and it is a snapshot that cannot change under the merge.

@@ -282,7 +282,16 @@ fn build<'a>(
                 m.name
             ))
         })?;
-        let version = graph_header(&bytes).map_err(|e| in_repo(&m.name, e))?;
+        let (version, empty) = graph_header(&bytes).map_err(|e| in_repo(&m.name, e))?;
+        if empty && holds_source(&m.root) {
+            return Err(Error::InvalidGraph(format!(
+                "repository `{}`: its graph has no nodes, but the repository holds source \
+                 files. graphify can leave an empty graph, for example after an update run \
+                 by hand. Delete the repository's graphify output directory and run again, \
+                 or take the repository out of the system",
+                m.name
+            )));
+        }
         let dir = derived.join(GRAPHS).join(&m.name).join(STAGED_OUT);
         std::fs::create_dir_all(&dir).map_err(|e| write_error(&staged_rel(&m.name), &e))?;
         write_if_changed(&dir.join(GRAPH_FILE), &bytes)?;
@@ -418,7 +427,7 @@ pub fn merge_state(system: &System, graphify_version: Option<&str>) -> MergeStat
         let Ok(bytes) = std::fs::read(graph) else {
             return MergeState::Outdated;
         };
-        let Ok(version) = graph_header(&bytes) else {
+        let Ok((version, _)) = graph_header(&bytes) else {
             return MergeState::Outdated;
         };
         repos.push(json!({
@@ -659,8 +668,8 @@ fn leads_outside(name: &str) -> Error {
 }
 
 /// Checks `graph.schema_version` and returns `graph.graphify_version`
-/// (`null` when the file does not say).
-fn graph_header(bytes: &[u8]) -> Result<Value> {
+/// (`null` when the file does not say) and whether `nodes` is an empty list.
+fn graph_header(bytes: &[u8]) -> Result<(Value, bool)> {
     let doc: Value = serde_json::from_slice(bytes)
         .map_err(|e| Error::InvalidGraph(format!("graph.json is not valid JSON: {e}")))?;
     let header = doc.get("graph");
@@ -671,10 +680,66 @@ fn graph_header(bytes: &[u8]) -> Result<Value> {
             supported: SUPPORTED_SCHEMA_VERSION.to_string(),
         });
     }
-    Ok(header
-        .and_then(|g| g.get("graphify_version"))
-        .cloned()
-        .unwrap_or(Value::Null))
+    let empty = doc
+        .get("nodes")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty);
+    Ok((
+        header
+            .and_then(|g| g.get("graphify_version"))
+            .cloned()
+            .unwrap_or(Value::Null),
+        empty,
+    ))
+}
+
+/// Extensions of the files graphify builds nodes from without a model.
+const SOURCE_EXTENSIONS: &[&str] = &[
+    "rs", "py", "ts", "tsx", "js", "jsx", "mjs", "go", "java", "kt", "c", "h", "cc", "cpp", "hpp",
+    "cs", "rb", "php", "swift", "scala", "lua", "ex", "exs", "dart", "zig",
+];
+
+/// Whether the repository holds a file graphify reads, so that a graph with no
+/// nodes is a fault and not a repository of prose. Hidden directories are not
+/// searched. Stops at the first one.
+fn holds_source(root: &Path) -> bool {
+    const SKIP: &[&str] = &[
+        ".git",
+        ".cairn",
+        "node_modules",
+        "target",
+        "graphify-out",
+        ".venv",
+        "venv",
+        "vendor",
+        "dist",
+        "build",
+        "__pycache__",
+    ];
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let path = e.path();
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() {
+                let name = e.file_name();
+                let hidden = name.as_encoded_bytes().first() == Some(&b'.');
+                if !hidden && !SKIP.iter().any(|s| name == *s) {
+                    dirs.push(path);
+                }
+            } else if path
+                .extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| SOURCE_EXTENSIONS.contains(&x.to_ascii_lowercase().as_str()))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Names the repository in an error, keeping the error's kind.
@@ -1190,6 +1255,44 @@ esac"#,
         let err = fx.run().unwrap_err();
         assert!(matches!(err, Error::InvalidGraph(_)), "{err:?}");
         assert!(err.to_string().contains("repository `zeta`"), "{err}");
+    }
+
+    #[test]
+    fn a_member_with_no_nodes_fails_before_the_merge_naming_the_member() {
+        let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
+        fx.set_graph("alpha", &graph("ok"));
+        fx.set_graph(
+            "zeta",
+            r#"{"graph":{"schema_version":1,"graphify_version":"0.9.128"},"nodes":[],"links":[]}"#,
+        );
+        // A repository of prose has an empty graph and is fine.
+        let empty_ok = fx.run();
+        assert!(empty_ok.is_ok(), "{empty_ok:?}");
+        let root = fx.member("zeta").root.clone();
+        std::fs::create_dir_all(root.join("node_modules/dep")).unwrap();
+        std::fs::write(root.join("node_modules/dep/x.js"), "x").unwrap();
+        assert!(
+            fx.run().is_ok(),
+            "a file under node_modules is not the repository's"
+        );
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "pub fn f() {}").unwrap();
+        fx.take_log();
+        let err = fx.run().unwrap_err();
+        assert!(matches!(err, Error::InvalidGraph(_)), "{err:?}");
+        assert!(!fx.take_log().iter().any(|l| l.starts_with("merge-graphs")));
+        let text = err.to_string();
+        assert!(
+            text.contains("repository `zeta`: its graph has no nodes"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Delete the repository's graphify output"),
+            "{text}"
+        );
+        // Fixed, it merges.
+        fx.set_graph("zeta", &graph("z"));
+        fx.run().unwrap();
     }
 
     #[test]
