@@ -222,7 +222,7 @@ pub fn looks_private(s: &str, root: Option<&str>) -> bool {
 /// Whether `s` names `root`. A root of two or more segments (`/data/app`)
 /// counts anywhere in `s`, as plain text. A root of one segment, such as a
 /// container's `/app`, is not counted inside a relative path
-/// (`src/app/main.rs`, `my-app/x`): right after a name character it counts
+/// (`src/app/main.rs`, `my-app/x`, `src/(auth)/app`): right after a name character it counts
 /// only when the word it ends is a URL (`vscode://file/app`) or a JSON escape
 /// (`\n`, `\u00a0`). Whatever follows the root counts (`/app2` is a sibling
 /// directory, as private as the root).
@@ -242,11 +242,9 @@ fn names_root(s: &str, root: &str) -> bool {
             .rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '<' | '`'))
             .next()
             .unwrap_or_default();
-        before
-            .chars()
-            .next_back()
-            .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
-            || after_escape(before)
+        before.chars().next_back().is_none_or(|c| {
+            !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ')' | ']' | '}'))
+        }) || after_escape(before)
             || word.contains("://")
     })
 }
@@ -510,18 +508,30 @@ fn into_system(mut e: Entry, member: &Member<'_>) -> Result<Entry, Left> {
     let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&e.text) else {
         return Err(Left::Invalid);
     };
-    let citations = value["sentences"]
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-        .filter_map(|s| s["citations"].as_array_mut())
-        .flatten();
-    for c in citations {
-        match c["file"].as_str() {
-            Some(file) if plain_relative(file) => {
-                c["file"] = format!("{}/{file}", member.name).into();
-            }
-            _ => return Err(Left::Invalid),
+    // The narration may be written in serde's array form too: only the
+    // object form is moved, and nothing here indexes into an array by name.
+    let Some(sentences) = value
+        .get_mut("sentences")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return Err(Left::Invalid);
+    };
+    for s in sentences {
+        let Some(citations) = s
+            .get_mut("citations")
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            return Err(Left::Invalid);
+        };
+        for c in citations {
+            let Some(c) = c.as_object_mut() else {
+                return Err(Left::Invalid);
+            };
+            let file = match c.get("file").and_then(serde_json::Value::as_str) {
+                Some(file) if plain_relative(file) => format!("{}/{file}", member.name),
+                _ => return Err(Left::Invalid),
+            };
+            c.insert("file".into(), file.into());
         }
     }
     let Ok(text) = serde_json::to_string(&value) else {

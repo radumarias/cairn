@@ -473,6 +473,25 @@ fn a_member_entry_that_is_not_a_plain_narration_is_refused() {
             entry("node", "src_lib", "f", "not a narration".into()),
             entry("node", "src_lib", "g", r#"{"sentences":[]}"#.into()),
             entry("bogus", "src_lib", "h", n("x")),
+            // serde's array form of a narration: refused, never a panic.
+            entry(
+                "node",
+                "src_lib",
+                "i",
+                r#"[[["x",[["src/lib.rs",1]]]]]"#.into(),
+            ),
+            entry(
+                "node",
+                "src_lib",
+                "j",
+                r#"{"sentences":[["x",[{"file":"src/lib.rs","line":1}]]]}"#.into(),
+            ),
+            entry(
+                "node",
+                "src_lib",
+                "k",
+                r#"{"sentences":[{"text":"x","citations":[["src/lib.rs",1]]}]}"#.into(),
+            ),
         ],
     );
     let dst = Store::open(sys.path()).unwrap();
@@ -482,7 +501,7 @@ fn a_member_entry_that_is_not_a_plain_narration_is_refused() {
         Imported {
             added: 0,
             skipped: 0,
-            invalid: 8,
+            invalid: 11,
             unmapped: 0
         }
     );
@@ -543,6 +562,8 @@ fn a_short_root_counts_only_where_a_path_can_start() {
         "see web/app/README.md",
         "lib.app/x",
         "my-app/x",
+        "src/(auth)/app/login.tsx",
+        "routes/[id]/app",
     ] {
         assert!(!looks_private(ok, app), "{ok}");
     }
