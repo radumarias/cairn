@@ -304,7 +304,10 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
 /// `graph_updated`, so that the first request finds them done. On a graph of
 /// 50,000 nodes the build takes seconds, and a save would otherwise make the
 /// next reader wait for it. A request that arrives meanwhile waits for the
-/// build under way; nothing is built twice. The task lives as long as the runtime (the state it holds owns the event channel), so call it once per server.
+/// build under way; nothing is built twice. The task lives as long as the
+/// runtime (the state it holds owns the event channel), so call it once per
+/// server. A save during a build does not stop it: the new snapshot is built
+/// when it ends.
 pub fn warm_in_background(state: &AppState) {
     use tokio::sync::broadcast::error::RecvError;
     let state = state.clone();

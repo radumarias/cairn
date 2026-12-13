@@ -93,12 +93,13 @@ pub async fn bind(config: ServeConfig, state: AppState) -> Result<Running, Serve
     // Keeps other people's progress files out of git before the first one is
     // saved. Best effort: a link or a read-only checkout is reported by getTeam.
     let _ = crate::routes::team::prepare(state.repo_root());
+    let router = app(state.clone(), &token, port, config.dev_proxy)?;
     // The tour's paths take seconds to build on a large graph: start now.
     crate::routes::paths::warm_in_background(&state);
     Ok(Running {
         url: format!("http://127.0.0.1:{port}/{token}/"),
         port,
-        router: app(state, &token, port, config.dev_proxy)?,
+        router,
         token,
         listener,
     })
