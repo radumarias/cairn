@@ -202,6 +202,32 @@ fn a_bad_member_path_stops_the_build_before_graphify_runs() {
 }
 
 #[test]
+fn a_member_whose_graph_has_no_nodes_stops_the_build_and_names_it() {
+    let fx = Fx::new();
+    // As graphify leaves it after `Rebuilt: 0 nodes`.
+    let out = fx.core.join("graphify-out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(
+        out.join("graph.json"),
+        r#"{"directed":true,"graph":{"schema_version":1,"graphify_version":"0.9.128"},"nodes":[],"links":[]}"#,
+    )
+    .unwrap();
+    let (code, stdout, err) = fx.run(&["build"]);
+    assert_eq!(code, Some(1), "{stdout}{err}");
+    assert!(
+        err.contains("repository `core`: its graph has no nodes"),
+        "{err}"
+    );
+    assert!(err.contains("graphify output directory"), "{err}");
+    assert!(!stdout.contains("0 nodes, 0 files"), "{stdout}");
+    assert!(
+        !fx.log().iter().any(|l| l.starts_with("merge-graphs")),
+        "{:?}",
+        fx.log()
+    );
+}
+
+#[test]
 fn doctor_reports_each_member_and_the_merged_graph() {
     let fx = Fx::new();
     let (code, out, err) = fx.run(&["doctor"]);

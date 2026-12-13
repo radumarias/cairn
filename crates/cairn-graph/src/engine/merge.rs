@@ -258,7 +258,16 @@ fn build(
                 m.name
             ))
         })?;
-        let version = graph_header(&bytes).map_err(|e| in_repo(&m.name, e))?;
+        let (version, has_nodes) = graph_header(&bytes).map_err(|e| in_repo(&m.name, e))?;
+        if !has_nodes {
+            return Err(Error::InvalidGraph(format!(
+                "repository `{}`: its graph has no nodes. graphify can leave an empty graph \
+                 when it was run by hand on the same repository. Delete the repository's \
+                 graphify output directory and run again, or take the repository out of the \
+                 system",
+                m.name
+            )));
+        }
         let dir = derived.join(GRAPHS).join(&m.name).join(STAGED_OUT);
         std::fs::create_dir_all(&dir).map_err(|e| write_error(&staged_rel(&m.name), &e))?;
         write_if_changed(&dir.join(GRAPH_FILE), &bytes)?;
@@ -352,7 +361,7 @@ pub fn merge_state(system: &System, graphify_version: Option<&str>) -> MergeStat
         let Ok(bytes) = std::fs::read(graph) else {
             return MergeState::Outdated;
         };
-        let Ok(version) = graph_header(&bytes) else {
+        let Ok((version, _)) = graph_header(&bytes) else {
             return MergeState::Outdated;
         };
         repos.push(json!({
@@ -593,8 +602,8 @@ fn leads_outside(name: &str) -> Error {
 }
 
 /// Checks `graph.schema_version` and returns `graph.graphify_version`
-/// (`null` when the file does not say).
-fn graph_header(bytes: &[u8]) -> Result<Value> {
+/// (`null` when the file does not say) and whether the graph holds any node.
+fn graph_header(bytes: &[u8]) -> Result<(Value, bool)> {
     let doc: Value = serde_json::from_slice(bytes)
         .map_err(|e| Error::InvalidGraph(format!("graph.json is not valid JSON: {e}")))?;
     let header = doc.get("graph");
@@ -605,10 +614,17 @@ fn graph_header(bytes: &[u8]) -> Result<Value> {
             supported: SUPPORTED_SCHEMA_VERSION.to_string(),
         });
     }
-    Ok(header
-        .and_then(|g| g.get("graphify_version"))
-        .cloned()
-        .unwrap_or(Value::Null))
+    let has_nodes = doc
+        .get("nodes")
+        .and_then(Value::as_array)
+        .is_some_and(|n| !n.is_empty());
+    Ok((
+        header
+            .and_then(|g| g.get("graphify_version"))
+            .cloned()
+            .unwrap_or(Value::Null),
+        has_nodes,
+    ))
 }
 
 /// Names the repository in an error, keeping the error's kind.
@@ -1089,6 +1105,32 @@ esac"#,
         let err = fx.run().unwrap_err();
         assert!(matches!(err, Error::InvalidGraph(_)), "{err:?}");
         assert!(err.to_string().contains("repository `zeta`"), "{err}");
+    }
+
+    #[test]
+    fn a_member_with_no_nodes_fails_before_the_merge_naming_the_member() {
+        let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
+        fx.set_graph("alpha", &graph("ok"));
+        fx.set_graph(
+            "zeta",
+            r#"{"graph":{"schema_version":1,"graphify_version":"0.9.128"},"nodes":[],"links":[]}"#,
+        );
+        let err = fx.run().unwrap_err();
+        assert!(matches!(err, Error::InvalidGraph(_)), "{err:?}");
+        let text = err.to_string();
+        assert!(
+            text.contains("repository `zeta`: its graph has no nodes"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Delete the repository's graphify output"),
+            "{text}"
+        );
+        assert!(!fx.take_log().iter().any(|l| l.starts_with("merge-graphs")));
+        assert!(!fx.staged("zeta").exists(), "the empty graph is not staged");
+        // Fixed, it merges.
+        fx.set_graph("zeta", &graph("z"));
+        fx.run().unwrap();
     }
 
     #[test]
