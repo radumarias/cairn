@@ -10,13 +10,15 @@
 //!
 //! In a system every member's directory is watched, with one debounce for
 //! them all. A change in `cli` runs graphify for `cli` only, then the graphs
-//! are staged and merged once (`engine::refresh_member`), and the merged graph
+//! are staged and merged once (`engine::merge_current`), and the merged graph
 //! is loaded (see [`system`]). Files in `UpdateStarted` are `<name>/<path>`.
 //!
-//! M1 note: the snapshot is rebuilt in full after every update (enrichment of
-//! the whole graph, of every member in a system), not only for the changed
-//! files. If the update, the merge, the load or the build fails, the previous
-//! snapshot stays in place and `Event::UpdateFailed` is sent.
+//! The snapshot is rebuilt over the whole graph after every update (of every
+//! member in a system), so it is always what a full build gives, but from
+//! the previous one ([`Snapshot::rebuild`], [`Snapshot::rebuild_system`]):
+//! only the files whose bytes changed are parsed again (#226). If the
+//! update, the merge, the load or the build fails, the previous snapshot
+//! stays in place and `Event::UpdateFailed` is sent.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -292,8 +294,8 @@ fn refresh(
 ) -> Result<Vec<NodeId>, String> {
     engine::update(engine, root, timeout).map_err(|e| e.to_string())?;
     let graph = load_graph(out_dir).map_err(|e| e.to_string())?;
-    let new = Snapshot::build(root, graph).map_err(|e| e.to_string())?;
     let old = state.snapshot();
+    let new = old.rebuild(root, graph).map_err(|e| e.to_string())?;
     let changed = diff(&old, &new);
     state.replace_snapshot(new);
     Ok(changed)

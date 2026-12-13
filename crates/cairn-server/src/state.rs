@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use cairn_core::api::{Event, GraphStats, RepoEntry, RepoSummary};
 use cairn_core::{Error, Node, NodeId, NodeKind, Result};
+use cairn_enrich::Enricher;
 use cairn_graph::load::{Graph, SourceRoots};
 use cairn_paths::areas::Areas;
 use cairn_paths::hierarchy::Hierarchy;
@@ -33,6 +34,13 @@ const README_CHARS: usize = 1500;
 /// A snapshot is of one repository ([`Snapshot::build`]) or of a system, the
 /// merged graph of several ([`Snapshot::build_system`]). The routes do not
 /// tell the two apart: they read files through [`Snapshot::roots`].
+///
+/// The live refresh builds the next snapshot with [`Snapshot::rebuild`] or
+/// [`Snapshot::rebuild_system`], which reuse what this one parsed: each
+/// source file's outline, call sites and branch points, cached by a hash of
+/// the file's bytes (`cairn_enrich::Enricher`). Every step still runs over
+/// the whole graph, so the result is the snapshot a fresh build gives; only
+/// the files whose bytes changed are parsed again.
 #[derive(Debug)]
 pub struct Snapshot {
     graph: Graph,
@@ -42,12 +50,25 @@ pub struct Snapshot {
     summary: RepoSummary,
     files: HashSet<String>,
     roots: SourceRoots,
+    /// What the build parsed, for the next one.
+    parsed: Arc<Enricher>,
 }
 
 impl Snapshot {
     /// Enriches the nodes from the sources under `repo_root` and builds the
     /// hierarchy, the areas and the summary.
     pub fn build(repo_root: &Path, graph: Graph) -> Result<Self> {
+        Self::build_with(repo_root, graph, Arc::default())
+    }
+
+    /// [`Snapshot::build`] of the repository's next graph, parsing only the
+    /// files whose bytes differ from those this snapshot was built from.
+    /// Equal to what [`Snapshot::build`] gives.
+    pub fn rebuild(&self, repo_root: &Path, graph: Graph) -> Result<Self> {
+        Self::build_with(repo_root, graph, Arc::clone(&self.parsed))
+    }
+
+    fn build_with(repo_root: &Path, graph: Graph, parsed: Arc<Enricher>) -> Result<Self> {
         if !repo_root.is_dir() {
             return Err(Error::Internal(format!(
                 "{} is not a directory",
@@ -55,9 +76,13 @@ impl Snapshot {
             )));
         }
         let roots = SourceRoots::single(repo_root);
-        Ok(Self::assemble(roots, graph, readme(repo_root), |graph| {
-            Hierarchy::build(graph, Some(repo_root))
-        }))
+        Ok(Self::assemble(
+            roots,
+            graph,
+            readme(repo_root),
+            parsed,
+            |graph| Hierarchy::build(graph, Some(repo_root)),
+        ))
     }
 
     /// The snapshot of a system: `graph` is its merged graph (loaded with
@@ -74,6 +99,30 @@ impl Snapshot {
         roots: SourceRoots,
         graph: Graph,
     ) -> Result<Self> {
+        Self::build_system_with(home, label, roots, graph, Arc::default())
+    }
+
+    /// [`Snapshot::build_system`] of the system's next merged graph, parsing
+    /// only the files whose bytes differ from those this snapshot was built
+    /// from: after a save in one member, that member's changed files. Equal
+    /// to what [`Snapshot::build_system`] gives.
+    pub fn rebuild_system(
+        &self,
+        home: &Path,
+        label: &str,
+        roots: SourceRoots,
+        graph: Graph,
+    ) -> Result<Self> {
+        Self::build_system_with(home, label, roots, graph, Arc::clone(&self.parsed))
+    }
+
+    fn build_system_with(
+        home: &Path,
+        label: &str,
+        roots: SourceRoots,
+        graph: Graph,
+        parsed: Arc<Enricher>,
+    ) -> Result<Self> {
         if !roots.is_system() {
             return Err(Error::Internal(
                 "a system needs the roots of its repositories".into(),
@@ -88,15 +137,20 @@ impl Snapshot {
             }
         }
         let tree_roots = roots.clone();
-        Ok(Self::assemble(roots, graph, readme(home), |graph| {
-            Hierarchy::build_system(graph, label, Some(&tree_roots))
-        }))
+        Ok(Self::assemble(
+            roots,
+            graph,
+            readme(home),
+            parsed,
+            |graph| Hierarchy::build_system(graph, label, Some(&tree_roots)),
+        ))
     }
 
     fn assemble(
         roots: SourceRoots,
         graph: Graph,
         readme: Option<String>,
+        parsed: Arc<Enricher>,
         tree: impl FnOnce(&Graph) -> Hierarchy,
     ) -> Self {
         // Cairn's additions to graphify's graph (#69): crate-name imports
@@ -106,11 +160,11 @@ impl Snapshot {
         let mut graph = graph;
         graph.resolve_crate_imports(&roots);
         let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
-        cairn_enrich::enrich(&roots, &mut nodes);
-        graph.add_inferred_edges(cairn_enrich::calls::infer(&roots, &nodes, graph.edges()));
+        parsed.enrich(&roots, &mut nodes);
+        graph.add_inferred_edges(parsed.infer_calls(&roots, &nodes, graph.edges()));
         // Grades and summaries count callers; a guess by name is not one.
         let sure = || graph.edges().filter(|e| !cairn_enrich::calls::is_guess(e));
-        cairn_enrich::complexity::grade_nodes(&roots, &mut nodes, sure());
+        parsed.grade_nodes(&roots, &mut nodes, sure());
         cairn_enrich::summary::summarise_nodes(&mut nodes, sure());
         let nodes: HashMap<NodeId, Node> = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 
@@ -141,6 +195,7 @@ impl Snapshot {
             summary,
             files,
             roots,
+            parsed,
         }
     }
 

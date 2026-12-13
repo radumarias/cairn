@@ -208,6 +208,28 @@ async fn a_change_in_one_member_updates_that_member_only_then_merges_and_swaps()
     assert_eq!(b.calls().len(), 2);
 }
 
+/// The live refresh rebuilds from what the previous snapshot parsed; what it
+/// serves is what a full build of the new merged graph gives (#226).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_refreshed_snapshot_equals_a_full_build() {
+    let mut b = start(150, None).await;
+    for round in 0..2 {
+        // A body that grows (spans, branches) in one member; the other is
+        // untouched and its files come from the cache.
+        let path = b.sys.root("core").join("src/validate.rs");
+        let text = fs::read_to_string(&path).unwrap().replace(
+            "    let t = title.trim();\n",
+            "    let t = title.trim();\n    if t.len() == 3 || t.is_empty() {\n        return Ok(());\n    }\n",
+        );
+        fs::write(&path, format!("// round {round}\n{text}")).unwrap();
+        assert!(matches!(b.next().await, Event::UpdateStarted { .. }));
+        let done = b.next().await;
+        assert!(matches!(done, Event::GraphUpdated { .. }), "{done:?}");
+        let served = b.sys.state.snapshot();
+        multi::assert_same(&served, &multi::fresh_build(&b.sys, "notes"));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn changes_in_two_members_in_one_window_merge_once() {
     let mut b = start(600, None).await;

@@ -155,6 +155,49 @@ pub fn refresh_member(
     )
 }
 
+/// Stages every repository's graph as it is and merges the graphs when
+/// anything changed; graphify runs for none of them. For the watcher, once
+/// it has brought the changed repositories up to date itself (several at
+/// once). Fails, before anything is written, when a repository has no graph
+/// yet.
+pub fn merge_current(engine: &Engine, system: &System, timeout: Duration) -> Result<Merged> {
+    build(
+        engine,
+        system,
+        Run::None,
+        std::env::var_os(OUT_ENV).as_deref(),
+        timeout,
+    )
+}
+
+/// Which repositories graphify runs for before the merge.
+#[derive(Debug, Clone, Copy)]
+enum Run<'a> {
+    /// Every one.
+    All,
+    /// The one of this name; the others' graphs are read as they are.
+    One(&'a str),
+    /// None; every graph is read as it is.
+    None,
+}
+
+/// `None` runs every repository, `Some(name)` the one.
+impl<'a> From<Option<&'a str>> for Run<'a> {
+    fn from(only: Option<&'a str>) -> Self {
+        only.map_or(Run::All, Run::One)
+    }
+}
+
+impl Run<'_> {
+    fn runs(self, name: &str) -> bool {
+        match self {
+            Run::All => true,
+            Run::One(only) => only == name,
+            Run::None => false,
+        }
+    }
+}
+
 /// Whether `name` may name a repository: 1 to [`MAX_NAME_LEN`] characters of
 /// `a-z`, `0-9`, `-`, `_` and `.`, starting with a letter or a digit, not
 /// ending with `.`, and with no device name Windows reserves (`con`, `prn`,
@@ -187,15 +230,16 @@ fn is_reserved_device(stem: &str) -> bool {
     }
 }
 
-fn build(
+fn build<'a>(
     engine: &Engine,
     system: &System,
-    only: Option<&str>,
+    run: impl Into<Run<'a>>,
     out_env: Option<&OsStr>,
     timeout: Duration,
 ) -> Result<Merged> {
+    let run = run.into();
     let members = checked_members(system)?;
-    if let Some(name) = only
+    if let Run::One(name) = run
         && !members.iter().any(|m| m.name == name)
     {
         // Not shown: the caller's text may be anything.
@@ -226,9 +270,9 @@ fn build(
     checked_out_dirs(&members, &roots, out_env, false)?;
     // A refresh reads the others' graphs as they are: they must exist
     // before graphify runs for the one.
-    if let Some(name) = only {
+    if !matches!(run, Run::All) {
         for (m, root) in members.iter().zip(&roots) {
-            if m.name != name && !out_dir(root, out_env).join(GRAPH_FILE).is_file() {
+            if !run.runs(&m.name) && !out_dir(root, out_env).join(GRAPH_FILE).is_file() {
                 return Err(Error::Internal(format!(
                     "repository `{}`: it has no graph yet; build every repository first",
                     m.name
@@ -236,7 +280,7 @@ fn build(
             }
         }
     }
-    let ran = run_graphify(engine, &members, &roots, only, out_env, timeout)?;
+    let ran = run_graphify(engine, &members, &roots, run, out_env, timeout)?;
     let out_dirs: Vec<PathBuf> = checked_out_dirs(&members, &roots, out_env, true)?
         .into_iter()
         .flatten()
@@ -421,19 +465,19 @@ fn check_out_env(out_env: Option<&OsStr>) -> Result<()> {
     Ok(())
 }
 
-/// Runs graphify for every member, or for `only`, a few at a time. The
+/// Runs graphify for the members `run` names, a few at a time. The
 /// result is in member order; `None` where graphify was not run. The first
 /// failure in member order is returned.
 fn run_graphify(
     engine: &Engine,
     members: &[Member],
     roots: &[PathBuf],
-    only: Option<&str>,
+    run: Run<'_>,
     out_env: Option<&OsStr>,
     timeout: Duration,
 ) -> Result<Vec<Option<GraphOutcome>>> {
     let todo: Vec<usize> = (0..members.len())
-        .filter(|&i| only.is_none_or(|name| members[i].name == name))
+        .filter(|&i| run.runs(&members[i].name))
         .collect();
     let results: Mutex<Vec<Option<Result<GraphOutcome>>>> =
         Mutex::new((0..members.len()).map(|_| None).collect());
@@ -857,6 +901,10 @@ esac"#,
             )
         }
 
+        fn merge_current(&self) -> Result<Merged> {
+            build(&self.engine, &self.system, Run::None, None, DEFAULT_TIMEOUT)
+        }
+
         /// The logged commands since the last call, with the temp dir shortened to `$T`.
         fn take_log(&self) -> Vec<String> {
             let text = std::fs::read_to_string(&self.log).unwrap_or_default();
@@ -1029,6 +1077,31 @@ esac"#,
         // Nothing changed since: graphify runs for the member, no merge.
         assert!(!fx.refresh("alpha").unwrap().merged);
         assert_eq!(fx.take_log(), ["update $T/repos/a"]);
+    }
+
+    #[test]
+    fn merge_current_runs_no_graphify_and_merges_what_changed() {
+        let fx = Fx::new(&[("zeta", "z"), ("alpha", "a")]);
+        // No graph yet: nothing runs and nothing is written.
+        let err = fx.merge_current().unwrap_err();
+        assert!(err.to_string().contains("repository `alpha`"), "{err}");
+        assert!(fx.take_log().is_empty());
+        assert!(!fx.derived(MERGED_GRAPH).exists());
+
+        fx.run().unwrap();
+        fx.take_log();
+        // As if the watcher had updated both graphs itself.
+        fx.set_graph("zeta", &graph("edited z"));
+        fx.set_graph("alpha", &graph("edited a"));
+        let merged = fx.merge_current().unwrap();
+        assert_eq!(fx.take_log(), [MERGE_ARGS]);
+        assert!(merged.merged);
+        assert!(merged.members.iter().all(|m| m.ran.is_none()));
+        assert_eq!(read(&fx.staged("zeta")), graph("edited z").as_bytes());
+        assert_eq!(read(&fx.staged("alpha")), graph("edited a").as_bytes());
+        // Nothing changed since: no merge.
+        assert!(!fx.merge_current().unwrap().merged);
+        assert!(fx.take_log().is_empty());
     }
 
     #[test]

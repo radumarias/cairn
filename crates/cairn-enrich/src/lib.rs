@@ -56,20 +56,77 @@ pub fn enrich(roots: &SourceRoots, nodes: &mut [Node]) -> EnrichReport {
     Enricher::new().enrich(roots, nodes)
 }
 
-/// Enriches nodes and keeps parsed files between runs.
+/// Enriches nodes, infers calls and grades complexity, and keeps what it
+/// parsed between runs.
 ///
-/// Outlines are cached by language and file content hash, so a second run over
-/// an unchanged repository parses nothing. After each run the cache keeps only
-/// the entries that run used, so it stays the size of one repository. Runs on
-/// one `Enricher` may overlap and each stays correct, but a run drops entries
-/// that only another run used; keep one `Enricher` per repository.
+/// Each file is parsed for three things: its outline ([`Enricher::enrich`]),
+/// its call sites ([`Enricher::infer_calls`]) and its branch points
+/// ([`Enricher::grade_nodes`]). Each is a function of the file's bytes
+/// alone, so each is cached by a hash of those bytes (and, for outlines, the
+/// language): a second run over an unchanged repository parses nothing, and
+/// gives exactly what a fresh `Enricher` would. After each run a cache keeps
+/// only the entries that run used, so it stays the size of one repository (or
+/// one system). Runs on one `Enricher` may overlap and each stays correct, but
+/// a run drops entries that only another run used; keep one `Enricher` per
+/// repository.
 #[derive(Debug, Default)]
 pub struct Enricher {
-    cache: Mutex<HashMap<CacheKey, CachedOutline>>,
+    outlines: Memo<CacheKey, Result<Outline, OutlineError>>,
+    calls: Memo<ContentHash, lang::rust::FileCalls>,
+    branches: Memo<(bool, ContentHash), complexity::BranchLines>,
 }
 
-type CacheKey = (&'static str, [u8; 32]);
-type CachedOutline = Arc<OnceLock<Result<Outline, OutlineError>>>;
+/// A blake3 hash of a file's bytes.
+pub(crate) type ContentHash = [u8; 32];
+
+type CacheKey = (&'static str, ContentHash);
+
+/// The hash a [`Memo`] is keyed by.
+pub(crate) fn file_hash(bytes: &[u8]) -> ContentHash {
+    *blake3::hash(bytes).as_bytes()
+}
+
+/// Values computed from a file's content, by a key that holds its hash.
+///
+/// One cell per key: the first thread to reach it computes, any other waits
+/// for that result, so each content is computed once in a run and the counts
+/// do not depend on scheduling.
+#[derive(Debug)]
+pub(crate) struct Memo<K, V> {
+    map: Mutex<HashMap<K, Arc<OnceLock<Arc<V>>>>>,
+}
+
+impl<K, V> Default for Memo<K, V> {
+    fn default() -> Self {
+        Self {
+            map: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl<K: std::hash::Hash + Eq, V> Memo<K, V> {
+    /// The value for `key`, from `make` when no run has computed it yet, and
+    /// whether this call computed it.
+    pub(crate) fn get_or(&self, key: K, make: impl FnOnce() -> V) -> (Arc<V>, bool) {
+        let cell = Arc::clone(self.lock().entry(key).or_default());
+        let mut made = false;
+        let value = cell.get_or_init(|| {
+            made = true;
+            Arc::new(make())
+        });
+        (Arc::clone(value), made)
+    }
+
+    /// Drops every entry whose key is not in `used`.
+    pub(crate) fn keep_only(&self, used: &HashSet<K>) {
+        self.lock().retain(|key, _| used.contains(key));
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<K, Arc<OnceLock<Arc<V>>>>> {
+        // The map holds no invariant a panicking thread could break.
+        self.map.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 /// What one enrichment run did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -308,13 +365,29 @@ impl Enricher {
         report.unmatched.sort_by(|a, b| {
             (&a.file, a.line, &a.id, &a.label).cmp(&(&b.file, b.line, &b.id, &b.label))
         });
-        self.lock().retain(|key, _| used.contains(key));
+        self.outlines.keep_only(&used);
         report
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<CacheKey, CachedOutline>> {
-        // The cache holds no invariant a panicking thread could break.
-        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    /// [`calls::infer`], with call sites cached in this `Enricher`.
+    pub fn infer_calls<'a>(
+        &self,
+        roots: &SourceRoots,
+        nodes: &[Node],
+        edges: impl IntoIterator<Item = &'a cairn_core::Edge>,
+    ) -> Vec<cairn_core::Edge> {
+        calls::infer_with(&self.calls, roots, nodes, edges)
+    }
+
+    /// [`complexity::grade_nodes`], with branch points cached in this
+    /// `Enricher`.
+    pub fn grade_nodes<'a>(
+        &self,
+        roots: &SourceRoots,
+        nodes: &mut [Node],
+        edges: impl IntoIterator<Item = &'a cairn_core::Edge>,
+    ) {
+        complexity::grade_with(&self.branches, roots, nodes, edges);
     }
 
     fn enrich_file(
@@ -334,24 +407,16 @@ impl Enricher {
             Err(reason) => return fail(reason),
         };
 
-        let key = (lang.name(), *blake3::hash(&bytes).as_bytes());
+        let key = (lang.name(), file_hash(&bytes));
         let source = lf_endings(String::from_utf8_lossy(&bytes));
-        // One cell per content: the first thread to reach it parses, any other
-        // waits for that result, so each content is parsed once and the counts
-        // do not depend on scheduling.
-        let cell = Arc::clone(self.lock().entry(key).or_default());
-        let mut parsed = false;
-        let outline = cell.get_or_init(|| {
-            parsed = true;
-            lang.outline(&source)
-        });
+        let (outline, parsed) = self.outlines.get_or(key, || lang.outline(&source));
         let mut outcome = FileOutcome {
             cache_key: Some(key),
             cached: !parsed,
             parsed,
             ..FileOutcome::default()
         };
-        let outline = match outline {
+        let outline = match outline.as_ref() {
             Ok(outline) => outline,
             Err(e) => {
                 outcome.nodes = fail(UnmatchedReason::Outline(e.clone())).nodes;

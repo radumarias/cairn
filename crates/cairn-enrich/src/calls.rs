@@ -38,12 +38,13 @@
 //! checkpoint rule of #71) admits a typed Cairn call and refuses a name-only one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use cairn_core::{Confidence, Edge, Node, NodeId, NodeKind, Relation};
 use rayon::prelude::*;
 
 use crate::lang::rust::{CallSite, FileCalls, Receiver, declared_modules, file_calls};
-use crate::{Roots, SourceRoots, match_keys, read_inside};
+use crate::{ContentHash, Memo, Roots, SourceRoots, file_hash, match_keys, read_inside};
 
 /// The start of the `context` of every edge [`infer`] returns.
 pub const CONTEXT_PREFIX: &str = "cairn:";
@@ -208,6 +209,17 @@ pub fn infer<'a>(
     nodes: &[Node],
     edges: impl IntoIterator<Item = &'a Edge>,
 ) -> Vec<Edge> {
+    infer_with(&Memo::default(), roots, nodes, edges)
+}
+
+/// [`infer`], with each file's call sites taken from `memo` when its content
+/// was parsed before.
+pub(crate) fn infer_with<'a>(
+    memo: &Memo<ContentHash, FileCalls>,
+    roots: &SourceRoots,
+    nodes: &[Node],
+    edges: impl IntoIterator<Item = &'a Edge>,
+) -> Vec<Edge> {
     let root = Roots::new(roots);
     let mut index = Index::build(&root, nodes, edges);
     let files: BTreeSet<&str> = nodes
@@ -216,15 +228,23 @@ pub fn infer<'a>(
         .filter_map(|n| n.file.as_deref())
         .filter(|f| f.ends_with(".rs"))
         .collect();
-    let parsed: Vec<(&str, FileCalls)> = files
+    let read: Vec<(&str, Option<ContentHash>, Arc<FileCalls>)> = files
         .into_par_iter()
-        .map(|file| {
-            let calls = read_inside(&root, file)
-                .ok()
-                .and_then(|b| file_calls(&String::from_utf8_lossy(&b)).ok())
-                .unwrap_or_default();
-            (file, calls)
+        .map(|file| match read_inside(&root, file) {
+            Ok(bytes) => {
+                let key = file_hash(&bytes);
+                let (calls, _) = memo.get_or(key, || {
+                    file_calls(&String::from_utf8_lossy(&bytes)).unwrap_or_default()
+                });
+                (file, Some(key), calls)
+            }
+            Err(_) => (file, None, Arc::default()),
         })
+        .collect();
+    memo.keep_only(&read.iter().filter_map(|(_, key, _)| *key).collect());
+    let parsed: Vec<(&str, Arc<FileCalls>)> = read
+        .into_iter()
+        .map(|(file, _, calls)| (file, calls))
         .collect();
     index.drop_nested(&parsed);
     let mut found: Vec<Edge> = parsed
@@ -827,7 +847,7 @@ impl<'n> Index<'n> {
     /// Drops from [`Self::functions`] each function that starts strictly
     /// inside a function body or an inline module of its file (a nested `fn`,
     /// a helper in `mod tests { .. }`): no module path names it.
-    fn drop_nested(&mut self, parsed: &[(&str, FileCalls)]) {
+    fn drop_nested(&mut self, parsed: &[(&str, Arc<FileCalls>)]) {
         let nested: HashMap<&str, &[(u32, u32)]> = parsed
             .iter()
             .map(|(f, c)| (*f, c.nested.as_slice()))

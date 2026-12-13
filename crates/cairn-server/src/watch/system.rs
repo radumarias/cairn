@@ -1,25 +1,29 @@
 //! The refresh of a system after a change in some of its members.
 //!
-//! Each changed member's graph is brought up to date once, and the graphs are
-//! merged once: every changed member but the last goes through
-//! `engine::ensure_graph`, the last through `engine::refresh_member`, which
-//! runs graphify for it, restages each graph whose bytes differ from its
-//! staged copy (the ones just updated among them) and merges. The members
-//! that did not change are never run.
+//! Each changed member's graph is brought up to date once, several members
+//! at a time (`engine::ensure_graph`), and the graphs are merged once
+//! (`engine::merge_current`, which runs no graphify and restages each graph
+//! whose bytes differ from its staged copy, the ones just updated among
+//! them). The members that did not change are never run. The next snapshot
+//! is built from the previous one ([`Snapshot::rebuild_system`]): only the
+//! source files whose bytes changed are parsed again, and the result is what
+//! a full build gives.
 //!
 //! Before graphify runs for any member, the checks `engine::merge` makes
 //! before it lets graphify write are made here too ([`preflight`]), since
 //! `ensure_graph` makes none of them. When graphify fails for one member the
 //! others still run, so that every changed graph is current on disk; nothing
 //! is merged, the served snapshot stays, and the next refresh (of any member)
-//! restages and merges them all.
+//! runs the failed ones again, then restages and merges them all.
 
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use cairn_core::{Error, NodeId};
-use cairn_graph::engine::{self, Engine, Member, System};
+use cairn_graph::engine::{self, Engine, GraphOutcome, Member, System};
 use cairn_graph::load::{SourceRoots, SystemMember, load_system_graph};
 
 use crate::state::{AppState, Snapshot};
@@ -54,29 +58,21 @@ pub(super) fn refresh(
         message: hide.message(names, text),
         stale: stale.iter().map(|s| (*s).to_owned()).collect(),
     };
-    let Some((last, first)) = changed.split_last() else {
+    if changed.is_empty() {
         return Ok(Vec::new());
-    };
+    }
 
     preflight(old.roots(), std::env::var_os(engine::OUT_ENV).as_deref())
         .map_err(|e| failure(changed, &e, changed))?;
-    let mut failed: Vec<(String, &str)> = Vec::new();
-    for &name in first {
-        let Some(root) = old.roots().root_of(name) else {
-            continue;
-        };
-        if let Err(e) = engine::ensure_graph(engine, root, timeout) {
-            failed.push((hide.message(&[name], &said(&e)), name));
-        }
-    }
+    let failed: Vec<(String, &str)> = update_all(old.roots(), changed, |root| {
+        engine::ensure_graph(engine, root, timeout)
+    })
+    .into_iter()
+    .map(|(name, e)| (hide.message(&[name], &said(&e)), name))
+    .collect();
     if !failed.is_empty() {
-        // No merge: bring the last one's graph up to date as well, so the
-        // next refresh finds every graph that ran current.
-        if let Some(root) = old.roots().root_of(last)
-            && let Err(e) = engine::ensure_graph(engine, root, timeout)
-        {
-            failed.push((hide.message(&[last], &said(&e)), last));
-        }
+        // No merge: every graph that ran is current, and the next refresh
+        // runs the failed ones again.
         let message: Vec<&str> = failed.iter().map(|(m, _)| m.as_str()).collect();
         return Err(Failure {
             message: message.join("; "),
@@ -97,9 +93,10 @@ pub(super) fn refresh(
             })
             .collect(),
     };
-    // A failure here may be graphify's for `last`: it runs again next time.
-    let merged = engine::refresh_member(engine, &system, last, timeout)
-        .map_err(|e| failure(changed, &said(&e), &[last]))?;
+    // Every changed graph is current on disk: a failure here needs no member
+    // run again, the next refresh merges what differs from its staged copy.
+    let merged = engine::merge_current(engine, &system, timeout)
+        .map_err(|e| failure(changed, &said(&e), &[]))?;
 
     let loaded: Vec<SystemMember> = merged
         .members
@@ -118,11 +115,54 @@ pub(super) fn refresh(
             .map(|m| (m.name.clone(), m.root.clone())),
     );
     let label = old.hierarchy().root().label.clone();
-    let new = Snapshot::build_system(&home, &label, roots, graph)
+    let new = old
+        .rebuild_system(&home, &label, roots, graph)
         .map_err(|e| failure(changed, &said(&e), &[]))?;
     let ids = super::diff(&old, &new);
     state.replace_snapshot(new);
     Ok(ids)
+}
+
+/// How many members graphify runs for at once.
+const PARALLEL_RUNS: usize = 4;
+
+/// Runs `update` for the root of each member in `names`, up to
+/// [`PARALLEL_RUNS`] at once, and returns the members it failed for with
+/// their errors, in the order of `names`. A failure stops no other run, so
+/// every graph that can be brought up to date is. A name with no root is
+/// skipped.
+fn update_all<'n>(
+    roots: &SourceRoots,
+    names: &[&'n str],
+    update: impl Fn(&Path) -> Result<GraphOutcome, Error> + Sync,
+) -> Vec<(&'n str, Error)> {
+    let todo: Vec<(&str, &Path)> = names
+        .iter()
+        .filter_map(|&name| Some((name, roots.root_of(name)?)))
+        .collect();
+    let next = AtomicUsize::new(0);
+    let failed: Mutex<Vec<(usize, Error)>> = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..PARALLEL_RUNS.min(todo.len()) {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(_, root)) = todo.get(i) else {
+                        break;
+                    };
+                    if let Err(e) = update(root) {
+                        failed
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push((i, e));
+                    }
+                }
+            });
+        }
+    });
+    let mut failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
+    failed.sort_by_key(|(i, _)| *i);
+    failed.into_iter().map(|(i, e)| (todo[i].0, e)).collect()
 }
 
 /// What an error says, with the repository first when the engine named one:
@@ -378,6 +418,50 @@ mod tests {
                 .iter()
                 .all(|f| !f.ends_with('/'))
         );
+    }
+
+    #[test]
+    fn update_all_runs_members_at_once_and_reports_every_failure_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = ["a", "b", "c", "d", "e"];
+        let roots = SourceRoots::system(names.map(|n| (n, dir.path().join(n))));
+        let (now, most, ran) = (
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+            Mutex::new(Vec::new()),
+        );
+        let failed = update_all(&roots, &["e", "a", "c", "nobody", "b"], |root| {
+            let at = now.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(at, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(100));
+            now.fetch_sub(1, Ordering::SeqCst);
+            let name = root.file_name().unwrap().to_string_lossy().into_owned();
+            ran.lock().unwrap().push(name.clone());
+            if name == "a" || name == "e" {
+                Err(Error::Internal(format!("{name} broke")))
+            } else {
+                Ok(GraphOutcome::Updated)
+            }
+        });
+        let failed: Vec<(&str, String)> = failed
+            .into_iter()
+            .map(|(n, e)| (n, e.to_string()))
+            .collect();
+        assert_eq!(
+            failed,
+            [
+                ("e", "internal error: e broke".to_owned()),
+                ("a", "internal error: a broke".to_owned())
+            ]
+        );
+        let mut ran = ran.into_inner().unwrap();
+        ran.sort();
+        assert_eq!(
+            ran,
+            ["a", "b", "c", "e"],
+            "every member with a root ran once"
+        );
+        assert!(most.load(Ordering::SeqCst) > 1, "the runs overlapped");
     }
 
     #[test]
