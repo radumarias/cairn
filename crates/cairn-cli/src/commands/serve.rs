@@ -193,6 +193,12 @@ fn member_bundle_lines(results: &[MemberImport]) -> Vec<Result<String, String>> 
                         n.unmapped
                     )));
                 }
+                if n.invalid > 0 {
+                    lines.push(Err(format!(
+                        "warning: bundle of {name}: {} narrations refused (not a narration, or citing a path outside {name})",
+                        n.invalid
+                    )));
+                }
             }
             Err(e) => lines.push(Err(format!(
                 "warning: cannot read the bundle of {name}, skipped: {e}"
@@ -497,10 +503,15 @@ mod tests {
                 "level": "intermediate", "language": "en", "latest": true,
                 "text": r#"{"sentences":[{"text":"x","citations":[{"file":"src/main.rs","line":1}]}]}"#})
         };
+        let mut escaping = entry("node", "src_main_run_app");
+        escaping["text"] = json!(
+            r#"{"sentences":[{"text":"x","citations":[{"file":"../notes-core/src/lib.rs","line":1}]}]}"#
+        );
         let cli_bundle = json!({"format": 1, "narrations": [
             entry("node", "src_main_main"),
             entry("node", "src_validate_check_title_from_core"),
             entry("area", "area:mod:src"),
+            escaping,
         ]});
         bundle_file(&cli, &cli_bundle.to_string());
         let got =
@@ -511,7 +522,10 @@ mod tests {
             Err(BundleError::UnsupportedFormat { found: 99, .. })
         ));
         let cli_got = by_name["cli"].as_ref().unwrap();
-        assert_eq!((cli_got.added, cli_got.unmapped), (1, 2));
+        assert_eq!(
+            (cli_got.added, cli_got.unmapped, cli_got.invalid),
+            (1, 2, 1)
+        );
         let lines = member_bundle_lines(&got);
         assert!(
             lines.iter().any(|l| l
@@ -519,6 +533,7 @@ mod tests {
                 .is_err_and(|w| w.starts_with("warning: cannot read the bundle of core"))),
             "{lines:?}"
         );
+        assert!(lines.contains(&Err("warning: bundle of cli: 1 narrations refused (not a narration, or citing a path outside cli)".to_owned())), "{lines:?}");
         assert!(lines.contains(&Ok("bundle of cli: 2 narrations left out (not about a symbol or file of cli in this system)".to_owned())), "{lines:?}");
         // Stored under the system's id of `cli`'s node.
         let store = Store::open(&home).unwrap();

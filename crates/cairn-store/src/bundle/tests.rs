@@ -52,6 +52,7 @@ fn round_trip_keeps_hash_and_marks_changed_code_stale() {
         Imported {
             added: 2,
             skipped: 0,
+            invalid: 0,
             unmapped: 0
         }
     );
@@ -73,6 +74,7 @@ fn round_trip_keeps_hash_and_marks_changed_code_stale() {
         Imported {
             added: 0,
             skipped: 2,
+            invalid: 0,
             unmapped: 0
         }
     );
@@ -186,7 +188,8 @@ fn hostile_entries_are_skipped() {
         import(&s, a.path()).unwrap(),
         Imported {
             added: 0,
-            skipped: 3,
+            skipped: 0,
+            invalid: 3,
             unmapped: 0
         }
     );
@@ -261,7 +264,8 @@ fn text_that_is_not_a_narration_is_not_imported() {
         import(&dst, a.path()).unwrap(),
         Imported {
             added: 0,
-            skipped: 1,
+            skipped: 0,
+            invalid: 1,
             unmapped: 0
         }
     );
@@ -381,6 +385,7 @@ fn a_member_bundle_moves_into_the_system() {
         Imported {
             added: 1,
             skipped: 0,
+            invalid: 0,
             unmapped: 4
         }
     );
@@ -473,7 +478,8 @@ fn a_member_citation_that_is_not_a_plain_path_is_refused() {
         got,
         Imported {
             added: 0,
-            skipped: 7,
+            skipped: 0,
+            invalid: 7,
             unmapped: 0
         }
     );
@@ -508,7 +514,7 @@ fn an_unreadable_member_bundle_is_an_error_and_a_missing_one_is_empty() {
 }
 
 #[test]
-fn a_root_counts_only_as_a_whole_path() {
+fn a_root_counts_where_a_path_can_start() {
     let root = Some("/data/app");
     for bad in [
         "see /data/app/src/a.rs",
@@ -517,21 +523,31 @@ fn a_root_counts_only_as_a_whole_path() {
         "(/data/app)",
         "file:///data/app/x",
         "/data/app",
+        // A sibling directory is as private as the root.
+        "/data/application",
+        "/data/app2/x",
+        "/data/app-backup/config.toml",
+        // After a JSON escape, as the exported text holds it.
+        r"line\n/data/app/src/main.rs",
+        r"a\u00a0/data/app/x",
+        r"a\f/data/app/x",
     ] {
         assert!(looks_private(bad, root), "{bad}");
     }
     // A trailing separator on the root changes nothing.
     assert!(looks_private("at /data/app/x", Some("/data/app/")));
     for ok in [
-        "/data/application",
-        "/data/app2/x",
-        "/data/app.old",
-        "/data/app_v2",
         "https://example.dev/data/app/x",
         "mirror.data/app",
+        "my-data/app",
     ] {
         assert!(!looks_private(ok, root), "{ok}");
     }
+    // A short root, such as a container's `/app`, inside relative paths.
+    for ok in ["src/app/main.rs", "see web/app/README.md", "lib.app/x"] {
+        assert!(!looks_private(ok, Some("/app")), "{ok}");
+    }
+    assert!(looks_private("cd /app && make", Some("/app")));
     assert!(!looks_private("/ and /x", Some("/")));
     assert!(!looks_private("Case C: then", Some(r"C:\")));
 }

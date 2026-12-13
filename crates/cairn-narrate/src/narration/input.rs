@@ -39,10 +39,10 @@ pub struct SourceSlice {
     pub span: Span,
     /// The text of those lines, joined with `\n`.
     pub text: String,
-    /// Where the path inside the file's repository starts in `file`: 0 for
-    /// one repository, after `<name>/` for a member of a system (see
+    /// The part of `file` that names its repository: empty for one
+    /// repository, `<name>/` for a member of a system (see
     /// [`SourceText::path_in_repo`]). Only the content hash reads it.
-    repo_start: usize,
+    repo: String,
 }
 
 impl SourceSlice {
@@ -66,20 +66,14 @@ impl SourceSlice {
                 end: start.checked_add(lines - 1)?,
             },
             text,
-            repo_start: 0,
+            repo: String::new(),
         })
     }
 
     /// The file as a path inside its repository: `src/lib.rs` for
     /// `core/src/lib.rs` in a system; `file` for one repository.
-    pub fn file_in_repo(&self) -> &str {
-        &self.file[self.repo_start..]
-    }
-
-    /// The repository part of `file`: `core/` in a system, empty for one
-    /// repository.
-    fn repo_part(&self) -> &str {
-        &self.file[..self.repo_start]
+    fn file_in_repo(&self) -> &str {
+        self.file.strip_prefix(&self.repo).unwrap_or(&self.file)
     }
 
     /// Whether `line` is inside the slice.
@@ -325,7 +319,7 @@ impl<'a> Slices<'a> {
         if let Some(mut slice) = SourceSlice::new(file, span.start, text) {
             // A suffix of `file` (anything else is taken as the whole file).
             let rest = self.src.path_in_repo(file);
-            slice.repo_start = file.strip_suffix(rest).map_or(0, str::len);
+            slice.repo = file.strip_suffix(rest).unwrap_or_default().to_owned();
             self.bytes += slice.text.len();
             self.out.push(slice);
         }
@@ -632,22 +626,26 @@ impl SlotInput {
     /// cached narration's citations still hold, and [`SlotInput::about`].
     /// BLAKE3, first 16 bytes in hex.
     ///
-    /// When every slice lies in one repository, a slice's file is hashed as
-    /// its path inside that repository ([`SourceSlice::file_in_repo`]), so a
-    /// slot of a member has the same hash in a system as when the member is
-    /// served alone, and a lesson baked there is found here (the citations
-    /// then gain the member's name, see `cairn_store::bundle`). For one
-    /// repository that path is the file itself, so its hashes are what they
-    /// always were. Slices from several members are hashed with their
-    /// names, so the same text moved to another member is not the same code.
+    /// For a node slot whose slices lie in one repository, a slice's file
+    /// is hashed as its path inside that repository, so a node of a member
+    /// has the same hash in a system as when the member is served alone,
+    /// and a lesson baked there is found here (its citations gain the
+    /// member's name on import, see `cairn_store::bundle::import_member`).
+    /// A node's id names its member, so the member cannot change under the
+    /// same key. For one repository that path is the file itself, so its
+    /// hashes are what they always were.
+    ///
+    /// Every other slot (a step, an area, a path's opening, a node with
+    /// slices in several members) hashes each file with its member's name:
+    /// their ids are minted by Cairn and need not name a member, so the same
+    /// text at the same lines in another member's file is not the same code
+    /// (the lesson would cite the other file). No member bundle holds them.
     ///
     /// Facts (callers, callees, tests, where the subject is defined) are not
     /// hashed: callers in another repository do not make a lesson stale.
     pub fn content_hash(&self) -> String {
-        let one_repo = self
-            .sources
-            .windows(2)
-            .all(|w| w[0].repo_part() == w[1].repo_part());
+        let in_repo = self.slot.kind == SlotKind::Node
+            && self.sources.windows(2).all(|w| w[0].repo == w[1].repo);
         let mut h = blake3::Hasher::new();
         for item in &self.about {
             h.update(&(item.len() as u64).to_le_bytes());
@@ -655,7 +653,7 @@ impl SlotInput {
         }
         h.update(&(self.about.len() as u64).to_le_bytes());
         for s in &self.sources {
-            let file = if one_repo { s.file_in_repo() } else { &s.file };
+            let file = if in_repo { s.file_in_repo() } else { &s.file };
             for part in [
                 file.as_bytes(),
                 &s.span.start.to_le_bytes(),
@@ -895,17 +893,29 @@ mod tests {
     }
 
     #[test]
-    fn slices_of_several_members_are_hashed_with_their_names() {
-        let ((_, _, files), (_, _, system)) = notes_core_alone_and_in_the_system();
-        let span = Span { start: 1, end: 2 };
-        let input = |src: &dyn SourceText, files: &[&str]| {
+    fn only_a_node_of_one_member_drops_the_member_name_from_the_hash() {
+        // Two members with the same file, line for line, and the repository
+        // `core` alone.
+        let dir = tempfile::tempdir().unwrap();
+        for m in ["core", "cli"] {
+            std::fs::create_dir_all(dir.path().join(m).join("src")).unwrap();
+            std::fs::write(dir.path().join(m).join("src/x.rs"), "fn x() {}\n").unwrap();
+        }
+        let alone = RepoFiles::new(SourceRoots::single(dir.path().join("core")));
+        let system = RepoFiles::new(SourceRoots::system([
+            ("core", dir.path().join("core")),
+            ("cli", dir.path().join("cli")),
+        ]));
+        let span = Span { start: 1, end: 1 };
+        let input = |kind: SlotKind, src: &dyn SourceText, files: &[&str]| {
             let mut slices = Slices::new(src);
             for f in files {
                 slices.add(f, span, MAX_SLICE_LINES);
             }
+            assert_eq!(slices.out.len(), files.len());
             SlotInput {
                 slot: NarrationSlot {
-                    kind: SlotKind::Step,
+                    kind,
                     id: "s".into(),
                 },
                 facts: vec![],
@@ -914,17 +924,35 @@ mod tests {
                 fallback: Fallback::default(),
             }
         };
-        let alone = input(&files, &["src/validate.rs"]);
-        let core = input(&system, &["core/src/validate.rs"]);
-        let cli = input(&system, &["cli/src/validate.rs"]);
-        assert_eq!(alone.content_hash(), core.content_hash());
-        assert_eq!(core.sources[0].file_in_repo(), "src/validate.rs");
-        // Both members have `src/validate.rs`; across members the names count.
-        let both = input(&system, &["core/src/validate.rs", "cli/src/validate.rs"]);
-        let swapped = input(&system, &["cli/src/validate.rs", "core/src/validate.rs"]);
-        assert_eq!(both.sources.len(), 2);
-        assert_ne!(both.content_hash(), swapped.content_hash());
-        assert_ne!(core.content_hash(), cli.content_hash());
+        let hash =
+            |kind, src: &dyn SourceText, files: &[&str]| input(kind, src, files).content_hash();
+        let node = SlotKind::Node;
+        assert_eq!(
+            hash(node, &alone, &["src/x.rs"]),
+            hash(node, &system, &["core/src/x.rs"])
+        );
+        assert_eq!(
+            input(node, &system, &["core/src/x.rs"]).sources[0].file_in_repo(),
+            "src/x.rs"
+        );
+        // A step's id does not name a member: the same code in another
+        // member's file is another hash, or its lesson would cite `core`.
+        for kind in [SlotKind::Step, SlotKind::Area, SlotKind::PathIntro] {
+            assert_ne!(
+                hash(kind, &system, &["core/src/x.rs"]),
+                hash(kind, &system, &["cli/src/x.rs"])
+            );
+        }
+        // Slices of several members keep their names, even for a node.
+        let both = hash(node, &system, &["core/src/x.rs", "cli/src/x.rs"]);
+        assert_ne!(
+            both,
+            hash(node, &system, &["cli/src/x.rs", "core/src/x.rs"])
+        );
+        // A file the slice was not built from is hashed as it is.
+        let mut moved = input(node, &system, &["core/src/x.rs"]);
+        moved.sources[0].file = "x.rs".into();
+        assert_eq!(moved.sources[0].file_in_repo(), "x.rs");
     }
 
     #[test]

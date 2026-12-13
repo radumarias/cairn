@@ -135,8 +135,12 @@ pub struct Exported {
 pub struct Imported {
     /// Narrations added to the cache.
     pub added: usize,
-    /// Entries already cached, or not valid, left alone.
+    /// Entries already cached, left alone.
     pub skipped: usize,
+    /// Entries refused: an unknown slot kind, no content hash, text that is
+    /// not a narration, or (from a member) a citation that is not a plain
+    /// path inside the repository.
+    pub invalid: usize,
     /// Entries of a member's bundle with no place in the system: not a node
     /// slot, or a node the member does not have. Always 0 for [`import`].
     pub unmapped: usize,
@@ -164,14 +168,14 @@ impl std::fmt::Debug for Member<'_> {
 /// path), `root` (the repository's absolute path), or an email address. A
 /// directory name only counts at the start of a path: `src/pages/home/` is fine.
 pub fn looks_private(s: &str, root: Option<&str>) -> bool {
-    if root.is_some_and(|r| names_root(s, r)) {
-        return true;
-    }
     // JSON escapes for whitespace would otherwise glue onto the next word.
     let s = s
         .replace("\\n", " ")
         .replace("\\t", " ")
         .replace("\\r", " ");
+    if root.is_some_and(|r| names_root(&s, r)) {
+        return true;
+    }
     const PREFIXES: [&str; 13] = [
         "/home/",
         "/Users/",
@@ -215,27 +219,38 @@ pub fn looks_private(s: &str, root: Option<&str>) -> bool {
     drive || unc || has_email(&s)
 }
 
-/// Whether `s` names `root` as a path: not inside a longer name before it
-/// (`example.com/srv/app`) and not continued into a longer name after it
-/// (`/srv/application`, `/srv/app2`, `/srv/app.old`). A sentence's full stop
-/// after the root does not continue it.
+/// Whether `s` names `root` where a path can start: not right after a
+/// name character, so the root `/app` is not found in `src/app/main.rs` or
+/// `https://example.dev/app`. A JSON escape before it (`\f`, `\u00a0`) is
+/// not a name. Whatever follows the root counts (`/app2` is a sibling
+/// directory, as private as the root).
 fn names_root(s: &str, root: &str) -> bool {
     // A root with no separator left (`/`, `C:\`) names nothing of its own.
     let root = root.trim_end_matches(['/', '\\']);
     if !root.contains(['/', '\\']) {
         return false;
     }
-    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
     s.match_indices(root).any(|(i, _)| {
-        let before = s[..i].chars().next_back();
-        let mut after = s[i + root.len()..].chars();
-        let continued = match after.next() {
-            Some('.') => after.next().is_some_and(word),
-            Some(c) => word(c),
-            None => false,
-        };
-        before.is_none_or(|c| !(word(c) || c == '.')) && !continued
+        let before = &s[..i];
+        before
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
+            || after_escape(before)
     })
+}
+
+/// Whether `s` ends with a JSON escape: `\b`, `\f`, `\n`, `\r`, `\t` or
+/// `\u` and four hex digits.
+fn after_escape(s: &str) -> bool {
+    let b = s.as_bytes();
+    let n = b.len();
+    let short = n >= 2 && b[n - 2] == b'\\' && matches!(b[n - 1], b'b' | b'f' | b'n' | b'r' | b't');
+    let unicode = n >= 6
+        && b[n - 6] == b'\\'
+        && b[n - 5] == b'u'
+        && b[n - 4..].iter().all(u8::is_ascii_hexdigit);
+    short || unicode
 }
 
 fn has_email(s: &str) -> bool {
@@ -451,7 +466,7 @@ pub fn import_member(
         match into_system(e, member) {
             Ok(e) => entries.push(e),
             Err(Left::Unmapped) => out.unmapped += 1,
-            Err(Left::Invalid) => out.skipped += 1,
+            Err(Left::Invalid) => out.invalid += 1,
         }
     }
     insert(store, entries, out)
@@ -516,7 +531,7 @@ fn insert(store: &Store, entries: Vec<Entry>, mut out: Imported) -> Result<Impor
             && serde_json::from_str::<cairn_core::Narration>(&e.text)
                 .is_ok_and(|n| !n.sentences.is_empty());
         if !valid {
-            out.skipped += 1;
+            out.invalid += 1;
             continue;
         }
         let now = now_secs();
