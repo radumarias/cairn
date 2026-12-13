@@ -227,6 +227,7 @@ async fn the_refreshed_snapshot_equals_a_full_build() {
         assert!(matches!(done, Event::GraphUpdated { .. }), "{done:?}");
         let served = b.sys.state.snapshot();
         multi::assert_same(&served, &multi::fresh_build(&b.sys, "notes"));
+        assert_eq!(served.files_parsed(), 1, "only the edited file");
     }
 }
 

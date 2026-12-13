@@ -123,11 +123,8 @@ pub(super) fn refresh(
     Ok(ids)
 }
 
-/// How many members graphify runs for at once.
-const PARALLEL_RUNS: usize = 4;
-
 /// Runs `update` for the root of each member in `names`, up to
-/// [`PARALLEL_RUNS`] at once, and returns the members it failed for with
+/// [`engine::PARALLEL_RUNS`] at once (as a merge runs them), and returns the members it failed for with
 /// their errors, in the order of `names`. A failure stops no other run, so
 /// every graph that can be brought up to date is. A name with no root is
 /// skipped.
@@ -143,7 +140,7 @@ fn update_all<'n>(
     let next = AtomicUsize::new(0);
     let failed: Mutex<Vec<(usize, Error)>> = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        for _ in 0..PARALLEL_RUNS.min(todo.len()) {
+        for _ in 0..engine::PARALLEL_RUNS.min(todo.len()) {
             scope.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);

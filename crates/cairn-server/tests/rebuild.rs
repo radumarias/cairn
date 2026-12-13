@@ -21,6 +21,8 @@ fn a_rebuild_after_an_edit_equals_a_full_build() {
         .rebuild_system(&sys.home, "notes", roots(), multi::load_merged(&sys))
         .unwrap();
     multi::assert_same(&same, &old);
+    assert!(old.files_parsed() > 1);
+    assert_eq!(same.files_parsed(), 0);
 
     // `check_title` in `core` moves down, grows branches and calls a
     // function of its own file; `cli` is untouched.
@@ -41,6 +43,8 @@ fn a_rebuild_after_an_edit_equals_a_full_build() {
         .unwrap();
     let full = multi::fresh_build(&sys, "notes");
     multi::assert_same(&rebuilt, &full);
+    assert_eq!(rebuilt.files_parsed(), 1, "only core/src/validate.rs");
+    assert_eq!(full.files_parsed(), old.files_parsed());
 
     // The edit is in both: the node moved and its grade rose.
     let id = NodeId::new("core::src_validate_check_title");

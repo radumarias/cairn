@@ -58,7 +58,7 @@ const GITIGNORE: &str = "*\n";
 /// Changes when the shape of `inputs.json` changes, so an old record never matches.
 const INPUTS_FORMAT: u64 = 1;
 /// How many graphify runs go at once.
-const PARALLEL_RUNS: usize = 4;
+pub const PARALLEL_RUNS: usize = 4;
 
 /// One repository: the name it is declared under and its directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,7 +104,7 @@ pub struct MemberGraph {
     pub ran: Option<GraphOutcome>,
 }
 
-/// What [`merge_system`] and [`refresh_member`] leave behind.
+/// What [`merge_system`], [`refresh_member`] and [`merge_current`] leave behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Merged {
     /// The merged graph.
@@ -139,7 +139,7 @@ pub fn merge_system(engine: &Engine, system: &System, timeout: Duration) -> Resu
 /// Refreshes one repository: graphify runs for it alone, then its graph is
 /// restaged and the graphs are merged when anything changed. The other
 /// repositories' graphs are read as they are (restaged only if they differ
-/// from their copies). For the watcher.
+/// from their copies).
 pub fn refresh_member(
     engine: &Engine,
     system: &System,
