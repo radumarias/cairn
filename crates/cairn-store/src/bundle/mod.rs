@@ -219,16 +219,22 @@ pub fn looks_private(s: &str, root: Option<&str>) -> bool {
     drive || unc || has_email(&s)
 }
 
-/// Whether `s` names `root` where a path can start: not right after a
-/// name character, so the root `/app` is not found in `src/app/main.rs` or
-/// `https://example.dev/app`. A JSON escape before it (`\f`, `\u00a0`) is
+/// Whether `s` names `root`. A root of two or more segments (`/data/app`)
+/// counts anywhere in `s`, as plain text. A root of one segment, such as a
+/// container's `/app`, counts only where a path can start, not right after a
+/// name character, so it is not found in `src/app/main.rs` or
+/// `https://example.dev/app`; a JSON escape before it (`\n`, `\u00a0`) is
 /// not a name. Whatever follows the root counts (`/app2` is a sibling
 /// directory, as private as the root).
 fn names_root(s: &str, root: &str) -> bool {
-    // A root with no separator left (`/`, `C:\`) names nothing of its own.
     let root = root.trim_end_matches(['/', '\\']);
-    if !root.contains(['/', '\\']) {
+    let segments = root.split(['/', '\\']).filter(|p| !p.is_empty()).count();
+    // `/` or `C:\` names nothing of its own.
+    if !root.contains(['/', '\\']) || segments == 0 {
         return false;
+    }
+    if segments >= 2 {
+        return s.contains(root);
     }
     s.match_indices(root).any(|(i, _)| {
         let before = &s[..i];
@@ -482,6 +488,9 @@ enum Left {
 
 /// `e` with the system's slot id and citations that name the member.
 fn into_system(mut e: Entry, member: &Member<'_>) -> Result<Entry, Left> {
+    if !SLOT_KINDS.contains(&e.slot_kind.as_str()) {
+        return Err(Left::Invalid);
+    }
     if e.slot_kind != "node" {
         return Err(Left::Unmapped);
     }

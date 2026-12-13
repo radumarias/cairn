@@ -455,7 +455,7 @@ fn the_system_bundle_wins_over_a_member_bundle() {
 }
 
 #[test]
-fn a_member_citation_that_is_not_a_plain_path_is_refused() {
+fn a_member_entry_that_is_not_a_plain_narration_is_refused() {
     let (m, sys) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let cite = |file: &str| {
         format!(r#"{{"sentences":[{{"text":"x","citations":[{{"file":{file:?},"line":1}}]}}]}}"#)
@@ -470,6 +470,7 @@ fn a_member_citation_that_is_not_a_plain_path_is_refused() {
             entry("node", "src_lib", "e", cite("src//lib.rs")),
             entry("node", "src_lib", "f", "not a narration".into()),
             entry("node", "src_lib", "g", r#"{"sentences":[]}"#.into()),
+            entry("bogus", "src_lib", "h", n("x")),
         ],
     );
     let dst = Store::open(sys.path()).unwrap();
@@ -479,7 +480,7 @@ fn a_member_citation_that_is_not_a_plain_path_is_refused() {
         Imported {
             added: 0,
             skipped: 0,
-            invalid: 7,
+            invalid: 8,
             unmapped: 0
         }
     );
@@ -514,40 +515,46 @@ fn an_unreadable_member_bundle_is_an_error_and_a_missing_one_is_empty() {
 }
 
 #[test]
-fn a_root_counts_where_a_path_can_start() {
+fn a_short_root_counts_only_where_a_path_can_start() {
+    // A root of two segments counts anywhere, as before.
     let root = Some("/data/app");
     for bad in [
         "see /data/app/src/a.rs",
         "it lives in /data/app.",
         "\"/data/app\"",
-        "(/data/app)",
         "file:///data/app/x",
-        "/data/app",
-        // A sibling directory is as private as the root.
-        "/data/application",
+        "file://localhost/data/app/x",
+        "open vscode://file/data/app/src/main.rs",
+        "under.../data/app",
         "/data/app2/x",
         "/data/app-backup/config.toml",
-        // After a JSON escape, as the exported text holds it.
         r"line\n/data/app/src/main.rs",
-        r"a\u00a0/data/app/x",
-        r"a\f/data/app/x",
     ] {
         assert!(looks_private(bad, root), "{bad}");
     }
     // A trailing separator on the root changes nothing.
     assert!(looks_private("at /data/app/x", Some("/data/app/")));
+    // A container's `/app`: not inside relative paths or URLs.
+    let app = Some("/app");
     for ok in [
-        "https://example.dev/data/app/x",
-        "mirror.data/app",
-        "my-data/app",
+        "src/app/main.rs",
+        "see web/app/README.md",
+        "lib.app/x",
+        "my-app/x",
+        "https://example.dev/app",
     ] {
-        assert!(!looks_private(ok, root), "{ok}");
+        assert!(!looks_private(ok, app), "{ok}");
     }
-    // A short root, such as a container's `/app`, inside relative paths.
-    for ok in ["src/app/main.rs", "see web/app/README.md", "lib.app/x"] {
-        assert!(!looks_private(ok, Some("/app")), "{ok}");
+    for bad in [
+        "cd /app && make",
+        "(/app/src)",
+        "/application",
+        r"a\u00a0/app/x",
+        r"a\f/app/x",
+        r"line\n/app/x",
+    ] {
+        assert!(looks_private(bad, app), "{bad}");
     }
-    assert!(looks_private("cd /app && make", Some("/app")));
     assert!(!looks_private("/ and /x", Some("/")));
     assert!(!looks_private("Case C: then", Some(r"C:\")));
 }

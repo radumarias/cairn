@@ -120,6 +120,9 @@ fn import_member_bundles(
         .roots()
         .into_iter()
         .filter_map(|(name, root)| Some((name?, root)))
+        // The config keeps the system's directory out of every member; its
+        // own bundle is not read again as a member's.
+        .filter(|(_, root)| *root != home)
         .filter(|(_, root)| {
             super::bake::bundle_dir(root)
                 .join(bundle::NARRATIONS_FILE)
@@ -189,7 +192,7 @@ fn member_bundle_lines(results: &[MemberImport]) -> Vec<Result<String, String>> 
                 }
                 if n.unmapped > 0 {
                     lines.push(Ok(format!(
-                        "bundle of {name}: {} narrations left out (not about a symbol or file of {name} in this system)",
+                        "bundle of {name}: {} narrations kept to {name} alone (areas, paths and steps, or symbols not in this system)",
                         n.unmapped
                     )));
                 }
@@ -534,7 +537,7 @@ mod tests {
             "{lines:?}"
         );
         assert!(lines.contains(&Err("warning: bundle of cli: 1 narrations refused (not a narration, or citing a path outside cli)".to_owned())), "{lines:?}");
-        assert!(lines.contains(&Ok("bundle of cli: 2 narrations left out (not about a symbol or file of cli in this system)".to_owned())), "{lines:?}");
+        assert!(lines.contains(&Ok("bundle of cli: 2 narrations kept to cli alone (areas, paths and steps, or symbols not in this system)".to_owned())), "{lines:?}");
         // Stored under the system's id of `cli`'s node.
         let store = Store::open(&home).unwrap();
         let key = cairn_store::NarrationKey {
