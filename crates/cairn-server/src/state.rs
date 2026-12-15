@@ -440,7 +440,7 @@ struct Inner {
     repo_root: PathBuf,
     snapshot: RwLock<Arc<Snapshot>>,
     events: broadcast::Sender<Event>,
-    tuning: OnceLock<Tuning>,
+    tuning: OnceLock<Arc<Tuning>>,
 }
 
 impl AppState {
@@ -464,21 +464,17 @@ impl AppState {
     /// Sets the model and effort each agent is asked for (`[agent]` of the
     /// config). Set once, at start; a later call is ignored.
     pub fn set_tuning(&self, tuning: Tuning) {
-        let _ = self.inner.tuning.set(tuning);
+        let _ = self.inner.tuning.set(Arc::new(tuning));
     }
 
-    /// The model and effort to ask `provider` for when doing `task`: what
-    /// the config sets, or the defaults ([`Tuning::choice`]).
+    /// Every agent's settings: what the config sets, or the defaults.
+    pub fn tuning(&self) -> Arc<Tuning> {
+        Arc::clone(self.inner.tuning.get_or_init(Default::default))
+    }
+
+    /// The model and effort to ask `provider` for when doing `task`.
     pub fn choice(&self, provider: &str, task: Task) -> Choice {
-        match self.inner.tuning.get() {
-            Some(t) => t.choice(provider, task),
-            None => Tuning::new().choice(provider, task),
-        }
-    }
-
-    /// Every agent's settings.
-    pub fn tuning(&self) -> Tuning {
-        self.inner.tuning.get().cloned().unwrap_or_default()
+        self.tuning().choice(provider, task)
     }
 
     /// The directory that holds `.cairn/`, as given: the repository root, or

@@ -30,11 +30,11 @@ pub mod tuning;
 pub use error::AgentError;
 pub use provider::{
     BoxFuture, DEFAULT_TIMEOUT, Detection, Effort, MAX_PROMPT_BYTES, Provider, Request, Response,
-    Status,
+    Status, UnknownEffort,
 };
 pub use providers::claude_code::ClaudeCode;
 pub use scripted::{Reply, ScriptedProvider};
-pub use tuning::{AgentTuning, Choice, Task, Tuning, UnknownEffort};
+pub use tuning::{AgentTuning, Choice, Task, Tuning};
 
 /// Detects every known provider, Claude Code first. A provider whose adapter
 /// is not written yet reports [`Status::NotImplemented`].

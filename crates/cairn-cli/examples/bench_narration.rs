@@ -11,11 +11,10 @@
 //! their citations. A trivial call first shows the fixed cost of starting
 //! `claude -p`.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cairn_agent::providers::claude_code::{BIN_ENV, CHILD_ENV, call_args};
+use cairn_agent::providers::claude_code::{BIN_ENV, call_args, child_env};
 use cairn_agent::runner::{self, Invocation, Scratch};
 use cairn_agent::{Effort, Request};
 use cairn_cli::commands::build::load;
@@ -150,14 +149,12 @@ async fn call(bin: &Path, req: &Request) -> Call {
         std::fs::write(&f, text).expect("system prompt file");
         f
     });
-    let mut env = runner::scrub_env(std::env::vars_os());
-    env.extend(CHILD_ENV.iter().map(|(k, v)| ((*k).into(), (*v).into())));
     let inv = Invocation {
         program: bin.to_path_buf(),
         args: call_args(req, system.as_deref()),
         stdin: req.prompt.clone().into_bytes(),
         cwd: scratch.work().to_path_buf(),
-        env: env.into_iter().collect::<Vec<(OsString, OsString)>>(),
+        env: child_env(),
         timeout: req.timeout,
     };
     let t = Instant::now();

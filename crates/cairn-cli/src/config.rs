@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cairn_agent::runner::without_verbatim;
-use cairn_agent::{AgentTuning, Effort, Tuning, providers};
+use cairn_agent::{AgentTuning, Choice, Effort, Tuning, providers};
 use cairn_graph::engine::{Member, System, is_member_name, merge::MAX_NAME_LEN};
 use serde::Deserialize;
 use toml::Spanned;
@@ -145,79 +145,67 @@ pub struct AgentEntry {
 }
 
 impl AgentEntry {
-    /// The first field that is not a model name or not an effort, with what
-    /// is wrong; never the value itself.
-    fn check(&self, id: &str) -> Result<(), String> {
-        for (field, model) in [
-            ("model", &self.model),
-            ("explain_model", &self.explain_model),
-        ] {
-            if model.as_deref().is_some_and(|m| !is_model_name(m)) {
-                return Err(format!(
-                    "agent.{id}.{field} must be a model name: letters, digits and .-_:/@[], \
-                     not starting with '-'"
-                ));
+    /// The settings of the agent `id`, or what is wrong with the first field
+    /// that is not a model name or an effort; never the value itself.
+    fn tuning(&self, id: &str) -> Result<AgentTuning, String> {
+        let model = |field: &str, m: &Option<String>| match m {
+            Some(m) if !providers::valid_model(id, m) => {
+                Err(format!("agent.{id}.{field} is not a model name {id} takes"))
             }
-        }
-        for (field, effort) in [
-            ("effort", &self.effort),
-            ("explain_effort", &self.explain_effort),
-        ] {
-            if effort
-                .as_deref()
-                .is_some_and(|e| e.parse::<Effort>().is_err())
-            {
-                return Err(format!(
-                    "agent.{id}.{field} must be low, medium, high, xhigh or max"
-                ));
-            }
-        }
-        Ok(())
+            m => Ok(m.clone()),
+        };
+        let effort = |field: &str, e: &Option<String>| {
+            e.as_deref()
+                .map(str::parse::<Effort>)
+                .transpose()
+                .map_err(|err| format!("agent.{id}.{field}: {err}"))
+        };
+        Ok(AgentTuning {
+            other: Choice {
+                model: model("model", &self.model)?,
+                effort: effort("effort", &self.effort)?,
+            },
+            explain: Choice {
+                model: model("explain_model", &self.explain_model)?,
+                effort: effort("explain_effort", &self.explain_effort)?,
+            },
+        })
     }
-
-    fn tuning(&self) -> AgentTuning {
-        let effort = |e: &Option<String>| e.as_deref().and_then(|e| e.parse().ok());
-        AgentTuning {
-            model: self.model.clone(),
-            effort: effort(&self.effort),
-            explain_model: self.explain_model.clone(),
-            explain_effort: effort(&self.explain_effort),
-        }
-    }
-}
-
-/// Whether `m` can be passed to an agent CLI as a model: letters, digits and
-/// `.-_:/@[]`, not empty and not starting with `-`. The adapters check the
-/// same again.
-fn is_model_name(m: &str) -> bool {
-    !m.is_empty()
-        && !m.starts_with('-')
-        && m.chars()
-            .all(|c| c.is_ascii_alphanumeric() || ".-_:/@[]".contains(c))
 }
 
 impl AgentSection {
-    /// The settings of every agent.
-    pub fn tuning(&self) -> Tuning {
-        let mut ollama = self.ollama.tuning();
-        ollama.model = ollama.model.or_else(|| self.ollama_model.clone());
-        Tuning::new()
-            .with(providers::claude_code::ID, self.claude_code.tuning())
-            .with(providers::codex::ID, self.codex.tuning())
-            .with(providers::gemini::ID, self.gemini.tuning())
-            .with(providers::ollama::ID, ollama)
+    /// Each agent's id and section.
+    fn entries(&self) -> [(&'static str, &AgentEntry); 4] {
+        [
+            (providers::claude_code::ID, &self.claude_code),
+            (providers::codex::ID, &self.codex),
+            (providers::gemini::ID, &self.gemini),
+            (providers::ollama::ID, &self.ollama),
+        ]
     }
 
-    fn check(&self) -> Result<(), String> {
+    /// The settings of every agent, or what is wrong with them.
+    fn checked(&self) -> Result<Tuning, String> {
         if self.ollama_model.is_some() && self.ollama.model.is_some() {
             return Err(
                 "agent.ollama_model and agent.ollama.model name the same setting; keep one".into(),
             );
         }
-        self.claude_code.check(providers::claude_code::ID)?;
-        self.codex.check(providers::codex::ID)?;
-        self.gemini.check(providers::gemini::ID)?;
-        self.ollama.check(providers::ollama::ID)
+        let mut tuning = Tuning::new();
+        for (id, entry) in self.entries() {
+            let mut agent = entry.tuning(id)?;
+            if id == providers::ollama::ID {
+                agent.other.model = agent.other.model.or_else(|| self.ollama_model.clone());
+            }
+            tuning = tuning.with(id, agent);
+        }
+        Ok(tuning)
+    }
+
+    /// The settings of every agent. A parsed [`Config`] has been checked; an
+    /// unchecked section that fails gives the defaults.
+    pub fn tuning(&self) -> Tuning {
+        self.checked().unwrap_or_default()
     }
 }
 
@@ -369,10 +357,13 @@ impl Config {
                 message: "agent.ollama_model must be a model name, with no spaces around it".into(),
             });
         }
-        config.agent.check().map_err(|message| ConfigError::Parse {
-            path: path.to_string(),
-            message,
-        })?;
+        config
+            .agent
+            .checked()
+            .map_err(|message| ConfigError::Parse {
+                path: path.to_string(),
+                message,
+            })?;
         if let Some(system) = &mut config.system {
             if let Some(name) = &system.name {
                 system.name_line = line_of(text, name.span().start);

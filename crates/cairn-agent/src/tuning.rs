@@ -7,8 +7,6 @@
 //! a default.
 
 use std::collections::BTreeMap;
-use std::fmt;
-use std::str::FromStr;
 
 use crate::Effort;
 
@@ -31,19 +29,14 @@ pub struct Choice {
     pub effort: Option<Effort>,
 }
 
-/// One agent's settings. Every field is optional.
+/// One agent's settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentTuning {
-    /// Model for [`Task::Other`].
-    pub model: Option<String>,
-    /// Effort for [`Task::Other`].
-    pub effort: Option<Effort>,
-    /// Model for [`Task::Explain`]; without it, [`explain_default`]'s, and
-    /// without that [`AgentTuning::model`].
-    pub explain_model: Option<String>,
-    /// Effort for [`Task::Explain`]; without it, [`explain_default`]'s, and
-    /// without that [`AgentTuning::effort`].
-    pub explain_effort: Option<Effort>,
+    /// For [`Task::Other`].
+    pub other: Choice,
+    /// For [`Task::Explain`]. A field left unset takes [`explain_default`]'s,
+    /// and without that [`AgentTuning::other`]'s.
+    pub explain: Choice,
 }
 
 /// The settings of every agent, by provider id.
@@ -66,17 +59,22 @@ impl Tuning {
 
     /// The model and effort to ask `provider` for when doing `task`.
     pub fn choice(&self, provider: &str, task: Task) -> Choice {
-        let set = self.agents.get(provider).cloned().unwrap_or_default();
+        let set = self.agents.get(provider);
+        let other = set.map(|s| &s.other);
         match task {
-            Task::Other => Choice {
-                model: set.model,
-                effort: set.effort,
-            },
+            Task::Other => other.cloned().unwrap_or_default(),
             Task::Explain => {
                 let default = explain_default(provider);
+                let explain = set.map(|s| &s.explain);
                 Choice {
-                    model: set.explain_model.or(default.model).or(set.model),
-                    effort: set.explain_effort.or(default.effort).or(set.effort),
+                    model: explain
+                        .and_then(|c| c.model.clone())
+                        .or(default.model)
+                        .or_else(|| other.and_then(|c| c.model.clone())),
+                    effort: explain
+                        .and_then(|c| c.effort)
+                        .or(default.effort)
+                        .or_else(|| other.and_then(|c| c.effort)),
                 }
             }
         }
@@ -101,37 +99,6 @@ pub fn explain_default(provider: &str) -> Choice {
             effort: Some(Effort::Low),
         },
         _ => Choice::default(),
-    }
-}
-
-/// An effort name that is none of `low`, `medium`, `high`, `xhigh`, `max`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnknownEffort(pub String);
-
-impl fmt::Display for UnknownEffort {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{:?} is not an effort: use low, medium, high, xhigh or max",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for UnknownEffort {}
-
-impl FromStr for Effort {
-    type Err = UnknownEffort;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(match s {
-            "low" => Effort::Low,
-            "medium" => Effort::Medium,
-            "high" => Effort::High,
-            "xhigh" => Effort::XHigh,
-            "max" => Effort::Max,
-            _ => return Err(UnknownEffort(s.to_owned())),
-        })
     }
 }
 
@@ -160,9 +127,14 @@ mod tests {
         let t = Tuning::new().with(
             "claude-code",
             AgentTuning {
-                model: Some("sonnet".into()),
-                explain_model: Some("opus".into()),
-                ..AgentTuning::default()
+                other: Choice {
+                    model: Some("sonnet".into()),
+                    effort: None,
+                },
+                explain: Choice {
+                    model: Some("opus".into()),
+                    effort: None,
+                },
             },
         );
         let explain = t.choice("claude-code", Task::Explain);
@@ -181,7 +153,10 @@ mod tests {
         let t = Tuning::new().with(
             "ollama",
             AgentTuning {
-                model: Some("llama3.2".into()),
+                other: Choice {
+                    model: Some("llama3.2".into()),
+                    effort: None,
+                },
                 ..AgentTuning::default()
             },
         );
@@ -193,13 +168,7 @@ mod tests {
 
     #[test]
     fn efforts_parse_from_their_names_only() {
-        for e in [
-            Effort::Low,
-            Effort::Medium,
-            Effort::High,
-            Effort::XHigh,
-            Effort::Max,
-        ] {
+        for e in Effort::ALL {
             assert_eq!(e.as_str().parse::<Effort>(), Ok(e));
         }
         assert!("Low".parse::<Effort>().is_err());

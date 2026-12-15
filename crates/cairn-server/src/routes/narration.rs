@@ -185,18 +185,18 @@ fn lookup(
         return Lookup::Missing;
     };
     let explain_model = |p: &str| tuning.choice(p, Task::Explain).model;
-    let current = |p: String| {
-        let model = explain_model(&p).unwrap_or_else(|| DEFAULT_MODEL.to_owned());
-        (p, model, "en".to_owned())
+    let key = |p: &str, model: Option<String>| {
+        let model = model.unwrap_or_else(|| DEFAULT_MODEL.to_owned());
+        (p.to_owned(), model, "en".to_owned())
     };
-    let default = |p: String| (p, DEFAULT_MODEL.to_owned(), "en".to_owned());
+    let ids: Vec<&str> = providers::all().iter().map(|p| p.id()).collect();
     let mut keys: Vec<Key> = Vec::new();
-    keys.extend(chosen.map(current));
+    keys.extend(chosen.map(|p| key(&p, explain_model(&p))));
     keys.extend(bundle_keys(root));
-    keys.extend(providers::all().iter().map(|p| current(p.id().to_owned())));
+    keys.extend(ids.iter().map(|p| key(p, explain_model(p))));
     // Narrations written before a model was named, under the agent's own
     // default, such as those of an earlier Cairn.
-    keys.extend(providers::all().iter().map(|p| default(p.id().to_owned())));
+    keys.extend(ids.iter().map(|p| key(p, None)));
     let named_ollama = explain_model(providers::ollama::ID).is_some();
     let mut stale = None;
     let mut tried: Vec<Key> = Vec::new();

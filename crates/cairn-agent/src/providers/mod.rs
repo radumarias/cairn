@@ -24,3 +24,16 @@ pub fn all() -> Vec<Box<dyn Provider>> {
         ollama::provider(),
     ]
 }
+
+/// Whether the agent `provider` takes `model` as a model name, by the rule
+/// its adapter checks before a call. Ollama takes any name without spaces
+/// around it; an unknown provider takes none.
+pub fn valid_model(provider: &str, model: &str) -> bool {
+    match provider {
+        claude_code::ID => claude_code::valid_model(model),
+        codex::ID => codex::valid_model(model),
+        gemini::ID => gemini::valid_model(model),
+        ollama::ID => !model.trim().is_empty() && model.trim() == model,
+        _ => false,
+    }
+}

@@ -301,7 +301,7 @@ pub fn call_args(
 }
 
 /// A model slug: letters, digits and `.-_:/@`, not starting with `-`.
-fn valid_model(model: &str) -> bool {
+pub(crate) fn valid_model(model: &str) -> bool {
     !model.is_empty()
         && !model.starts_with('-')
         && model

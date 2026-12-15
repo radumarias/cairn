@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use cairn_agent::{AgentTuning, Effort, Provider, ScriptedProvider, Tuning};
+use cairn_agent::{AgentTuning, Choice, Effort, Provider, ScriptedProvider, Tuning};
 use cairn_server::routes::agents::use_provider;
 use common::*;
 use http_body_util::BodyExt;
@@ -441,7 +441,10 @@ fn ollama(model: &str) -> Tuning {
     Tuning::new().with(
         "ollama",
         AgentTuning {
-            model: Some(model.into()),
+            other: Choice {
+                model: Some(model.into()),
+                effort: None,
+            },
             ..AgentTuning::default()
         },
     )
@@ -474,10 +477,14 @@ async fn explanations_ask_claude_code_for_a_fast_model_unless_the_config_names_o
     let set = Tuning::new().with(
         "claude-code",
         AgentTuning {
-            model: Some("sonnet".into()),
-            effort: Some(Effort::High),
-            explain_model: Some("opus".into()),
-            explain_effort: Some(Effort::Medium),
+            other: Choice {
+                model: Some("sonnet".into()),
+                effort: Some(Effort::High),
+            },
+            explain: Choice {
+                model: Some("opus".into()),
+                effort: Some(Effort::Medium),
+            },
         },
     );
     assert_eq!(
