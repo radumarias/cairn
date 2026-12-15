@@ -1,7 +1,8 @@
 # Install Cairn
 
 Cairn runs on Linux and macOS. Windows x64 is a preview: build it from source;
-there is no Windows installer yet. There is no desktop app: `cairn serve` opens Cairn in your browser.
+there is no Windows installer yet. There is no desktop app: `cairn serve` opens
+Cairn in your browser.
 
 Cairn needs the local graphify CLI, which you install once with uv. It never
 installs graphify for you and never calls hosted Graphify. No API key or account
@@ -98,7 +99,6 @@ is `graphify`. The single-y package is a different project.
 
 1. Install [uv](https://docs.astral.sh/uv/) if you do not have it. graphify needs
    Python 3.11.5 to 3.14; uv can fetch one.
-
 2. Install graphify in the range Cairn supports (0.9.128 or newer in the 0.9
    line):
 
