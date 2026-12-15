@@ -8,7 +8,6 @@ panel, the map and trace.
 
 ```bash
 (cd ui && npm ci && npm run build)
-touch crates/cairn-server/build.rs   # only if the binary was built before the UI
 cargo build -p cairn-cli --bin cairn -p cairn-agent --bin fake-agent
 cd tests/e2e && npm ci
 npx playwright install chromium      # or set CAIRN_CHROMIUM to a Chromium binary

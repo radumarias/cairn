@@ -47,10 +47,10 @@ the binary). No Homebrew and no release are needed.
    . "$HOME/.cargo/env"
    ```
 
-   macOS:
+   macOS (`xcode-select --install` brings the C compiler and git):
 
    ```bash
-   xcode-select --install    # C compiler and git
+   xcode-select --install
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    . "$HOME/.cargo/env"
    ```
@@ -63,9 +63,13 @@ the binary). No Homebrew and no release are needed.
    winget install -e --id Rustlang.Rustup
    winget install -e --id Git.Git
    winget install -e --id OpenJS.NodeJS.LTS
+   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
    ```
 
-   Then open a new terminal so the new commands are on `PATH`.
+   Then open a new terminal so the new commands are on `PATH`. The last line
+   lets PowerShell run `npm`: Node.js installs it as a script (`npm.ps1`), which
+   Windows' default execution policy refuses. To keep the policy, type `npm.cmd`
+   wherever step 2 says `npm`.
 
    On Linux and macOS, install Node.js 22 or newer from
    [nodejs.org](https://nodejs.org) or with a version manager such as nvm, fnm
@@ -78,19 +82,26 @@ the binary). No Homebrew and no release are needed.
    git clone https://github.com/radumarias/cairn.git
    cd cairn
    npm --prefix ui ci
-   npm --prefix ui run build    # the UI is embedded at compile time
+   npm --prefix ui run build
    cargo install --locked --path crates/cairn-cli
    ```
 
    `cargo install` puts `cairn` in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin`
    on Windows), which rustup put on `PATH`. To try it without installing, run
-   `cargo build --release` instead; the binary is then `target/release/cairn`.
-   To update, `git pull` and run the last three commands again.
+   `cargo build --release` instead; the binary is then `target/release/cairn`
+   (`target\release\cairn.exe` on Windows). To update, `git pull` and run the
+   last three commands again.
 
-Build the UI first. If you build it later, run
-`touch crates/cairn-server/build.rs` (in PowerShell:
-`(Get-Item crates/cairn-server/build.rs).LastWriteTime = Get-Date`) and build the
-binary again, or it serves a page that says the UI is not built.
+3. Install graphify (next section), then start Cairn on a repository with the
+   `serve` subcommand:
+
+   ```bash
+   cairn serve path/to/repo
+   ```
+
+The UI is embedded at compile time, so build it before `cargo`. If `cargo`
+runs first, it warns that `ui/dist` is missing and the binary serves a page
+that says the UI is not built; build the UI and run `cargo` again.
 
 ## 2. Install graphify
 

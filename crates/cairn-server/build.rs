@@ -20,16 +20,19 @@ fn main() {
         Path::new("../../ui/dist/index.html"),
     );
     let dist = Path::new("../../ui/dist");
-    // A missing path makes cargo rerun the script on every build, so watch
-    // `ui/dist` only when it exists. Before the first `npm run build`, watch
-    // the UI sources instead (not `ui/`: cargo scans a directory recursively,
-    // `node_modules` included). If `dist` appears with no source change,
-    // `touch crates/cairn-server/build.rs` to pick it up.
+    // A missing path makes cargo rerun the script, and rebuild this crate, on
+    // every build, so watch `ui/dist` only when it exists. Before the first
+    // `npm run build`, watch all of `ui/` instead: the files `npm run build`
+    // writes into the new `ui/dist` are newer than anything cargo saw, so the
+    // next build embeds them with no extra step. Scanning `ui/`,
+    // `node_modules` included, is about ten thousand stat calls.
     if dist.exists() {
         println!("cargo:rerun-if-changed=../../ui/dist");
     } else {
-        println!("cargo:rerun-if-changed=../../ui/src");
-        println!("cargo:rerun-if-changed=../../ui/index.html");
+        println!("cargo:rerun-if-changed=../../ui");
+        println!(
+            "cargo:warning=ui/dist is missing, so this cairn serves a page that says the UI is not built. Run `npm --prefix ui ci` and `npm --prefix ui run build`, then build again."
+        );
     }
     println!("cargo:rerun-if-changed=build.rs");
     let mut stamp = 0u128;
