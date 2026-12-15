@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use cairn_agent::Provider;
+use cairn_agent::{Choice, Provider, Task};
 use cairn_graph::engine::Engine;
 use cairn_narrate::domain::{self, BuildOptions, DomainError, DomainInput, Kept};
 use cairn_narrate::narration::{
@@ -96,13 +96,14 @@ fn missing_lessons(repo: &Path, snapshot: &Snapshot, narrator: &Narrator) -> Vec
     out
 }
 
-/// Asks `provider` for each lesson the plans lack, one call at a time, and
-/// stops at the first usage limit. What was written is in the cache, so the
-/// bake that follows exports it.
+/// Asks `provider` for each lesson the plans lack, one call at a time, with
+/// the model and effort of `choice`, and stops at the first usage limit. What
+/// was written is in the cache, so the bake that follows exports it.
 pub async fn narrate_plans(
     repo: &Path,
     snapshot: &Snapshot,
     provider: Arc<dyn Provider>,
+    choice: Choice,
 ) -> Result<Narrated> {
     let repo = &repo
         .canonicalize()
@@ -113,6 +114,8 @@ pub async fn narrate_plans(
         cache,
         NarratorOptions {
             repos: super::build::analysed_dirs(repo, snapshot.roots()),
+            model: choice.model,
+            effort: choice.effort,
             ..NarratorOptions::default()
         },
     );
@@ -159,6 +162,7 @@ pub async fn narrate_plans(
 pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
     let prepared = load(engine, path)?.into_served()?;
     let snapshot = &prepared.snapshot;
+    let tuning = prepared.config.agent.tuning();
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
     let baked = runtime.block_on(async {
         let provider: Option<Arc<dyn Provider>> =
@@ -168,7 +172,14 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
         let mut agent = provider.as_deref();
         if narrate {
             match &provider {
-                Some(p) => match narrate_plans(&prepared.repo, snapshot, Arc::clone(p)).await {
+                Some(p) => match narrate_plans(
+                    &prepared.repo,
+                    snapshot,
+                    Arc::clone(p),
+                    tuning.choice(p.id(), Task::Explain),
+                )
+                .await
+                {
                     // At its limit the agent is not asked for a domain view either.
                     Ok(n) if n.limit => agent = None,
                     Ok(_) => {}
@@ -179,7 +190,8 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
                 None => println!("narrate plans: no agent is ready; baking what the cache holds"),
             }
         }
-        bake(&prepared.repo, snapshot, agent).await
+        let choice = agent.map(|a| tuning.choice(a.id(), Task::Other));
+        bake(&prepared.repo, snapshot, agent, choice.unwrap_or_default()).await
     })?;
     println!(
         "baked {} narrations ({} left out: absolute path or email), {} areas",
@@ -197,12 +209,14 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
 }
 
 /// Writes the bundle of `repo` from its store, `snapshot` and the kept domain
-/// view (built with `provider` when none is kept for this graph). For a
-/// system `repo` is the system's directory, and the bundle is the system's.
+/// view (built with `provider`, asked for the model and effort of `choice`,
+/// when none is kept for this graph). For a system `repo` is the system's
+/// directory, and the bundle is the system's.
 pub async fn bake(
     repo: &Path,
     snapshot: &Snapshot,
     provider: Option<&dyn Provider>,
+    choice: Choice,
 ) -> Result<Baked> {
     let repo = &repo
         .canonicalize()
@@ -246,6 +260,8 @@ pub async fn bake(
     );
     let options = BuildOptions {
         repos: analysed.clone(),
+        model: choice.model,
+        effort: choice.effort,
         ..BuildOptions::default()
     };
     let (domains, domain_note) = match domain::ensure(repo, &input, provider, &options).await {
@@ -396,7 +412,9 @@ mod tests {
         .save(a.path())
         .unwrap();
 
-        let baked = bake(a.path(), &snap, None).await.unwrap();
+        let baked = bake(a.path(), &snap, None, Choice::default())
+            .await
+            .unwrap();
         assert_eq!(baked.narrations, 1);
         assert!(baked.areas > 0 && baked.domains, "{baked:?}");
 
@@ -442,7 +460,9 @@ mod tests {
     #[tokio::test]
     async fn bake_without_an_agent_or_a_kept_view_still_writes_the_rest() {
         let (a, snap) = checkout();
-        let baked = bake(a.path(), &snap, None).await.unwrap();
+        let baked = bake(a.path(), &snap, None, Choice::default())
+            .await
+            .unwrap();
         assert!(!baked.domains && baked.domain_note.is_some());
         assert!(baked.dir.join(bundle::NARRATIONS_FILE).exists());
         assert!(!baked.dir.join("domains.json").exists());
@@ -459,7 +479,9 @@ mod tests {
         Narrator::new(Some(p), store)
             .narrate(&input(CODE), ReaderLevel::Intermediate)
             .await;
-        bake(a.path(), &snap, None).await.unwrap();
+        bake(a.path(), &snap, None, Choice::default())
+            .await
+            .unwrap();
 
         // Another checkout starts with the committed bundle and an empty cache.
         let (b, snap_b) = checkout();
@@ -478,7 +500,9 @@ mod tests {
         }
         .save(b.path())
         .unwrap();
-        let baked = bake(b.path(), &snap_b, None).await.unwrap();
+        let baked = bake(b.path(), &snap_b, None, Choice::default())
+            .await
+            .unwrap();
         assert_eq!(baked.narrations, 1);
         assert!(!baked.domains, "{baked:?}");
         assert!(!baked.dir.join("domains.json").exists());

@@ -98,7 +98,11 @@ async fn main() -> anyhow::Result<()> {
         if let Some(m) = model {
             req = req.model(m);
         }
-        report(&format!("trivial model={}", model.unwrap_or("default")), &call(&bin, &req).await, None);
+        report(
+            &format!("trivial model={}", model.unwrap_or("default")),
+            &call(&bin, &req).await,
+            None,
+        );
     }
 
     println!("\n== narrations");
@@ -176,7 +180,11 @@ async fn call(bin: &Path, req: &Request) -> Call {
 fn report(label: &str, c: &Call, input: Option<&SlotInput>) {
     let e = &c.envelope;
     if e.is_null() {
-        println!("{label}: FAILED after {} ms: {}", c.wall.as_millis(), c.stderr);
+        println!(
+            "{label}: FAILED after {} ms: {}",
+            c.wall.as_millis(),
+            c.stderr
+        );
         return;
     }
     let u = &e["usage"];

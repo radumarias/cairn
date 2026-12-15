@@ -9,6 +9,7 @@
 use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
+use cairn_agent::Task;
 use cairn_core::api::Subgraph;
 use cairn_core::{Error, Narration, Node, NodeKind};
 use cairn_graph::query::search;
@@ -96,12 +97,16 @@ async fn ask_question(State(state): State<AppState>, Body(q): Body<Question>) ->
     } else {
         provider(&root).await
     };
-    let model = provider.as_ref().and_then(|p| state.model_for(p.id()));
+    let choice = provider
+        .as_ref()
+        .map(|p| state.choice(p.id(), Task::Other))
+        .unwrap_or_default();
     let asker = Asker::with_options(
         provider,
         AskOptions {
             repos: state.analysed_dirs(),
-            model,
+            model: choice.model,
+            effort: choice.effort,
             ..AskOptions::default()
         },
     );

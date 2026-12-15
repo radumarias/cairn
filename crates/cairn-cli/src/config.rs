@@ -7,6 +7,20 @@
 //! `[agent] ollama_model = "llama3.2"` names the model Ollama is asked for; without it
 //! the first installed chat model is used.
 //!
+//! `[agent.<id>]` (`claude-code`, `codex`, `gemini`, `ollama`) names the model
+//! and effort that agent is asked for. `model` and `effort` apply to Ask and
+//! to the domain view; `explain_model` and `explain_effort` to explanations
+//! and lessons, which otherwise use a fast default
+//! ([`cairn_agent::tuning::explain_default`]):
+//!
+//! ```toml
+//! [agent.claude-code]
+//! model = "sonnet"          # unset: the model Claude Code is set to
+//! effort = "medium"
+//! explain_model = "haiku"   # the default
+//! explain_effort = "low"    # the default
+//! ```
+//!
 //! `[system]` declares several repositories learned together; the directory
 //! that holds `.cairn/` is then not a repository itself:
 //!
@@ -27,6 +41,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cairn_agent::runner::without_verbatim;
+use cairn_agent::{AgentTuning, Effort, Tuning, providers};
 use cairn_graph::engine::{Member, System, is_member_name, merge::MAX_NAME_LEN};
 use serde::Deserialize;
 use toml::Spanned;
@@ -103,6 +118,107 @@ pub struct AgentSection {
     /// The Ollama model to ask for. `None` uses the first one installed. Not
     /// sent to any other agent.
     pub ollama_model: Option<String>,
+    /// `[agent.claude-code]`.
+    #[serde(rename = "claude-code")]
+    pub claude_code: AgentEntry,
+    /// `[agent.codex]`.
+    pub codex: AgentEntry,
+    /// `[agent.gemini]`.
+    pub gemini: AgentEntry,
+    /// `[agent.ollama]`. `model` here and `ollama_model` above are one
+    /// setting; naming both is refused.
+    pub ollama: AgentEntry,
+}
+
+/// `[agent.<id>]`: the model and effort one agent is asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AgentEntry {
+    /// Model for Ask and the domain view.
+    pub model: Option<String>,
+    /// Effort for Ask and the domain view.
+    pub effort: Option<String>,
+    /// Model for explanations and lessons.
+    pub explain_model: Option<String>,
+    /// Effort for explanations and lessons.
+    pub explain_effort: Option<String>,
+}
+
+impl AgentEntry {
+    /// The first field that is not a model name or not an effort, with what
+    /// is wrong; never the value itself.
+    fn check(&self, id: &str) -> Result<(), String> {
+        for (field, model) in [
+            ("model", &self.model),
+            ("explain_model", &self.explain_model),
+        ] {
+            if model.as_deref().is_some_and(|m| !is_model_name(m)) {
+                return Err(format!(
+                    "agent.{id}.{field} must be a model name: letters, digits and .-_:/@[], \
+                     not starting with '-'"
+                ));
+            }
+        }
+        for (field, effort) in [
+            ("effort", &self.effort),
+            ("explain_effort", &self.explain_effort),
+        ] {
+            if effort
+                .as_deref()
+                .is_some_and(|e| e.parse::<Effort>().is_err())
+            {
+                return Err(format!(
+                    "agent.{id}.{field} must be low, medium, high, xhigh or max"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn tuning(&self) -> AgentTuning {
+        let effort = |e: &Option<String>| e.as_deref().and_then(|e| e.parse().ok());
+        AgentTuning {
+            model: self.model.clone(),
+            effort: effort(&self.effort),
+            explain_model: self.explain_model.clone(),
+            explain_effort: effort(&self.explain_effort),
+        }
+    }
+}
+
+/// Whether `m` can be passed to an agent CLI as a model: letters, digits and
+/// `.-_:/@[]`, not empty and not starting with `-`. The adapters check the
+/// same again.
+fn is_model_name(m: &str) -> bool {
+    !m.is_empty()
+        && !m.starts_with('-')
+        && m.chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_:/@[]".contains(c))
+}
+
+impl AgentSection {
+    /// The settings of every agent.
+    pub fn tuning(&self) -> Tuning {
+        let mut ollama = self.ollama.tuning();
+        ollama.model = ollama.model.or_else(|| self.ollama_model.clone());
+        Tuning::new()
+            .with(providers::claude_code::ID, self.claude_code.tuning())
+            .with(providers::codex::ID, self.codex.tuning())
+            .with(providers::gemini::ID, self.gemini.tuning())
+            .with(providers::ollama::ID, ollama)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.ollama_model.is_some() && self.ollama.model.is_some() {
+            return Err(
+                "agent.ollama_model and agent.ollama.model name the same setting; keep one".into(),
+            );
+        }
+        self.claude_code.check(providers::claude_code::ID)?;
+        self.codex.check(providers::codex::ID)?;
+        self.gemini.check(providers::gemini::ID)?;
+        self.ollama.check(providers::ollama::ID)
+    }
 }
 
 /// `[system]`: several repositories learned together.
@@ -253,6 +369,10 @@ impl Config {
                 message: "agent.ollama_model must be a model name, with no spaces around it".into(),
             });
         }
+        config.agent.check().map_err(|message| ConfigError::Parse {
+            path: path.to_string(),
+            message,
+        })?;
         if let Some(system) = &mut config.system {
             if let Some(name) = &system.name {
                 system.name_line = line_of(text, name.span().start);
@@ -405,6 +525,67 @@ mod tests {
         assert!(Config::parse("[agent]\nollama_model = \" \"", "x").is_err());
         assert!(Config::parse("[agent]\nmodel = \"x\"", "x").is_err());
         assert!(Config::parse("[agent]\napi_key = \"x\"", "x").is_err());
+    }
+
+    #[test]
+    fn each_agent_names_its_models_and_efforts() {
+        use cairn_agent::{Choice, Task};
+        let c = Config::parse(
+            "[agent.claude-code]\nmodel = \"sonnet\"\neffort = \"medium\"\n\
+             explain_model = \"opus\"\n[agent.codex]\nexplain_effort = \"high\"",
+            "x",
+        )
+        .unwrap();
+        let t = c.agent.tuning();
+        assert_eq!(
+            t.choice("claude-code", Task::Other),
+            Choice {
+                model: Some("sonnet".into()),
+                effort: Some(Effort::Medium)
+            }
+        );
+        assert_eq!(
+            t.choice("claude-code", Task::Explain),
+            Choice {
+                model: Some("opus".into()),
+                effort: Some(Effort::Low)
+            }
+        );
+        assert_eq!(t.choice("codex", Task::Explain).effort, Some(Effort::High));
+        // Nothing set: the explain default, and the agent's own otherwise.
+        let t = Config::default().agent.tuning();
+        assert_eq!(
+            t.choice("claude-code", Task::Explain).model.as_deref(),
+            Some("haiku")
+        );
+        assert_eq!(t.choice("claude-code", Task::Other), Choice::default());
+    }
+
+    #[test]
+    fn ollama_model_is_the_ollama_agents_model() {
+        use cairn_agent::Task;
+        let c = Config::parse("[agent]\nollama_model = \"llama3.2\"", "x").unwrap();
+        let t = c.agent.tuning();
+        for task in [Task::Other, Task::Explain] {
+            assert_eq!(t.choice("ollama", task).model.as_deref(), Some("llama3.2"));
+        }
+        let both = "[agent]\nollama_model = \"a\"\n[agent.ollama]\nmodel = \"b\"";
+        assert!(Config::parse(both, "x").is_err());
+    }
+
+    #[test]
+    fn bad_models_and_efforts_are_refused_without_echoing_them() {
+        for text in [
+            "[agent.claude-code]\nmodel = \"--SECRET\"",
+            "[agent.claude-code]\nexplain_model = \"a SECRET\"",
+            "[agent.gemini]\neffort = \"SECRET\"",
+            "[agent.ollama]\nexplain_effort = \"\"",
+            "[agent.claude-code]\napi_key = \"SECRET\"",
+            "[agent.cursor]\nmodel = \"x\"",
+        ] {
+            let err = Config::parse(text, "x").unwrap_err().to_string();
+            assert!(!err.contains("SECRET"), "{err}");
+        }
     }
 
     #[test]
