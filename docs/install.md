@@ -1,8 +1,7 @@
 # Install Cairn
 
-Cairn runs on Linux and macOS. Windows x64 is coming as a preview; there is no
-Windows install yet. There is no desktop app: `cairn serve` opens Cairn in your
-browser.
+Cairn runs on Linux and macOS. Windows x64 is a preview: build it from source;
+there is no Windows installer yet. There is no desktop app: `cairn serve` opens Cairn in your browser.
 
 Cairn needs the local graphify CLI, which you install once with uv. It never
 installs graphify for you and never calls hosted Graphify. No API key or account
@@ -33,19 +32,64 @@ it does.
 
 ### Build from source
 
-You need Rust stable (1.88 or newer; `rustup` reads `rust-toolchain.toml`) and
-Node.js 22.
+You need git, Rust stable (1.88 or newer; `rustup` reads `rust-toolchain.toml`),
+Node.js 22 or newer and a C compiler (SQLite and tree-sitter are compiled into
+the binary). No Homebrew and no release are needed.
 
-```bash
-git clone https://github.com/radumarias/cairn.git
-cd cairn
-(cd ui && npm ci && npm run build)    # the UI is embedded at compile time
-cargo install --locked --path crates/cairn-cli
-```
+1. Install the prerequisites for your OS.
+
+   Linux (Debian/Ubuntu shown; on Fedora, `sudo dnf install gcc git`):
+
+   ```bash
+   sudo apt install build-essential git curl
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   . "$HOME/.cargo/env"
+   ```
+
+   macOS:
+
+   ```bash
+   xcode-select --install    # C compiler and git
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   . "$HOME/.cargo/env"
+   ```
+
+   Windows x64 (preview), in PowerShell. Rust there uses the MSVC toolchain, so
+   the Visual Studio Build Tools with the C++ workload come first:
+
+   ```powershell
+   winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   winget install -e --id Rustlang.Rustup
+   winget install -e --id Git.Git
+   winget install -e --id OpenJS.NodeJS.LTS
+   ```
+
+   Then open a new terminal so the new commands are on `PATH`.
+
+   On Linux and macOS, install Node.js 22 or newer from
+   [nodejs.org](https://nodejs.org) or with a version manager such as nvm, fnm
+   or volta.
+
+2. Build and install `cairn`. The same commands work in bash, zsh and
+   PowerShell:
+
+   ```bash
+   git clone https://github.com/radumarias/cairn.git
+   cd cairn
+   npm --prefix ui ci
+   npm --prefix ui run build    # the UI is embedded at compile time
+   cargo install --locked --path crates/cairn-cli
+   ```
+
+   `cargo install` puts `cairn` in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin`
+   on Windows), which rustup put on `PATH`. To try it without installing, run
+   `cargo build --release` instead; the binary is then `target/release/cairn`.
+   To update, `git pull` and run the last three commands again.
 
 Build the UI first. If you build it later, run
-`touch crates/cairn-server/build.rs` and build the binary again, or it serves a
-page that says the UI is not built.
+`touch crates/cairn-server/build.rs` (in PowerShell:
+`(Get-Item crates/cairn-server/build.rs).LastWriteTime = Get-Date`) and build the
+binary again, or it serves a page that says the UI is not built.
 
 ## 2. Install graphify
 
@@ -54,6 +98,7 @@ is `graphify`. The single-y package is a different project.
 
 1. Install [uv](https://docs.astral.sh/uv/) if you do not have it. graphify needs
    Python 3.11.5 to 3.14; uv can fetch one.
+
 2. Install graphify in the range Cairn supports (0.9.128 or newer in the 0.9
    line):
 

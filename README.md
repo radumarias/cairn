@@ -22,12 +22,13 @@ Full steps, graphify setup, the macOS note and uninstalling are in [docs/install
    uv tool install "graphifyy>=0.9.128,<0.10"
    ```
 
-2. Install `cairn`. No release is tagged yet, so for now build from source (Rust 1.88 or newer, Node.js 22):
+2. Install `cairn`. No release is tagged yet, so for now build from source (Rust 1.88 or newer, Node.js 22 or newer, a C compiler; how to install them on Linux, macOS and Windows is in [docs/install.md](docs/install.md#build-from-source)). These commands work in bash, zsh and PowerShell:
 
    ```bash
    git clone https://github.com/radumarias/cairn.git
    cd cairn
-   (cd ui && npm ci && npm run build)    # the UI is embedded at compile time
+   npm --prefix ui ci
+   npm --prefix ui run build    # the UI is embedded at compile time
    cargo install --locked --path crates/cairn-cli # installs `cairn`
    ```
 
