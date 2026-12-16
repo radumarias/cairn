@@ -104,7 +104,7 @@ explain_model = "sonnet"  # explanations and lessons (the default)
 explain_effort = "low"    # the default
 ```
 
-If your Claude Code goes through Bedrock, Vertex or a gateway that does not serve the `sonnet` alias, set `explain_model` to a model it does serve. `scripts/bench-narration.sh` times an explanation per model and effort with your own login.
+`cairn bake` gives the agent 15 minutes to write the domain view, since it is one large answer; `[agent] domain_timeout_secs` changes that. If your Claude Code goes through Bedrock, Vertex or a gateway that does not serve the `sonnet` alias, set `explain_model` to a model it does serve. `scripts/bench-narration.sh` times an explanation per model and effort with your own login.
 
 ## Licence
 

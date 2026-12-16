@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use cairn_agent::{Choice, Provider, Task};
@@ -206,7 +207,14 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
             }
         }
         let choice = agent.map(|a| tuning.choice(a.id(), Task::Other));
-        bake(&prepared.repo, snapshot, agent, choice.unwrap_or_default()).await
+        bake(
+            &prepared.repo,
+            snapshot,
+            agent,
+            choice.unwrap_or_default(),
+            prepared.config.domain_timeout(),
+        )
+        .await
     })?;
     println!(
         "baked {} narrations ({} left out: absolute path or email), {} areas",
@@ -232,6 +240,7 @@ pub async fn bake(
     snapshot: &Snapshot,
     provider: Option<&dyn Provider>,
     choice: Choice,
+    domain_timeout: Duration,
 ) -> Result<Baked> {
     let repo = &repo
         .canonicalize()
@@ -277,7 +286,7 @@ pub async fn bake(
         repos: analysed.clone(),
         model: choice.model,
         effort: choice.effort,
-        ..BuildOptions::default()
+        timeout: domain_timeout,
     };
     let (domains, domain_note) = match domain::ensure(repo, &input, provider, &options).await {
         Ok(ensured) => {
@@ -427,9 +436,15 @@ mod tests {
         .save(a.path())
         .unwrap();
 
-        let baked = bake(a.path(), &snap, None, Choice::default())
-            .await
-            .unwrap();
+        let baked = bake(
+            a.path(),
+            &snap,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
         assert_eq!(baked.narrations, 1);
         assert!(baked.areas > 0 && baked.domains, "{baked:?}");
 
@@ -475,9 +490,15 @@ mod tests {
     #[tokio::test]
     async fn bake_without_an_agent_or_a_kept_view_still_writes_the_rest() {
         let (a, snap) = checkout();
-        let baked = bake(a.path(), &snap, None, Choice::default())
-            .await
-            .unwrap();
+        let baked = bake(
+            a.path(),
+            &snap,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
         assert!(!baked.domains && baked.domain_note.is_some());
         assert!(baked.dir.join(bundle::NARRATIONS_FILE).exists());
         assert!(!baked.dir.join("domains.json").exists());
@@ -494,9 +515,15 @@ mod tests {
         Narrator::new(Some(p), store)
             .narrate(&input(CODE), ReaderLevel::Intermediate)
             .await;
-        bake(a.path(), &snap, None, Choice::default())
-            .await
-            .unwrap();
+        bake(
+            a.path(),
+            &snap,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
 
         // Another checkout starts with the committed bundle and an empty cache.
         let (b, snap_b) = checkout();
@@ -515,9 +542,15 @@ mod tests {
         }
         .save(b.path())
         .unwrap();
-        let baked = bake(b.path(), &snap_b, None, Choice::default())
-            .await
-            .unwrap();
+        let baked = bake(
+            b.path(),
+            &snap_b,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
         assert_eq!(baked.narrations, 1);
         assert!(!baked.domains, "{baked:?}");
         assert!(!baked.dir.join("domains.json").exists());
