@@ -22,8 +22,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use cairn_core::Node;
 use cairn_core::NodeId;
@@ -40,7 +40,15 @@ use crate::state::{AppState, Snapshot};
 mod system;
 
 /// Directories that are never watched, wherever they sit in the tree.
-const IGNORED_DIRS: [&str; 5] = [".git", "graphify-out", ".cairn", "target", "node_modules"];
+/// `.worktrees` is the usual home of git worktrees, which graphify skips too.
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    "graphify-out",
+    ".cairn",
+    "target",
+    "node_modules",
+    ".worktrees",
+];
 
 /// Why the watcher could not start.
 #[derive(Debug, thiserror::Error)]
@@ -415,6 +423,20 @@ struct Filter {
     root: PathBuf,
     out_dir: PathBuf,
     gitignore: Gitignore,
+    worktrees: Mutex<Worktrees>,
+}
+
+/// The linked worktrees (`git worktree add`) of the repository that lie
+/// inside it, such as `.claude/worktrees/<name>` where Claude Code works.
+/// graphify leaves a worktree whose main checkout is the scanned directory
+/// out of the graph, so an edit there changes nothing in it. Read from
+/// `.git/worktrees/`, again whenever that directory changes, so a worktree
+/// added while Cairn runs is known from its first edit.
+struct Worktrees {
+    /// When `.git/worktrees/` last changed; `None` when it does not exist.
+    stamp: Option<SystemTime>,
+    /// Canonical, each strictly inside the root.
+    roots: Vec<PathBuf>,
 }
 
 impl Filter {
@@ -423,10 +445,15 @@ impl Filter {
         // A missing or broken .gitignore only means fewer paths are ignored.
         let _ = b.add(root.join(".gitignore"));
         let _ = b.add(root.join(".git/info/exclude"));
+        let registry = root.join(".git/worktrees");
         Self {
             root: root.to_path_buf(),
             out_dir: out_dir.to_path_buf(),
             gitignore: b.build().unwrap_or_else(|_| Gitignore::empty()),
+            worktrees: Mutex::new(Worktrees {
+                stamp: modified(&registry),
+                roots: worktrees_in(&registry, root),
+            }),
         }
     }
 
@@ -450,16 +477,119 @@ impl Filter {
             .gitignore
             .matched_path_or_any_parents(path, path.is_dir())
             .is_ignore()
+            || self.in_worktree(path)
         {
             return None;
         }
         Some(parts.join("/"))
     }
+
+    /// Whether `path` lies in one of the repository's worktrees. One `stat`
+    /// per call; the worktrees are listed again only when they changed.
+    fn in_worktree(&self, path: &Path) -> bool {
+        let registry = self.root.join(".git/worktrees");
+        let stamp = modified(&registry);
+        let mut known = self.worktrees.lock().unwrap_or_else(|e| e.into_inner());
+        if known.stamp != stamp {
+            *known = Worktrees {
+                stamp,
+                roots: worktrees_in(&registry, &self.root),
+            };
+        }
+        known.roots.iter().any(|r| path.starts_with(r))
+    }
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The worktrees that `registry` (a repository's `.git/worktrees/`) lists
+/// and that lie strictly inside `root`. Each entry's `gitdir` file names the
+/// worktree's `.git`, as an absolute path or one relative to the entry.
+fn worktrees_in(registry: &Path, root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(registry) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let dot_git = std::fs::read_to_string(e.path().join("gitdir")).ok()?;
+            let dot_git = e.path().join(dot_git.trim());
+            dot_git.parent()?.canonicalize().ok()
+        })
+        .filter(|wt| wt.starts_with(root) && wt != root)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filter_skips_worktrees_of_the_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        // What `git worktree add <at>` writes: `.git/worktrees/<name>/gitdir`
+        // naming the worktree's `.git`, absolute or relative to that entry.
+        let add = |name: &str, gitdir: &str| {
+            let entry = root.join(".git/worktrees").join(name);
+            std::fs::create_dir_all(&entry).unwrap();
+            std::fs::write(entry.join("gitdir"), format!("{gitdir}\n")).unwrap();
+        };
+        std::fs::create_dir_all(root.join(".claude/worktrees/feat")).unwrap();
+        std::fs::create_dir_all(root.join("wt/rel")).unwrap();
+        add(
+            "feat",
+            &root
+                .join(".claude/worktrees/feat/.git")
+                .display()
+                .to_string(),
+        );
+        add("rel", "../../../wt/rel/.git");
+        // A worktree outside the repository has nothing to skip in it.
+        let outside = tempfile::tempdir().unwrap();
+        add(
+            "outside",
+            &outside.path().join(".git").display().to_string(),
+        );
+
+        let f = Filter::new(&root, &root.join("graphify-out"));
+        for skipped in [
+            ".claude/worktrees/feat/src/lib.rs",
+            ".claude/worktrees/feat",
+            "wt/rel/src/lib.rs",
+            ".worktrees/b/src/lib.rs",
+        ] {
+            assert_eq!(f.relative(&root.join(skipped)), None, "{skipped}");
+        }
+        for kept in [
+            ".claude/settings.json",
+            ".claude/worktrees/other/a.rs",
+            "wt/a.rs",
+        ] {
+            assert_eq!(f.relative(&root.join(kept)).as_deref(), Some(kept));
+        }
+
+        // A worktree added while the watcher runs is skipped from its first edit.
+        let registry = root.join(".git/worktrees");
+        let before = modified(&registry);
+        std::fs::create_dir_all(root.join(".claude/worktrees/other")).unwrap();
+        add(
+            "other",
+            &root
+                .join(".claude/worktrees/other/.git")
+                .display()
+                .to_string(),
+        );
+        // On a file system with a coarse clock, change the registry again until its time moves.
+        while modified(&registry) == before {
+            std::thread::sleep(Duration::from_millis(50));
+            std::fs::create_dir(registry.join("tick")).unwrap();
+            std::fs::remove_dir(registry.join("tick")).unwrap();
+        }
+        assert_eq!(f.relative(&root.join(".claude/worktrees/other/a.rs")), None);
+    }
 
     #[test]
     fn filter_skips_generated_and_ignored_paths() {
