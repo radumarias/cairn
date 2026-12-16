@@ -320,11 +320,7 @@ pub async fn bake(
     let enriched = |id: &cairn_core::NodeId| snapshot.node(id).cloned();
     let input = DomainInput::build(snapshot.graph(), &enriched, &name, readme.as_deref());
     // A repository too large for one prompt is asked about area by area.
-    let parts = Parts {
-        graph: snapshot.graph(),
-        nodes: &enriched,
-        parts: area_parts(snapshot),
-    };
+    let parts = Parts::new(snapshot.graph(), &enriched, area_parts(snapshot));
     let options = BuildOptions {
         repos: analysed.clone(),
         model: choice.model,

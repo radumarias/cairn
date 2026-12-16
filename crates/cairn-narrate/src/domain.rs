@@ -33,6 +33,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -148,7 +149,9 @@ pub struct DomainInput {
     pub part: Option<String>,
     /// The ids a claim may cite: every node of the graph that has a file and
     /// is neither external nor a test.
-    citeable: HashSet<NodeId>,
+    citeable: Arc<HashSet<NodeId>>,
+    /// Each node's degree without containment, shared by the parts.
+    degree: Arc<HashMap<NodeId, usize>>,
 }
 
 impl DomainInput {
@@ -171,7 +174,8 @@ impl DomainInput {
             .filter(|n| is_citeable(n))
             .map(|n| n.id.clone())
             .collect();
-        let listing = listing(graph, &all, &citeable);
+        let degree = Arc::new(degree(graph));
+        let listing = listing(graph, &all, &citeable, &degree);
 
         let mut repo_lines = vec![clean_text(&format!("name: {repo}"))];
         if let Some(text) = readme {
@@ -189,7 +193,8 @@ impl DomainInput {
             edges: listing.edges,
             candidates: listing.candidates,
             part: None,
-            citeable,
+            citeable: Arc::new(citeable),
+            degree,
         }
     }
 
@@ -204,12 +209,12 @@ impl DomainInput {
         name: &str,
         within: &HashSet<NodeId>,
     ) -> Self {
-        let all: Vec<Node> = graph
-            .nodes()
-            .filter(|n| within.contains(&n.id))
-            .filter_map(|n| nodes.node(&n.id).or_else(|| Some(n.clone())))
+        let all: Vec<Node> = within
+            .iter()
+            .filter(|id| whole.citeable(id))
+            .filter_map(|id| nodes.node(id).or_else(|| graph.node(id).cloned()))
             .collect();
-        let listing = listing(graph, &all, &whole.citeable);
+        let listing = listing(graph, &all, &whole.citeable, &whole.degree);
         let mut repo = whole.repo.clone();
         repo.push(clean_text(&format!("part: {name}")));
         DomainInput {
@@ -219,7 +224,8 @@ impl DomainInput {
             edges: listing.edges,
             candidates: listing.candidates,
             part: Some(clean_text(name)),
-            citeable: whole.citeable.clone(),
+            citeable: Arc::clone(&whole.citeable),
+            degree: Arc::clone(&whole.degree),
         }
     }
 
@@ -239,16 +245,12 @@ struct Listing {
 /// Lists the most connected of `all` that may be cited and are product code,
 /// at most [`MAX_PROMPT_NODES`], in file order, and the edges of `graph`
 /// between them, at most [`MAX_PROMPT_EDGES`].
-fn listing(graph: &Graph, all: &[Node], citeable: &HashSet<NodeId>) -> Listing {
-    // Degree without containment, as the areas count it.
-    let mut degree: HashMap<&NodeId, usize> = HashMap::new();
-    for e in graph.edges() {
-        if e.relation.is_containment() || e.source == e.target {
-            continue;
-        }
-        *degree.entry(&e.source).or_default() += 1;
-        *degree.entry(&e.target).or_default() += 1;
-    }
+fn listing(
+    graph: &Graph,
+    all: &[Node],
+    citeable: &HashSet<NodeId>,
+    degree: &HashMap<NodeId, usize>,
+) -> Listing {
     let mut ranked: Vec<&Node> = all
         .iter()
         .filter(|n| citeable.contains(&n.id) && PROMPT_KINDS.contains(&n.kind))
@@ -268,30 +270,58 @@ fn listing(graph: &Graph, all: &[Node], citeable: &HashSet<NodeId>) -> Listing {
     });
     let nodes = ranked.iter().map(|n| node_line(n)).collect();
 
-    let mut edges: Vec<(&NodeId, &NodeId, &str)> = graph
-        .edges()
-        .filter(|e| !e.relation.is_containment() && e.source != e.target)
-        .filter(|e| rank.contains_key(&e.source) && rank.contains_key(&e.target))
-        .map(|e| (&e.source, &e.target, e.relation.as_str()))
-        .collect();
-    edges.sort();
-    edges.dedup();
     // Past the cap, keep the edges between the most connected nodes, so a
     // node late in the alphabet does not lose all of its edges.
-    if edges.len() > MAX_PROMPT_EDGES {
-        edges.sort_by_key(|(s, t, _)| rank[s].max(rank[t]));
-        edges.truncate(MAX_PROMPT_EDGES);
-        edges.sort();
-    }
-    let edges = edges
-        .into_iter()
-        .map(|(s, t, r)| clean_text(&format!("{s} -> {t} | {r}")))
-        .collect();
+    let edges = edge_lines(
+        graph,
+        |s, t| rank.contains_key(s) && rank.contains_key(t),
+        |s, t| rank[s].max(rank[t]),
+    );
     Listing {
         nodes,
         edges,
         candidates,
     }
+}
+
+/// Each node's degree in `graph`, without containment, as the areas count it.
+fn degree(graph: &Graph) -> HashMap<NodeId, usize> {
+    let mut degree: HashMap<NodeId, usize> = HashMap::new();
+    for e in graph.edges() {
+        if e.relation.is_containment() || e.source == e.target {
+            continue;
+        }
+        *degree.entry(e.source.clone()).or_default() += 1;
+        *degree.entry(e.target.clone()).or_default() += 1;
+    }
+    degree
+}
+
+/// `source -> target | relation` for each edge of `graph` that is not
+/// containment or a loop and that `keep` takes, once each, sorted; past
+/// [`MAX_PROMPT_EDGES`], the ones with the lowest `priority`.
+fn edge_lines(
+    graph: &Graph,
+    keep: impl Fn(&NodeId, &NodeId) -> bool,
+    priority: impl Fn(&NodeId, &NodeId) -> usize,
+) -> Vec<String> {
+    let mut edges: Vec<(&NodeId, &NodeId, &str)> = graph
+        .edges()
+        .filter(|e| !e.relation.is_containment() && e.source != e.target)
+        .filter(|e| keep(&e.source, &e.target))
+        .map(|e| (&e.source, &e.target, e.relation.as_str()))
+        .collect();
+    edges.sort();
+    edges.dedup();
+    if edges.len() > MAX_PROMPT_EDGES {
+        edges.sort_by_key(|(s, t, _)| priority(s, t));
+        edges.truncate(MAX_PROMPT_EDGES);
+        edges.sort();
+    }
+    edges
+        .into_iter()
+        .map(|(s, t, r)| clean_text(&format!("{s} -> {t} | {r}")))
+        .collect()
 }
 
 /// `id | kind | label | file | summary`, on one line.
@@ -649,8 +679,7 @@ pub struct Validated {
 pub fn validate(output: &Value, citeable: &dyn Fn(&NodeId) -> bool) -> Validated {
     let mut v = Validated::default();
     let mut unknown: Vec<NodeId> = Vec::new();
-    let mut by_key: HashMap<String, DomainId> = HashMap::new();
-    let mut by_name: HashMap<String, DomainId> = HashMap::new();
+    let mut keys = Keys::default();
     let mut ids = Minter::default();
 
     let entries = output.get("domains").and_then(Value::as_array);
@@ -663,11 +692,10 @@ pub fn validate(output: &Value, citeable: &dyn Fn(&NodeId) -> bool) -> Validated
             });
             continue;
         }
-        match domain(entry, citeable, &mut unknown, &by_key) {
+        match domain(entry, citeable, &mut unknown, &keys.by_key) {
             Ok((key, name, summary, entities)) => {
                 let id = DomainId::from(ids.mint("domain", &name));
-                by_key.insert(key, id.clone());
-                by_name.entry(name.to_lowercase()).or_insert(id.clone());
+                keys.add(key, &name, &id);
                 v.domains.push(Domain {
                     id,
                     name,
@@ -686,10 +714,7 @@ pub fn validate(output: &Value, citeable: &dyn Fn(&NodeId) -> bool) -> Validated
     v.flows = flows(
         entries.map(Vec::as_slice).unwrap_or_default(),
         MAX_FLOWS,
-        &Keys {
-            by_key: &by_key,
-            by_name: &by_name,
-        },
+        &keys,
         citeable,
         &mut unknown,
         &mut ids,
@@ -705,9 +730,30 @@ pub fn validate(output: &Value, citeable: &dyn Fn(&NodeId) -> bool) -> Validated
 }
 
 /// The domains a step may name: by key, or by name in lowercase.
-struct Keys<'a> {
-    by_key: &'a HashMap<String, DomainId>,
-    by_name: &'a HashMap<String, DomainId>,
+#[derive(Default)]
+struct Keys {
+    by_key: HashMap<String, DomainId>,
+    by_name: HashMap<String, DomainId>,
+}
+
+impl Keys {
+    /// Adds the domain `id`, keyed `key` and named `name`. A name already
+    /// taken keeps its first domain.
+    fn add(&mut self, key: String, name: &str, id: &DomainId) {
+        self.by_key.insert(key, id.clone());
+        self.by_name
+            .entry(name.to_lowercase())
+            .or_insert_with(|| id.clone());
+    }
+
+    /// The domains of `domains`, keyed as in the merge call.
+    fn of(domains: &[Domain]) -> Self {
+        let mut keys = Keys::default();
+        for d in domains {
+            keys.add(key_of(&d.id).to_owned(), &d.name, &d.id);
+        }
+        keys
+    }
 }
 
 /// The flows of `entries` that survive validation, at most `max`; what is
@@ -716,7 +762,7 @@ struct Keys<'a> {
 fn flows(
     entries: &[Value],
     max: usize,
-    keys: &Keys<'_>,
+    keys: &Keys,
     citeable: &dyn Fn(&NodeId) -> bool,
     unknown: &mut Vec<NodeId>,
     ids: &mut Minter,
@@ -761,7 +807,7 @@ fn flows(
                 });
                 continue;
             }
-            match step(raw, citeable, unknown, keys.by_key, keys.by_name) {
+            match step(raw, citeable, unknown, &keys.by_key, &keys.by_name) {
                 Ok(st) => steps.push(st),
                 Err(reason) => dropped.push(Dropped {
                     claim: step_claim,
@@ -1217,6 +1263,21 @@ pub struct Built {
     pub failed: Vec<String>,
 }
 
+/// A request for `prompt` and `schema` with `system`, asked as `options` say.
+fn request(prompt: String, schema: Value, system: String, options: &BuildOptions) -> Request {
+    let mut req = Request::new(prompt, schema)
+        .system(system)
+        .timeout(options.timeout)
+        .repos(options.repos.iter().cloned());
+    if let Some(m) = &options.model {
+        req = req.model(m.clone());
+    }
+    if let Some(e) = options.effort {
+        req = req.effort(e);
+    }
+    req
+}
+
 /// Asks `provider` once for the domain view of `input` and validates the
 /// answer. Nothing is saved.
 pub async fn build(
@@ -1224,16 +1285,12 @@ pub async fn build(
     input: &DomainInput,
     options: &BuildOptions,
 ) -> Result<Built, DomainError> {
-    let mut req = Request::new(prompt::user_prompt(input), prompt::schema())
-        .system(prompt::system_prompt_for(input))
-        .timeout(options.timeout);
-    if let Some(m) = &options.model {
-        req = req.model(m.clone());
-    }
-    if let Some(e) = options.effort {
-        req = req.effort(e);
-    }
-    req = req.repos(options.repos.iter().cloned());
+    let req = request(
+        prompt::user_prompt(input),
+        prompt::schema(),
+        prompt::system_prompt_for(input),
+        options,
+    );
     let output = provider.complete(req).await?.output;
     let v = validate(&output, &|id| input.citeable(id));
     if v.domains.is_empty() {
@@ -1312,10 +1369,9 @@ pub async fn ensure(
     if !options.repos.iter().any(|r| r == repo) {
         options.repos.push(repo.to_owned());
     }
-    let inputs = parts.map(|p| p.inputs(input)).unwrap_or_default();
     let mut built = match parts {
-        Some(parts) if !inputs.is_empty() => {
-            build_in_parts(provider, input, &inputs, parts, &options).await?
+        Some(parts) if !parts.inputs(input).is_empty() => {
+            build_in_parts(provider, input, parts.inputs(input), parts, &options).await?
         }
         _ => build(provider, input, &options).await?,
     };
@@ -1343,12 +1399,10 @@ pub struct Part {
 /// What a build in parts needs besides the whole input: the graph, its
 /// enriched nodes and how it divides into parts.
 pub struct Parts<'a> {
-    /// The graph the whole input was built from.
-    pub graph: &'a Graph,
-    /// Its nodes, enriched.
-    pub nodes: &'a dyn EnrichedNodes,
-    /// The parts, in any order.
-    pub parts: Vec<Part>,
+    graph: &'a Graph,
+    nodes: &'a dyn EnrichedNodes,
+    parts: Vec<Part>,
+    inputs: std::cell::OnceCell<Vec<DomainInput>>,
 }
 
 impl std::fmt::Debug for Parts<'_> {
@@ -1359,27 +1413,51 @@ impl std::fmt::Debug for Parts<'_> {
     }
 }
 
-impl Parts<'_> {
+impl<'a> Parts<'a> {
+    /// `parts` of `graph`, whose enriched nodes `nodes` has.
+    pub fn new(graph: &'a Graph, nodes: &'a dyn EnrichedNodes, parts: Vec<Part>) -> Self {
+        Parts {
+            graph,
+            nodes,
+            parts,
+            inputs: std::cell::OnceCell::new(),
+        }
+    }
+
     /// The inputs to ask about one by one for `whole`, largest first: none
     /// when the whole fits in one prompt, or when fewer than two parts list
-    /// [`MIN_PART_NODES`] nodes. At most [`MAX_PARTS`].
-    pub fn inputs(&self, whole: &DomainInput) -> Vec<DomainInput> {
-        if whole.candidates <= MAX_PROMPT_NODES {
-            return Vec::new();
-        }
-        let mut inputs: Vec<DomainInput> = self
-            .parts
-            .iter()
-            .map(|p| DomainInput::part(whole, self.graph, self.nodes, &p.name, &p.nodes))
-            .filter(|i| i.candidates >= MIN_PART_NODES)
-            .collect();
-        inputs.sort_by(|a, b| {
-            b.candidates
-                .cmp(&a.candidates)
-                .then_with(|| a.part.cmp(&b.part))
-        });
-        inputs.truncate(MAX_PARTS);
-        if inputs.len() < 2 { Vec::new() } else { inputs }
+    /// [`MIN_PART_NODES`] nodes. At most [`MAX_PARTS`]. Worked out once.
+    pub fn inputs(&self, whole: &DomainInput) -> &[DomainInput] {
+        self.inputs.get_or_init(|| {
+            if whole.candidates <= MAX_PROMPT_NODES {
+                return Vec::new();
+            }
+            // The largest parts first, so only as many inputs are built as
+            // are kept.
+            let mut order: Vec<&Part> = self.parts.iter().collect();
+            order.sort_by(|a, b| {
+                b.nodes
+                    .len()
+                    .cmp(&a.nodes.len())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            let mut inputs: Vec<DomainInput> = Vec::new();
+            for p in order {
+                if inputs.len() >= MAX_PARTS {
+                    break;
+                }
+                let input = DomainInput::part(whole, self.graph, self.nodes, &p.name, &p.nodes);
+                if input.candidates >= MIN_PART_NODES {
+                    inputs.push(input);
+                }
+            }
+            inputs.sort_by(|a, b| {
+                b.candidates
+                    .cmp(&a.candidates)
+                    .then_with(|| a.part.cmp(&b.part))
+            });
+            if inputs.len() < 2 { Vec::new() } else { inputs }
+        })
     }
 }
 
@@ -1431,27 +1509,19 @@ impl MergeInput {
             })
             .map(|n| node_line(&n))
             .collect();
-        let mut edges: Vec<(&NodeId, &NodeId, &str)> = parts
-            .graph
-            .edges()
-            .filter(|e| !e.relation.is_containment() && e.source != e.target)
-            .filter(|e| match (owner.get(&e.source), owner.get(&e.target)) {
+        let edges = edge_lines(
+            parts.graph,
+            |s, t| match (owner.get(s), owner.get(t)) {
                 (Some(a), Some(b)) => a != b,
                 _ => false,
-            })
-            .map(|e| (&e.source, &e.target, e.relation.as_str()))
-            .collect();
-        edges.sort();
-        edges.dedup();
-        edges.truncate(MAX_PROMPT_EDGES);
+            },
+            |_, _| 0,
+        );
         MergeInput {
             repo: whole.repo.clone(),
             domains: domain_lines,
             nodes: node_lines,
-            edges: edges
-                .into_iter()
-                .map(|(s, t, r)| clean_text(&format!("{s} -> {t} | {r}")))
-                .collect(),
+            edges,
         }
     }
 }
@@ -1469,26 +1539,13 @@ fn validate_cross(
     citeable: &dyn Fn(&NodeId) -> bool,
     ids: &mut Minter,
 ) -> Validated {
-    let by_key: HashMap<String, DomainId> = domains
-        .iter()
-        .map(|d| (key_of(&d.id).to_owned(), d.id.clone()))
-        .collect();
-    let mut by_name: HashMap<String, DomainId> = HashMap::new();
-    for d in domains {
-        by_name
-            .entry(d.name.to_lowercase())
-            .or_insert_with(|| d.id.clone());
-    }
     let mut v = Validated::default();
     let mut unknown = Vec::new();
     let entries = output.get("flows").and_then(Value::as_array);
     let all = flows(
         entries.map(Vec::as_slice).unwrap_or_default(),
         MAX_CROSS_FLOWS,
-        &Keys {
-            by_key: &by_key,
-            by_name: &by_name,
-        },
+        &Keys::of(domains),
         citeable,
         &mut unknown,
         ids,
@@ -1578,16 +1635,12 @@ pub async fn build_in_parts(
     }
     if domains.len() >= 2 && flows.len() < MAX_VIEW_FLOWS {
         let merge = MergeInput::build(whole, parts, &domains);
-        let mut req = Request::new(prompt::merge_user_prompt(&merge), prompt::merge_schema())
-            .system(prompt::merge_system_prompt())
-            .timeout(options.timeout);
-        if let Some(m) = &options.model {
-            req = req.model(m.clone());
-        }
-        if let Some(e) = options.effort {
-            req = req.effort(e);
-        }
-        req = req.repos(options.repos.iter().cloned());
+        let req = request(
+            prompt::merge_user_prompt(&merge),
+            prompt::merge_schema(),
+            prompt::merge_system_prompt(),
+            options,
+        );
         match provider.complete(req).await {
             Ok(r) => {
                 let v = validate_cross(&r.output, &domains, &|id| whole.citeable(id), &mut ids);
@@ -1956,10 +2009,10 @@ mod tests {
             .nodes()
             .map(|n| n.id.clone())
             .partition(|id| id.as_str().starts_with("src_store"));
-        Parts {
-            graph: g,
+        Parts::new(
+            g,
             nodes,
-            parts: vec![
+            vec![
                 Part {
                     name: "src/store".into(),
                     nodes: store,
@@ -1969,7 +2022,7 @@ mod tests {
                     nodes: rest,
                 },
             ],
-        }
+        )
     }
 
     #[test]
