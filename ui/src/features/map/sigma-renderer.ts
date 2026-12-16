@@ -152,6 +152,9 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
   };
   container.addEventListener("wheel", onWheel, { passive: false, capture: true });
   container.addEventListener("touchmove", onTouch, { passive: true, capture: true });
+  // Sigma follows the window's size only; a resized panel beside the map changes the container's.
+  const resized = typeof ResizeObserver === "function" ? new ResizeObserver(() => sigma.scheduleRefresh()) : null;
+  resized?.observe(container);
   sigma.on("doubleClickStage", ({ event }) => (pointer = { x: event.x, y: event.y }));
 
   // When a zoom asked for a frame change that did not come (the item failed to
@@ -270,6 +273,7 @@ export function createSigmaRenderer(container: HTMLElement, events: RendererEven
       clearTimeout(retreat);
       container.removeEventListener("wheel", onWheel, { capture: true });
       container.removeEventListener("touchmove", onTouch, { capture: true });
+      resized?.disconnect();
       sigma.kill();
     },
   };

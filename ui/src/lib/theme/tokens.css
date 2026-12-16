@@ -114,7 +114,6 @@
 
   --toolbar-h: 3.25rem;
   --crumbs-h: 2.5rem;
-  --panel-w: 27rem;
 
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);

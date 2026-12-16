@@ -2,12 +2,13 @@
   // The Domain view: the product's domains as cards, joined where a flow crosses
   // from one to the next, and the flows step by step. Every card and step cites
   // nodes of the graph; a chip opens the node. Text is plain and never HTML.
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { live } from "../../lib/live";
+  import { Splitter, sizes } from "../../lib/split";
   import { nodeHash, type CanvasProps } from "../../lib/workspace";
   import { domains } from "./domains.svelte";
   import GraphOnly from "./GraphOnly.svelte";
-  import { DOMAIN_CARD, domainsOf, fitScale, place, stepCounts, type DomainFlow, type Node } from "./model";
+  import { DOMAIN_CARD, domainsOf, fitScale, hops, place, stepCounts, type DomainFlow, type Node } from "./model";
 
   // Optional so tests can render the view alone; the shell always passes it.
   let { workspace }: Partial<CanvasProps> = $props();
@@ -31,21 +32,83 @@
   const nodeById = $derived(new Map<string, Node>((ready?.nodes ?? []).map((n) => [n.id, n])));
   const nameOf = $derived(new Map((ready?.domains ?? []).map((d) => [d.id, d.name])));
 
-  /** The flow picked in the list, and the one under the pointer (which wins while it is there). */
-  let picked = $state<string | null>(null);
+  /** The flow open in the panel and the step the reader is on; the flow under the pointer in the list. */
+  let open = $state<string | null>(null);
+  let step = $state(0);
   let hovered = $state<string | null>(null);
   /** The domain picked on the canvas: the flows through it are marked. */
   let focusDomain = $state<string | null>(null);
 
-  const flow = $derived(ready?.flows.find((f) => f.id === (hovered ?? picked)) ?? null);
+  const opened = $derived(ready?.flows.find((f) => f.id === open) ?? null);
+  /** The flow drawn on the map: the open one, or the one under the pointer in the list. */
+  const flow = $derived(opened ?? ready?.flows.find((f) => f.id === hovered) ?? null);
   const flowDomains = $derived(new Set(flow ? domainsOf(flow) : []));
+  /** The step the reader is on, kept inside the flow if a reload shortened it. */
+  const at = $derived(opened ? Math.min(step, opened.steps.length - 1) : 0);
+  const current = $derived(opened?.steps[at] ?? null);
+  const flowHops = $derived(opened ? hops(opened) : []);
+  /** The move into another domain that the current step makes, if it makes one. */
+  const landing = $derived(flowHops.find((h) => h.step === at) ?? null);
+  /** The open flow's steps in each domain, by index. */
+  const stepsAt = $derived(
+    new Map((opened ? domainsOf(opened) : []).map((d) => [d, opened!.steps.flatMap((s, i) => (s.within === d ? [i] : []))])),
+  );
   const throughFocus = (f: DomainFlow) => focusDomain !== null && f.steps.some((s) => s.within === focusDomain);
   const flowsOf = (domain: string) => (ready?.flows ?? []).filter((f) => f.steps.some((s) => s.within === domain)).length;
+  const routeOf = (f: DomainFlow) => domainsOf(f).map((id) => nameOf.get(id) ?? id).join(" → ");
 
-  function pickFlow(id: string) {
-    picked = picked === id ? null : id;
+  let panel = $state<HTMLElement>();
+  let stageEl = $state<HTMLElement>();
+  /** Where the list was scrolled when a flow was opened, to go back to it. */
+  let listScroll = 0;
+
+  async function openFlow(id: string) {
+    listScroll = panel?.scrollTop ?? 0;
+    hovered = null;
+    focusDomain = null;
+    open = id;
+    step = 0;
+    await tick();
+    if (panel) panel.scrollTop = 0;
+    panel?.querySelector<HTMLElement>(".back")?.focus();
+    showStep();
+  }
+  async function back() {
+    const id = open;
+    open = null;
+    await tick();
+    if (!panel) return;
+    panel.scrollTop = listScroll;
+    [...panel.querySelectorAll<HTMLElement>("[data-flow]")].find((b) => b.dataset.flow === id)?.focus({ preventScroll: true });
+  }
+  async function goTo(i: number) {
+    if (!opened) return;
+    step = Math.max(0, Math.min(i, opened.steps.length - 1));
+    await tick();
+    showStep();
+  }
+  /** Scrolls the current step and its domain card into view where they are not. */
+  function showStep() {
+    panel?.querySelector<HTMLElement>('.steps li[aria-current="step"]')?.scrollIntoView?.({ block: "nearest" });
+    const card = [...(stageEl?.querySelectorAll<HTMLElement>("[data-domain]") ?? [])].find((c) => c.dataset.domain === current?.within);
+    card?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }
+  /** Arrow keys move through the open flow's steps; Escape goes back to the list. */
+  function keys(e: KeyboardEvent) {
+    if (!opened) return;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") void goTo(at + 1);
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") void goTo(at - 1);
+    else if (e.key === "Escape") void back();
+    else return;
+    e.preventDefault();
   }
   function pickDomain(id: string) {
+    if (opened) {
+      // On an open flow, a card goes to the flow's next step in that domain.
+      const here = stepsAt.get(id);
+      if (here?.length) void goTo(here.find((i) => i > at) ?? here[0]!);
+      return;
+    }
     focusDomain = focusDomain === id ? null : id;
   }
   const label = (id: string) => nodeById.get(id)?.label ?? id;
@@ -103,21 +166,34 @@
         The code changed since this view was built. What cited code that is gone has been dropped, and code added since is not in it. Run <code>cairn bake</code> again to rebuild it.
       </p>
     {/if}
-    <div class="body">
-      <div class="stage" role="region" aria-label="Domain map" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+    <div class="body" style:grid-template-columns="minmax(0, 1fr) auto min({sizes.flows.value}px, 60%)">
+      <div class="stage" role="region" aria-label="Domain map" bind:this={stageEl} bind:clientWidth={stageW} bind:clientHeight={stageH}>
         <div class="fit" style:width="{placed.width * scale}px" style:height="{placed.height * scale}px">
         <div class="plane" style:width="{placed.width}px" style:height="{placed.height}px" style:transform="scale({scale})">
-          <svg class="edges" width={placed.width} height={placed.height} aria-hidden="true">
+          <svg class="edges" class:stepping={opened !== null} width={placed.width} height={placed.height} aria-hidden="true">
             <defs>
               <marker id="domain-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,1 L9,5 L0,9 z" />
+              </marker>
+              <marker id="domain-arrow-on" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M0,1 L9,5 L0,9 z" />
               </marker>
             </defs>
             {#each placed.edges as e (`${e.from}\u0000${e.to}`)}
               {@const on = flow ? e.flows.includes(flow.id) : focusDomain ? e.from === focusDomain || e.to === focusDomain : false}
               {@const off = (flow || focusDomain) && !on}
-              <path class="edge" class:on class:off d={e.path} marker-end="url(#domain-arrow)" />
-              {#if e.flows.length > 1}
+              {@const cur = landing !== null && landing.from === e.from && landing.to === e.to}
+              {@const moves = flowHops.filter((h) => h.from === e.from && h.to === e.to)}
+              <path class="edge" class:on class:off class:cur d={e.path} marker-end={on ? "url(#domain-arrow-on)" : "url(#domain-arrow)"} />
+              {#if moves.length}
+                <!-- The steps of the open flow that make this move, numbered as in the panel. -->
+                {#each moves as m, k (m.step)}
+                  <g class="hop" class:cur={m.step === at} transform="translate({e.mid.x + (k - (moves.length - 1) / 2) * 26},{e.mid.y})">
+                    <circle r="11" />
+                    <text dy="4">{m.step + 1}</text>
+                  </g>
+                {/each}
+              {:else if e.flows.length > 1}
                 <text class="count" class:off x={e.mid.x} y={e.mid.y - 6}>{e.flows.length} flows</text>
               {/if}
             {/each}
@@ -125,19 +201,30 @@
           {#each ready.domains as d (d.id)}
             {@const p = placed.positions[d.id]!}
             {@const dim = (flow && !flowDomains.has(d.id)) || (focusDomain !== null && focusDomain !== d.id && !flow)}
+            {@const here = current?.within === d.id}
             <article
               class="card"
               class:dim
               class:focus={focusDomain === d.id}
               class:inflow={flow && flowDomains.has(d.id)}
+              class:here
+              class:from={landing?.from === d.id}
+              class:quiet={opened && !here && landing?.from !== d.id && flowDomains.has(d.id)}
               style:left="{p.x}px"
               style:top="{p.y}px"
               style:width="{DOMAIN_CARD.width}px"
               style:height="{DOMAIN_CARD.height}px"
               aria-labelledby="dom-{d.id}"
+              aria-current={here ? "step" : undefined}
               data-domain={d.id}
             >
-              <button type="button" class="head" aria-pressed={focusDomain === d.id} onclick={() => pickDomain(d.id)} title="Mark the flows through {d.name}">
+              <button
+                type="button"
+                class="head"
+                aria-pressed={opened ? undefined : focusDomain === d.id}
+                onclick={() => pickDomain(d.id)}
+                title={opened ? (stepsAt.has(d.id) ? `Go to the next step of ${opened.name} in ${d.name}` : `${opened.name} does not pass through ${d.name}`) : `Mark the flows through ${d.name}`}
+              >
                 <span class="name" id="dom-{d.id}">{d.name}</span>
                 <span class="tag" title="Written by a local agent, checked against the graph">agent</span>
               </button>
@@ -152,55 +239,78 @@
                 {counts.get(d.id) ?? 0} {counts.get(d.id) === 1 ? "step" : "steps"} · {flowsOf(d.id)} {flowsOf(d.id) === 1 ? "flow" : "flows"}
               </footer>
             </article>
+            {#if opened && stepsAt.has(d.id)}
+              <!-- The open flow's steps in this domain, on the card's top edge. -->
+              <div class="dots" role="group" aria-label="Steps in {d.name}" style:left="{p.x + 12}px" style:top="{p.y - 12}px">
+                {#each stepsAt.get(d.id)! as i (i)}
+                  <button type="button" class:cur={i === at} class:done={i < at} aria-current={i === at ? "step" : undefined} onclick={() => goTo(i)} onkeydown={keys} title={opened.steps[i]!.text}>
+                    {i + 1}
+                  </button>
+                {/each}
+              </div>
+            {/if}
           {/each}
         </div>
         </div>
       </div>
 
-      <aside class="flows" aria-label="Flows">
-        <h3>Flows</h3>
-        {#if ready.flows.length === 0}
-          <p class="muted">The agent named no flow that cites code.</p>
-        {/if}
-        <ul class="list">
-          {#each ready.flows as f (f.id)}
-            <li>
-              <button
-                type="button"
-                class="flow"
-                class:through={throughFocus(f)}
-                aria-pressed={picked === f.id}
-                onclick={() => pickFlow(f.id)}
-                onpointerenter={() => (hovered = f.id)}
-                onpointerleave={() => (hovered = null)}
-              >
-                <span class="fname">{f.name}</span>
-                <span class="route">{domainsOf(f).map((id) => nameOf.get(id) ?? id).join(" → ")}</span>
-              </button>
-            </li>
-          {/each}
-        </ul>
-        {#if flow}
-          <ol class="steps" aria-label="Steps of {flow.name}">
-            {#each flow.steps as s, i (i)}
-              {@const crossed = i > 0 && flow.steps[i - 1]!.within !== s.within}
-              <li class:crossed>
-                {#if crossed}<span class="cross">into {nameOf.get(s.within) ?? s.within}</span>{/if}
-                <p>{s.text}</p>
-                <div class="cites">
-                  {#if i === 0}<span class="in">{nameOf.get(s.within) ?? s.within}</span>{/if}
-                  {#each s.cites as id (id)}
-                    <a class="cite" href={nodeHash(id)} title={where(id)} aria-current={selected === id || undefined}>
-                      <span class="lbl">{label(id)}</span>
-                      <span class="at">{citedAt(id)}</span>
-                    </a>
-                  {/each}
-                </div>
+      <Splitter size={sizes.flows} label="Resize the flows panel" />
+      <aside class="flows" aria-label="Flows" bind:this={panel}>
+        {#if opened}
+          <div class="detail">
+            <button type="button" class="back" onclick={back} onkeydown={keys}>← Back to flows</button>
+            <h3 class="title">{opened.name}</h3>
+            <p class="route">{routeOf(opened)}</p>
+            <div class="nav">
+              <button type="button" onclick={() => goTo(at - 1)} onkeydown={keys} disabled={at === 0}>← Previous</button>
+              <span class="where" aria-live="polite">Step {at + 1} of {opened.steps.length}</span>
+              <button type="button" onclick={() => goTo(at + 1)} onkeydown={keys} disabled={at === opened.steps.length - 1}>Next →</button>
+            </div>
+            <ol class="steps" aria-label="Steps of {opened.name}">
+              {#each opened.steps as s, i (i)}
+                {@const crossed = i > 0 && opened.steps[i - 1]!.within !== s.within}
+                <li class:crossed class:cur={i === at} class:done={i < at} aria-current={i === at ? "step" : undefined}>
+                  {#if crossed}<span class="cross">into {nameOf.get(s.within) ?? s.within}</span>{/if}
+                  <button type="button" class="text" onclick={() => goTo(i)} onkeydown={keys}>{s.text}</button>
+                  <div class="cites">
+                    {#if i === 0}<span class="in">{nameOf.get(s.within) ?? s.within}</span>{/if}
+                    {#each s.cites as id (id)}
+                      <a class="cite" href={nodeHash(id)} title={where(id)} aria-current={selected === id || undefined}>
+                        <span class="lbl">{label(id)}</span>
+                        <span class="at">{citedAt(id)}</span>
+                      </a>
+                    {/each}
+                  </div>
+                </li>
+              {/each}
+            </ol>
+          </div>
+        {:else}
+          <h3>Flows</h3>
+          {#if ready.flows.length === 0}
+            <p class="muted">The agent named no flow that cites code.</p>
+          {/if}
+          <ul class="list">
+            {#each ready.flows as f (f.id)}
+              <li>
+                <button
+                  type="button"
+                  class="flow"
+                  class:through={throughFocus(f)}
+                  data-flow={f.id}
+                  onclick={() => openFlow(f.id)}
+                  onpointerenter={() => (hovered = f.id)}
+                  onpointerleave={() => (hovered = null)}
+                >
+                  <span class="fname">{f.name}</span>
+                  <span class="route">{routeOf(f)}</span>
+                </button>
               </li>
             {/each}
-          </ol>
-        {:else if ready.flows.length}
-          <p class="hint">Pick a flow to follow it step by step.</p>
+          </ul>
+          {#if ready.flows.length}
+            <p class="hint">Pick a flow to follow it step by step.</p>
+          {/if}
         {/if}
       </aside>
     </div>
@@ -241,7 +351,7 @@
   .empty { overflow: auto; min-height: 0; }
   .retry { max-width: 64rem; margin: 0 auto; padding: 0 var(--space-6) var(--space-6); }
 
-  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 21rem; border-top: 1px solid var(--border); }
+  .body { flex: 1; min-height: 0; display: grid; border-top: 1px solid var(--border); }
   .stage {
     overflow: auto;
     min-height: 0;
@@ -255,7 +365,21 @@
   .edge { fill: none; stroke: var(--border-strong); stroke-width: 1.6; transition: stroke 120ms var(--ease), opacity 120ms var(--ease); }
   .edge.on { stroke: var(--accent); stroke-width: 2.4; }
   .edge.off, .count.off { opacity: 0.25; }
+  .edge.on.cur {
+    stroke-width: 3.2;
+    stroke-dasharray: 9 6;
+    animation: along 0.9s linear infinite;
+  }
+  /* While a flow is open, its moves stay visible but quiet; the current one stands out. */
+  .edges.stepping .edge.on:not(.cur) { opacity: 0.5; }
+  @keyframes along { from { stroke-dashoffset: 15; } to { stroke-dashoffset: 0; } }
+  @media (prefers-reduced-motion: reduce) { .edge.on.cur { animation: none; } }
   marker path { fill: var(--muted); }
+  #domain-arrow-on path { fill: var(--accent); }
+  .hop circle { fill: var(--surface); stroke: var(--accent-line); stroke-width: 1.5; }
+  .hop text { font-size: 11px; font-weight: 600; fill: var(--accent); text-anchor: middle; }
+  .hop.cur circle { fill: var(--accent); stroke: var(--accent); }
+  .hop.cur text { fill: var(--surface); }
   .count { font-size: 11px; fill: var(--muted); text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
 
   .card {
@@ -273,7 +397,25 @@
   }
   .card:hover { border-color: var(--border-strong); border-top-color: var(--accent); }
   .card.focus, .card.inflow { border-color: var(--accent-line); border-top-color: var(--accent); }
-  .card.dim { opacity: 0.4; }
+  .card.dim { opacity: 0.35; }
+  .card.quiet { opacity: 0.7; }
+  .card.from { border-color: var(--accent-line); }
+  .card.here { border-color: var(--accent); border-top-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
+  .dots { position: absolute; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(264px - 24px); }
+  .dots button {
+    min-width: 1.4rem;
+    height: 1.4rem;
+    padding: 0 0.3rem;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 1;
+    color: var(--accent);
+    background: var(--surface);
+    border: 1.5px solid var(--accent-line);
+    border-radius: 999px;
+  }
+  .dots button.done { background: var(--accent-soft); }
+  .dots button.cur { color: var(--surface); background: var(--accent); border-color: var(--accent); }
   .head {
     display: flex;
     align-items: center;
@@ -346,7 +488,6 @@
   }
   .flow:hover { background: var(--surface-2); }
   .flow.through { border-color: var(--border-strong); }
-  .flow[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); }
   .fname { font-weight: 600; color: var(--text); }
   .route { font-size: var(--text-xs); color: var(--muted); }
   .steps { list-style: none; margin: 0; padding: 0; counter-reset: step; }
@@ -374,7 +515,33 @@
     border: 2px solid var(--accent);
     border-radius: 50%;
   }
-  .steps p { margin: 0 0 var(--space-1); font-size: var(--text-sm); line-height: 1.45; }
+  .steps .text {
+    display: block;
+    width: 100%;
+    margin: 0 0 var(--space-1);
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-sm);
+    line-height: 1.45;
+    text-align: left;
+    color: var(--text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+  }
+  .steps .text:hover { background: var(--surface-2); }
+  .steps li.done::before { background: var(--accent-soft); }
+  .steps li.done { border-left-color: var(--accent-line); }
+  .steps li.cur::before { color: var(--surface); background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .steps li.cur .text { background: var(--accent-soft); border-color: var(--accent-line); }
+  .steps li:not(.cur) .cites { opacity: 0.75; }
+
+  .detail { display: flex; flex-direction: column; gap: var(--space-2); }
+  .back { align-self: flex-start; font-size: var(--text-sm); padding: 0.2rem 0.6rem; }
+  .detail .title { margin: var(--space-1) 0 0; font-size: var(--text-lg); text-transform: none; letter-spacing: 0; color: var(--text); }
+  .detail .route { margin: 0; }
+  .nav { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
+  .nav button { font-size: var(--text-sm); padding: 0.2rem 0.6rem; }
+  .where { font-size: var(--text-xs); color: var(--muted); }
   .cross {
     display: inline-block;
     margin-bottom: var(--space-1);

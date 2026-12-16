@@ -394,7 +394,7 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
     expect(body).not.toContain(UNLISTED_STEP);
     expect(await page.locator('a[href*="' + UNLISTED_NODE + '"]').count()).toBe(0);
     for (const step of await steps.all()) {
-      expect(await step.locator("p").innerText()).toContain(GENERATED);
+      expect(await step.locator(".text").innerText()).toContain(GENERATED);
       const cites = step.locator(".cites a.cite");
       expect(await cites.count(), "the step cites a node").toBeGreaterThan(0);
       for (const c of await cites.all()) {

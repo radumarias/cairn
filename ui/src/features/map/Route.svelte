@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import { Splitter, sizes } from "../../lib/split";
   import { isSystem } from "../../lib/workspace/repos";
   import { MapData, httpApi, type Crumb, type MapApi } from "./data";
   import { LEVELS, relationCounts, type Frame, type MapItem } from "./model";
@@ -294,7 +295,7 @@
 
   {#if error}<p class="error" role="alert">Could not load the map: {error}</p>{/if}
 
-  <div class="body">
+  <div class="body" style:--items-w="{sizes.mapItems.value}px">
     <div class="stage">
       <!-- The canvas takes the same keys as the list; the list is the accessible equivalent. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -327,6 +328,7 @@
       {/if}
     </div>
 
+    <Splitter size={sizes.mapItems} label="Resize the list beside the map" />
     <aside>
       {#if frame}
         <h3 id="map-items-label">{frame.title}</h3>
@@ -422,7 +424,7 @@
   .link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
   .level { color: var(--muted); }
   .tools { display: flex; gap: 0.5rem; align-items: center; margin-left: auto; flex-wrap: wrap; }
-  .body { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; gap: 0.75rem; }
+  .body { display: grid; grid-template-columns: minmax(0, 1fr) auto min(var(--items-w), 60%); column-gap: 0.375rem; row-gap: 0.75rem; }
   .stage { position: relative; }
   .canvas {
     height: calc(100vh - 10rem);
@@ -468,5 +470,8 @@
   .note { margin: 0; font-size: 0.85rem; }
   .legend { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.85rem; }
   .swatch { width: 1.5rem; height: 0.7rem; margin-right: 0.4rem; vertical-align: middle; }
-  @media (max-width: 800px) { .body { grid-template-columns: 1fr; } }
+  @media (max-width: 800px) {
+    .body { grid-template-columns: 1fr; }
+    .body > :global(.splitter) { display: none; }
+  }
 </style>
