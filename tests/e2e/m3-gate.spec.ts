@@ -432,13 +432,28 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
     expect((written as NarrationView).narration, "the slot has a narration").not.toBeNull();
     expect((await api<NarrationView>(page, slotQuery)).stale).toBe(false);
 
+    // The narration turns stale as soon as the file changes, but the live
+    // refresh (graphify update) lands later and makes the open view load again.
+    // Listen for it, so the lesson is not reloaded while it is being checked.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const w = window as unknown as { liveDone: string[] };
+          w.liveDone = [];
+          const src = new EventSource("api/events");
+          for (const t of ["graph_updated", "update_failed"]) src.addEventListener(t, () => w.liveDone.push(t));
+          src.addEventListener("open", () => resolve(), { once: true });
+        }),
+    );
     const file = join(repo, EDIT.file);
     const text = readFileSync(file, "utf8");
     expect(text).toContain(EDIT.find);
     writeFileSync(file, text.replace(EDIT.find, EDIT.replace));
     expect(git(repo, "status", "--porcelain")).toContain(EDIT.file);
-    // After the live refresh the cached narration no longer matches the code.
+    // The cached narration no longer matches the code.
     await expect.poll(async () => (await api<NarrationView>(page, slotQuery)).stale, { timeout: 90_000 }).toBe(true);
+    const refreshed = () => page.evaluate(() => (window as unknown as { liveDone: string[] }).liveDone);
+    await expect.poll(refreshed, { timeout: 90_000 }).toContain("graph_updated");
 
     const before = calls().length;
     await page.goto(base + pathHref(first.id, index));
