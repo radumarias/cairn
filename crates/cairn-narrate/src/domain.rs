@@ -542,6 +542,16 @@ Answer with JSON that matches the given schema."
     pub fn merge_schema() -> Value {
         let mut flows = schema()["properties"]["flows"].clone();
         flows["maxItems"] = json!(MAX_CROSS_FLOWS);
+        // A step names a minted domain id here, not a key the agent chose: a
+        // slug of up to 40 characters with `-2` added when two parts name the
+        // same domain. Capped like an agent's key, that domain could not be
+        // named at all.
+        if let Some(domain) = flows
+            .pointer_mut("/items/properties/steps/items/properties/domain")
+            .and_then(Value::as_object_mut)
+        {
+            domain.remove("maxLength");
+        }
         json!({
             "type": "object",
             "additionalProperties": false,
@@ -1328,7 +1338,9 @@ pub enum Ensured {
     /// version; no agent was asked.
     Current(Kept),
     /// The agent built the view; it was saved to the cache unless
-    /// [`Built::save_error`] says otherwise.
+    /// [`Built::save_error`] says otherwise. When the build lacks a part and
+    /// a view kept for this graph holds more domains, [`Built::kept`] is that
+    /// view, left as it was.
     Built(Built),
 }
 
@@ -1353,7 +1365,9 @@ impl Ensured {
 /// any in `options.repos`. With `parts`, a repository too large for one
 /// prompt is asked about part by part ([`build_in_parts`]); a view that
 /// lacks a part the agent failed on is saved, but marked with
-/// [`PARTIAL_SUFFIX`], so the next call builds it again.
+/// [`PARTIAL_SUFFIX`], so the next call builds it again. Such a view never
+/// replaces one kept for this graph that holds more domains: that one is
+/// returned in [`Built::kept`] instead, and not saved again.
 pub async fn ensure(
     repo: &Path,
     input: &DomainInput,
@@ -1366,12 +1380,14 @@ pub async fn ensure(
         .await
         .ok()
         .flatten();
-    if let Some(k) = kept
-        && k.graph_hash == input.graph_hash
-        && k.prompt_version == PROMPT_VERSION
-    {
-        return Ok(Ensured::Current(k));
-    }
+    // What is left is a view for this graph that is to be built again (an
+    // older prompt's, or a partial one), if any.
+    let kept = match kept {
+        Some(k) if k.graph_hash == input.graph_hash && k.prompt_version == PROMPT_VERSION => {
+            return Ok(Ensured::Current(k));
+        }
+        k => k.filter(|k| k.graph_hash == input.graph_hash),
+    };
     let provider = provider.ok_or(DomainError::NoAgent)?;
     let mut options = options.clone();
     if !options.repos.iter().any(|r| r == repo) {
@@ -1383,6 +1399,16 @@ pub async fn ensure(
         }
         _ => build(provider, input, &options).await?,
     };
+    // A build cut short (a usage limit after a few parts, a timeout) does not
+    // replace a view for this graph that holds more domains, such as a fuller
+    // partial one an earlier run wrote: that view stays as it is.
+    if built.kept.prompt_version != PROMPT_VERSION
+        && let Some(k) = kept
+        && k.domains.len() > built.kept.domains.len()
+    {
+        built.kept = k;
+        return Ok(Ensured::Built(built));
+    }
     let (kept, root) = (built.kept.clone(), repo.to_owned());
     built.save_error = match tokio::task::spawn_blocking(move || kept.save(&root)).await {
         Ok(Ok(())) => None,
@@ -2746,6 +2772,105 @@ mod tests {
             &node,
         );
         assert_eq!(shown.status, DomainStatus::Ready);
+    }
+
+    #[tokio::test]
+    async fn a_build_cut_short_does_not_replace_a_fuller_view() {
+        let repo = tempfile::tempdir().unwrap();
+        let g = graph();
+        let nodes = enriched(&g);
+        let mut inp = input(&g);
+        // As if the repository were too large for one prompt.
+        inp.candidates = MAX_PROMPT_NODES + 1;
+        // Two parts that each list enough nodes to be asked about.
+        let (small, main): (HashSet<NodeId>, HashSet<NodeId>) =
+            g.nodes().map(|n| n.id.clone()).partition(|id| {
+                id.as_str().starts_with("src_store") || id.as_str().starts_with("src_service")
+            });
+        let parts = Parts::new(
+            &g,
+            &nodes,
+            vec![
+                Part {
+                    name: "main".into(),
+                    nodes: main,
+                },
+                Part {
+                    name: "store and service".into(),
+                    nodes: small,
+                },
+            ],
+        );
+        assert_eq!(parts.inputs(&inp).len(), 2);
+        let mut fuller = kept_for(&g);
+        fuller.prompt_version = format!("{PROMPT_VERSION}{PARTIAL_SUFFIX}");
+        assert!(fuller.domains.len() > 1);
+        fuller.save(repo.path()).unwrap();
+
+        let one = json!({"domains": [{"key": "notes", "name": "Notes", "summary": "S.",
+                                      "entities": ["src_service_noteservice_s"]}], "flows": []});
+        let p = ScriptedProvider::new([
+            Err(AgentError::Timeout {
+                provider: "scripted",
+                after: Duration::from_secs(1),
+            }),
+            Ok(one),
+        ]);
+        let Ensured::Built(built) = ensure(
+            repo.path(),
+            &inp,
+            Some(&p),
+            &BuildOptions::default(),
+            Some(&parts),
+        )
+        .await
+        .unwrap() else {
+            panic!("the agent was asked");
+        };
+        assert_eq!(built.failed.len(), 1);
+        assert_eq!(built.kept, fuller, "the fuller view is returned");
+        assert_eq!(
+            Kept::read(&Kept::cache_path(repo.path())),
+            Some(fuller),
+            "and stays in the cache"
+        );
+    }
+
+    #[test]
+    fn a_minted_key_longer_than_an_agent_key_can_be_named_in_the_merge_call() {
+        let g = graph();
+        let inp = input(&g);
+        let long = "Customer account management and billing reconciliation";
+        let mut ids = Minter::default();
+        let domain = |id: String, entity: &str| Domain {
+            id: DomainId::from(id),
+            name: long.to_owned(),
+            summary: Summary {
+                text: "S.".into(),
+                source: SummarySource::Agent,
+            },
+            entities: vec![NodeId::from(entity)],
+        };
+        let domains = [
+            domain(ids.mint("domain", long), "src_service_noteservice_s"),
+            domain(ids.mint("domain", long), "src_store_store"),
+        ];
+        let second = key_of(&domains[1].id).to_owned();
+        assert!(second.chars().count() > MAX_KEY_CHARS, "{second}");
+        let step = prompt::merge_schema()
+            .pointer("/properties/flows/items/properties/steps/items/properties/domain")
+            .cloned()
+            .unwrap();
+        assert!(step.get("maxLength").is_none(), "{step}");
+
+        let answer = json!({"flows": [{"name": "Across", "steps": [
+            {"text": "One.", "domain": key_of(&domains[0].id),
+             "cites": ["src_service_noteservice_s_create"]},
+            {"text": "Two.", "domain": second, "cites": ["src_store_memorystore_save"]}
+        ]}]});
+        let v = validate_cross(&answer, &domains, &|id| inp.citeable(id), &mut ids);
+        assert_eq!(v.flows.len(), 1, "{:?}", v.dropped);
+        assert_eq!(v.flows[0].steps[1].within, domains[1].id);
     }
 
     #[test]
