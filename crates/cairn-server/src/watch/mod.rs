@@ -450,26 +450,33 @@ struct Worktrees {
     /// came from the registry, events were lost, or a worktree was still
     /// being added when it was read.
     stale: bool,
-    /// Canonical, each strictly inside the root: the worktrees listed, and
-    /// those listed before whose directory is gone, since the events of
-    /// `git worktree remove` can come after git has forgotten the worktree.
+    /// Canonical, each strictly inside the root: the worktrees listed whose
+    /// `.git` file names their entry. A listed directory with no such file
+    /// (none, or another repository's, as a submodule's) is no worktree to
+    /// graphify, which scans it.
     roots: Vec<PathBuf>,
+    /// Worktrees known before whose directory is gone, since the events of
+    /// `git worktree remove` can come after git has forgotten the worktree.
+    /// A directory made there anew is no worktree.
+    gone: Vec<PathBuf>,
 }
 
 impl Worktrees {
-    /// Reads `registry` again; `before` is the previous list.
+    /// Reads `registry` again; `before` holds the worktrees known until now.
     fn read(registry: &Path, root: &Path, before: Vec<PathBuf>) -> Self {
         let stamp = modified(registry);
-        let (mut roots, settled) = worktrees_in(registry, root);
+        let (roots, settled) = worktrees_in(registry, root);
+        let mut gone: Vec<PathBuf> = Vec::new();
         for r in before {
-            if !roots.contains(&r) && r.symlink_metadata().is_err() {
-                roots.push(r);
+            if !roots.contains(&r) && !gone.contains(&r) && r.symlink_metadata().is_err() {
+                gone.push(r);
             }
         }
         Self {
             stamp,
             stale: !settled,
             roots,
+            gone,
         }
     }
 }
@@ -530,21 +537,25 @@ impl Filter {
 
     /// Whether a change to `path` is one in a worktree of the repository:
     /// an edit in one, or a file gone from one, as when `git worktree remove`
-    /// deletes it. A listed directory that holds no `.git` file is no
-    /// worktree to graphify, which scans it, so an edit there counts. One
-    /// `stat` per call, and one more in a worktree; the worktrees are listed
-    /// again only when they changed.
+    /// deletes it, or from one that is gone. A directory made anew where a
+    /// worktree was is no worktree to graphify, which scans it, so an edit
+    /// or a deletion there counts. One `stat` per call, and one more in a
+    /// worktree; the worktrees are listed again only when they changed.
     fn in_worktree(&self, path: &Path) -> bool {
         let stamp = modified(&self.registry);
         let mut known = self.worktrees.lock().unwrap_or_else(|e| e.into_inner());
         if known.stale || known.stamp != stamp {
-            let before = std::mem::take(&mut known.roots);
+            let mut before = std::mem::take(&mut known.roots);
+            before.append(&mut known.gone);
             *known = Worktrees::read(&self.registry, &self.root, before);
         }
-        let Some(wt) = known.roots.iter().find(|r| path.starts_with(r)) else {
-            return false;
-        };
-        wt.join(".git").is_file() || path.symlink_metadata().is_err()
+        if let Some(wt) = known.roots.iter().find(|r| path.starts_with(r)) {
+            return wt.join(".git").is_file() || path.symlink_metadata().is_err();
+        }
+        known
+            .gone
+            .iter()
+            .any(|r| path.starts_with(r) && r.symlink_metadata().is_err())
     }
 
     /// Makes the next call list the worktrees again.
@@ -564,8 +575,22 @@ fn modified(path: &Path) -> Option<SystemTime> {
 /// and that lie strictly inside `root`, and whether that list is settled:
 /// an entry with no `gitdir` file yet is a `git worktree add` under way.
 /// Each entry's `gitdir` file names the worktree's `.git`, as an absolute
-/// path or one relative to the entry.
+/// path or one relative to the entry, and that `.git` file names the entry
+/// back; a directory whose `.git` does not is scanned by graphify.
 fn worktrees_in(registry: &Path, root: &Path) -> (Vec<PathBuf>, bool) {
+    // graphify skips a worktree only when the repository's git directory,
+    // resolved, is a `.git` inside the scanned directory. Through a `.git`
+    // that links to one elsewhere, it scans the worktrees.
+    let inside = registry
+        .parent()
+        .and_then(|g| g.canonicalize().ok())
+        .is_some_and(|g| {
+            g.file_name().is_some_and(|n| n == ".git")
+                && g.parent().is_some_and(|p| p.starts_with(root))
+        });
+    if !inside {
+        return (Vec::new(), true);
+    }
     let Ok(entries) = std::fs::read_dir(registry) else {
         return (Vec::new(), true);
     };
@@ -575,20 +600,80 @@ fn worktrees_in(registry: &Path, root: &Path) -> (Vec<PathBuf>, bool) {
         if !e.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
-        let Ok(dot_git) = std::fs::read_to_string(e.path().join("gitdir")) else {
-            settled = false;
-            continue;
+        let entry = e.path();
+        let file = entry.join("gitdir");
+        let dot_git = match small_file(&file) {
+            Some(text) if !text.trim().is_empty() => text,
+            // Not written yet, or being written. One that is no regular file
+            // never will be.
+            read => {
+                if read.is_some() || file.symlink_metadata().is_err() {
+                    settled = false;
+                }
+                continue;
+            }
         };
-        let dot_git = e.path().join(dot_git.trim());
+        let dot_git = dot_git.trim();
+        if is_remote(dot_git) {
+            continue;
+        }
+        let dot_git = entry.join(dot_git);
         // A worktree whose directory is gone has nothing in it to skip.
         if let Some(Ok(wt)) = dot_git.parent().map(Path::canonicalize)
             && wt.starts_with(root)
             && wt != root
+            && names_entry(&wt, &entry)
         {
             roots.push(wt);
         }
     }
     (roots, settled)
+}
+
+/// Whether the `.git` file of `wt` names `entry` as its git directory, as
+/// the one `git worktree add` writes does. A submodule's names another.
+fn names_entry(wt: &Path, entry: &Path) -> bool {
+    let Some(text) = small_file(&wt.join(".git")) else {
+        return false;
+    };
+    let Some(gitdir) = text.trim().strip_prefix("gitdir:").map(str::trim) else {
+        return false;
+    };
+    if gitdir.is_empty() || is_remote(gitdir) {
+        return false;
+    }
+    match (wt.join(gitdir).canonicalize(), entry.canonicalize()) {
+        (Ok(named), Ok(entry)) => named == entry,
+        _ => false,
+    }
+}
+
+/// Whether a path read from a git file is on another host (`\\host\share`,
+/// `//host/share`) or an NT object path (`\??\`). Reaching one makes Windows
+/// sign in to the host it names (graphify refuses them for the same reason),
+/// so it is never resolved: it names no worktree inside the repository.
+fn is_remote(path: &str) -> bool {
+    let path = path.replace('/', "\\");
+    path.starts_with("\\\\") || path.starts_with("\\??\\")
+}
+
+/// The text of a small regular file, or `None`. A link, a FIFO or a device
+/// (a `gitdir` or `.git` in a repository unpacked from an archive could be
+/// one) is not read, and neither is more than any path takes.
+fn small_file(path: &Path) -> Option<String> {
+    use std::io::Read;
+    const MAX: u64 = 64 * 1024;
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
 }
 
 #[cfg(test)]
@@ -635,10 +720,15 @@ mod tests {
         // worktree (removed by hand, then made again): graphify scans it.
         add_worktree(&root, "old", &root.join("old"), None);
         std::fs::remove_file(root.join("old/.git")).unwrap();
+        // Another such entry, where a submodule now is: its `.git` names
+        // another git directory, and graphify scans it.
+        add_worktree(&root, "sub", &root.join("sub"), None);
+        std::fs::write(root.join("sub/.git"), "gitdir: ../.git/modules/sub\n").unwrap();
         for f in [
             ".claude/worktrees/feat/src/lib.rs",
             "wt/rel/src/lib.rs",
             "old/a.rs",
+            "sub/a.rs",
         ] {
             touch(&root, f);
         }
@@ -660,10 +750,17 @@ mod tests {
             "wt/other/a.rs",
             "wt/a.rs",
             "old/a.rs",
+            "sub/a.rs",
             "src/worktrees/a.rs",
         ] {
             assert_eq!(f.relative(&root.join(kept)).as_deref(), Some(kept));
         }
+        // graphify scans that directory, so a file gone from it counts too.
+        std::fs::remove_file(root.join("old/a.rs")).unwrap();
+        assert_eq!(
+            f.relative(&root.join("old/a.rs")).as_deref(),
+            Some("old/a.rs")
+        );
 
         // A worktree added while the watcher runs is skipped from its first
         // edit, even with no event from the registry.
@@ -709,6 +806,12 @@ mod tests {
             f.relative(&root.join("feat/b.rs")).as_deref(),
             Some("feat/b.rs")
         );
+        // ...and neither is a file gone from it.
+        std::fs::remove_file(root.join("feat/b.rs")).unwrap();
+        assert_eq!(
+            f.relative(&root.join("feat/b.rs")).as_deref(),
+            Some("feat/b.rs")
+        );
 
         // `git worktree remove` deletes the worktree, then forgets it; the
         // events of the deletion can come after.
@@ -717,6 +820,57 @@ mod tests {
         assert_eq!(f.relative(&registry.join("feat")), None);
         assert_eq!(f.relative(&root.join("moved/a.rs")), None);
         assert_eq!(f.relative(&root.join("moved")), None);
+    }
+
+    #[test]
+    fn a_gitdir_on_another_host_is_never_resolved() {
+        for remote in [
+            r"\\host\share\wt\.git",
+            "//host/share/wt/.git",
+            r"\\?\UNC\host\share\wt\.git",
+            r"\??\UNC\host\share\wt\.git",
+        ] {
+            assert!(is_remote(remote), "{remote}");
+        }
+        for local in [
+            "/home/a/repo/wt/.git",
+            "C:/repo/wt/.git",
+            "../../../wt/.git",
+        ] {
+            assert!(!is_remote(local), "{local}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gitdir_that_is_no_regular_file_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let entry = root.join(".git/worktrees/zero");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", entry.join("gitdir")).unwrap();
+        let (roots, settled) = worktrees_in(&root.join(".git/worktrees"), &root);
+        assert!(roots.is_empty());
+        assert!(settled);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worktrees_of_a_git_directory_elsewhere_are_scanned() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let git = elsewhere.path().canonicalize().unwrap().join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        std::os::unix::fs::symlink(&git, root.join(".git")).unwrap();
+        // The entry is written through the link, as git does.
+        add_worktree(&root, "feat", &root.join("wt/feat"), None);
+        touch(&root, "wt/feat/a.rs");
+        let f = Filter::new(&root, &root.join("graphify-out"));
+        assert_eq!(
+            f.relative(&root.join("wt/feat/a.rs")).as_deref(),
+            Some("wt/feat/a.rs")
+        );
     }
 
     #[test]
