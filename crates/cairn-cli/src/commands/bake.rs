@@ -10,7 +10,9 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use cairn_agent::{Choice, Provider, Task};
 use cairn_graph::engine::Engine;
-use cairn_narrate::domain::{self, BuildOptions, DomainError, DomainInput, Kept};
+use cairn_narrate::domain::{
+    self, BuildOptions, Built, DomainError, DomainInput, Ensured, Kept, Part, Parts,
+};
 use cairn_narrate::narration::{
     Content, Context as NarrateContext, FallbackReason, Lookup, Narrator, NarratorOptions,
     ReaderLevel, RepoFiles, SlotInput,
@@ -315,12 +317,10 @@ pub async fn bake(
     let readme = ["README.md", "README"]
         .iter()
         .find_map(|f| std::fs::read_to_string(repo.join(f)).ok());
-    let input = DomainInput::build(
-        snapshot.graph(),
-        &|id: &cairn_core::NodeId| snapshot.node(id).cloned(),
-        &name,
-        readme.as_deref(),
-    );
+    let enriched = |id: &cairn_core::NodeId| snapshot.node(id).cloned();
+    let input = DomainInput::build(snapshot.graph(), &enriched, &name, readme.as_deref());
+    // A repository too large for one prompt is asked about area by area.
+    let parts = Parts::new(snapshot.graph(), &enriched, area_parts(snapshot));
     let options = BuildOptions {
         repos: analysed.clone(),
         model: choice.model,
@@ -334,14 +334,22 @@ pub async fn bake(
             k.graph_hash != input.graph_hash || k.prompt_version != domain::PROMPT_VERSION
         })
     {
+        let calls = match parts.inputs(&input).len() {
+            0 => "once".to_owned(),
+            n => format!("about {n} areas one by one, then once for the flows across them"),
+        };
         println!(
-            "domain view: asking {}, which can take up to {} s ([agent] domain_timeout_secs)",
+            "domain view: asking {} {calls}; each call can take up to {} s ([agent] domain_timeout_secs)",
             p.id(),
             domain_timeout.as_secs()
         );
     }
-    let (domains, domain_note) = match domain::ensure(repo, &input, provider, &options).await {
+    let ensured = domain::ensure(repo, &input, provider, &options, Some(&parts)).await;
+    let (domains, domain_note) = match ensured {
         Ok(ensured) => {
+            if let Ensured::Built(b) = &ensured {
+                println!("{}", built_line(b));
+            }
             let kept = ensured.kept();
             let json = serde_json::to_string(kept).unwrap_or_default();
             // This directory and, in a system, every member's.
@@ -364,14 +372,13 @@ pub async fn bake(
         ),
         Err(e) => (false, Some(e.to_string())),
     };
-    // A view from an earlier bake for another graph or prompt describes code
-    // that is gone: remove it. One for this graph stays, whatever went wrong.
+    // A view from an earlier bake for another graph describes code that is
+    // gone: remove it. One for this graph stays, whatever went wrong, also one
+    // an older prompt or a partial build wrote: `serve` shows it as ready.
     let old = dir.join("domains.json");
     if !domains
         && old.exists()
-        && Kept::read(&old).is_none_or(|k| {
-            k.graph_hash != input.graph_hash || k.prompt_version != domain::PROMPT_VERSION
-        })
+        && Kept::read(&old).is_none_or(|k| k.graph_hash != input.graph_hash)
         && let Err(e) = std::fs::remove_file(&old)
     {
         eprintln!("warning: cannot remove the outdated {}: {e}", old.display());
@@ -384,6 +391,54 @@ pub async fn bake(
         domains,
         domain_note,
     })
+}
+
+/// Each area of `snapshot` as a part of a domain build in parts.
+fn area_parts(snapshot: &Snapshot) -> Vec<Part> {
+    let areas = snapshot.areas();
+    let mut by_area: std::collections::HashMap<&cairn_core::AreaId, HashSet<cairn_core::NodeId>> =
+        std::collections::HashMap::new();
+    for node in snapshot.graph().nodes() {
+        if let Some(area) = areas.area_of(&node.id) {
+            by_area.entry(&area.id).or_default().insert(node.id.clone());
+        }
+    }
+    areas
+        .areas
+        .iter()
+        .filter_map(|a| {
+            by_area.remove(&a.id).map(|nodes| Part {
+                name: a.name.clone(),
+                nodes,
+            })
+        })
+        .collect()
+}
+
+/// What a domain build kept and dropped, on one line, and the parts that
+/// gave nothing on lines of their own.
+fn built_line(b: &Built) -> String {
+    let steps: usize = b.kept.flows.iter().map(|f| f.steps.len()).sum();
+    let mut line = format!(
+        "domain view: {} domains, {} flows, {} steps kept",
+        b.kept.domains.len(),
+        b.kept.flows.len(),
+        steps
+    );
+    if b.parts > 0 {
+        line.push_str(&format!(" from {} areas", b.parts));
+    }
+    if !b.dropped.is_empty() || !b.unknown.is_empty() {
+        line.push_str(&format!(
+            "; {} claims dropped, {} cited ids not in the graph",
+            b.dropped.len(),
+            b.unknown.len()
+        ));
+    }
+    for f in &b.failed {
+        line.push_str(&format!("\ndomain view: no answer for {f}"));
+    }
+    line
 }
 
 /// Fills the cache of `repo` from its bundle, if it has one. Called by `serve`.
@@ -606,6 +661,51 @@ mod tests {
         assert_eq!(baked.narrations, 1);
         assert!(!baked.domains, "{baked:?}");
         assert!(!baked.dir.join("domains.json").exists());
+    }
+
+    #[tokio::test]
+    async fn a_view_for_this_graph_from_an_older_prompt_stays_in_the_bundle() {
+        let (a, snap) = checkout();
+        let old = Kept {
+            format: KEPT_FORMAT,
+            graph_hash: graph_hash(snap.graph()),
+            prompt_version: "domains-1".into(),
+            provider: "scripted".into(),
+            domains: vec![],
+            flows: vec![],
+        };
+        old.export_to(&bundle_dir(a.path())).unwrap();
+        let file = bundle_dir(a.path()).join("domains.json");
+        // No agent to build it again: the view `serve` shows is kept.
+        let baked = bake(
+            a.path(),
+            &snap,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        assert!(!baked.domains);
+        assert_eq!(Kept::read(&file), Some(old.clone()));
+
+        // One for another graph is removed.
+        Kept {
+            graph_hash: "other".into(),
+            ..old
+        }
+        .export_to(&bundle_dir(a.path()))
+        .unwrap();
+        bake(
+            a.path(),
+            &snap,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        assert!(!file.exists());
     }
 
     #[test]
