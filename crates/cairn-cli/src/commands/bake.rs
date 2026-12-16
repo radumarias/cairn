@@ -372,14 +372,13 @@ pub async fn bake(
         ),
         Err(e) => (false, Some(e.to_string())),
     };
-    // A view from an earlier bake for another graph or prompt describes code
-    // that is gone: remove it. One for this graph stays, whatever went wrong.
+    // A view from an earlier bake for another graph describes code that is
+    // gone: remove it. One for this graph stays, whatever went wrong, also one
+    // an older prompt or a partial build wrote: `serve` shows it as ready.
     let old = dir.join("domains.json");
     if !domains
         && old.exists()
-        && Kept::read(&old).is_none_or(|k| {
-            k.graph_hash != input.graph_hash || k.prompt_version != domain::PROMPT_VERSION
-        })
+        && Kept::read(&old).is_none_or(|k| k.graph_hash != input.graph_hash)
         && let Err(e) = std::fs::remove_file(&old)
     {
         eprintln!("warning: cannot remove the outdated {}: {e}", old.display());
@@ -662,6 +661,51 @@ mod tests {
         assert_eq!(baked.narrations, 1);
         assert!(!baked.domains, "{baked:?}");
         assert!(!baked.dir.join("domains.json").exists());
+    }
+
+    #[tokio::test]
+    async fn a_view_for_this_graph_from_an_older_prompt_stays_in_the_bundle() {
+        let (a, snap) = checkout();
+        let old = Kept {
+            format: KEPT_FORMAT,
+            graph_hash: graph_hash(snap.graph()),
+            prompt_version: "domains-1".into(),
+            provider: "scripted".into(),
+            domains: vec![],
+            flows: vec![],
+        };
+        old.export_to(&bundle_dir(a.path())).unwrap();
+        let file = bundle_dir(a.path()).join("domains.json");
+        // No agent to build it again: the view `serve` shows is kept.
+        let baked = bake(
+            a.path(),
+            &snap,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        assert!(!baked.domains);
+        assert_eq!(Kept::read(&file), Some(old.clone()));
+
+        // One for another graph is removed.
+        Kept {
+            graph_hash: "other".into(),
+            ..old
+        }
+        .export_to(&bundle_dir(a.path()))
+        .unwrap();
+        bake(
+            a.path(),
+            &snap,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        assert!(!file.exists());
     }
 
     #[test]

@@ -54,6 +54,12 @@ use crate::narration::input::EnrichedNodes;
 /// built again by [`ensure`].
 pub const PROMPT_VERSION: &str = "domains-2";
 
+/// Added to [`PROMPT_VERSION`] in a view built in parts that lacks the answer
+/// of a part or of the merge call because the agent failed (a timeout, a
+/// usage limit): it is shown like any view for its graph, but [`ensure`]
+/// builds it again instead of keeping it as current.
+pub const PARTIAL_SUFFIX: &str = "+partial";
+
 /// Most domains kept from one answer.
 pub const MAX_DOMAINS: usize = 12;
 /// Most flows kept from one answer.
@@ -1345,7 +1351,9 @@ impl Ensured {
 ///
 /// `repo` is always among the directories the agent must not run in, beside
 /// any in `options.repos`. With `parts`, a repository too large for one
-/// prompt is asked about part by part ([`build_in_parts`]).
+/// prompt is asked about part by part ([`build_in_parts`]); a view that
+/// lacks a part the agent failed on is saved, but marked with
+/// [`PARTIAL_SUFFIX`], so the next call builds it again.
 pub async fn ensure(
     repo: &Path,
     input: &DomainInput,
@@ -1424,9 +1432,12 @@ impl<'a> Parts<'a> {
         }
     }
 
-    /// The inputs to ask about one by one for `whole`, largest first: none
-    /// when the whole fits in one prompt, or when fewer than two parts list
-    /// [`MIN_PART_NODES`] nodes. At most [`MAX_PARTS`]. Worked out once.
+    /// The inputs to ask about one by one for `whole`, largest first: the
+    /// largest parts that list [`MIN_PART_NODES`] nodes each on their own,
+    /// and the parts left over (too small, or past the cap) together in one
+    /// last input, so no code is left out. At most [`MAX_PARTS`]; none when
+    /// the whole fits in one prompt, or when that gives fewer than two
+    /// inputs. Worked out once.
     pub fn inputs(&self, whole: &DomainInput) -> &[DomainInput] {
         self.inputs.get_or_init(|| {
             if whole.candidates <= MAX_PROMPT_NODES {
@@ -1442,11 +1453,24 @@ impl<'a> Parts<'a> {
                     .then_with(|| a.name.cmp(&b.name))
             });
             let mut inputs: Vec<DomainInput> = Vec::new();
+            let mut rest: Vec<&Part> = Vec::new();
             for p in order {
-                if inputs.len() >= MAX_PARTS {
-                    break;
+                // The last input is kept for the parts left over.
+                if inputs.len() + 1 < MAX_PARTS {
+                    let input = DomainInput::part(whole, self.graph, self.nodes, &p.name, &p.nodes);
+                    if input.candidates >= MIN_PART_NODES {
+                        inputs.push(input);
+                        continue;
+                    }
                 }
-                let input = DomainInput::part(whole, self.graph, self.nodes, &p.name, &p.nodes);
+                rest.push(p);
+            }
+            if !rest.is_empty() {
+                let names: Vec<&str> = rest.iter().map(|p| p.name.as_str()).collect();
+                let nodes: HashSet<NodeId> =
+                    rest.iter().flat_map(|p| p.nodes.iter().cloned()).collect();
+                let input =
+                    DomainInput::part(whole, self.graph, self.nodes, &names.join(", "), &nodes);
                 if input.candidates >= MIN_PART_NODES {
                     inputs.push(input);
                 }
@@ -1497,7 +1521,24 @@ impl MergeInput {
                 ))
             })
             .collect();
-        let mut listed: Vec<&NodeId> = owner.keys().copied().collect();
+        // As in any prompt, at most MAX_PROMPT_NODES nodes, the most connected,
+        // and past the cap of edges, those between the most connected nodes,
+        // not the first ones in id order.
+        let mut by_degree: Vec<&NodeId> = owner.keys().copied().collect();
+        by_degree.sort_by(|a, b| {
+            whole
+                .degree
+                .get(*b)
+                .cmp(&whole.degree.get(*a))
+                .then_with(|| a.cmp(b))
+        });
+        by_degree.truncate(MAX_PROMPT_NODES);
+        let rank: HashMap<&NodeId, usize> = by_degree
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (*id, i))
+            .collect();
+        let mut listed = by_degree;
         listed.sort();
         let node_lines = listed
             .iter()
@@ -1511,11 +1552,8 @@ impl MergeInput {
             .collect();
         let edges = edge_lines(
             parts.graph,
-            |s, t| match (owner.get(s), owner.get(t)) {
-                (Some(a), Some(b)) => a != b,
-                _ => false,
-            },
-            |_, _| 0,
+            |s, t| rank.contains_key(s) && rank.contains_key(t) && owner.get(s) != owner.get(t),
+            |s, t| rank[s].max(rank[t]),
         );
         MergeInput {
             repo: whole.repo.clone(),
@@ -1566,12 +1604,21 @@ fn validate_cross(
     v
 }
 
+/// Whether an agent that failed with `e` may answer the same prompt another
+/// time: not when the prompt is larger than it takes.
+fn may_answer_later(e: &AgentError) -> bool {
+    !matches!(e, AgentError::InputTooLarge { .. })
+}
+
 /// Asks `provider` about each of `inputs` (parts of `whole`, see
-/// [`Parts::inputs`]) one at a time, keeps every domain and flow that
-/// survives validation, then asks once more for the flows that cross the
-/// domains found. A part that fails is skipped and named in
-/// [`Built::failed`]; at a usage limit the remaining parts are not asked.
-/// Fails only when no part gave a domain. Nothing is saved.
+/// [`Parts::inputs`]) one at a time, keeps of each part the domains and
+/// flows that survive validation, up to an even share of the view, then asks
+/// once more for the flows that cross the domains found. A part that fails
+/// is skipped and named in [`Built::failed`]; at a usage limit neither the
+/// remaining parts nor the merge call are asked. When the agent failed on a
+/// part or on the merge call, the view's prompt version carries
+/// [`PARTIAL_SUFFIX`], so it is built again next time. Fails only when no
+/// part gave a domain. Nothing is saved.
 pub async fn build_in_parts(
     provider: &dyn Provider,
     whole: &DomainInput,
@@ -1583,15 +1630,24 @@ pub async fn build_in_parts(
     let (mut domains, mut flows) = (Vec::new(), Vec::new());
     let (mut dropped, mut unknown, mut failed) = (Vec::new(), Vec::new(), Vec::new());
     let mut first_error = None;
+    let (mut partial, mut limited) = (false, false);
+    // Each part gets an even share of the view, so the first parts cannot
+    // crowd out the others, and room is left for the flows across parts.
+    let asked = inputs.len().max(1);
+    let domain_share = (MAX_VIEW_DOMAINS / asked).max(1);
+    let flow_share = ((MAX_VIEW_FLOWS - MAX_CROSS_FLOWS) / asked).max(1);
     for input in inputs {
         let name = input.part.clone().unwrap_or_default();
         let built = match build(provider, input, options).await {
             Ok(b) => b,
             Err(e) => {
-                let limit = matches!(e, DomainError::Agent(AgentError::LimitReached { .. }));
+                limited = matches!(e, DomainError::Agent(AgentError::LimitReached { .. }));
+                // The agent may answer next time; an answer that cited nothing,
+                // or a prompt it cannot take, would most likely fail again.
+                partial |= matches!(&e, DomainError::Agent(a) if may_answer_later(a));
                 failed.push(format!("{name}: {e}"));
                 first_error.get_or_insert(e);
-                if limit {
+                if limited {
                     break;
                 }
                 continue;
@@ -1600,7 +1656,7 @@ pub async fn build_in_parts(
         // Ids are minted again across all parts, so two parts may both name
         // a domain Storage.
         let mut renamed: HashMap<DomainId, DomainId> = HashMap::new();
-        for mut d in built.kept.domains {
+        for mut d in built.kept.domains.into_iter().take(domain_share) {
             if domains.len() >= MAX_VIEW_DOMAINS {
                 break;
             }
@@ -1609,8 +1665,9 @@ pub async fn build_in_parts(
             d.id = id;
             domains.push(d);
         }
+        let mut kept_flows = 0;
         for mut f in built.kept.flows {
-            if flows.len() >= MAX_VIEW_FLOWS {
+            if flows.len() >= MAX_VIEW_FLOWS || kept_flows >= flow_share {
                 break;
             }
             f.steps.retain_mut(|s| match renamed.get(&s.within) {
@@ -1623,6 +1680,7 @@ pub async fn build_in_parts(
             if !f.steps.is_empty() {
                 f.id = FlowId::from(ids.mint("flow", &f.name));
                 flows.push(f);
+                kept_flows += 1;
             }
         }
         dropped.extend(built.dropped);
@@ -1633,7 +1691,7 @@ pub async fn build_in_parts(
             provider: provider.id().to_owned(),
         }));
     }
-    if domains.len() >= 2 && flows.len() < MAX_VIEW_FLOWS {
+    if !limited && domains.len() >= 2 && flows.len() < MAX_VIEW_FLOWS {
         let merge = MergeInput::build(whole, parts, &domains);
         let req = request(
             prompt::merge_user_prompt(&merge),
@@ -1649,16 +1707,24 @@ pub async fn build_in_parts(
                 dropped.extend(v.dropped);
                 unknown.extend(v.unknown);
             }
-            Err(e) => failed.push(format!("flows across parts: {e}")),
+            Err(e) => {
+                partial |= may_answer_later(&e);
+                failed.push(format!("flows across parts: {e}"));
+            }
         }
     }
     let mut seen = HashSet::new();
     unknown.retain(|id: &NodeId| seen.insert(id.clone()));
+    let prompt_version = if partial {
+        format!("{PROMPT_VERSION}{PARTIAL_SUFFIX}")
+    } else {
+        PROMPT_VERSION.to_owned()
+    };
     Ok(Built {
         kept: Kept {
             format: KEPT_FORMAT,
             graph_hash: whole.graph_hash.clone(),
-            prompt_version: PROMPT_VERSION.to_owned(),
+            prompt_version,
             provider: provider.id().to_owned(),
             domains,
             flows,
@@ -2120,6 +2186,7 @@ mod tests {
         );
         assert_eq!(built.parts, 2);
         assert!(built.failed.is_empty());
+        assert_eq!(built.kept.prompt_version, PROMPT_VERSION, "nothing failed");
         let reqs = p.requests();
         assert_eq!(reqs.len(), 3);
         assert_eq!(
@@ -2167,6 +2234,11 @@ mod tests {
         );
         // One domain: no merge call.
         assert_eq!(p.requests().len(), 2);
+        // The part the agent failed on is asked again next time.
+        assert_eq!(
+            built.kept.prompt_version,
+            format!("{PROMPT_VERSION}{PARTIAL_SUFFIX}")
+        );
 
         let p = ScriptedProvider::new([Err(AgentError::LimitReached {
             provider: "scripted",
@@ -2180,6 +2252,251 @@ mod tests {
             "{e}"
         );
         assert_eq!(p.requests().len(), 1, "no part is asked after the limit");
+
+        // A limit after a part that gave two domains: no merge call either.
+        let two = json!({"domains": [
+            {"key": "notes", "name": "Notes", "summary": "S.", "entities": ["src_service_noteservice_s"]},
+            {"key": "storage", "name": "Storage", "summary": "S.", "entities": ["src_store_store"]}
+        ], "flows": []});
+        let p = ScriptedProvider::new([
+            Ok(two),
+            Err(AgentError::LimitReached {
+                provider: "scripted",
+                message: "resets at 5pm".into(),
+            }),
+        ]);
+        let built = build_in_parts(&p, &inp, &inputs, &parts, &BuildOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(built.kept.domains.len(), 2);
+        assert_eq!(
+            p.requests().len(),
+            2,
+            "the merge call is not made at the limit"
+        );
+        assert!(built.kept.prompt_version.ends_with(PARTIAL_SUFFIX));
+    }
+
+    #[tokio::test]
+    async fn a_part_that_cites_nothing_leaves_the_view_complete() {
+        let g = graph();
+        let nodes = enriched(&g);
+        let inp = input(&g);
+        let parts = two_parts(&g, &nodes);
+        let inputs: Vec<DomainInput> = parts
+            .parts
+            .iter()
+            .map(|p| DomainInput::part(&inp, &g, &nodes, &p.name, &p.nodes))
+            .collect();
+        let rest = json!({"domains": [{"key": "notes", "name": "Notes", "summary": "S.",
+                                       "entities": ["src_service_noteservice_s"]}], "flows": []});
+        let p = ScriptedProvider::new([Ok(json!({"domains": [], "flows": []})), Ok(rest)]);
+        let built = build_in_parts(&p, &inp, &inputs, &parts, &BuildOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(built.failed.len(), 1);
+        assert_eq!(built.kept.prompt_version, PROMPT_VERSION);
+    }
+
+    #[tokio::test]
+    async fn every_part_gets_a_share_of_the_view() {
+        let g = graph();
+        let nodes = enriched(&g);
+        let inp = input(&g);
+        let parts = two_parts(&g, &nodes);
+        let one = DomainInput::part(&inp, &g, &nodes, "src", &parts.parts[1].nodes);
+        let inputs: Vec<DomainInput> = (0..MAX_PARTS).map(|_| one.clone()).collect();
+        // Every part names more domains and flows than its share.
+        let answer = |part: usize| {
+            let domains: Vec<Value> = (0..MAX_DOMAINS)
+                .map(|d| {
+                    json!({"key": format!("d{d}"), "name": format!("Part {part} domain {d}"),
+                           "summary": "S.", "entities": ["src_service_noteservice_s"]})
+                })
+                .collect();
+            let flows: Vec<Value> = (0..MAX_FLOWS)
+                .map(|f| {
+                    json!({"name": format!("Part {part} flow {f}"), "steps": [
+                        {"text": "It runs.", "domain": "d0", "cites": ["src_service_noteservice_s_create"]}
+                    ]})
+                })
+                .collect();
+            Ok(json!({"domains": domains, "flows": flows}))
+        };
+        let mut replies: Vec<cairn_agent::Reply> = (0..MAX_PARTS).map(answer).collect();
+        replies.push(Ok(json!({"flows": [{"name": "Across", "steps": [
+            {"text": "One.", "domain": "part-0-domain-0", "cites": ["src_service_noteservice_s_create"]},
+            {"text": "Two.", "domain": "part-11-domain-0", "cites": ["src_store_memorystore_save"]}
+        ]}]})));
+        let p = ScriptedProvider::new(replies);
+        let built = build_in_parts(&p, &inp, &inputs, &parts, &BuildOptions::default())
+            .await
+            .unwrap();
+        let last = format!("Part {} domain 0", MAX_PARTS - 1);
+        assert!(
+            built.kept.domains.iter().any(|d| d.name == last),
+            "the last part is in the view"
+        );
+        assert!(built.kept.domains.len() <= MAX_VIEW_DOMAINS);
+        assert!(
+            built.kept.flows.iter().any(|f| f.name == "Across"),
+            "room is left for the flows across parts"
+        );
+        assert!(built.kept.flows.len() <= MAX_VIEW_FLOWS);
+        assert_eq!(p.requests().len(), MAX_PARTS + 1);
+    }
+
+    #[test]
+    fn the_parts_left_over_are_asked_about_together() {
+        let g = graph();
+        let nodes = enriched(&g);
+        let mut inp = input(&g);
+        // As if the repository were too large for one prompt.
+        inp.candidates = MAX_PROMPT_NODES + 1;
+        // One part large enough on its own, and one per node of the store
+        // and the service, each too small.
+        let small = |id: &NodeId| {
+            id.as_str().starts_with("src_store") || id.as_str().starts_with("src_service")
+        };
+        let mut list = vec![Part {
+            name: "main".into(),
+            nodes: g
+                .nodes()
+                .map(|n| n.id.clone())
+                .filter(|id| !small(id))
+                .collect(),
+        }];
+        list.extend(g.nodes().filter(|n| small(&n.id)).map(|n| Part {
+            name: n.id.to_string(),
+            nodes: HashSet::from([n.id.clone()]),
+        }));
+        let parts = Parts::new(&g, &nodes, list);
+        let main = DomainInput::part(&inp, &g, &nodes, "main", &parts.parts[0].nodes);
+        assert!(main.candidates >= MIN_PART_NODES);
+        let together: HashSet<NodeId> = g.nodes().map(|n| n.id.clone()).filter(small).collect();
+        let rest = DomainInput::part(&inp, &g, &nodes, "rest", &together);
+        assert!(rest.candidates >= MIN_PART_NODES, "{}", rest.candidates);
+
+        let inputs = parts.inputs(&inp);
+        assert_eq!(inputs.len(), 2, "{inputs:?}");
+        let left = inputs
+            .iter()
+            .find(|i| i.part.as_deref() != Some("main"))
+            .unwrap();
+        assert!(left.nodes.iter().any(|l| l.starts_with("src_store")));
+        assert!(left.nodes.iter().any(|l| l.starts_with("src_service")));
+        assert_eq!(left.nodes, rest.nodes);
+    }
+
+    #[test]
+    fn the_merge_call_keeps_the_edges_of_the_most_connected_nodes() {
+        // Two domains joined by 900 edges from nodes early in id order, and a
+        // hub late in id order joined to all of them.
+        let node = |id: &str| {
+            json!({"id": id, "label": id, "file_type": "code",
+                                     "source_file": "src/x.rs", "source_location": "L1"})
+        };
+        let edge = |s: &str, t: &str| json!({"source": s, "target": t, "relation": "calls"});
+        let early: Vec<String> = (0..30).map(|i| format!("e{i:02}")).collect();
+        let mid: Vec<String> = (0..30).map(|i| format!("m{i:02}")).collect();
+        let mut nodes = vec![node("zhub")];
+        let mut links = Vec::new();
+        for e in &early {
+            nodes.push(node(e));
+            links.push(edge("zhub", e));
+            for m in &mid {
+                links.push(edge(e, m));
+            }
+        }
+        for m in &mid {
+            nodes.push(node(m));
+            links.push(edge("zhub", m));
+        }
+        let raw = json!({"directed": true, "multigraph": false, "graph": {"schema_version": 1},
+                         "nodes": nodes, "links": links});
+        let g = parse_graph(raw.to_string().as_bytes()).unwrap();
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, Vec::new());
+        let domain = |id: &str, entities: &[String]| Domain {
+            id: DomainId::from(id),
+            name: id.to_owned(),
+            summary: Summary {
+                text: "S.".into(),
+                source: SummarySource::Agent,
+            },
+            entities: entities.iter().map(|e| NodeId::from(e.as_str())).collect(),
+        };
+        let domains = [
+            domain("domain:early", &early),
+            domain("domain:mid", &mid),
+            domain("domain:hub", &["zhub".to_owned()]),
+        ];
+        let merge = MergeInput::build(&whole, &parts, &domains);
+        assert_eq!(merge.edges.len(), MAX_PROMPT_EDGES);
+        assert!(
+            merge.edges.iter().any(|l| l.starts_with("zhub -> ")),
+            "the hub keeps its edges"
+        );
+
+        // More nodes than a prompt lists: the most connected are kept.
+        let many: Vec<String> = (0..MAX_PROMPT_NODES + 20)
+            .map(|i| format!("n{i:03}"))
+            .collect();
+        let mut nodes = vec![node("hub")];
+        let mut links = Vec::new();
+        for n in &many {
+            nodes.push(node(n));
+        }
+        for n in &many[..10] {
+            links.push(edge("hub", n));
+        }
+        let raw = json!({"directed": true, "multigraph": false, "graph": {"schema_version": 1},
+                         "nodes": nodes, "links": links});
+        let g = parse_graph(raw.to_string().as_bytes()).unwrap();
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, Vec::new());
+        let domains = [
+            domain("domain:many", &many),
+            domain("domain:hub", &["hub".to_owned()]),
+        ];
+        let merge = MergeInput::build(&whole, &parts, &domains);
+        assert_eq!(merge.nodes.len(), MAX_PROMPT_NODES);
+        assert!(merge.nodes.iter().any(|l| l.starts_with("hub | ")));
+        assert_eq!(merge.edges.len(), 10, "{:?}", merge.edges);
+    }
+
+    #[tokio::test]
+    async fn a_merge_prompt_the_agent_cannot_take_leaves_the_view_complete() {
+        let g = graph();
+        let nodes = enriched(&g);
+        let inp = input(&g);
+        let parts = two_parts(&g, &nodes);
+        let inputs: Vec<DomainInput> = parts
+            .parts
+            .iter()
+            .map(|p| DomainInput::part(&inp, &g, &nodes, &p.name, &p.nodes))
+            .collect();
+        let one = |key: &str, entity: &str| {
+            Ok(
+                json!({"domains": [{"key": key, "name": key, "summary": "S.",
+                                   "entities": [entity]}], "flows": []}),
+            )
+        };
+        let p = ScriptedProvider::new([
+            one("storage", "src_store_store"),
+            one("notes", "src_service_noteservice_s"),
+            Err(AgentError::InputTooLarge {
+                provider: "scripted",
+                bytes: 200_000,
+                limit: 100_000,
+            }),
+        ]);
+        let built = build_in_parts(&p, &inp, &inputs, &parts, &BuildOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(p.requests().len(), 3);
+        assert_eq!(built.failed.len(), 1);
+        assert_eq!(built.kept.prompt_version, PROMPT_VERSION);
     }
 
     #[tokio::test]
@@ -2408,6 +2725,27 @@ mod tests {
             domains: v.domains,
             flows: v.flows,
         }
+    }
+
+    #[tokio::test]
+    async fn a_partial_view_is_shown_but_built_again() {
+        let repo = tempfile::tempdir().unwrap();
+        let g = graph();
+        let inp = input(&g);
+        let mut kept = kept_for(&g);
+        kept.prompt_version = format!("{PROMPT_VERSION}{PARTIAL_SUFFIX}");
+        kept.save(repo.path()).unwrap();
+        assert!(matches!(
+            ensure(repo.path(), &inp, None, &BuildOptions::default(), None).await,
+            Err(DomainError::NoAgent)
+        ));
+        let node = |id: &NodeId| g.node(id).cloned();
+        let shown = view(
+            Kept::load(repo.path(), &inp.graph_hash).as_ref(),
+            &inp.graph_hash,
+            &node,
+        );
+        assert_eq!(shown.status, DomainStatus::Ready);
     }
 
     #[test]
