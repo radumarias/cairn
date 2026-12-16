@@ -29,11 +29,23 @@
     return () => document.body.classList.remove("resizing");
   });
 
+  /**
+   * The panel's width on screen. CSS can hold a panel under `size.value` (a share
+   * of a narrow window), so a drag or a key starts from what is shown, not from a
+   * width the reader cannot see.
+   */
+  function shown(handle: HTMLElement): number {
+    const panel = floating ? handle.parentElement : grows === "left" ? handle.nextElementSibling : handle.previousElementSibling;
+    const width = panel?.getBoundingClientRect().width ?? 0;
+    return width > 0 ? Math.min(size.value, Math.round(width)) : size.value;
+  }
+
   function down(e: PointerEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    start = { x: e.clientX, width: size.value };
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture?.(e.pointerId);
+    start = { x: e.clientX, width: shown(handle) };
   }
   function move(e: PointerEvent) {
     if (start) size.set(start.width + sign * (e.clientX - start.x), false);
@@ -45,8 +57,8 @@
   }
   function key(e: KeyboardEvent) {
     const step = e.shiftKey ? 64 : 16;
-    if (e.key === "ArrowLeft") size.set(size.value - sign * step);
-    else if (e.key === "ArrowRight") size.set(size.value + sign * step);
+    if (e.key === "ArrowLeft") size.set(shown(e.currentTarget as HTMLElement) - sign * step);
+    else if (e.key === "ArrowRight") size.set(shown(e.currentTarget as HTMLElement) + sign * step);
     else if (e.key === "Home") size.set(size.min);
     else if (e.key === "End") size.set(size.max);
     else if (e.key === "Enter") size.reset();

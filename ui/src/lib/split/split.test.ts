@@ -44,6 +44,23 @@ describe("Splitter", () => {
     expect(size.value).toBe(300);
   });
 
+  it("starts from the width on screen when CSS holds the panel under its stored width", async () => {
+    localStorage.setItem("cairn.size.c", "450");
+    const size = new PanelSize("cairn.size.c", 300, 200, 500);
+    render(Splitter, { size, label: "Resize the side panel" });
+    const handle = screen.getByRole("separator");
+    const panel = document.createElement("aside");
+    panel.getBoundingClientRect = () => ({ width: 320 }) as DOMRect;
+    handle.after(panel);
+    await fireEvent.pointerDown(handle, { button: 0, clientX: 600, pointerId: 1 });
+    await fireEvent.pointerMove(handle, { clientX: 610, pointerId: 1 });
+    expect(size.value).toBe(310);
+    await fireEvent.pointerUp(handle, { pointerId: 1 });
+    size.set(450);
+    await fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(size.value).toBe(304);
+  });
+
   it("widens a panel on its left as the pointer drags right", async () => {
     const size = new PanelSize("cairn.size.l", 300, 200, 500);
     render(Splitter, { size, label: "Resize the steps list", grows: "right" });

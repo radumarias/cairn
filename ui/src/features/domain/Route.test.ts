@@ -94,6 +94,19 @@ describe("Domain view", () => {
     expect(document.querySelector(".hop")).toBeNull();
   });
 
+  it("keeps focus in the panel when Next is pressed to the end of the flow", async () => {
+    render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "← Back to flows" })).toHaveFocus());
+    const next = screen.getByRole("button", { name: "Next →" });
+    next.focus();
+    await fireEvent.keyDown(next, { key: "ArrowRight" });
+    await fireEvent.keyDown(next, { key: "ArrowRight" });
+    expect(screen.getByText("Step 3 of 3")).toBeInTheDocument();
+    expect(next).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "← Previous" })).toHaveFocus());
+  });
+
   it("shows each step's citation as its file and line, without a hover", async () => {
     render(Route);
     await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));

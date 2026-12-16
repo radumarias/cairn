@@ -91,8 +91,13 @@
   }
   async function goTo(i: number) {
     if (!opened) return;
+    const from = document.activeElement;
     step = Math.max(0, Math.min(i, opened.steps.length - 1));
     await tick();
+    // Previous or Next, pressed to the end of the flow, is disabled now and drops focus: keep it in the panel.
+    if (from instanceof HTMLButtonElement && from.disabled && panel?.contains(from)) {
+      (panel.querySelector<HTMLElement>(".nav button:not(:disabled)") ?? panel.querySelector<HTMLElement>(".back"))?.focus();
+    }
     showStep();
   }
   /** Scrolls the current step and its domain card into view where they are not. */
