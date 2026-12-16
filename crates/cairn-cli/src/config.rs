@@ -7,6 +7,9 @@
 //! `[agent] ollama_model = "llama3.2"` names the model Ollama is asked for; without it
 //! the first installed chat model is used.
 //!
+//! `[agent] domain_timeout_secs = 900` is how long `cairn bake` waits for the
+//! domain view (the default; see [`DEFAULT_DOMAIN_TIMEOUT`]).
+//!
 //! `[agent.<id>]` (`claude-code`, `codex`, `gemini`, `ollama`) names the model
 //! and effort that agent is asked for. `model` and `effort` apply to Ask and
 //! to the domain view; `explain_model` and `explain_effort` to explanations
@@ -45,6 +48,18 @@ use cairn_agent::{AgentTuning, Choice, Effort, Tuning, providers};
 use cairn_graph::engine::{Member, System, is_member_name, merge::MAX_NAME_LEN};
 use serde::Deserialize;
 use toml::Spanned;
+
+/// Time `cairn bake` gives the agent to write the domain view by default.
+/// The view is one large answer, written once and not waited on in the UI,
+/// so it gets far longer than an explanation (the agent's 180 s); the
+/// developer's default model at full effort can take several minutes.
+pub const DEFAULT_DOMAIN_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// The longest time `cairn bake` gives the domain view, whatever
+/// `domain_timeout_secs` says: a hundred years, so a larger value still means
+/// no deadline in practice, while a deadline computed from it never overflows
+/// the clock (the Ollama client panics on one that does).
+const MAX_DOMAIN_TIMEOUT: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
 
 /// Where the config file lives, relative to the repository root.
 pub const CONFIG_PATH: &str = ".cairn/config.toml";
@@ -111,13 +126,17 @@ pub struct GraphSection {
     pub timeout_secs: Option<u64>,
 }
 
-/// `[agent]`: which model the agents are asked for.
+/// `[agent]`: which model the agents are asked for, and how long `bake`
+/// waits for the domain view.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AgentSection {
     /// The Ollama model to ask for. `None` uses the first one installed. Not
     /// sent to any other agent.
     pub ollama_model: Option<String>,
+    /// Seconds `cairn bake` gives the agent to write the domain view. `None`
+    /// keeps [`DEFAULT_DOMAIN_TIMEOUT`].
+    pub domain_timeout_secs: Option<u64>,
     /// `[agent.claude-code]`.
     #[serde(rename = "claude-code")]
     pub claude_code: AgentEntry,
@@ -341,6 +360,12 @@ impl Config {
                 },
             }
         })?;
+        if config.agent.domain_timeout_secs == Some(0) {
+            return Err(ConfigError::Parse {
+                path: path.to_string(),
+                message: "agent.domain_timeout_secs must be at least 1".into(),
+            });
+        }
         if config.graph.timeout_secs == Some(0) {
             return Err(ConfigError::Parse {
                 path: path.to_string(),
@@ -467,6 +492,16 @@ impl Config {
         Ok(Some(System { home, members }))
     }
 
+    /// The time `cairn bake` gives the agent to write the domain view, at most
+    /// a hundred years.
+    pub fn domain_timeout(&self) -> Duration {
+        self.agent
+            .domain_timeout_secs
+            .map_or(DEFAULT_DOMAIN_TIMEOUT, |s| {
+                Duration::from_secs(s).min(MAX_DOMAIN_TIMEOUT)
+            })
+    }
+
     /// The graphify run limit.
     pub fn graph_timeout(&self) -> Duration {
         self.graph
@@ -539,6 +574,18 @@ mod tests {
         let err = Config::parse("[serve]\nport = \"a\"", "p").unwrap_err();
         assert!(err.to_string().starts_with("invalid p"));
         assert!(Config::parse("[graph]\ntimeout_secs = 0", "x").is_err());
+        assert!(Config::parse("[agent]\ndomain_timeout_secs = 0", "x").is_err());
+        assert_eq!(Config::default().domain_timeout(), DEFAULT_DOMAIN_TIMEOUT);
+        let c = Config::parse("[agent]\ndomain_timeout_secs = 1200", "x").unwrap();
+        assert_eq!(c.domain_timeout(), Duration::from_secs(1200));
+        // The largest value TOML holds is capped, so a deadline can be computed from it.
+        let c = Config::parse("[agent]\ndomain_timeout_secs = 9223372036854775807", "x").unwrap();
+        assert_eq!(c.domain_timeout(), MAX_DOMAIN_TIMEOUT);
+        assert!(
+            std::time::Instant::now()
+                .checked_add(c.domain_timeout())
+                .is_some()
+        );
     }
 
     #[test]

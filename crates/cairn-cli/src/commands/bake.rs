@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use cairn_agent::{Choice, Provider, Task};
@@ -170,6 +171,36 @@ pub async fn narrate_plans(
     Ok(done)
 }
 
+/// Waits for Ctrl-C or, on Unix, SIGTERM, and returns the exit code that
+/// reports it: 128 plus the signal's number. A signal that cannot be listened
+/// for is never received. Windows needs no more: the job object each agent
+/// call runs in dies with Cairn.
+async fn interrupted() -> i32 {
+    let ctrl_c = async {
+        match tokio::signal::ctrl_c().await {
+            Ok(()) => 130,
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(unix)]
+    let sigterm = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+                143
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let sigterm = std::future::pending::<i32>();
+    tokio::select! {
+        code = ctrl_c => code,
+        code = sigterm => code,
+    }
+}
+
 /// Runs `bake`: the graph is made current, then the bundle written. The local
 /// agent is asked to build a domain view that is not yet kept for this graph,
 /// and with `narrate` for the missing lesson of each plan step; without one,
@@ -180,6 +211,15 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
     let tuning = prepared.config.agent.tuning();
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
     let baked = runtime.block_on(async {
+        // Each agent call runs in its own process group, out of reach of the
+        // terminal's Ctrl-C: end the call in flight before exiting, or it runs
+        // on (the domain view for many minutes) after Cairn is gone. SIGTERM
+        // (a cancelled CI job, `timeout`, `kill`) is handled the same way.
+        tokio::spawn(async {
+            let code = interrupted().await;
+            cairn_agent::runner::kill_running();
+            std::process::exit(code);
+        });
         let provider: Option<Arc<dyn Provider>> =
             cairn_agent::first_ready(cairn_agent::providers::all())
                 .await
@@ -206,7 +246,14 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
             }
         }
         let choice = agent.map(|a| tuning.choice(a.id(), Task::Other));
-        bake(&prepared.repo, snapshot, agent, choice.unwrap_or_default()).await
+        bake(
+            &prepared.repo,
+            snapshot,
+            agent,
+            choice.unwrap_or_default(),
+            prepared.config.domain_timeout(),
+        )
+        .await
     })?;
     println!(
         "baked {} narrations ({} left out: absolute path or email), {} areas",
@@ -232,6 +279,7 @@ pub async fn bake(
     snapshot: &Snapshot,
     provider: Option<&dyn Provider>,
     choice: Choice,
+    domain_timeout: Duration,
 ) -> Result<Baked> {
     let repo = &repo
         .canonicalize()
@@ -277,8 +325,21 @@ pub async fn bake(
         repos: analysed.clone(),
         model: choice.model,
         effort: choice.effort,
-        ..BuildOptions::default()
+        timeout: domain_timeout,
     };
+    // The agent may take many minutes and prints nothing meanwhile: say so,
+    // when one will be asked (no view for this graph and prompt is kept).
+    if let Some(p) = provider
+        && Kept::load(repo, &input.graph_hash).is_none_or(|k| {
+            k.graph_hash != input.graph_hash || k.prompt_version != domain::PROMPT_VERSION
+        })
+    {
+        println!(
+            "domain view: asking {}, which can take up to {} s ([agent] domain_timeout_secs)",
+            p.id(),
+            domain_timeout.as_secs()
+        );
+    }
     let (domains, domain_note) = match domain::ensure(repo, &input, provider, &options).await {
         Ok(ensured) => {
             let kept = ensured.kept();
@@ -427,9 +488,15 @@ mod tests {
         .save(a.path())
         .unwrap();
 
-        let baked = bake(a.path(), &snap, None, Choice::default())
-            .await
-            .unwrap();
+        let baked = bake(
+            a.path(),
+            &snap,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
         assert_eq!(baked.narrations, 1);
         assert!(baked.areas > 0 && baked.domains, "{baked:?}");
 
@@ -475,9 +542,15 @@ mod tests {
     #[tokio::test]
     async fn bake_without_an_agent_or_a_kept_view_still_writes_the_rest() {
         let (a, snap) = checkout();
-        let baked = bake(a.path(), &snap, None, Choice::default())
-            .await
-            .unwrap();
+        let baked = bake(
+            a.path(),
+            &snap,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
         assert!(!baked.domains && baked.domain_note.is_some());
         assert!(baked.dir.join(bundle::NARRATIONS_FILE).exists());
         assert!(!baked.dir.join("domains.json").exists());
@@ -494,9 +567,15 @@ mod tests {
         Narrator::new(Some(p), store)
             .narrate(&input(CODE), ReaderLevel::Intermediate)
             .await;
-        bake(a.path(), &snap, None, Choice::default())
-            .await
-            .unwrap();
+        bake(
+            a.path(),
+            &snap,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
 
         // Another checkout starts with the committed bundle and an empty cache.
         let (b, snap_b) = checkout();
@@ -515,9 +594,15 @@ mod tests {
         }
         .save(b.path())
         .unwrap();
-        let baked = bake(b.path(), &snap_b, None, Choice::default())
-            .await
-            .unwrap();
+        let baked = bake(
+            b.path(),
+            &snap_b,
+            None,
+            Choice::default(),
+            crate::config::DEFAULT_DOMAIN_TIMEOUT,
+        )
+        .await
+        .unwrap();
         assert_eq!(baked.narrations, 1);
         assert!(!baked.domains, "{baked:?}");
         assert!(!baked.dir.join("domains.json").exists());
