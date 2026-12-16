@@ -540,11 +540,15 @@ impl Filter {
     /// deletes it, or from one that is gone. A directory made anew where a
     /// worktree was is no worktree to graphify, which scans it, so an edit
     /// or a deletion there counts. One `stat` per call, and one more in a
-    /// worktree; the worktrees are listed again only when they changed.
+    /// worktree; the worktrees are listed again only when they changed, or
+    /// when a directory is made where one is or was: removed by hand, git
+    /// still lists it, and the registry does not change.
     fn in_worktree(&self, path: &Path) -> bool {
         let stamp = modified(&self.registry);
         let mut known = self.worktrees.lock().unwrap_or_else(|e| e.into_inner());
-        if known.stale || known.stamp != stamp {
+        let remade = known.roots.iter().chain(&known.gone).any(|r| r == path)
+            && path.symlink_metadata().is_ok();
+        if remade || known.stale || known.stamp != stamp {
             let mut before = std::mem::take(&mut known.roots);
             before.append(&mut known.gone);
             *known = Worktrees::read(&self.registry, &self.root, before);
@@ -552,10 +556,16 @@ impl Filter {
         if let Some(wt) = known.roots.iter().find(|r| path.starts_with(r)) {
             return wt.join(".git").is_file() || path.symlink_metadata().is_err();
         }
-        known
-            .gone
-            .iter()
-            .any(|r| path.starts_with(r) && r.symlink_metadata().is_err())
+        let Some(i) = known.gone.iter().position(|r| path.starts_with(r)) else {
+            return false;
+        };
+        if known.gone[i].symlink_metadata().is_err() {
+            return true;
+        }
+        // A directory made there since: no worktree, and a later deletion
+        // of it is one graphify sees.
+        known.gone.swap_remove(i);
+        false
     }
 
     /// Makes the next call list the worktrees again.
@@ -820,6 +830,44 @@ mod tests {
         assert_eq!(f.relative(&registry.join("feat")), None);
         assert_eq!(f.relative(&root.join("moved/a.rs")), None);
         assert_eq!(f.relative(&root.join("moved")), None);
+    }
+
+    #[test]
+    fn a_directory_made_where_a_worktree_was_is_scanned() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let registry = root.join(".git/worktrees");
+        add_worktree(&root, "feat", &root.join("feat"), None);
+        add_worktree(&root, "old", &root.join("old"), None);
+        touch(&root, "feat/a.rs");
+        touch(&root, "old/a.rs");
+        let f = Filter::new(&root, &root.join("graphify-out"));
+
+        // `git worktree remove`, then a plain directory made there and
+        // deleted whole: its deletions count.
+        std::fs::remove_dir_all(root.join("feat")).unwrap();
+        std::fs::remove_dir_all(registry.join("feat")).unwrap();
+        assert_eq!(f.relative(&registry.join("feat")), None);
+        assert_eq!(f.relative(&root.join("feat/a.rs")), None);
+        touch(&root, "feat/b.rs");
+        assert_eq!(f.relative(&root.join("feat")).as_deref(), Some("feat"));
+        std::fs::remove_dir_all(root.join("feat")).unwrap();
+        assert_eq!(
+            f.relative(&root.join("feat/b.rs")).as_deref(),
+            Some("feat/b.rs")
+        );
+
+        // Removed by hand, so git still lists it, then made again: a file
+        // gone from it counts.
+        std::fs::remove_dir_all(root.join("old")).unwrap();
+        assert_eq!(f.relative(&root.join("old/a.rs")), None);
+        touch(&root, "old/b.rs");
+        assert_eq!(f.relative(&root.join("old")).as_deref(), Some("old"));
+        std::fs::remove_file(root.join("old/b.rs")).unwrap();
+        assert_eq!(
+            f.relative(&root.join("old/b.rs")).as_deref(),
+            Some("old/b.rs")
+        );
     }
 
     #[test]
