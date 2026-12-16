@@ -15,5 +15,6 @@ set -euo pipefail
 # cd below.
 repo="$(CDPATH='' cd -- "${1:-$(dirname "$0")/..}" && pwd)"
 cd "$(dirname "$0")/.."
-cargo build --quiet --release -p cairn-cli --example bench_narration
-exec target/release/examples/bench_narration "$repo"
+# `cargo run` finds the binary wherever the target directory is
+# (`CARGO_TARGET_DIR`, `build.target-dir`).
+exec cargo run --quiet --release -p cairn-cli --example bench_narration -- "$repo"
