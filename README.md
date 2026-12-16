@@ -56,7 +56,7 @@ In the browser (dark theme by default):
 - The **Tour** tab walks a path step by step (Orientation, Core abstractions, Follow a request, one per area); each step moves the canvas, and checkpoints are graded against the graph.
 - **Path** draws the route between two symbols and marks its weakest hop. **Diff** marks what the current branch changed and lists what depends on it and the tests to run. **Export** saves the filtered graph as JSON or the canvas as PNG or SVG.
 - **Ctrl+K** (Cmd+K on Mac) searches any symbol by name or path. **Start here**, the overview **map** and **Trace** are still there.
-- The **Domain** lens shows the product's domains and flows. A local agent builds it ahead of time with `cairn bake path/to/repo`, which writes `.cairn/bundle/` to commit; anyone who serves the repository afterwards sees it with no agent. Every domain and step must cite code in the graph, or it is dropped.
+- The **Domain** lens shows the product's domains and flows. A local agent builds it ahead of time with `cairn bake path/to/repo`, which writes `.cairn/bundle/` to commit; anyone who serves the repository afterwards sees it with no agent. A large repository is asked about area by area and then once for the flows that cross areas, so each part gets its own domains; `bake` prints how many domains, flows and steps it kept and how many claims it dropped. Every domain and step must cite code in the graph, or it is dropped.
 
 A captioned walkthrough is recorded by `tests/e2e/demo/record.ts`.
 
