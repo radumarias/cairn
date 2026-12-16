@@ -699,10 +699,24 @@ mod tests {
         std::fs::create_dir_all(wt).unwrap();
         let gitdir = match relative {
             Some(r) => r.to_owned(),
-            None => wt.join(".git").display().to_string(),
+            None => git_path(&wt.join(".git")),
         };
         std::fs::write(entry.join("gitdir"), format!("{gitdir}\n")).unwrap();
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", entry.display())).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", git_path(&entry))).unwrap();
+    }
+
+    /// `path` as git writes it in a `gitdir` or `.git` file. On Windows that
+    /// is `C:/...`, never the `\\?\C:\...` that `canonicalize` gives, which
+    /// `is_remote` refuses as it would refuse any path that starts `\\`.
+    fn git_path(path: &Path) -> String {
+        let text = path.display().to_string();
+        if cfg!(windows) {
+            text.strip_prefix(r"\\?\")
+                .unwrap_or(&text)
+                .replace('\\', "/")
+        } else {
+            text
+        }
     }
 
     /// Writes `rel` under `root`, with its directories.
