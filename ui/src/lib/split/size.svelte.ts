@@ -20,8 +20,13 @@ export class PanelSize {
     return Number.isFinite(v) ? Math.round(Math.min(this.max, Math.max(this.min, v))) : this.initial;
   }
 
-  set(v: number) {
+  /** Sets the width; `keep` false leaves it unsaved (mid-drag) until `save`. */
+  set(v: number, keep = true) {
     this.value = this.clamp(v);
+    if (keep) this.save();
+  }
+
+  save() {
     write(this.key, String(this.value));
   }
 

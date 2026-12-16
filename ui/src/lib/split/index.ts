@@ -1,2 +1,2 @@
 export { default as Splitter } from "./Splitter.svelte";
-export { PanelSize, sizes } from "./size.svelte";
+export { sizes } from "./size.svelte";

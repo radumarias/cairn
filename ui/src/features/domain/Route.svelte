@@ -5,10 +5,11 @@
   import { tick, untrack } from "svelte";
   import { live } from "../../lib/live";
   import { Splitter, sizes } from "../../lib/split";
+  import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import { nodeHash, type CanvasProps } from "../../lib/workspace";
   import { domains } from "./domains.svelte";
   import GraphOnly from "./GraphOnly.svelte";
-  import { DOMAIN_CARD, domainsOf, fitScale, hops, place, stepCounts, type DomainFlow, type Node } from "./model";
+  import { DOMAIN_CARD, domainsOf, fitScale, hops, place, stepCounts, type DomainFlow, type Hop, type Node } from "./model";
 
   // Optional so tests can render the view alone; the shell always passes it.
   let { workspace }: Partial<CanvasProps> = $props();
@@ -49,6 +50,13 @@
   const flowHops = $derived(opened ? hops(opened) : []);
   /** The move into another domain that the current step makes, if it makes one. */
   const landing = $derived(flowHops.find((h) => h.step === at) ?? null);
+  /** The open flow's moves, by the pair of domains they cross between. */
+  const movesBy = $derived(
+    flowHops.reduce<Record<string, Hop[]>>((out, h) => {
+      (out[`${h.from}\u0000${h.to}`] ??= []).push(h);
+      return out;
+    }, {}),
+  );
   /** The open flow's steps in each domain, by index. */
   const stepsAt = $derived(
     new Map((opened ? domainsOf(opened) : []).map((d) => [d, opened!.steps.flatMap((s, i) => (s.within === d ? [i] : []))])),
@@ -95,7 +103,7 @@
   }
   /** Arrow keys move through the open flow's steps; Escape goes back to the list. */
   function keys(e: KeyboardEvent) {
-    if (!opened) return;
+    if (!opened || viewKeyBlocked(e)) return;
     if (e.key === "ArrowRight" || e.key === "ArrowDown") void goTo(at + 1);
     else if (e.key === "ArrowLeft" || e.key === "ArrowUp") void goTo(at - 1);
     else if (e.key === "Escape") void back();
@@ -166,7 +174,7 @@
         The code changed since this view was built. What cited code that is gone has been dropped, and code added since is not in it. Run <code>cairn bake</code> again to rebuild it.
       </p>
     {/if}
-    <div class="body" style:grid-template-columns="minmax(0, 1fr) auto min({sizes.flows.value}px, 60%)">
+    <div class="body" style:--flows-w="{sizes.flows.value}px">
       <div class="stage" role="region" aria-label="Domain map" bind:this={stageEl} bind:clientWidth={stageW} bind:clientHeight={stageH}>
         <div class="fit" style:width="{placed.width * scale}px" style:height="{placed.height * scale}px">
         <div class="plane" style:width="{placed.width}px" style:height="{placed.height}px" style:transform="scale({scale})">
@@ -182,8 +190,8 @@
             {#each placed.edges as e (`${e.from}\u0000${e.to}`)}
               {@const on = flow ? e.flows.includes(flow.id) : focusDomain ? e.from === focusDomain || e.to === focusDomain : false}
               {@const off = (flow || focusDomain) && !on}
-              {@const cur = landing !== null && landing.from === e.from && landing.to === e.to}
-              {@const moves = flowHops.filter((h) => h.from === e.from && h.to === e.to)}
+              {@const moves = movesBy[`${e.from}\u0000${e.to}`] ?? []}
+              {@const cur = moves.some((m) => m.step === at)}
               <path class="edge" class:on class:off class:cur d={e.path} marker-end={on ? "url(#domain-arrow-on)" : "url(#domain-arrow)"} />
               {#if moves.length}
                 <!-- The steps of the open flow that make this move, numbered as in the panel. -->
@@ -241,7 +249,7 @@
             </article>
             {#if opened && stepsAt.has(d.id)}
               <!-- The open flow's steps in this domain, on the card's top edge. -->
-              <div class="dots" role="group" aria-label="Steps in {d.name}" style:left="{p.x + 12}px" style:top="{p.y - 12}px">
+              <div class="dots" role="group" aria-label="Steps in {d.name}" style:left="{p.x + 12}px" style:top="{p.y - 12}px" style:max-width="{DOMAIN_CARD.width - 24}px">
                 {#each stepsAt.get(d.id)! as i (i)}
                   <button type="button" class:cur={i === at} class:done={i < at} aria-current={i === at ? "step" : undefined} onclick={() => goTo(i)} onkeydown={keys} title={opened.steps[i]!.text}>
                     {i + 1}
@@ -351,7 +359,7 @@
   .empty { overflow: auto; min-height: 0; }
   .retry { max-width: 64rem; margin: 0 auto; padding: 0 var(--space-6) var(--space-6); }
 
-  .body { flex: 1; min-height: 0; display: grid; border-top: 1px solid var(--border); }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto min(var(--flows-w), 60%); border-top: 1px solid var(--border); }
   .stage {
     overflow: auto;
     min-height: 0;
@@ -401,7 +409,7 @@
   .card.quiet { opacity: 0.7; }
   .card.from { border-color: var(--accent-line); }
   .card.here { border-color: var(--accent); border-top-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
-  .dots { position: absolute; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(264px - 24px); }
+  .dots { position: absolute; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px; }
   .dots button {
     min-width: 1.4rem;
     height: 1.4rem;
@@ -472,7 +480,7 @@
   .card footer { margin-top: auto; font-size: var(--text-xs); color: var(--faint); }
 
   .flows { overflow: auto; min-height: 0; padding: var(--space-4); background: var(--surface); border-left: 1px solid var(--border); }
-  .flows h3 { margin: 0 0 var(--space-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .flows > h3 { margin: 0 0 var(--space-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
   .list { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: grid; gap: var(--space-1); }
   .flow {
     width: 100%;
@@ -537,7 +545,7 @@
 
   .detail { display: flex; flex-direction: column; gap: var(--space-2); }
   .back { align-self: flex-start; font-size: var(--text-sm); padding: 0.2rem 0.6rem; }
-  .detail .title { margin: var(--space-1) 0 0; font-size: var(--text-lg); text-transform: none; letter-spacing: 0; color: var(--text); }
+  .detail .title { margin: var(--space-1) 0 0; font-size: var(--text-lg); }
   .detail .route { margin: 0; }
   .nav { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
   .nav button { font-size: var(--text-sm); padding: 0.2rem 0.6rem; }

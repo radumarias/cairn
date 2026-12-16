@@ -30,7 +30,9 @@ describe("Splitter", () => {
     await fireEvent.pointerMove(handle, { clientX: 540, pointerId: 1 });
     expect(size.value).toBe(360);
     expect(document.body).toHaveClass("resizing");
+    expect(localStorage.getItem("cairn.size.s")).toBeNull();
     await fireEvent.pointerUp(handle, { pointerId: 1 });
+    expect(localStorage.getItem("cairn.size.s")).toBe("360");
     expect(document.body).not.toHaveClass("resizing");
     await fireEvent.pointerMove(handle, { clientX: 100, pointerId: 1 });
     expect(size.value).toBe(360);

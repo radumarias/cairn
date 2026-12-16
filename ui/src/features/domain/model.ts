@@ -25,10 +25,7 @@ export interface Crossing {
 export function crossings(view: Pick<DomainView, "flows">): Crossing[] {
   const out = new Map<string, Crossing>();
   for (const f of view.flows) {
-    for (let i = 1; i < f.steps.length; i++) {
-      const from = f.steps[i - 1]!.within;
-      const to = f.steps[i]!.within;
-      if (from === to) continue;
+    for (const { from, to } of hops(f)) {
       const key = `${from}\u0000${to}`;
       const c = out.get(key) ?? { from, to, flows: [] };
       if (!c.flows.includes(f.id)) c.flows.push(f.id);

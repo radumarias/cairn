@@ -36,10 +36,11 @@
     start = { x: e.clientX, width: size.value };
   }
   function move(e: PointerEvent) {
-    if (start) size.set(start.width + sign * (e.clientX - start.x));
+    if (start) size.set(start.width + sign * (e.clientX - start.x), false);
   }
   function up(e: PointerEvent) {
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    if (start) size.save();
     start = null;
   }
   function key(e: KeyboardEvent) {

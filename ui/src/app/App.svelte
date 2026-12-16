@@ -222,7 +222,7 @@
     {/snippet}
   </FilterBar>
   <Breadcrumb trail={view.wholeRepo ? ws.trail.slice(0, 1) : ws.trail} onjump={jump} />
-  <div class="body" style:grid-template-columns="minmax(0, 1fr) auto min({sizes.side.value}px, 70vw)">
+  <div class="body" style:--side-w="{sizes.side.value}px">
     <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id} data-persona={ws.persona}>
       {#key live.version}
         <!-- Sigma reads its colours once: draw the map again when the theme changes. -->
@@ -255,6 +255,7 @@
   }
   .body {
     display: grid;
+    grid-template-columns: minmax(0, 1fr) auto min(var(--side-w), 70vw);
     min-height: 0;
   }
   .ws-canvas {
