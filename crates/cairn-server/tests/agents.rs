@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use cairn_agent::{Provider, ScriptedProvider};
+use cairn_agent::{AgentTuning, Choice, Effort, Provider, ScriptedProvider, Tuning};
 use cairn_server::routes::agents::use_provider;
 use common::*;
 use http_body_util::BodyExt;
@@ -407,28 +407,91 @@ async fn semantic_search_rejects_a_limit_outside_the_range() {
     }
 }
 
-/// Asks one question through a server whose config names `model` for Ollama,
-/// with a provider of id `id`; returns the model that provider was asked for.
-async fn model_asked(id: &'static str, model: Option<&str>) -> Option<String> {
+/// Asks one question and one explanation through a server whose config
+/// sets `tuning`, with a provider of id `id`; returns the model and effort
+/// each request asked for: the question's, then the explanation's.
+async fn asked(id: &'static str, tuning: Tuning) -> [(Option<String>, Option<Effort>); 2] {
     let f = fixture(vec![]);
-    f.state.set_ollama_model(model.map(str::to_owned));
-    let reply = json!({"verdict": "answered", "sentences": [
+    f.state.set_tuning(tuning);
+    let answer = json!({"verdict": "answered", "sentences": [
         cited("dispatch hands the request to a handler.", "src/router.rs", 7)
     ]});
-    let p = Arc::new(ScriptedProvider::new([Ok(reply)]).with_id(id));
+    let lesson = json!({"sentences": [cited("dispatch picks the handler.", "src/router.rs", 7)]});
+    let p = Arc::new(ScriptedProvider::new([Ok(answer), Ok(lesson)]).with_id(id));
     use_provider(&f.root, Some(p.clone() as Arc<dyn Provider>));
     let q = json!({"question": "how does dispatch route a request?"});
     let (s, v) = post(&f, "/api/ask", &q).await;
     assert_eq!(s, 200, "{v}");
-    p.requests()[0].model.clone()
+    let slot = json!({"kind": "node", "id": "router_dispatch", "level": null});
+    let (s, v) = post(&f, "/api/narration", &slot).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["narration"].is_object(), "{v}");
+    // The narration written under the explain model is found again.
+    let (_, v) = get(&f.router, "/api/narration?kind=node&id=router_dispatch").await;
+    assert!(v["narration"].is_object(), "{v}");
+    let r = p.requests();
+    assert_eq!(r.len(), 2);
+    [
+        (r[0].model.clone(), r[0].effort),
+        (r[1].model.clone(), r[1].effort),
+    ]
+}
+
+fn ollama(model: &str) -> Tuning {
+    Tuning::new().with(
+        "ollama",
+        AgentTuning {
+            other: Choice {
+                model: Some(model.into()),
+                effort: None,
+            },
+            ..AgentTuning::default()
+        },
+    )
 }
 
 #[tokio::test]
 async fn the_configured_ollama_model_reaches_only_ollama_requests() {
+    let llama = (Some("llama3.2".to_owned()), None);
     assert_eq!(
-        model_asked("ollama", Some("llama3.2")).await.as_deref(),
-        Some("llama3.2")
+        asked("ollama", ollama("llama3.2")).await,
+        [llama.clone(), llama]
     );
-    assert_eq!(model_asked("ollama", None).await, None);
-    assert_eq!(model_asked("claude-code", Some("llama3.2")).await, None);
+    assert_eq!(
+        asked("ollama", Tuning::new()).await,
+        [(None, None), (None, None)]
+    );
+    assert_eq!(
+        asked("claude-code", ollama("llama3.2")).await[0],
+        (None, None)
+    );
+}
+
+#[tokio::test]
+async fn explanations_ask_claude_code_for_a_fast_model_unless_the_config_names_one() {
+    // Nothing set: a question keeps the developer's model, an explanation is fast.
+    assert_eq!(
+        asked("claude-code", Tuning::new()).await,
+        [(None, None), (Some("sonnet".into()), Some(Effort::Low))]
+    );
+    let set = Tuning::new().with(
+        "claude-code",
+        AgentTuning {
+            other: Choice {
+                model: Some("sonnet".into()),
+                effort: Some(Effort::High),
+            },
+            explain: Choice {
+                model: Some("opus".into()),
+                effort: Some(Effort::Medium),
+            },
+        },
+    );
+    assert_eq!(
+        asked("claude-code", set).await,
+        [
+            (Some("sonnet".into()), Some(Effort::High)),
+            (Some("opus".into()), Some(Effort::Medium))
+        ]
+    );
 }

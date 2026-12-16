@@ -261,7 +261,7 @@ impl Provider for ClaudeCode {
 }
 
 /// The child's environment: the allowlisted variables plus [`CHILD_ENV`].
-fn child_env() -> Vec<(OsString, OsString)> {
+pub fn child_env() -> Vec<(OsString, OsString)> {
     let mut env = runner::scrub_env(std::env::vars_os());
     env.extend(CHILD_ENV.iter().map(|(k, v)| (k.into(), v.into())));
     env
@@ -299,7 +299,7 @@ pub fn call_args(req: &Request, system_file: Option<&Path>) -> Vec<OsString> {
 }
 
 /// A model name or alias: letters, digits and `.-_:/@[]`, not starting with `-`.
-fn valid_model(model: &str) -> bool {
+pub(crate) fn valid_model(model: &str) -> bool {
     !model.is_empty()
         && !model.starts_with('-')
         && model

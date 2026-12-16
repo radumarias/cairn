@@ -310,7 +310,7 @@ fn reasoning(effort: Effort) -> &'static str {
 }
 
 /// A model name: letters, digits and `.-_:/@`, not starting with `-`.
-fn valid_model(model: &str) -> bool {
+pub(crate) fn valid_model(model: &str) -> bool {
     !model.is_empty()
         && !model.starts_with('-')
         && model

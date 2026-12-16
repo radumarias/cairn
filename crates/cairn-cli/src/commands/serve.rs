@@ -270,7 +270,7 @@ fn run_serve(engine: Engine, prepared: Prepared, options: &ServeOptions) -> Resu
         eprintln!("{line}");
     }
     let state = AppState::new(repo, snapshot);
-    state.set_ollama_model(config.agent.ollama_model.clone());
+    state.set_tuning(config.agent.tuning());
     let serve_config = ServeConfig {
         port: options.port.or(config.serve.port),
         token: None,

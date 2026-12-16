@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
+use cairn_agent::{Choice, Task, Tuning};
 use cairn_core::api::{Event, GraphStats, RepoEntry, RepoSummary};
 use cairn_core::{Error, Node, NodeId, NodeKind, Result};
 use cairn_enrich::Enricher;
@@ -439,7 +440,7 @@ struct Inner {
     repo_root: PathBuf,
     snapshot: RwLock<Arc<Snapshot>>,
     events: broadcast::Sender<Event>,
-    ollama_model: OnceLock<String>,
+    tuning: OnceLock<Arc<Tuning>>,
 }
 
 impl AppState {
@@ -455,27 +456,25 @@ impl AppState {
                 repo_root,
                 snapshot: RwLock::new(Arc::new(snapshot)),
                 events,
-                ollama_model: OnceLock::new(),
+                tuning: OnceLock::new(),
             }),
         }
     }
 
-    /// Names the model Ollama is asked for (`[agent] ollama_model` of the
-    /// config). Only requests to Ollama carry it. Set once, at start; a later
-    /// call is ignored.
-    pub fn set_ollama_model(&self, model: Option<String>) {
-        if let Some(m) = model {
-            let _ = self.inner.ollama_model.set(m);
-        }
+    /// Sets the model and effort each agent is asked for (`[agent]` of the
+    /// config). Set once, at start; a later call is ignored.
+    pub fn set_tuning(&self, tuning: Tuning) {
+        let _ = self.inner.tuning.set(Arc::new(tuning));
     }
 
-    /// The model to ask `provider` for, when the config names one for it.
-    pub fn model_for(&self, provider: &str) -> Option<String> {
-        self.inner
-            .ollama_model
-            .get()
-            .filter(|_| provider == "ollama")
-            .cloned()
+    /// Every agent's settings: what the config sets, or the defaults.
+    pub fn tuning(&self) -> Arc<Tuning> {
+        Arc::clone(self.inner.tuning.get_or_init(Default::default))
+    }
+
+    /// The model and effort to ask `provider` for when doing `task`.
+    pub fn choice(&self, provider: &str, task: Task) -> Choice {
+        self.tuning().choice(provider, task)
     }
 
     /// The directory that holds `.cairn/`, as given: the repository root, or

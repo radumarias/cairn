@@ -51,6 +51,15 @@ pub enum Effort {
 }
 
 impl Effort {
+    /// Every effort, lowest first.
+    pub const ALL: [Effort; 5] = [
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::XHigh,
+        Effort::Max,
+    ];
+
     /// The value agent CLIs take: `low`, `medium`, `high`, `xhigh` or `max`.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -60,6 +69,31 @@ impl Effort {
             Effort::XHigh => "xhigh",
             Effort::Max => "max",
         }
+    }
+}
+
+/// An effort name that is none of [`Effort::ALL`]'s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownEffort;
+
+impl std::fmt::Display for UnknownEffort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<&str> = Effort::ALL.iter().map(|e| e.as_str()).collect();
+        write!(f, "an effort must be one of {}", names.join(", "))
+    }
+}
+
+impl std::error::Error for UnknownEffort {}
+
+impl std::str::FromStr for Effort {
+    type Err = UnknownEffort;
+
+    /// Parses an effort from its [`Effort::as_str`] name.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Effort::ALL
+            .into_iter()
+            .find(|e| e.as_str() == s)
+            .ok_or(UnknownEffort)
     }
 }
 

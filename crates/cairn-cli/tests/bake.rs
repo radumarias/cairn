@@ -184,6 +184,28 @@ fn asks_for_each_missing_lesson_once_and_bakes_them() {
 }
 
 #[test]
+fn lessons_written_under_the_agents_own_model_are_not_asked_for_again() {
+    let fx = Fx::new(Some("cite"));
+    // An earlier Cairn named no model, so its lessons are keyed under the
+    // agent's own default; `explain_model = "default"` writes them there.
+    let config = fx.repo.path().join(".cairn/config.toml");
+    std::fs::write(
+        &config,
+        "[agent.claude-code]\nexplain_model = \"default\"\n",
+    )
+    .unwrap();
+    let (code, out) = fx.bake(true);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(fx.lesson_calls(), 2, "{out}");
+    // Now explanations ask for the fast default model; the lessons stay.
+    std::fs::remove_file(&config).unwrap();
+    let (code, out) = fx.bake(true);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("asking the agent for 0 lessons"), "{out}");
+    assert_eq!(fx.lesson_calls(), 2, "{out}");
+}
+
+#[test]
 fn without_the_flag_no_lesson_is_asked_for() {
     let fx = Fx::new(Some("cite"));
     let (code, out) = fx.bake(false);

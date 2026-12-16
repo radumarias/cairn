@@ -17,7 +17,7 @@ use std::time::SystemTime;
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use cairn_agent::{Provider, providers};
+use cairn_agent::{Choice, Provider, Task, Tuning, providers};
 use cairn_core::{AreaId, Error, Narration, NarrationSlot, NodeId, PathId, SlotKind, StepId};
 use cairn_narrate::narration::{
     Context, DEFAULT_MODEL, Lookup, Narrator, NarratorOptions, ReaderLevel, RepoFiles, SlotInput,
@@ -172,31 +172,47 @@ fn bundle_keys(root: &Path) -> Vec<Key> {
 }
 
 /// What the cache holds for the slot under any key an agent or a bundle could
-/// have written it with. A fresh narration beats a stale one.
+/// have written it with. A fresh narration beats a stale one. `tuning` names
+/// the model each agent writes explanations with.
 fn lookup(
     root: &Path,
     chosen: Option<String>,
-    ollama_model: Option<String>,
+    tuning: &Tuning,
     input: &SlotInput,
     level: ReaderLevel,
 ) -> Lookup {
     let Ok(cache) = store(root).map(Arc::new) else {
         return Lookup::Missing;
     };
+    let explain_model = |p: &str| tuning.choice(p, Task::Explain).model;
+    let key = |p: &str, model: Option<String>| {
+        let model = model.unwrap_or_else(|| DEFAULT_MODEL.to_owned());
+        (p.to_owned(), model, "en".to_owned())
+    };
+    let ids: Vec<&str> = providers::all().iter().map(|p| p.id()).collect();
+    let ollama_model = explain_model(providers::ollama::ID);
+    let named_ollama = ollama_model.is_some();
     let mut keys: Vec<Key> = Vec::new();
-    let default = |p: String| (p, DEFAULT_MODEL.to_owned(), "en".to_owned());
-    let has_ollama_model = ollama_model.is_some();
-    keys.extend(chosen.map(default));
-    keys.extend(ollama_model.map(|m| ("ollama".to_owned(), m, "en".to_owned())));
+    // The chosen agent first, under the model it writes explanations with and
+    // then under its own default, as an earlier Cairn wrote them; then the
+    // model the config names for Ollama. Both come before the bundle's keys.
+    if let Some(p) = &chosen {
+        keys.push(key(p, explain_model(p)));
+        keys.push(key(p, None));
+    }
+    keys.extend(ollama_model.map(|m| key(providers::ollama::ID, Some(m))));
     keys.extend(bundle_keys(root));
-    keys.extend(providers::all().iter().map(|p| default(p.id().to_owned())));
+    keys.extend(ids.iter().map(|p| key(p, explain_model(p))));
+    // Narrations written before a model was named, under the agent's own
+    // default, such as those of an earlier Cairn.
+    keys.extend(ids.iter().map(|p| key(p, None)));
     let mut stale = None;
     let mut tried: Vec<Key> = Vec::new();
     for key in keys {
         // With a model named for Ollama, an older Ollama narration written
         // under the default model is not the one the config asks for.
-        let old_ollama = key.0 == "ollama" && key.1 == DEFAULT_MODEL;
-        if tried.contains(&key) || (old_ollama && has_ollama_model) {
+        let old_ollama = key.0 == providers::ollama::ID && key.1 == DEFAULT_MODEL;
+        if tried.contains(&key) || (old_ollama && named_ollama) {
             continue;
         }
         let (provider, model, language) = key.clone();
@@ -232,9 +248,9 @@ async fn get_narration(
     let level = q.level.unwrap_or_default();
     let root = state.repo_root().to_owned();
     let chosen = chosen(&root).await;
-    let ollama = state.model_for("ollama");
+    let tuning = state.tuning();
     let ready_root = root.clone();
-    let found = tokio::task::spawn_blocking(move || lookup(&root, chosen, ollama, &input, level))
+    let found = tokio::task::spawn_blocking(move || lookup(&root, chosen, &tuning, &input, level))
         .await
         .map_err(internal)?;
     let stale = found.is_stale();
@@ -260,20 +276,21 @@ fn narrator_for(
     analysed: Vec<PathBuf>,
     agent: Arc<dyn Provider>,
     cache: Arc<Store>,
-    model: Option<String>,
+    choice: Choice,
 ) -> Narrator {
-    type Narrators = HashMap<(PathBuf, &'static str, Option<String>), Narrator>;
+    type Narrators = HashMap<(PathBuf, &'static str, Choice), Narrator>;
     static NARRATORS: Mutex<Option<Narrators>> = Mutex::new(None);
     let mut all = NARRATORS.lock().unwrap_or_else(PoisonError::into_inner);
     all.get_or_insert_with(HashMap::new)
-        .entry((root.to_owned(), agent.id(), model.clone()))
+        .entry((root.to_owned(), agent.id(), choice.clone()))
         .or_insert_with(|| {
             Narrator::with_options(
                 Some(agent),
                 cache,
                 NarratorOptions {
                     repos: analysed,
-                    model,
+                    model: choice.model,
+                    effort: choice.effort,
                     ..NarratorOptions::default()
                 },
             )
@@ -310,8 +327,8 @@ async fn generate_narration(
     let cached = {
         let (root, input) = (root.clone(), Arc::clone(&input));
         let chosen = chosen(&root).await;
-        let ollama = state.model_for("ollama");
-        tokio::task::spawn_blocking(move || lookup(&root, chosen, ollama, &input, level))
+        let tuning = state.tuning();
+        tokio::task::spawn_blocking(move || lookup(&root, chosen, &tuning, &input, level))
             .await
             .map_err(internal)?
     };
@@ -334,8 +351,8 @@ async fn generate_narration(
             .await
             .map_err(internal)??
     };
-    let model = state.model_for(agent.id());
-    let content = narrator_for(&root, state.analysed_dirs(), agent, cache, model)
+    let choice = state.choice(agent.id(), Task::Explain);
+    let content = narrator_for(&root, state.analysed_dirs(), agent, cache, choice)
         .narrate(&input, level)
         .await;
     match content.narration() {
