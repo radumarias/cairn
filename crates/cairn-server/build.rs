@@ -20,19 +20,26 @@ fn main() {
         Path::new("../../ui/dist/index.html"),
     );
     let dist = Path::new("../../ui/dist");
-    // A missing path makes cargo rerun the script, and rebuild this crate, on
-    // every build, so watch `ui/dist` only when it exists. Before the first
-    // `npm run build`, watch all of `ui/` instead: the files `npm run build`
-    // writes into the new `ui/dist` are newer than anything cargo saw, so the
-    // next build embeds them with no extra step. Scanning `ui/`,
-    // `node_modules` included, is about ten thousand stat calls.
-    if dist.exists() {
-        println!("cargo:rerun-if-changed=../../ui/dist");
-    } else {
-        println!("cargo:rerun-if-changed=../../ui");
+    if !dist.join("index.html").is_file() {
         println!(
             "cargo:warning=ui/dist is missing, so this cairn serves a page that says the UI is not built. Run `npm --prefix ui ci` and `npm --prefix ui run build`, then build again."
         );
+        // Cargo reruns a script on every build while a path it watches is
+        // missing, and watching all of `ui/` would rebuild this crate after
+        // anything writes there (Vitest writes into `node_modules` on every
+        // run). An empty `ui/dist` gives cargo a path to watch: the files
+        // `npm run build` writes into it are newer than this build, so the
+        // next build embeds them with no extra step. `ui/dist` is ignored by
+        // git, and an empty one embeds nothing, as a missing one does.
+        let _ = fs::create_dir_all(dist);
+    }
+    if dist.exists() {
+        println!("cargo:rerun-if-changed=../../ui/dist");
+    } else {
+        // A read-only checkout: watch the UI sources instead. If `dist`
+        // appears with no source change, `touch crates/cairn-server/build.rs`.
+        println!("cargo:rerun-if-changed=../../ui/src");
+        println!("cargo:rerun-if-changed=../../ui/index.html");
     }
     println!("cargo:rerun-if-changed=build.rs");
     let mut stamp = 0u128;

@@ -90,7 +90,9 @@ the binary). No Homebrew and no release are needed.
    on Windows), which rustup put on `PATH`. To try it without installing, run
    `cargo build --release` instead; the binary is then `target/release/cairn`
    (`target\release\cairn.exe` on Windows). To update, `git pull` and run the
-   last three commands again.
+   last three commands again. If an `npm` command fails, fix it before you run
+   `cargo`: a failed UI build leaves the previous `ui/dist` in place, and
+   `cargo` embeds that old UI without a warning.
 
 3. Install graphify (next section), then start Cairn on a repository with the
    `serve` subcommand:
