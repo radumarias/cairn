@@ -31,7 +31,9 @@ fn main() {
         // `npm run build` writes into it are newer than this build, so the
         // next build embeds them with no extra step. `ui/dist` is ignored by
         // git, and an empty one embeds nothing, as a missing one does.
-        let _ = fs::create_dir_all(dist);
+        if !dist.exists() && fs::create_dir_all(dist).is_ok() {
+            backdate(dist);
+        }
     }
     if dist.exists() {
         println!("cargo:rerun-if-changed=../../ui/dist");
@@ -46,6 +48,21 @@ fn main() {
     walk(dist, &mut stamp);
     // An env var that changes forces the crate holding the embed to recompile.
     println!("cargo:rustc-env=CAIRN_UI_DIST_STAMP={stamp}");
+}
+
+/// Gives a directory this run created the mtime of `build.rs`, which is older
+/// than the run. Cargo takes anything newer than the run's start for a change,
+/// so without this the next build would rerun the script and rebuild the crate
+/// for nothing, and the release gate's check of `rerun-if-env-changed` would
+/// pass even without that line. Best effort: where a directory cannot be opened
+/// as a file (Windows), the next build reruns once.
+fn backdate(dir: &Path) {
+    let old = fs::metadata("build.rs")
+        .and_then(|m| m.modified())
+        .unwrap_or(UNIX_EPOCH);
+    if let Ok(f) = fs::File::open(dir) {
+        let _ = f.set_modified(old);
+    }
 }
 
 fn require_ui(required: bool, index: &Path) {
