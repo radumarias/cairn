@@ -22,8 +22,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use cairn_core::Node;
 use cairn_core::NodeId;
@@ -40,7 +40,15 @@ use crate::state::{AppState, Snapshot};
 mod system;
 
 /// Directories that are never watched, wherever they sit in the tree.
-const IGNORED_DIRS: [&str; 5] = [".git", "graphify-out", ".cairn", "target", "node_modules"];
+/// `.worktrees` is the usual home of git worktrees, which graphify skips too.
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    "graphify-out",
+    ".cairn",
+    "target",
+    "node_modules",
+    ".worktrees",
+];
 
 /// Why the watcher could not start.
 #[derive(Debug, thiserror::Error)]
@@ -201,7 +209,11 @@ async fn run(
     let accept = |msg: Msg| -> Option<(usize, String)> {
         let (i, rel) = match msg {
             Msg::Path(i, p) => (i, members.get(i)?.filter.relative(&p)?),
-            Msg::Rescan(i) => (i, ".".to_owned()),
+            Msg::Rescan(i) => {
+                // The events that were lost may have been the worktrees'.
+                members.get(i)?.filter.forget_worktrees();
+                (i, ".".to_owned())
+            }
         };
         Some((i, members.get(i)?.shown(rel)))
     };
@@ -415,6 +427,58 @@ struct Filter {
     root: PathBuf,
     out_dir: PathBuf,
     gitignore: Gitignore,
+    /// `<root>/.git/worktrees`, where git lists the repository's worktrees.
+    registry: PathBuf,
+    worktrees: Mutex<Worktrees>,
+}
+
+/// The linked worktrees (`git worktree add`) of the repository that lie
+/// inside it, wherever they are (`.claude/worktrees/<name>`, where Claude
+/// Code works, is skipped by its name alone).
+/// graphify leaves a worktree whose main checkout is the scanned directory
+/// out of the graph, so an edit there changes nothing in it. Read from
+/// `.git/worktrees/`, again whenever a change is seen there, so a worktree
+/// added while Cairn runs is known from its first edit. The time of that
+/// directory alone does not show every change: `git worktree add` writes an
+/// entry's `gitdir` after it makes the entry, `git worktree move` rewrites
+/// it in place, and two changes within one tick of a coarse clock leave the
+/// time as it was. So an event from inside the registry reads it again too.
+struct Worktrees {
+    /// When `.git/worktrees/` last changed; `None` when it does not exist.
+    stamp: Option<SystemTime>,
+    /// The list must be read again although `stamp` did not move: an event
+    /// came from the registry, events were lost, or a worktree was still
+    /// being added when it was read.
+    stale: bool,
+    /// Canonical, each strictly inside the root: the worktrees listed whose
+    /// `.git` file names their entry. A listed directory with no such file
+    /// (none, or another repository's, as a submodule's) is no worktree to
+    /// graphify, which scans it.
+    roots: Vec<PathBuf>,
+    /// Worktrees known before whose directory is gone, since the events of
+    /// `git worktree remove` can come after git has forgotten the worktree.
+    /// A directory made there anew is no worktree.
+    gone: Vec<PathBuf>,
+}
+
+impl Worktrees {
+    /// Reads `registry` again; `before` holds the worktrees known until now.
+    fn read(registry: &Path, root: &Path, before: Vec<PathBuf>) -> Self {
+        let stamp = modified(registry);
+        let (roots, settled) = worktrees_in(registry, root);
+        let mut gone: Vec<PathBuf> = Vec::new();
+        for r in before {
+            if !roots.contains(&r) && !gone.contains(&r) && r.symlink_metadata().is_err() {
+                gone.push(r);
+            }
+        }
+        Self {
+            stamp,
+            stale: !settled,
+            roots,
+            gone,
+        }
+    }
 }
 
 impl Filter {
@@ -423,10 +487,13 @@ impl Filter {
         // A missing or broken .gitignore only means fewer paths are ignored.
         let _ = b.add(root.join(".gitignore"));
         let _ = b.add(root.join(".git/info/exclude"));
+        let registry = root.join(".git/worktrees");
         Self {
             root: root.to_path_buf(),
             out_dir: out_dir.to_path_buf(),
             gitignore: b.build().unwrap_or_else(|_| Gitignore::empty()),
+            worktrees: Mutex::new(Worktrees::read(&registry, root, Vec::new())),
+            registry,
         }
     }
 
@@ -434,32 +501,439 @@ impl Filter {
     /// change to it must not start an update.
     fn relative(&self, path: &Path) -> Option<String> {
         let rel = path.strip_prefix(&self.root).ok()?;
+        if path.starts_with(&self.registry) {
+            // `git worktree add`, `move` or `remove` at work.
+            self.forget_worktrees();
+            return None;
+        }
         if rel.as_os_str().is_empty() || path.starts_with(&self.out_dir) {
             return None;
         }
         let mut parts = Vec::new();
+        let mut parent = self.root.file_name().and_then(|n| n.to_str());
         for c in rel.components() {
             let Component::Normal(s) = c else { return None };
             let s = s.to_str()?;
-            if IGNORED_DIRS.contains(&s) {
+            // graphify also skips a `worktrees` directory in a hidden one,
+            // such as `.claude/worktrees/`, whatever it holds.
+            if IGNORED_DIRS.contains(&s)
+                || (s == "worktrees" && parent.is_some_and(|p| p.starts_with('.')))
+            {
                 return None;
             }
+            parent = Some(s);
             parts.push(s);
         }
         if self
             .gitignore
             .matched_path_or_any_parents(path, path.is_dir())
             .is_ignore()
+            || self.in_worktree(path)
         {
             return None;
         }
         Some(parts.join("/"))
     }
+
+    /// Whether a change to `path` is one in a worktree of the repository:
+    /// an edit in one, or a file gone from one, as when `git worktree remove`
+    /// deletes it, or from one that is gone. A directory made anew where a
+    /// worktree was is no worktree to graphify, which scans it, so an edit
+    /// or a deletion there counts. One `stat` per call, and one more in a
+    /// worktree; the worktrees are listed again only when they changed, or
+    /// when a directory is made where one is or was: removed by hand, git
+    /// still lists it, and the registry does not change.
+    fn in_worktree(&self, path: &Path) -> bool {
+        let stamp = modified(&self.registry);
+        let mut known = self.worktrees.lock().unwrap_or_else(|e| e.into_inner());
+        let remade = known.roots.iter().chain(&known.gone).any(|r| r == path)
+            && path.symlink_metadata().is_ok();
+        if remade || known.stale || known.stamp != stamp {
+            let mut before = std::mem::take(&mut known.roots);
+            before.append(&mut known.gone);
+            *known = Worktrees::read(&self.registry, &self.root, before);
+        }
+        if let Some(wt) = known.roots.iter().find(|r| path.starts_with(r)) {
+            return wt.join(".git").is_file() || path.symlink_metadata().is_err();
+        }
+        let Some(i) = known.gone.iter().position(|r| path.starts_with(r)) else {
+            return false;
+        };
+        if known.gone[i].symlink_metadata().is_err() {
+            return true;
+        }
+        // A directory made there since: no worktree, and a later deletion
+        // of it is one graphify sees.
+        known.gone.swap_remove(i);
+        false
+    }
+
+    /// Makes the next call list the worktrees again.
+    fn forget_worktrees(&self) {
+        self.worktrees
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stale = true;
+    }
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The worktrees that `registry` (a repository's `.git/worktrees/`) lists
+/// and that lie strictly inside `root`, and whether that list is settled:
+/// an entry with no `gitdir` file yet is a `git worktree add` under way.
+/// Each entry's `gitdir` file names the worktree's `.git`, as an absolute
+/// path or one relative to the entry, and that `.git` file names the entry
+/// back; a directory whose `.git` does not is scanned by graphify.
+fn worktrees_in(registry: &Path, root: &Path) -> (Vec<PathBuf>, bool) {
+    // graphify skips a worktree only when the repository's git directory,
+    // resolved, is a `.git` inside the scanned directory. Through a `.git`
+    // that links to one elsewhere, it scans the worktrees.
+    let inside = registry
+        .parent()
+        .and_then(|g| g.canonicalize().ok())
+        .is_some_and(|g| {
+            g.file_name().is_some_and(|n| n == ".git")
+                && g.parent().is_some_and(|p| p.starts_with(root))
+        });
+    if !inside {
+        return (Vec::new(), true);
+    }
+    let Ok(entries) = std::fs::read_dir(registry) else {
+        return (Vec::new(), true);
+    };
+    let mut settled = true;
+    let mut roots = Vec::new();
+    for e in entries.flatten() {
+        if !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let entry = e.path();
+        let file = entry.join("gitdir");
+        let dot_git = match small_file(&file) {
+            Some(text) if !text.trim().is_empty() => text,
+            // Not written yet, or being written. One that is no regular file
+            // never will be.
+            read => {
+                if read.is_some() || file.symlink_metadata().is_err() {
+                    settled = false;
+                }
+                continue;
+            }
+        };
+        let dot_git = dot_git.trim();
+        if is_remote(dot_git) {
+            continue;
+        }
+        let dot_git = entry.join(dot_git);
+        // A worktree whose directory is gone has nothing in it to skip.
+        if let Some(Ok(wt)) = dot_git.parent().map(Path::canonicalize)
+            && wt.starts_with(root)
+            && wt != root
+            && names_entry(&wt, &entry)
+        {
+            roots.push(wt);
+        }
+    }
+    (roots, settled)
+}
+
+/// Whether the `.git` file of `wt` names `entry` as its git directory, as
+/// the one `git worktree add` writes does. A submodule's names another.
+fn names_entry(wt: &Path, entry: &Path) -> bool {
+    let Some(text) = small_file(&wt.join(".git")) else {
+        return false;
+    };
+    let Some(gitdir) = text.trim().strip_prefix("gitdir:").map(str::trim) else {
+        return false;
+    };
+    if gitdir.is_empty() || is_remote(gitdir) {
+        return false;
+    }
+    match (wt.join(gitdir).canonicalize(), entry.canonicalize()) {
+        (Ok(named), Ok(entry)) => named == entry,
+        _ => false,
+    }
+}
+
+/// Whether a path read from a git file is on another host (`\\host\share`,
+/// `//host/share`) or an NT object path (`\??\`). Reaching one makes Windows
+/// sign in to the host it names (graphify refuses them for the same reason),
+/// so it is never resolved: it names no worktree inside the repository.
+fn is_remote(path: &str) -> bool {
+    let path = path.replace('/', "\\");
+    path.starts_with("\\\\") || path.starts_with("\\??\\")
+}
+
+/// The text of a small regular file, or `None`. A link, a FIFO or a device
+/// (a `gitdir` or `.git` in a repository unpacked from an archive could be
+/// one) is not read, and neither is more than any path takes.
+fn small_file(path: &Path) -> Option<String> {
+    use std::io::Read;
+    const MAX: u64 = 64 * 1024;
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `git worktree add <wt>` writes before its checkout: the entry
+    /// `.git/worktrees/<name>/gitdir` naming the worktree's `.git` (absolute,
+    /// or `relative` to the entry), and that `.git` file pointing back.
+    fn add_worktree(root: &Path, name: &str, wt: &Path, relative: Option<&str>) {
+        let entry = root.join(".git/worktrees").join(name);
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::create_dir_all(wt).unwrap();
+        let gitdir = match relative {
+            Some(r) => r.to_owned(),
+            None => git_path(&wt.join(".git")),
+        };
+        std::fs::write(entry.join("gitdir"), format!("{gitdir}\n")).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", git_path(&entry))).unwrap();
+    }
+
+    /// `path` as git writes it in a `gitdir` or `.git` file. On Windows that
+    /// is `C:/...`, never the `\\?\C:\...` that `canonicalize` gives, which
+    /// `is_remote` refuses as it would refuse any path that starts `\\`.
+    fn git_path(path: &Path) -> String {
+        let text = path.display().to_string();
+        if cfg!(windows) {
+            text.strip_prefix(r"\\?\")
+                .unwrap_or(&text)
+                .replace('\\', "/")
+        } else {
+            text
+        }
+    }
+
+    /// Writes `rel` under `root`, with its directories.
+    fn touch(root: &Path, rel: &str) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+
+    #[test]
+    fn filter_skips_worktrees_of_the_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        add_worktree(&root, "feat", &root.join(".claude/worktrees/feat"), None);
+        add_worktree(
+            &root,
+            "rel",
+            &root.join("wt/rel"),
+            Some("../../../wt/rel/.git"),
+        );
+        // A worktree outside the repository has nothing to skip in it.
+        let outside = tempfile::tempdir().unwrap();
+        add_worktree(&root, "outside", outside.path(), None);
+        // An entry git still lists for a directory that is no longer a
+        // worktree (removed by hand, then made again): graphify scans it.
+        add_worktree(&root, "old", &root.join("old"), None);
+        std::fs::remove_file(root.join("old/.git")).unwrap();
+        // Another such entry, where a submodule now is: its `.git` names
+        // another git directory, and graphify scans it.
+        add_worktree(&root, "sub", &root.join("sub"), None);
+        std::fs::write(root.join("sub/.git"), "gitdir: ../.git/modules/sub\n").unwrap();
+        for f in [
+            ".claude/worktrees/feat/src/lib.rs",
+            "wt/rel/src/lib.rs",
+            "old/a.rs",
+            "sub/a.rs",
+        ] {
+            touch(&root, f);
+        }
+
+        let f = Filter::new(&root, &root.join("graphify-out"));
+        for skipped in [
+            ".claude/worktrees/feat/src/lib.rs",
+            ".claude/worktrees/feat",
+            "wt/rel/src/lib.rs",
+            ".worktrees/b/src/lib.rs",
+            // graphify skips these by name, worktrees or not.
+            ".claude/worktrees/unlisted/a.rs",
+            "a/.agents/worktrees/x/a.rs",
+        ] {
+            assert_eq!(f.relative(&root.join(skipped)), None, "{skipped}");
+        }
+        for kept in [
+            ".claude/settings.json",
+            "wt/other/a.rs",
+            "wt/a.rs",
+            "old/a.rs",
+            "sub/a.rs",
+            "src/worktrees/a.rs",
+        ] {
+            assert_eq!(f.relative(&root.join(kept)).as_deref(), Some(kept));
+        }
+        // graphify scans that directory, so a file gone from it counts too.
+        std::fs::remove_file(root.join("old/a.rs")).unwrap();
+        assert_eq!(
+            f.relative(&root.join("old/a.rs")).as_deref(),
+            Some("old/a.rs")
+        );
+
+        // A worktree added while the watcher runs is skipped from its first
+        // edit, even with no event from the registry.
+        let registry = root.join(".git/worktrees");
+        let before = modified(&registry);
+        add_worktree(&root, "other", &root.join("wt/other"), None);
+        // On a file system with a coarse clock, change the registry again until its time moves.
+        while modified(&registry) == before {
+            std::thread::sleep(Duration::from_millis(50));
+            std::fs::create_dir(registry.join("tick")).unwrap();
+            std::fs::remove_dir(registry.join("tick")).unwrap();
+        }
+        assert_eq!(f.relative(&root.join("wt/other/a.rs")), None);
+    }
+
+    #[test]
+    fn filter_follows_worktrees_as_git_adds_moves_and_removes_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let registry = root.join(".git/worktrees");
+        let f = Filter::new(&root, &root.join("graphify-out"));
+
+        // `git worktree add` makes the entry, then the worktree, and only
+        // then writes the entry's `gitdir`: a read in between waits for it.
+        std::fs::create_dir_all(registry.join("feat")).unwrap();
+        std::fs::create_dir_all(root.join("feat")).unwrap();
+        assert_eq!(f.relative(&root.join("feat")).as_deref(), Some("feat"));
+        add_worktree(&root, "feat", &root.join("feat"), None);
+        touch(&root, "feat/a.rs");
+        assert_eq!(f.relative(&root.join("feat/a.rs")), None);
+
+        // `git worktree move` renames the worktree and rewrites its `gitdir`
+        // in place, which leaves the time of the registry as it was.
+        std::fs::rename(root.join("feat"), root.join("moved")).unwrap();
+        add_worktree(&root, "feat", &root.join("moved"), None);
+        assert_eq!(f.relative(&registry.join("feat/gitdir")), None);
+        assert_eq!(f.relative(&root.join("moved/a.rs")), None);
+        // The old place, gone: its deletions are the worktree's...
+        assert_eq!(f.relative(&root.join("feat/a.rs")), None);
+        // ...but a directory made there anew is not a worktree.
+        touch(&root, "feat/b.rs");
+        assert_eq!(
+            f.relative(&root.join("feat/b.rs")).as_deref(),
+            Some("feat/b.rs")
+        );
+        // ...and neither is a file gone from it.
+        std::fs::remove_file(root.join("feat/b.rs")).unwrap();
+        assert_eq!(
+            f.relative(&root.join("feat/b.rs")).as_deref(),
+            Some("feat/b.rs")
+        );
+
+        // `git worktree remove` deletes the worktree, then forgets it; the
+        // events of the deletion can come after.
+        std::fs::remove_dir_all(root.join("moved")).unwrap();
+        std::fs::remove_dir_all(registry.join("feat")).unwrap();
+        assert_eq!(f.relative(&registry.join("feat")), None);
+        assert_eq!(f.relative(&root.join("moved/a.rs")), None);
+        assert_eq!(f.relative(&root.join("moved")), None);
+    }
+
+    #[test]
+    fn a_directory_made_where_a_worktree_was_is_scanned() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let registry = root.join(".git/worktrees");
+        add_worktree(&root, "feat", &root.join("feat"), None);
+        add_worktree(&root, "old", &root.join("old"), None);
+        touch(&root, "feat/a.rs");
+        touch(&root, "old/a.rs");
+        let f = Filter::new(&root, &root.join("graphify-out"));
+
+        // `git worktree remove`, then a plain directory made there and
+        // deleted whole: its deletions count.
+        std::fs::remove_dir_all(root.join("feat")).unwrap();
+        std::fs::remove_dir_all(registry.join("feat")).unwrap();
+        assert_eq!(f.relative(&registry.join("feat")), None);
+        assert_eq!(f.relative(&root.join("feat/a.rs")), None);
+        touch(&root, "feat/b.rs");
+        assert_eq!(f.relative(&root.join("feat")).as_deref(), Some("feat"));
+        std::fs::remove_dir_all(root.join("feat")).unwrap();
+        assert_eq!(
+            f.relative(&root.join("feat/b.rs")).as_deref(),
+            Some("feat/b.rs")
+        );
+
+        // Removed by hand, so git still lists it, then made again: a file
+        // gone from it counts.
+        std::fs::remove_dir_all(root.join("old")).unwrap();
+        assert_eq!(f.relative(&root.join("old/a.rs")), None);
+        touch(&root, "old/b.rs");
+        assert_eq!(f.relative(&root.join("old")).as_deref(), Some("old"));
+        std::fs::remove_file(root.join("old/b.rs")).unwrap();
+        assert_eq!(
+            f.relative(&root.join("old/b.rs")).as_deref(),
+            Some("old/b.rs")
+        );
+    }
+
+    #[test]
+    fn a_gitdir_on_another_host_is_never_resolved() {
+        for remote in [
+            r"\\host\share\wt\.git",
+            "//host/share/wt/.git",
+            r"\\?\UNC\host\share\wt\.git",
+            r"\??\UNC\host\share\wt\.git",
+        ] {
+            assert!(is_remote(remote), "{remote}");
+        }
+        for local in [
+            "/home/a/repo/wt/.git",
+            "C:/repo/wt/.git",
+            "../../../wt/.git",
+        ] {
+            assert!(!is_remote(local), "{local}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gitdir_that_is_no_regular_file_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let entry = root.join(".git/worktrees/zero");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", entry.join("gitdir")).unwrap();
+        let (roots, settled) = worktrees_in(&root.join(".git/worktrees"), &root);
+        assert!(roots.is_empty());
+        assert!(settled);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worktrees_of_a_git_directory_elsewhere_are_scanned() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let git = elsewhere.path().canonicalize().unwrap().join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        std::os::unix::fs::symlink(&git, root.join(".git")).unwrap();
+        // The entry is written through the link, as git does.
+        add_worktree(&root, "feat", &root.join("wt/feat"), None);
+        touch(&root, "wt/feat/a.rs");
+        let f = Filter::new(&root, &root.join("graphify-out"));
+        assert_eq!(
+            f.relative(&root.join("wt/feat/a.rs")).as_deref(),
+            Some("wt/feat/a.rs")
+        );
+    }
 
     #[test]
     fn filter_skips_generated_and_ignored_paths() {
