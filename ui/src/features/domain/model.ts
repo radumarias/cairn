@@ -25,10 +25,7 @@ export interface Crossing {
 export function crossings(view: Pick<DomainView, "flows">): Crossing[] {
   const out = new Map<string, Crossing>();
   for (const f of view.flows) {
-    for (let i = 1; i < f.steps.length; i++) {
-      const from = f.steps[i - 1]!.within;
-      const to = f.steps[i]!.within;
-      if (from === to) continue;
+    for (const { from, to } of hops(f)) {
       const key = `${from}\u0000${to}`;
       const c = out.get(key) ?? { from, to, flows: [] };
       if (!c.flows.includes(f.id)) c.flows.push(f.id);
@@ -36,6 +33,25 @@ export function crossings(view: Pick<DomainView, "flows">): Crossing[] {
     }
   }
   return [...out.values()];
+}
+
+/** One move of a flow from one domain to another: step `step` happens in `to`, the step before in `from`. */
+export interface Hop {
+  from: string;
+  to: string;
+  /** Index of the step that lands in `to`. */
+  step: number;
+}
+
+/** Where a flow moves between domains, in step order. */
+export function hops(flow: DomainFlow): Hop[] {
+  const out: Hop[] = [];
+  for (let i = 1; i < flow.steps.length; i++) {
+    const from = flow.steps[i - 1]!.within;
+    const to = flow.steps[i]!.within;
+    if (from !== to) out.push({ from, to, step: i });
+  }
+  return out;
 }
 
 /** The domains a flow passes through, in the order it first reaches them. */
@@ -96,9 +112,10 @@ function placeRows(view: Pick<DomainView, "domains" | "flows">, order: string[],
 
 /** The crossings between placed cards, routed. */
 function edgesFor(view: Pick<DomainView, "flows">, positions: Placed["positions"]): Placed["edges"] {
-  return crossings(view)
-    .filter((c) => positions[c.from] && positions[c.to])
-    .map((c) => ({ ...c, ...route(positions[c.from]!, positions[c.to]!) }));
+  const all = crossings(view).filter((c) => positions[c.from] && positions[c.to]);
+  const pairs = new Set(all.map((c) => `${c.from}\u0000${c.to}`));
+  // A pair crossed both ways gets two curves side by side, not one drawn twice.
+  return all.map((c) => ({ ...c, ...route(positions[c.from]!, positions[c.to]!, pairs.has(`${c.to}\u0000${c.from}`)) }));
 }
 
 function placeDir(view: Pick<DomainView, "domains" | "flows">, rankdir: "LR" | "TB"): Placed {
@@ -127,17 +144,25 @@ function placeDir(view: Pick<DomainView, "domains" | "flows">, rankdir: "LR" | "
   return { positions, edges, width, height };
 }
 
-/** A curve from the side of card `a` that faces card `b`, to the facing side of `b`. */
-function route(a: { x: number; y: number }, b: { x: number; y: number }): { path: string; mid: { x: number; y: number } } {
+/** How far apart the two curves of a pair crossed both ways are drawn. */
+const TWO_WAY = 14;
+
+/**
+ * A curve from the side of card `a` that faces card `b`, to the facing side of `b`.
+ * `twoWay` moves it aside, so the curve from `b` back to `a` does not cover it.
+ */
+function route(a: { x: number; y: number }, b: { x: number; y: number }, twoWay = false): { path: string; mid: { x: number; y: number } } {
   const { width: W, height: H } = DOMAIN_CARD;
+  const aside = twoWay ? TWO_WAY / 2 : 0;
   const forward = b.x > a.x + W / 2;
   const back = b.x + W / 2 < a.x;
   if (forward || back) {
     // Left to right (or back): leave from the right (left) edge, bend horizontally.
     const sx = forward ? a.x + W : a.x;
     const tx = forward ? b.x : b.x + W;
-    const sy = a.y + H / 2;
-    const ty = b.y + H / 2;
+    const shift = forward ? -aside : aside;
+    const sy = a.y + H / 2 + shift;
+    const ty = b.y + H / 2 + shift;
     const bend = Math.max(40, Math.abs(tx - sx) / 2) * (forward ? 1 : -1);
     return {
       path: `M${sx},${sy} C${sx + bend},${sy} ${tx - bend},${ty} ${tx},${ty}`,
@@ -146,8 +171,9 @@ function route(a: { x: number; y: number }, b: { x: number; y: number }): { path
   }
   // Same column: leave from the bottom (top) edge, bend vertically.
   const down = b.y > a.y;
-  const sx = a.x + W / 2 + 18;
-  const tx = b.x + W / 2 + 18;
+  const shift = down ? -aside : aside;
+  const sx = a.x + W / 2 + 18 + shift;
+  const tx = b.x + W / 2 + 18 + shift;
   const sy = down ? a.y + H : a.y;
   const ty = down ? b.y : b.y + H;
   const bend = Math.max(30, Math.abs(ty - sy) / 2) * (down ? 1 : -1);

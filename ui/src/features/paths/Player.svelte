@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CodeView } from "../../lib/code-view";
+  import { Splitter, sizes } from "../../lib/split";
   import { focusCanvas } from "../canvas/hooks.svelte";
   import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import CheckpointCard from "./CheckpointCard.svelte";
@@ -71,7 +72,7 @@
 {:else if !path || !step}
   <section class="msg"><p class="muted" role="status">Loading the path.</p></section>
 {:else}
-  <div class="player" data-testid="player">
+  <div class="player" data-testid="player" style:--outline-w="{sizes.playerOutline.value}px" style:--facts-w="{sizes.playerFacts.value}px">
     <nav class="steps" aria-label="Steps of {path.title}">
       <p class="back"><a href="#/paths">All paths</a></p>
       <h2>{path.title}</h2>
@@ -88,6 +89,7 @@
         {/each}
       </ol>
     </nav>
+    <Splitter size={sizes.playerOutline} label="Resize the steps list" grows="right" />
 
     <section class="lesson" aria-labelledby="step-h">
       <h3 id="step-h">{step.title}</h3>
@@ -127,6 +129,7 @@
       {/if}
     </section>
 
+    <Splitter size={sizes.playerFacts} label="Resize the position and facts" />
     <aside class="facts" aria-label="Position and facts">
       <h3>Position</h3>
       <p data-testid="position">Step {player.index + 1} of {path.steps.length}</p>
@@ -149,8 +152,18 @@
 
 <style>
   .msg { padding: var(--space-4); }
-  .player { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr) minmax(12rem, 16rem); gap: var(--space-4); padding: var(--space-4); align-items: start; }
-  @media (max-width: 60rem) { .player { grid-template-columns: 1fr; } }
+  .player {
+    display: grid;
+    grid-template-columns: min(var(--outline-w), 30%) auto minmax(0, 1fr) auto min(var(--facts-w), 30%);
+    column-gap: var(--space-2);
+    row-gap: var(--space-4);
+    padding: var(--space-4);
+    align-items: start;
+  }
+  @media (max-width: 60rem) {
+    .player { grid-template-columns: 1fr; }
+    .player > :global(.splitter) { display: none; }
+  }
   h2 { font-size: var(--text-base); margin: 0 0 var(--space-2); }
   h3 { font-size: var(--text-sm); margin: 0 0 var(--space-2); }
   .facts h3 { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin-top: var(--space-3); }

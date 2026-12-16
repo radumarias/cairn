@@ -9,6 +9,7 @@
   import Overlay from "../features/shortcuts/Overlay.svelte";
   import { commandFor } from "../features/shortcuts/shortcuts";
   import { LiveNotice, live } from "../lib/live";
+  import { Splitter, sizes } from "../lib/split";
   import { theme } from "../lib/theme";
   import {
     NO_SELECTION,
@@ -221,7 +222,7 @@
     {/snippet}
   </FilterBar>
   <Breadcrumb trail={view.wholeRepo ? ws.trail.slice(0, 1) : ws.trail} onjump={jump} />
-  <div class="body">
+  <div class="body" style:--side-w="{sizes.side.value}px">
     <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id} data-persona={ws.persona}>
       {#key live.version}
         <!-- Sigma reads its colours once: draw the map again when the theme changes. -->
@@ -233,6 +234,7 @@
         <PathPanel workspace={ws} />
       {/if}
     </main>
+    <Splitter size={sizes.side} label="Resize the side panel" />
     <SidePanel {data} />
   </div>
 </div>
@@ -253,7 +255,7 @@
   }
   .body {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--panel-w);
+    grid-template-columns: minmax(0, 1fr) auto min(var(--side-w), 70vw);
     min-height: 0;
   }
   .ws-canvas {
