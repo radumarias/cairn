@@ -423,6 +423,16 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
     expect(index, "the first path shows check_title").toBeGreaterThanOrEqual(0);
     const step = first.steps[index]!;
     const slotQuery = `api/narration?${new URLSearchParams({ kind: step.slot.kind, id: step.slot.id })}`;
+    // Keep the app's own event stream, to listen on it below.
+    await page.addInitScript(() => {
+      const Native = window.EventSource;
+      window.EventSource = class extends Native {
+        constructor(url: string | URL, init?: EventSourceInit) {
+          super(url, init);
+          (window as unknown as { appEvents: EventSource }).appEvents = this;
+        }
+      };
+    });
     await page.goto(base + "#/explore");
     // Written by the player test already; written here when this test runs alone.
     const written = await page.evaluate(
@@ -434,17 +444,16 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
 
     // The narration turns stale as soon as the file changes, but the live
     // refresh (graphify update) lands later and makes the open view load again.
-    // Listen for it, so the lesson is not reloaded while it is being checked.
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          const w = window as unknown as { liveDone: string[] };
-          w.liveDone = [];
-          const src = new EventSource("api/events");
-          for (const t of ["graph_updated", "update_failed"]) src.addEventListener(t, () => w.liveDone.push(t));
-          src.addEventListener("open", () => resolve(), { once: true });
-        }),
-    );
+    // Listen for it, so the lesson is not reloaded while it is being checked:
+    // on the app's own stream, once it is open, and after the app's listeners,
+    // so that an event seen here has already made the app reload. (A stream
+    // of its own could see the event before the app's does.)
+    await page.waitForFunction(() => (window as unknown as { appEvents?: EventSource }).appEvents?.readyState === 1);
+    await page.evaluate(() => {
+      const w = window as unknown as { appEvents: EventSource; liveDone: string[] };
+      w.liveDone = [];
+      for (const t of ["graph_updated", "update_failed"]) w.appEvents.addEventListener(t, () => w.liveDone.push(t));
+    });
     const file = join(repo, EDIT.file);
     const text = readFileSync(file, "utf8");
     expect(text).toContain(EDIT.find);
