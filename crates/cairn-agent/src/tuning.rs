@@ -84,14 +84,16 @@ impl Tuning {
 /// The model and effort an explanation asks `provider` for when nothing is
 /// set. Measured with `scripts/bench-narration.sh`.
 ///
-/// - Claude Code: Haiku at low effort. A developer's default model may be the
-///   largest one, which takes many times longer for the same few sentences.
+/// - Claude Code: Sonnet at low effort. Measured on 2026-12-16 (three symbols,
+///   Claude Code 2.1.341): Fable at default effort took 28-37 s an explanation,
+///   Fable at low effort 6-11 s, Haiku at low effort 6-9 s (it took more turns
+///   and wrote more), Sonnet at low effort 4.7-5.9 s, and kept every sentence.
 /// - Codex and Gemini: low effort; their model names change too often to pin.
 /// - Ollama: nothing, since it runs whatever local model is installed.
 pub fn explain_default(provider: &str) -> Choice {
     match provider {
         crate::providers::claude_code::ID => Choice {
-            model: Some("haiku".to_owned()),
+            model: Some("sonnet".to_owned()),
             effort: Some(Effort::Low),
         },
         crate::providers::codex::ID | crate::providers::gemini::ID => Choice {
@@ -113,7 +115,7 @@ mod tests {
         assert_eq!(
             t.choice("claude-code", Task::Explain),
             Choice {
-                model: Some("haiku".into()),
+                model: Some("sonnet".into()),
                 effort: Some(Effort::Low)
             }
         );

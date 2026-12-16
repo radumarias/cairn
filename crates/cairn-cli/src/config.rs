@@ -17,7 +17,7 @@
 //! [agent.claude-code]
 //! model = "sonnet"          # unset: the model Claude Code is set to
 //! effort = "medium"
-//! explain_model = "haiku"   # the default
+//! explain_model = "sonnet"  # the default
 //! explain_effort = "low"    # the default
 //! ```
 //!
@@ -547,7 +547,7 @@ mod tests {
         let t = Config::default().agent.tuning();
         assert_eq!(
             t.choice("claude-code", Task::Explain).model.as_deref(),
-            Some("haiku")
+            Some("sonnet")
         );
         assert_eq!(t.choice("claude-code", Task::Other), Choice::default());
     }

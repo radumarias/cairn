@@ -93,13 +93,13 @@ The end-to-end tests run the real binary in a browser, on the fixtures and on a 
 
 Optional, for the domain view, semantic search and (in a later milestone) explanations and questions in plain language: an agent CLI you are already signed in to, such as Claude Code. Cairn uses your existing login and never asks for an API key. Without one, everything else works, and each place that would use it says why it is off.
 
-Explanations are short and a reader waits for them, so Cairn asks Claude Code for Haiku at low effort for them, and Codex and Gemini for low effort, whatever model your agent is set to. Ask and the domain view keep your agent's own model. To choose, add a section per agent to `.cairn/config.toml`:
+Explanations are short and a reader waits for them, so Cairn asks Claude Code for Sonnet at low effort for them, and Codex and Gemini for low effort, whatever model your agent is set to. Ask and the domain view keep your agent's own model. To choose, add a section per agent to `.cairn/config.toml`:
 
 ```toml
 [agent.claude-code]       # also [agent.codex], [agent.gemini], [agent.ollama]
 model = "sonnet"          # Ask and the domain view; unset: your agent's own model
 effort = "medium"
-explain_model = "haiku"   # explanations and lessons (the default)
+explain_model = "sonnet"  # explanations and lessons (the default)
 explain_effort = "low"    # the default
 ```
 

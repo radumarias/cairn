@@ -63,10 +63,11 @@ fn is_limit(message: &str) -> bool {
 }
 
 /// The lessons the plans of `snapshot` lack: one input for each distinct slot
-/// of a plan step that has focus nodes, in plan order, that the cache holds no
-/// current narration for. A note-only step has no focus and is never listed;
-/// a slot with no source to cite cannot be narrated and is left out too.
-fn missing_lessons(repo: &Path, snapshot: &Snapshot, narrator: &Narrator) -> Vec<SlotInput> {
+/// of a plan step that has focus nodes, in plan order, that none of
+/// `narrators` finds a current narration for. A note-only step has no focus
+/// and is never listed; a slot with no source to cite cannot be narrated and
+/// is left out too.
+fn missing_lessons(repo: &Path, snapshot: &Snapshot, narrators: &[&Narrator]) -> Vec<SlotInput> {
     let (_, plans) = super::plan::compose(repo, snapshot);
     let nodes = |id: &cairn_core::NodeId| snapshot.node(id).cloned();
     let source = RepoFiles::new(snapshot.roots().clone());
@@ -84,10 +85,9 @@ fn missing_lessons(repo: &Path, snapshot: &Snapshot, narrator: &Narrator) -> Vec
         }
         let input = SlotInput::step(&cx, step);
         if input.sources.is_empty()
-            || matches!(
-                narrator.lookup(&input, ReaderLevel::default()),
-                Lookup::Fresh(_)
-            )
+            || narrators
+                .iter()
+                .any(|n| matches!(n.lookup(&input, ReaderLevel::default()), Lookup::Fresh(_)))
         {
             continue;
         }
@@ -109,6 +109,20 @@ pub async fn narrate_plans(
         .canonicalize()
         .map_or_else(|_| repo.to_owned(), cairn_agent::runner::without_verbatim);
     let cache = Arc::new(Store::open(repo).context("cannot open the cache")?);
+    // A lesson this agent wrote under its own model, before one was named for
+    // explanations (such as one an earlier Cairn baked), is what `serve`
+    // shows, so it is not asked for again. Not for Ollama: with a model named,
+    // `serve` does not show its lessons under the default model.
+    let earlier = (provider.id() != cairn_agent::providers::ollama::ID).then(|| {
+        Narrator::with_options(
+            None,
+            cache.clone(),
+            NarratorOptions {
+                cache_provider: Some(provider.id().to_owned()),
+                ..NarratorOptions::default()
+            },
+        )
+    });
     let narrator = Narrator::with_options(
         Some(provider),
         cache,
@@ -119,7 +133,8 @@ pub async fn narrate_plans(
             ..NarratorOptions::default()
         },
     );
-    let todo = missing_lessons(repo, snapshot, &narrator);
+    let narrators: Vec<&Narrator> = std::iter::once(&narrator).chain(&earlier).collect();
+    let todo = missing_lessons(repo, snapshot, &narrators);
     let mut done = Narrated {
         planned: todo.len(),
         ..Narrated::default()

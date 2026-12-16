@@ -472,7 +472,7 @@ async fn explanations_ask_claude_code_for_a_fast_model_unless_the_config_names_o
     // Nothing set: a question keeps the developer's model, an explanation is fast.
     assert_eq!(
         asked("claude-code", Tuning::new()).await,
-        [(None, None), (Some("haiku".into()), Some(Effort::Low))]
+        [(None, None), (Some("sonnet".into()), Some(Effort::Low))]
     );
     let set = Tuning::new().with(
         "claude-code",

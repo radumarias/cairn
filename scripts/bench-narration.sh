@@ -11,7 +11,9 @@
 # and runs claude exactly as `cairn serve` does. It spends about seventeen
 # requests of your plan. Paste its output into the pull request.
 set -euo pipefail
+# A repository named relative to where the script is run, resolved before the
+# cd below.
+repo="$(CDPATH='' cd -- "${1:-$(dirname "$0")/..}" && pwd)"
 cd "$(dirname "$0")/.."
-repo="${1:-.}"
 cargo build --quiet --release -p cairn-cli --example bench_narration
 exec target/release/examples/bench_narration "$repo"
