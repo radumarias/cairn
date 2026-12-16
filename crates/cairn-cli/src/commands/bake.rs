@@ -181,6 +181,15 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
     let tuning = prepared.config.agent.tuning();
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
     let baked = runtime.block_on(async {
+        // Each agent call runs in its own process group, out of reach of the
+        // terminal's Ctrl-C: end the call in flight before exiting, or it runs
+        // on (the domain view for many minutes) after Cairn is gone.
+        tokio::spawn(async {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                cairn_agent::runner::kill_running();
+                std::process::exit(130);
+            }
+        });
         let provider: Option<Arc<dyn Provider>> =
             cairn_agent::first_ready(cairn_agent::providers::all())
                 .await
@@ -288,6 +297,19 @@ pub async fn bake(
         effort: choice.effort,
         timeout: domain_timeout,
     };
+    // The agent may take many minutes and prints nothing meanwhile: say so,
+    // when one will be asked (no view for this graph and prompt is kept).
+    if let Some(p) = provider
+        && Kept::load(repo, &input.graph_hash).is_none_or(|k| {
+            k.graph_hash != input.graph_hash || k.prompt_version != domain::PROMPT_VERSION
+        })
+    {
+        println!(
+            "domain view: asking {}, which can take up to {} s ([agent] domain_timeout_secs)",
+            p.id(),
+            domain_timeout.as_secs()
+        );
+    }
     let (domains, domain_note) = match domain::ensure(repo, &input, provider, &options).await {
         Ok(ensured) => {
             let kept = ensured.kept();
