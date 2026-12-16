@@ -49,6 +49,8 @@ async fn main() -> anyhow::Result<()> {
 
     let engine = cairn_graph::engine::detect()?;
     let served = load(&engine, Path::new(&repo))?.into_served()?;
+    // As the adapter does, `claude` never runs inside an analysed directory.
+    let analysed = served.analysed_dirs();
     let snapshot = &served.snapshot;
     let nodes = |id: &cairn_core::NodeId| snapshot.node(id).cloned();
     let source = RepoFiles::new(snapshot.roots().clone());
@@ -91,7 +93,8 @@ async fn main() -> anyhow::Result<()> {
         "Reply with the word hi.",
         json!({"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}),
     )
-    .system("You answer with the requested JSON value only.");
+    .system("You answer with the requested JSON value only.")
+    .repos(analysed.iter().cloned());
     for model in [None, Some("haiku")] {
         let mut req = trivial.clone();
         if let Some(m) = model {
@@ -116,7 +119,8 @@ async fn main() -> anyhow::Result<()> {
         for input in &picked {
             let mut req = Request::new(prompt::user_prompt(input), prompt::schema())
                 .system(prompt::system_prompt(input.slot.kind, level, "en"))
-                .timeout(Duration::from_secs(300));
+                .timeout(Duration::from_secs(300))
+                .repos(analysed.iter().cloned());
             if let Some(m) = model {
                 req = req.model(m);
             }
@@ -143,7 +147,8 @@ struct Call {
 
 /// Runs `claude` exactly as the adapter does and times it.
 async fn call(bin: &Path, req: &Request) -> Call {
-    let scratch = Scratch::create(&runner::default_scratch_root(), &[]).expect("scratch dir");
+    let scratch =
+        Scratch::create(&runner::default_scratch_root(), &req.repos).expect("scratch dir");
     let system: Option<PathBuf> = req.system.as_ref().map(|text| {
         let f = scratch.input().join("system-prompt.md");
         std::fs::write(&f, text).expect("system prompt file");

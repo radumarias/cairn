@@ -332,11 +332,12 @@ impl Config {
             let line = e
                 .span()
                 .map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+            let message = without_strings(e.message());
             ConfigError::Parse {
                 path: path.to_string(),
                 message: match line {
-                    Some(l) => format!("line {l}: {}", e.message()),
-                    None => e.message().to_string(),
+                    Some(l) => format!("line {l}: {message}"),
+                    None => message,
                 },
             }
         })?;
@@ -474,6 +475,38 @@ impl Config {
     }
 }
 
+/// `message` without the text of any string value in it. serde names a
+/// string of the wrong type as `string "<value>"`, such as a key pasted as
+/// `[agent] claude-code = "..."`, so that value is left out.
+fn without_strings(message: &str) -> String {
+    const MARK: &str = "string \"";
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find(MARK) {
+        out.push_str(&rest[..at]);
+        out.push_str("a string");
+        // The value is written as a Rust string literal: skip to its closing
+        // quote, past any escaped one.
+        let value = &rest[at + MARK.len()..];
+        let mut escaped = false;
+        let mut end = value.len();
+        for (i, c) in value.char_indices() {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => {
+                    end = i + 1;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        rest = &value[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,6 +606,10 @@ mod tests {
             "[agent.ollama]\nexplain_effort = \"\"",
             "[agent.claude-code]\napi_key = \"SECRET\"",
             "[agent.cursor]\nmodel = \"x\"",
+            // A string where a table belongs is named without its text.
+            "[agent]\nclaude-code = \"sk-SECRET\"",
+            "[agent]\ncodex = \"a\\\"SECRET\\\"\"",
+            "agent = \"SECRET\"",
         ] {
             let err = Config::parse(text, "x").unwrap_err().to_string();
             assert!(!err.contains("SECRET"), "{err}");

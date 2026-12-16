@@ -190,14 +190,22 @@ fn lookup(
         (p.to_owned(), model, "en".to_owned())
     };
     let ids: Vec<&str> = providers::all().iter().map(|p| p.id()).collect();
+    let ollama_model = explain_model(providers::ollama::ID);
+    let named_ollama = ollama_model.is_some();
     let mut keys: Vec<Key> = Vec::new();
-    keys.extend(chosen.map(|p| key(&p, explain_model(&p))));
+    // The chosen agent first, under the model it writes explanations with and
+    // then under its own default, as an earlier Cairn wrote them; then the
+    // model the config names for Ollama. Both come before the bundle's keys.
+    if let Some(p) = &chosen {
+        keys.push(key(p, explain_model(p)));
+        keys.push(key(p, None));
+    }
+    keys.extend(ollama_model.map(|m| key(providers::ollama::ID, Some(m))));
     keys.extend(bundle_keys(root));
     keys.extend(ids.iter().map(|p| key(p, explain_model(p))));
     // Narrations written before a model was named, under the agent's own
     // default, such as those of an earlier Cairn.
     keys.extend(ids.iter().map(|p| key(p, None)));
-    let named_ollama = explain_model(providers::ollama::ID).is_some();
     let mut stale = None;
     let mut tried: Vec<Key> = Vec::new();
     for key in keys {
