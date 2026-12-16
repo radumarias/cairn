@@ -22,7 +22,7 @@ struct Dist;
 
 const PLACEHOLDER: &str = "<!doctype html><meta charset=utf-8><title>Cairn</title>\
 <h1>The Cairn UI is not built</h1>\
-<p>Run <code>npm run build</code> in <code>ui/</code>, then build the server again.</p>";
+<p>Run <code>npm ci</code> and then <code>npm run build</code> in <code>ui/</code>, then build cairn again.</p>";
 
 fn file(path: &str) -> Option<Response> {
     let f = Dist::get(path)?;
