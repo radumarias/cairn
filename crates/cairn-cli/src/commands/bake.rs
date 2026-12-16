@@ -171,6 +171,36 @@ pub async fn narrate_plans(
     Ok(done)
 }
 
+/// Waits for Ctrl-C or, on Unix, SIGTERM, and returns the exit code that
+/// reports it: 128 plus the signal's number. A signal that cannot be listened
+/// for is never received. Windows needs no more: the job object each agent
+/// call runs in dies with Cairn.
+async fn interrupted() -> i32 {
+    let ctrl_c = async {
+        match tokio::signal::ctrl_c().await {
+            Ok(()) => 130,
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(unix)]
+    let sigterm = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+                143
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let sigterm = std::future::pending::<i32>();
+    tokio::select! {
+        code = ctrl_c => code,
+        code = sigterm => code,
+    }
+}
+
 /// Runs `bake`: the graph is made current, then the bundle written. The local
 /// agent is asked to build a domain view that is not yet kept for this graph,
 /// and with `narrate` for the missing lesson of each plan step; without one,
@@ -183,12 +213,12 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
     let baked = runtime.block_on(async {
         // Each agent call runs in its own process group, out of reach of the
         // terminal's Ctrl-C: end the call in flight before exiting, or it runs
-        // on (the domain view for many minutes) after Cairn is gone.
+        // on (the domain view for many minutes) after Cairn is gone. SIGTERM
+        // (a cancelled CI job, `timeout`, `kill`) is handled the same way.
         tokio::spawn(async {
-            if tokio::signal::ctrl_c().await.is_ok() {
-                cairn_agent::runner::kill_running();
-                std::process::exit(130);
-            }
+            let code = interrupted().await;
+            cairn_agent::runner::kill_running();
+            std::process::exit(code);
         });
         let provider: Option<Arc<dyn Provider>> =
             cairn_agent::first_ready(cairn_agent::providers::all())

@@ -246,6 +246,73 @@ fn it_stops_at_the_first_limit_error_and_still_bakes() {
     );
 }
 
+/// SIGTERM (a cancelled CI job, `timeout`) ends the agent call in flight
+/// before Cairn exits, as Ctrl-C does: the agent runs in its own process
+/// group, so the signal never reaches it.
+#[cfg(unix)]
+#[test]
+fn sigterm_ends_the_agent_call_in_flight() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let fx = Fx::new(Some("hang"));
+    let mut cairn = std::process::Command::new(assert_cmd::cargo::cargo_bin("cairn"))
+        .env_remove("GRAPHIFY_OUT")
+        .env("CAIRN_GRAPHIFY_BIN", &fx.graphify)
+        .env("CAIRN_CLAUDE_BIN", fx.agent_dir.join("claude"))
+        .env("PATH", &fx.empty_path)
+        .arg("bake")
+        .arg(fx.repo.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // The hanging domain-view call records itself once it has started.
+    let started = Instant::now();
+    while fx.calls().is_empty() {
+        if let Some(status) = cairn.try_wait().unwrap() {
+            panic!("cairn exited before the agent call started: {status}");
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the agent call never started"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let killed = std::process::Command::new("kill")
+        .args(["-TERM", &cairn.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let status = loop {
+        if let Some(status) = cairn.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > Duration::from_secs(60) {
+            let _ = cairn.kill();
+            panic!("cairn did not exit on SIGTERM");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(143), "{status}");
+    let pid = fx.calls()[0]["grandchild"]
+        .as_u64()
+        .expect("grandchild pid")
+        .to_string();
+    for _ in 0..250 {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout);
+        if stat.trim().is_empty() || stat.trim().starts_with('Z') {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the agent call's grandchild {pid} outlived Cairn");
+}
+
 /// Writes `script` as an executable named `name` in `dir` and returns its
 /// path: a `/bin/sh` script, written under a temporary name, made executable,
 /// then renamed.
