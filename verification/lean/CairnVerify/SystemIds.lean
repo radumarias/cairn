@@ -186,17 +186,27 @@ theorem mem_mergeIds (readGraph : Path → Bytes) (ms : List Member) (x : List C
   · rintro ⟨m, hm, l, hl, rfl⟩; exact ⟨m, hm, l, hl, rfl⟩
   · rintro ⟨m, hm, l, hl, rfl⟩; exact ⟨m, hm, l, hl, rfl⟩
 
+/-- The merged ids, written with only the declared names and the ids of each member's own
+graph: nothing else in a graph's bytes plays a part. -/
+theorem mergeIds_staged (readGraph : Path → Bytes) (ms : List Member) :
+    mergeIds localIds (staged readGraph ms) =
+      (ms.map fun m => (m.name, localIds (readGraph m.root))).flatMap
+        fun x => x.2.map (mkId x.1) := by
+  simp [mergeIds, staged, List.flatMap_map, tagOf_staged]
+
 /-- **Node ids do not depend on where the checkouts are.** Two systems whose members
-have the same names and whose repositories' own graphs have the same bytes serve the
-same ids, wherever the member directories and the home directory are, and whatever
-each derived directory held before (as long as it was left by Cairn). -/
+have the same names and whose repositories' own graphs hold the same ids serve the same
+ids, wherever the member directories and the home directory are, whatever else the
+graphs' bytes hold (an absolute path graphify wrote, for one), and whatever each derived
+directory held before (as long as it was left by Cairn). -/
 theorem ids_location_independent (hash : Bytes → H) (hinj : ∀ a b, hash a = hash b → a = b)
     (ver : V) (rg₁ rg₂ : Path → Bytes) (ms₁ ms₂ : List Member)
-    (same : ms₁.map (fun m => (m.name, rg₁ m.root)) = ms₂.map (fun m => (m.name, rg₂ m.root)))
+    (same : ms₁.map (fun m => (m.name, localIds (rg₁ m.root))) =
+      ms₂.map (fun m => (m.name, localIds (rg₂ m.root))))
     {d₁ d₂ : Derived H V} (h₁ : Vouches localIds hash d₁) (h₂ : Vouches localIds hash d₂) :
     (mergeStep localIds hash ver rg₁ ms₁ d₁).1 = (mergeStep localIds hash ver rg₂ ms₂ d₂).1 := by
   rw [(mergeStep_ids hash hinj ver rg₁ ms₁ h₁).1, (mergeStep_ids hash hinj ver rg₂ ms₂ h₂).1,
-    staged_eq, staged_eq, same]
+    mergeIds_staged, mergeIds_staged, same]
 
 /-! ## Ids of different members never collide -/
 

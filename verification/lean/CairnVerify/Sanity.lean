@@ -14,7 +14,8 @@ trivial reasons.
 2. When two communities merge, `diff` lists a node whose content did not change. So the
    issue's "exactly added, removed or changed" holds only for a renumbering
    (`diff_exact_of_renumbered`); in general `diff` also lists the regrouped nodes
-   (`mem_diff`), as its doc comment says.
+   (`mem_diff`), as the doc comment of `regrouped` says. The doc comment of `diff`
+   says such a node is not listed; this case shows it is (see the README).
 -/
 
 namespace Cairn.Sanity

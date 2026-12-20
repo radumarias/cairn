@@ -24,16 +24,21 @@ The toolchain is pinned in `lean-toolchain` (Lean 4.37.1); there are no dependen
 | `diff` = added ∪ removed ∪ changed in content (all but `community`) ∪ regrouped | `Cairn.Diff.mem_diff` | proved |
 | What `regrouped` lists, stated without the fold, and the same for every `HashMap` order | `Cairn.Diff.mem_regrouped`, `Cairn.Diff.regrouped_order_independent` | proved |
 | A pure renumbering of communities regroups nothing, so `diff` is exactly added ∪ removed ∪ changed | `Cairn.Diff.regrouped_renumbered`, `Cairn.Diff.diff_exact_of_renumbered` | proved |
-| A system's ids depend only on the declared names and the bytes of each repository's graph, not on where the checkouts or the home directory are, whether the merged graph is reused or not | `Cairn.SystemIds.ids_location_independent`, `Cairn.SystemIds.mergeStep_ids`, `Cairn.SystemIds.mem_mergeIds` | proved |
+| A system's ids depend only on the declared names and the ids in each repository's own graph (not on the rest of its bytes, such as an absolute path graphify wrote), not on where the checkouts or the home directory are, whether the merged graph is reused or not | `Cairn.SystemIds.ids_location_independent`, `Cairn.SystemIds.mergeStep_ids`, `Cairn.SystemIds.mem_mergeIds` | proved |
 | A crash anywhere in `commit` never leaves a record that vouches for a graph it does not describe | `Cairn.SystemIds.commit_vouches` | proved |
 | Ids of two members never collide | `Cairn.SystemIds.ids_disjoint` | proved |
 
-No counterexample was found, so no bug was filed. One statement of the issue is false
-as worded and is proved in its precise form instead: `diff` does not return *only*
-the nodes added, removed or changed in content; it also returns the regrouped ones, on
-purpose (its doc comment says so). It returns exactly the first three when the
-communities are only renumbered. `CairnVerify/Sanity.lean` computes a merge of two
-communities where `diff` lists a node whose content did not change.
+No counterexample to what the code is meant to do was found. One statement of the issue
+is false as worded and is proved in its precise form instead: `diff` does not return
+*only* the nodes added, removed or changed in content; it also returns the regrouped
+ones, on purpose (the doc comment of `regrouped`, `watch/mod.rs:372`, says so). It
+returns exactly the first three when the communities are only renumbered.
+`CairnVerify/Sanity.lean` computes a merge of two communities where `diff` lists a node
+that differs only in its community number. That contradicts the doc comment of `diff`
+itself (`watch/mod.rs:350`: "A node whose only difference is its community number is
+not listed"), which is wrong for a regrouped node. The behaviour is intended and
+already tested (`diff_lists_the_smaller_side_of_a_merge_or_split`, `watch/mod.rs:1045`),
+so this is not filed as a bug: the comment should be reworded, in its own pull request.
 
 `CairnVerify/Sanity.lean` also shows that the rebuild theorem needs its main
 hypothesis: with a toy cache whose key leaves out the file's path while the value reads
@@ -83,11 +88,22 @@ Assumptions:
   each closure at `ca073a8`; none reads the path, the clock or a global.
 - **A2. A rebuild takes nothing else from the previous snapshot.** `rebuild` and
   `rebuild_system` pass only `parsed`. The callers build their other arguments afresh,
-  with one exception: the system refresh takes the label from the old hierarchy's root
-  (`watch/system.rs:120`). That is the label the first build was given, because
+  with two exceptions in the system refresh. It takes the label from the old hierarchy's
+  root (`watch/system.rs:120`). That is the label the first build was given, because
   `hierarchy::build::build_system` stores it verbatim as the first item
-  (`crates/cairn-paths/src/hierarchy/build.rs:164`). The single-repository root is
-  canonical both times (`crates/cairn-cli/src/commands/build.rs:104`, `watch/mod.rs:129`).
+  (`crates/cairn-paths/src/hierarchy/build.rs:164`). It also takes the member names and
+  directories from the old snapshot's roots (`watch/system.rs:65`), not from
+  `.cairn/config.toml`, and runs them through the merge as the first build did
+  (`crates/cairn-cli/src/commands/build.rs:147`), so they are the roots the first build
+  was given. Neither reads the config again: a label or a member changed in the config
+  while the server runs reaches the snapshot only at the next `cairn serve`.
+  The single-repository root is canonical both times
+  (`crates/cairn-cli/src/commands/build.rs:104`, `watch/mod.rs:129`), but only the first
+  build drops the `\\?\` prefix (`without_verbatim`, `build.rs:105`). On Windows the
+  refresh's root is `\\?\C:\…` where the first build's was `C:\…`, so the rebuilt
+  snapshot's `roots` spells the root differently from a fresh `cairn serve`. Every other
+  field should be the same, since the hierarchy's label is the root's last component and
+  the files read are the same files; this was read from the code, not run on Windows.
 - **A3. Parallel runs give the sequential values.** Within a run, files are processed in
   parallel, with one `OnceLock` per key. Whichever thread fills a cell, it stores
   `make()` of an input with that key, which by A1 is the same value. Runs on one
