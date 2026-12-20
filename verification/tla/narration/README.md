@@ -1,0 +1,97 @@
+# Narration single-flight and cache: TLA+ model (FV2)
+
+Issue #247, epic #245. Design note: `docs/design/formal-verification.md`.
+
+A proof covers this model, not the Rust. The table below is what links them; review it
+first. Line numbers are at commit `ca073a8` (main when this spec was written).
+`mod.rs` is `crates/cairn-narrate/src/narration/mod.rs`, `cache.rs` is
+`crates/cairn-narrate/src/narration/cache.rs`.
+
+## Mapping table
+
+### Variables
+
+| Model | Rust | What the model leaves out |
+| --- | --- | --- |
+| `Reqs`, `KeyOf` | concurrent `Narrator::narrate` / `Narrator::outcome` futures (`mod.rs:258`, `mod.rs:269`) on one `Narrator` (and its clones); `KeyOf[r]` is `Narrator::key` (`mod.rs:215`) | The `SlotInput` itself. Every request has a provider and a non-empty `sources`, so the `NoProvider` and `NoSource` early returns (`mod.rs:270-281`), which touch no shared state, are not modelled. All keys are one slot with different content hashes (`Hashes`), the case the "written last" row is for. |
+| `pc[r]` | where request `r`'s future is suspended (see actions) | Polling, wakers, the runtime. A step is one atomic change of shared state. |
+| `map` | `Inner::in_flight: Mutex<HashMap<CacheKey, Flight>>` (`mod.rs:173`), the map's own `Arc` | The `HashMap` is a total function `Hashes -> Flights \cup {None}`. |
+| `Flights`, `next` | each `Flight = Arc<OnceCell<Outcome>>` (`mod.rs:166`) gets a fresh id when `or_default` creates it (`mod.rs:300`) | Flight ids are never reused; `Arc::ptr_eq` (`mod.rs:385`) is equality of ids. |
+| `holds[r]` | `FlightGuard::cell: Option<Flight>` (`mod.rs:371`), the request's own `Arc` clone | |
+| `Holders(f)`, `Count(f)` | `Arc::strong_count` (`mod.rs:394`) = the map's clone + one per guard | Assumes the only clones are the map's and the guards' (checked by reading: `join` at `mod.rs:300` is the only `.clone()` of a `Flight`, `outcome` only borrows it with `as_deref` at `mod.rs:284`, and `tokio::sync::OnceCell::get_or_init` takes `&self`). No `Weak`. |
+| `lock` | the `in_flight` mutex guard held by `join` (`mod.rs:295-305`) or `FlightGuard::drop` (`mod.rs:376-398`) | Poisoning (`unwrap_or_else(into_inner)` makes it irrelevant). |
+| `cell[f]` | the `OnceCell` value: `Empty` or the `Outcome` (`mod.rs:164`) | An `Outcome` is `[kind, n]` with `kind` in `{"agent", "cache", "failed"}`; `AgentFailed` and `NoCitedSentence` are both `"failed"`. |
+| `permit[f]` | the `OnceCell`'s internal semaphore permit: the request running `generate` inside `get_or_init` (tokio 1.54 `sync/once_cell.rs`) | Semaphore fairness. The model lets any waiter take a released permit. |
+| `calling` | the set of requests inside `provider.complete(req).await` (`mod.rs:342`) | What the agent does. Dropping the call future is taken to end the call at once: the runner's `GroupGuard::drop` sends `SIGKILL` to the group synchronously (`crates/cairn-agent/src/runner.rs:481-490`); FV3 checks that side. |
+| `job[r]` | the `spawn_blocking(move \|\| cache.put(&k, &n))` task (`mod.rs:358-360`) | A blocking task keeps running when the awaiting future is dropped, so `job` is separate from `pc` and survives a cancel. The cache reads (`mod.rs:310-317`) are also on `spawn_blocking`, but an orphaned read changes nothing, so a read is one atomic step. |
+| `rows[h]` | the narration row for key-with-hash `h`: `MemoryCache::entries` (`cache.rs:124`) or the `narration` table row (`cache.rs:108`) | Its text; only which call wrote it (`[key, by]`). |
+| `latest` | the "written last" row: `MemoryCache::latest` (`cache.rs:125`) or the row whose `content_hash` is `LATEST_HASH_MARKER` (`cache.rs:110`) | Pruning (`Store::prune_narrations`), which has no caller at `ca073a8`; bundle import (`crates/cairn-store/src/bundle/`). See "Left out". |
+| `out[r]` | the `Outcome` request `r` returns (`mod.rs:259`) | The caller's own `Fallback` added in `narrate` (`mod.rs:262-265`). |
+| `cancelled[r]`, `cancels` | the request's future was dropped (the browser tab closed and hyper dropped the handler, or a timeout) | At most `MaxCancels` cancels per run. |
+
+### Actions
+
+| Model action | Rust | Notes |
+| --- | --- | --- |
+| `Start(r)` | `narrate` called | |
+| `Read(r)` | `self.cached(&key).await` in `outcome` (`mod.rs:273`) | `ReadMayFail`: a failed read is a miss (`.ok().flatten()`, `mod.rs:313-316`). A hit ends the request with origin `Cache`. |
+| `Join(r)` | `self.join(&key)` (`mod.rs:282`, `mod.rs:294-306`) | Under `lock`: `entry(key).or_default().clone()`. |
+| `Acquire(r)` | `cell.get_or_init(...)` (`mod.rs:285-288`) | Initialised: take the value. Permit free: become the one that runs `generate`. Else wait. |
+| `GenRead(r)` | `self.cached(key).await` at the top of `generate` (`mod.rs:328`) | A hit settles the cell with origin `Cache`; a miss starts the provider call. |
+| `CallOk(r)`, `CallFail(r)` | `provider.complete(req).await` returns (`mod.rs:342-355`) | `ProviderMayFail`. A failure (or no cited sentence) settles the cell with `failed` (`mod.rs:345-354`). Success spawns the put. |
+| `JobRow(r)`, `JobLatest(r)` | `NarrationCache::put`: row, then "written last" row (`cache.rs:106-113` for `Store`, `cache.rs:155-165` for `MemoryCache`) | `WriteMayFail`: either statement may fail; a failed row write skips the latest write (`and_then`, `cache.rs:109`). `MemoryCache` never fails. |
+| `AwaitPut(r)` | `let _ = spawn_blocking(put).await; Ok((narration, Origin::Agent))` (`mod.rs:360-361`) then `set_value` inside `get_or_init` | The write result is ignored. Setting the cell is part of the same poll, so it is atomic with the end of `generate`. |
+| `Cancel(r)` | the `outcome` future is dropped at an `.await` | Drops `get_or_init`'s future first (its `generate` future, so `calling` ends, then the permit), then the guard. A running `job` keeps going. |
+| `GuardLock(r)`, `GuardDrop(r)` | `FlightGuard::drop` (`mod.rs:374-399`) | Two steps, both under `lock`, so the cell can be set between reading `done` (`mod.rs:386`) and the count check (`mod.rs:390-394`). `GuardLock` reads `ours` and `done`; `GuardDrop` drops the clone and maybe removes the entry. |
+
+## Properties
+
+Safety (`Narration.cfg`, `INVARIANTS` and `PROPERTIES`):
+
+| Name | Issue wording | Formula, informally |
+| --- | --- | --- |
+| `SingleCall` | at most one agent call per cache key at a time | for every key, at most one request is in `calling` |
+| `OwnKey` | a waiter never gets another key's narration | every `out[r]` and every `rows[h]` holds a narration of its own key |
+| `NoStrandedFlight` | the map never keeps a finished flight | every map entry has at least one guard holding it (so whoever drops last removes it), in particular a finished one |
+| `InUseNeverRemoved` | a flight still in use is never removed | an action property: an unfinished flight leaves the map only when no guard holds it; and the state invariant `OneLiveFlight`: two unfinished flights for one key are never both held |
+| `LatestIsCached` | the "written last" row always names a narration that is in the cache | `latest # None => rows[latest] # None` |
+
+Liveness (`PROPERTIES`, weak fairness on every step but `Start` and `Cancel`):
+
+| Name | Issue wording |
+| --- | --- |
+| `EveryRequestEnds` | every started request ends: a narration, a cache hit or a fallback, or it was cancelled itself; also when the request that started the call is cancelled while others wait |
+| `FinishedFlightLeaves` | a flight in the map eventually leaves it |
+
+## What I expected before checking
+
+Written from reading the code, before the first TLC run.
+
+- `SingleCall`: expected to **hold**. A new flight is created only when the map has none
+  for the key; an unfinished flight leaves the map only when its count is one, and the
+  request running `generate` holds a guard until `get_or_init` returns, so it can't be
+  removed under a running call. A cancelled leader's call ends when its future is
+  dropped, before its permit is released, so a waiter that takes over can't overlap it.
+  Risk: the orphaned `spawn_blocking` put of a cancelled leader is still running when a
+  waiter takes over, so the waiter may miss the cache and call the agent again. That is a
+  second call, but after the first ended, so not a violation (only a wasted call).
+- `OwnKey`: expected to **hold**; flights are looked up by the full `CacheKey`.
+- `NoStrandedFlight`: expected to **hold**, but this is where the reference count matters:
+  `done` is read under the lock but the cell is set without it, so a waiter that reads
+  `done = false` can see the leader finish before it checks the count. Then the count is
+  at least two (the leader's guard is still alive), and the leader's own guard sees
+  `done = true` later.
+- `InUseNeverRemoved`: expected to **hold** for the same reason. `ptr_eq` is what keeps a
+  late guard of a finished, already removed flight from removing a newer flight for the
+  same key; without it this and `SingleCall` should fail (checked as a mutant, below).
+- `LatestIsCached`: expected to **hold** in the model (row is written before the latest
+  row, and a failed row write skips the latest write), but likely to fail once rows can
+  be deleted, which the model leaves out.
+- `EveryRequestEnds`: expected to **hold** given tokio's `OnceCell` contract that a
+  cancelled initialiser releases its permit so a waiter takes over. This is the one
+  claim about a library the model relies on; `crates/cairn-narrate/tests/fv_FV2_cancelled_leader.rs`
+  checks it against the real code.
+
+## Results
+
+Filled in after checking; see below.
