@@ -22,14 +22,9 @@ pub mod input;
 mod level;
 pub mod prompt;
 
-// Kani proofs, built only by `cargo kani`, which sets `cfg(kani)`; the
-// wrapper lets clippy accept that name without a change to Cargo.toml.
-#[allow(unexpected_cfgs)]
-#[path = "."]
-mod kani_proofs {
-    #[cfg(kani)]
-    mod proofs;
-}
+// Kani proofs, built only by `cargo kani`, which sets `cfg(kani)`.
+#[cfg(kani)]
+mod proofs;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
