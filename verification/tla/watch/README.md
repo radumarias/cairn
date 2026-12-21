@@ -153,7 +153,7 @@ Trace: a file of `b` changes; the debounce ends; the refresh fails (graphify,
 preflight, merge, load, or a panic); `UpdateFailed`. Nothing else changes.
 The loop waits for the next change and the old snapshot is served for good.
 Reproduced by `crates/cairn-server/tests/fv_FV1_watch.rs::a_failed_refresh_runs_again_without_another_change`
-(ignored with the bug number). Proposed fix: re-arm the debounce for the
+(gated on `CAIRN_FV_BUGS=1` until fixed). Proposed fix: re-arm the debounce for the
 attempted members after a failure, with a backoff. `WatchFixed.cfg` models it
 (`FixRetry`) and `Fresh` holds.
 
@@ -200,4 +200,4 @@ It needs Java 11 or later and `tla2tools.jar`
 (<https://github.com/tlaplus/tlaplus/releases>, MIT), nothing else. When a
 bug is fixed in the code, make the fixed behaviour the model's (drop the
 `Fix*` constant), move its property into the configurations that must hold,
-remove its `WatchBug*.cfg`, and un-ignore its test.
+remove its `WatchBug*.cfg`, and remove its `CAIRN_FV_BUGS` gate.
