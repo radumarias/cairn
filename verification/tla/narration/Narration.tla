@@ -165,7 +165,7 @@ GenRead(r) ==
           /\ calling' = calling \cup {r}
           /\ pc' = [pc EXCEPT ![r] = "call"]
           /\ UNCHANGED <<cell, permit, out>>
-    /\ UNCHANGED <<map, next, holds, lock,  job, rows, latest, ours,
+    /\ UNCHANGED <<map, next, holds, lock, job, rows, latest, ours,
                    done, cancelled, cancels, ran>>
 
 \* The provider answers with cited sentences: spawn the put (mod.rs:358-360).
@@ -183,7 +183,7 @@ CallFail(r) ==
     /\ ProviderMayFail
     /\ calling' = calling \ {r}
     /\ Settle(r, Fail)
-    /\ UNCHANGED <<map, next, holds, lock,  job, rows, latest, ours,
+    /\ UNCHANGED <<map, next, holds, lock, job, rows, latest, ours,
                    done, cancelled, cancels, ran>>
 
 \* When the put ends: "finished" for the request awaiting it, nothing left
@@ -238,7 +238,7 @@ Cancel(r) ==
                /\ permit' = IF permit[holds[r]] = r
                                THEN [permit EXCEPT ![holds[r]] = None]
                                ELSE permit
-    /\ UNCHANGED <<map, next, holds, lock, cell,  job, rows, latest,
+    /\ UNCHANGED <<map, next, holds, lock, cell, job, rows, latest,
                    out, ours, done, ran>>
 
 \* FlightGuard::drop, first half (mod.rs:376-386): lock, take the clone,
@@ -266,25 +266,21 @@ GuardDrop(r) ==
                     ELSE IF Mutant = "no_ptr_eq"
                          THEN {q \in Reqs \ {r} : holds[q] = map[h]} = {}
                          ELSE others = {}
+        removed == oursNow /\ (done[r] \/ countOne)
+        \* Out of the map and held by no one: the Arc is freed.
+        freed == (map[h] # f \/ removed) /\ others = {}
     IN
     /\ pc[r] = "guarddrop"
     /\ holds' = [holds EXCEPT ![r] = None]
-    /\ map' = IF oursNow /\ (done[r] \/ countOne)
-                 THEN [map EXCEPT ![h] = None]
-                 ELSE map
+    /\ map' = IF removed THEN [map EXCEPT ![h] = None] ELSE map
     /\ lock' = None
     /\ pc' = [pc EXCEPT ![r] = IF cancelled[r] THEN "cancelled" ELSE "done"]
-    \* Locals end with the call. A flight that is out of the map and held by
-    \* no one can never be seen again (the Arc is freed): clear its cell so
-    \* such states are not told apart.
+    \* Locals end with the call. A freed flight can never be seen again:
+    \* clear its cell so such states are not told apart.
     /\ ours' = [ours EXCEPT ![r] = FALSE]
     /\ done' = [done EXCEPT ![r] = FALSE]
-    /\ cell' = IF map'[h] # f /\ others = {}
-                  THEN [cell EXCEPT ![f] = Empty]
-                  ELSE cell
-    /\ ran' = IF map'[h] # f /\ others = {}
-                 THEN [ran EXCEPT ![f] = {}]
-                 ELSE ran
+    /\ cell' = IF freed THEN [cell EXCEPT ![f] = Empty] ELSE cell
+    /\ ran' = IF freed THEN [ran EXCEPT ![f] = {}] ELSE ran
     /\ UNCHANGED <<next, permit, calling, job, rows, latest, out,
                    cancelled, cancels>>
 

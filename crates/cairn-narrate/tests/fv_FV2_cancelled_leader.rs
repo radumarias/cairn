@@ -40,8 +40,8 @@ struct Gated {
     gate: Semaphore,
     fail: bool,
     started: AtomicUsize,
-    running: Arc<AtomicUsize>,
-    most_at_once: Arc<AtomicUsize>,
+    running: AtomicUsize,
+    most_at_once: AtomicUsize,
 }
 
 impl Gated {
@@ -50,8 +50,8 @@ impl Gated {
             gate: Semaphore::new(0),
             fail,
             started: AtomicUsize::new(0),
-            running: Arc::new(AtomicUsize::new(0)),
-            most_at_once: Arc::new(AtomicUsize::new(0)),
+            running: AtomicUsize::new(0),
+            most_at_once: AtomicUsize::new(0),
         })
     }
 
@@ -61,9 +61,9 @@ impl Gated {
 }
 
 /// Counts a call as running until its future ends or is dropped.
-struct Running(Arc<AtomicUsize>);
+struct Running<'a>(&'a AtomicUsize);
 
-impl Drop for Running {
+impl Drop for Running<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
@@ -86,7 +86,7 @@ impl Provider for Gated {
         self.started.fetch_add(1, Ordering::SeqCst);
         let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
         self.most_at_once.fetch_max(now, Ordering::SeqCst);
-        let running = Running(Arc::clone(&self.running));
+        let running = Running(&self.running);
         Box::pin(async move {
             let _running = running;
             self.gate.acquire().await.unwrap().forget();

@@ -22,7 +22,7 @@ first. Line numbers are at commit `ca073a8` (main when this spec was written).
 | `lock` | the `in_flight` mutex guard held by `join` (`mod.rs:295-305`) or `FlightGuard::drop` (`mod.rs:376-398`) | Poisoning (`unwrap_or_else(into_inner)` makes it irrelevant). |
 | `cell[f]` | the `OnceCell` value: `Empty` or the `Outcome` (`mod.rs:164`) | An `Outcome` is `[kind, n]` with `kind` in `{"agent", "cache", "failed"}`; `AgentFailed` and `NoCitedSentence` are both `"failed"`. |
 | `permit[f]` | the `OnceCell`'s internal semaphore permit: the request running `generate` inside `get_or_init` (tokio 1.54 `sync/once_cell.rs`) | Semaphore fairness. The model lets any waiter take a released permit. |
-| `calling` | the set of requests inside `provider.complete(req).await` (`mod.rs:342`) | What the agent does. Dropping the call future is taken to end the call at once: the runner's `GroupGuard::drop` sends `SIGKILL` to the group synchronously (`crates/cairn-agent/src/runner.rs:481-490`); FV3 checks that side. |
+| `calling` | the set of requests inside `provider.complete(req).await` (`mod.rs:342`) | What the agent does. Dropping the call future is taken to end the call at once. That holds for the CLI agents: the runner's `GroupGuard::drop` sends `SIGKILL` to the group synchronously (`crates/cairn-agent/src/runner.rs:481-490`); FV3 checks that side. It does not hold for Ollama: its HTTP call runs on `spawn_blocking` and keeps going after a drop, holding the process-wide `GATE` until it ends (`crates/cairn-agent/src/providers/ollama.rs:53`, `ollama.rs:324-330`). A waiter that takes over then waits on `GATE`, so two Ollama calls still never overlap, but by that lock, which the model does not have. |
 | `job[r]` | the `spawn_blocking(move \|\| cache.put(&k, &n))` task (`mod.rs:358-360`) | A blocking task keeps running when the awaiting future is dropped, so `job` is separate from `pc` and survives a cancel. The cache reads (`mod.rs:310-317`) are also on `spawn_blocking`, but an orphaned read changes nothing, so a read is one atomic step. |
 | `rows[h]` | the narration row for key-with-hash `h`: `MemoryCache::entries` (`cache.rs:124`) or the `narration` table row (`cache.rs:108`) | Its text; only which call wrote it (`[key, by]`). |
 | `latest` | the "written last" row: `MemoryCache::latest` (`cache.rs:125`) or the row whose `content_hash` is `LATEST_HASH_MARKER` (`cache.rs:110`) | Pruning (`Store::prune_narrations`), which has no caller at `ca073a8`; bundle import (`crates/cairn-store/src/bundle/`). See "Left out". |
@@ -43,7 +43,7 @@ first. Line numbers are at commit `ca073a8` (main when this spec was written).
 | `CallOk(r)`, `CallFail(r)` | `provider.complete(req).await` returns (`mod.rs:342-355`) | `ProviderMayFail`. A failure (or no cited sentence) settles the cell with `failed` (`mod.rs:345-354`). Success spawns the put. |
 | `JobRow(r)`, `JobLatest(r)` | `NarrationCache::put`: row, then "written last" row (`cache.rs:106-113` for `Store`, `cache.rs:155-165` for `MemoryCache`) | `WriteMayFail`: either statement may fail; a failed row write skips the latest write (`and_then`, `cache.rs:109`). `MemoryCache` never fails. |
 | `AwaitPut(r)` | `let _ = spawn_blocking(put).await; Ok((narration, Origin::Agent))` (`mod.rs:360-361`) then `set_value` inside `get_or_init` | The write result is ignored. Setting the cell is part of the same poll, so it is atomic with the end of `generate`. |
-| `Cancel(r)` | the `outcome` future is dropped at an `.await` | Drops `get_or_init`'s future first (its `generate` future, so `calling` ends, then the permit), then the guard. A running `job` keeps going. |
+| `Cancel(r)` | the `outcome` future is dropped at an `.await` | Drops `get_or_init`'s future first (its `generate` future, so `calling` ends, then the permit), then the guard. A running `job` keeps going, and so does an Ollama HTTP call (see `calling`). |
 | `GuardLock(r)`, `GuardDrop(r)` | `FlightGuard::drop` (`mod.rs:374-399`) | Two steps, both under `lock`, so the cell can be set between reading `done` (`mod.rs:386`) and the count check (`mod.rs:390-394`). `GuardLock` reads `ours` and `done`; `GuardDrop` drops the clone and maybe removes the entry. |
 
 ## Properties
@@ -165,6 +165,9 @@ stale before the count is read.
 - A leader dropped while its cache write runs leaves that write running on the
   blocking pool. The waiter that takes over may read the cache before it lands and call
   the agent a second time (after the first call ended). One wasted call, no overlap.
+- Not in the model, but the same kind: a leader dropped during an Ollama call leaves
+  the HTTP call running to its end. The waiter that takes over waits for it on Ollama's
+  `GATE` and then asks again, so Ollama writes the narration twice, one after the other.
 - With puts of two content hashes of one slot racing, the "written last" row names the
   hash whose second statement finished last, which need not be the hash whose
   narration row was written last. Both rows are in the cache, so `LatestIsCached`

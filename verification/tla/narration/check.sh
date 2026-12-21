@@ -19,18 +19,25 @@ if [[ -z "$jar" ]]; then
   done
 fi
 [[ -f "$jar" ]] || { echo "tla2tools.jar not found; set TLA2TOOLS" >&2; exit 2; }
+# Absolute, since TLC runs from the work directory.
+jar="$(cd "$(dirname "$jar")" && pwd)/$(basename "$jar")"
 workers="${TLC_WORKERS:-2}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cp "$here/Narration.tla" "$here/MCNarration.tla" "$here/Narration.cfg" "$work/"
 
-# variant NAME SED-SCRIPT: Narration.cfg edited by SED-SCRIPT.
-variant() { sed -e "$2" "$here/Narration.cfg" > "$work/$1.cfg"; }
+# variant NAME SED-SCRIPT [LINE...]: Narration.cfg edited by SED-SCRIPT, with
+# each LINE added at the end. Only s and d commands, so BSD sed works too.
+variant() {
+  local name="$1" script="$2"
+  shift 2
+  { sed -e "$script" "$here/Narration.cfg"; [[ $# -eq 0 ]] || printf '%s\n' "$@"; } \
+    > "$work/$name.cfg"
+}
 
-# Only the named invariant or property, nothing else.
-only_inv() { printf '$a INVARIANTS %s\n/^INVARIANTS/,$d' "$1"; }
-only_prop() { printf '$a PROPERTIES %s\n/^INVARIANTS/,$d' "$1"; }
+# Drops every invariant and property; pass the one to check as a LINE.
+none='/^INVARIANTS/,$d'
 
 failed=0
 # run NAME EXPECT: EXPECT is "ok" or the text of the expected TLC error.
@@ -52,11 +59,12 @@ run() {
     echo "PASS  $name: $expect, as expected ($states, $((end - start))s)"
     return
   fi
-  echo "FAIL  $name: expected '$expect'; TLC said:"
-  grep -E "Error|violated|No error" "$log" | head -5 | sed 's/^/      /'
-  echo "      full log: $log (kept)"
   trap - EXIT
   failed=1
+  echo "FAIL  $name: expected '$expect'; TLC said:"
+  # The log may have none of these lines (java missing, TLC killed).
+  { grep -E "Error|violated|No error" "$log" || tail -5 "$log"; } | head -5 | sed 's/^/      /' || true
+  echo "      full log: $log (kept)"
 }
 
 # 1. The model as the code is. Three requests for one key.
@@ -68,22 +76,24 @@ variant TwoKeys 's/KeyOf <- ManyKeyOf/KeyOf <- TwoKeyOf/'
 run TwoKeys ok
 
 # 3. Four requests for one key, safety only, with symmetry (sound for safety).
-variant FourReqs 's/MCReqs/MCReqs4/; s/ManyKeyOf/ManyKeyOf4/; /EveryRequestEnds/d; /FinishedFlightLeaves/d; s/^SPECIFICATION Spec/SPECIFICATION Spec\nSYMMETRY Sym4/'
+variant FourReqs 's/MCReqs/MCReqs4/; s/ManyKeyOf/ManyKeyOf4/; /EveryRequestEnds/d; /FinishedFlightLeaves/d' \
+  'SYMMETRY Sym4'
 run FourReqs ok
 
 # 4. Mutants of FlightGuard::drop.
 #    no_count: remove our entry whenever we leave, ignoring other holders.
-variant MutantNoCount "s/Mutant = \"none\"/Mutant = \"no_count\"/; $(only_inv SingleCall)"
+variant MutantNoCount "s/Mutant = \"none\"/Mutant = \"no_count\"/; $none" 'INVARIANTS SingleCall'
 run MutantNoCount "Invariant SingleCall is violated"
 #    no_ptr_eq: remove the key's entry even if it is a newer flight.
-variant MutantNoPtrEq "s/Mutant = \"none\"/Mutant = \"no_ptr_eq\"/; $(only_prop InUseNeverRemoved)"
+variant MutantNoPtrEq "s/Mutant = \"none\"/Mutant = \"no_ptr_eq\"/; $none" 'PROPERTIES InUseNeverRemoved'
 run MutantNoPtrEq "Action property InUseNeverRemoved is violated"
-variant MutantNoPtrEq4 "s/MCReqs/MCReqs4/; s/ManyKeyOf/ManyKeyOf4/; s/Mutant = \"none\"/Mutant = \"no_ptr_eq\"/; $(only_inv SingleCall)"
+variant MutantNoPtrEq4 "s/MCReqs/MCReqs4/; s/ManyKeyOf/ManyKeyOf4/; s/Mutant = \"none\"/Mutant = \"no_ptr_eq\"/; $none" \
+  'INVARIANTS SingleCall'
 run MutantNoPtrEq4 "Invariant SingleCall is violated"
 
 # 5. Witnesses: the interesting cases are reached.
 for w in NoTakeover NoOrphanPutDuringCall NoThreeOnOneFlight; do
-  variant "Witness$w" "$(only_inv "$w")"
+  variant "Witness$w" "$none" "INVARIANTS $w"
   run "Witness$w" "Invariant $w is violated"
 done
 
