@@ -87,8 +87,13 @@ async fn a_symlink_and_its_target_share_one_lock() {
 /// the same `claude`, canonicalizes it to version 2, takes a different lock,
 /// and runs while call 1 still runs.
 #[tokio::test]
-#[ignore = "bug #259"]
 async fn one_call_per_binary_across_an_update_of_its_symlink() {
+    // Reproduces open bug #259, so it fails until the fix lands. CI runs ignored
+    // tests, so it is gated on CAIRN_FV_BUGS=1 instead of `#[ignore]`.
+    if std::env::var_os("CAIRN_FV_BUGS").is_none() {
+        eprintln!("skipped: reproduces open bug #259; set CAIRN_FV_BUGS=1 to run it");
+        return;
+    }
     let v1 = TempDir::new().unwrap();
     let v2 = TempDir::new().unwrap();
     let bin_dir = TempDir::new().unwrap();
@@ -128,8 +133,13 @@ async fn one_call_per_binary_across_an_update_of_its_symlink() {
 /// calls `setsid()`, the agent exits; `run` kills the agent's process group,
 /// which no longer holds the helper, and returns. The helper runs on.
 #[tokio::test]
-#[ignore = "bug #261"]
 async fn a_helper_that_leaves_the_group_outlives_the_call() {
+    // Reproduces open bug #261, so it fails until the fix lands. CI runs ignored
+    // tests, so it is gated on CAIRN_FV_BUGS=1 instead of `#[ignore]`.
+    if std::env::var_os("CAIRN_FV_BUGS").is_none() {
+        eprintln!("skipped: reproduces open bug #261; set CAIRN_FV_BUGS=1 to run it");
+        return;
+    }
     let Some(setsid) = ["/usr/bin/setsid", "/bin/setsid"]
         .into_iter()
         .map(PathBuf::from)

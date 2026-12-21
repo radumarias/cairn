@@ -138,7 +138,7 @@ Each hazard config checks only the property it is about, so TLC prints that prop
 shortest trace. Together they also show the base results are not vacuous: the same model
 finds a violation as soon as the environment allows one.
 
-### Confirmed bugs (reproduced with a failing Rust test, ignored until fixed)
+### Confirmed bugs (reproduced with a failing Rust test, gated on `CAIRN_FV_BUGS=1` until fixed)
 
 - **#259, `call_lock` across an update.** Call 1 locates `claude` (a symlink to version
   1), takes the lock keyed on version 1 and runs. An update points the symlink at version
@@ -225,8 +225,8 @@ Needs Java 11 or later and `tla2tools.jar` (MIT). `TLC_WORKERS` sets the number 
 workers (default 2). The reproducing tests:
 
 ```bash
-cargo test -p cairn-agent --test fv_FV3_runner -- --include-ignored
-cargo test -p cairn-cli --test fv_FV3_bake_scratch -- --include-ignored
+CAIRN_FV_BUGS=1 cargo test -p cairn-agent --test fv_FV3_runner
+CAIRN_FV_BUGS=1 cargo test -p cairn-cli --test fv_FV3_bake_scratch
 ```
 
 When a mapped Rust item changes, update the table and the spec in the same pull request.

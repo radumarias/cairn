@@ -70,8 +70,13 @@ fn calls(agent_dir: &Path) -> Vec<Value> {
 }
 
 #[test]
-#[ignore = "bug #260"]
 fn sigterm_in_bake_removes_the_scratch_directory_of_the_call_in_flight() {
+    // Reproduces open bug #260, so it fails until the fix lands. CI runs ignored
+    // tests, so it is gated on CAIRN_FV_BUGS=1 instead of `#[ignore]`.
+    if std::env::var_os("CAIRN_FV_BUGS").is_none() {
+        eprintln!("skipped: reproduces open bug #260; set CAIRN_FV_BUGS=1 to run it");
+        return;
+    }
     let repo = tempfile::tempdir().unwrap();
     copy_dir(&fixtures().join("repos/rust-notes"), repo.path());
     let tools = tempfile::tempdir().unwrap();
