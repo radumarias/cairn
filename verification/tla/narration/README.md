@@ -109,18 +109,19 @@ All runs: up to 2 cancels, a provider that may fail, cache reads that may fail
 
 ## Results
 
-`./check.sh` (about 6 minutes on 2 workers):
+`./check.sh` (about 4 minutes on 2 workers; counts for the runs that stop at a
+violation vary a little between runs, since TLC's workers race):
 
 ```
-PASS  Main: all properties hold (161345 distinct states found, 95s)
-PASS  TwoKeys: all properties hold (214536 distinct states found, 212s)
-PASS  FourReqs: all properties hold (365465 distinct states found, 28s)
-PASS  MutantNoCount: Invariant SingleCall is violated, as expected (11431 distinct states found, 2s)
-PASS  MutantNoPtrEq: Action property InUseNeverRemoved is violated, as expected (15751 distinct states found, 2s)
-PASS  MutantNoPtrEq4: Invariant SingleCall is violated, as expected (1038490 distinct states found, 21s)
-PASS  WitnessNoTakeover: Invariant NoTakeover is violated, as expected (612 distinct states found, 2s)
-PASS  WitnessNoOrphanPutDuringCall: Invariant NoOrphanPutDuringCall is violated, as expected (2524 distinct states found, 2s)
-PASS  WitnessNoThreeOnOneFlight: Invariant NoThreeOnOneFlight is violated, as expected (802 distinct states found, 1s)
+PASS  Main: all properties hold (161345 distinct states found, 64s)
+PASS  TwoKeys: all properties hold (214536 distinct states found, 119s)
+PASS  FourReqs: all properties hold (365465 distinct states found, 20s)
+PASS  MutantNoCount: Invariant SingleCall is violated, as expected (11023 distinct states found, 2s)
+PASS  MutantNoPtrEq: Action property InUseNeverRemoved is violated, as expected (15584 distinct states found, 3s)
+PASS  MutantNoPtrEq4: Invariant SingleCall is violated, as expected (1056441 distinct states found, 19s)
+PASS  WitnessNoTakeover: Invariant NoTakeover is violated, as expected (588 distinct states found, 1s)
+PASS  WitnessNoOrphanPutDuringCall: Invariant NoOrphanPutDuringCall is violated, as expected (2351 distinct states found, 1s)
+PASS  WitnessNoThreeOnOneFlight: Invariant NoThreeOnOneFlight is violated, as expected (700 distinct states found, 1s)
 ```
 
 | Property | Result |
