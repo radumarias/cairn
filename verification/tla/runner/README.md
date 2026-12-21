@@ -117,20 +117,22 @@ From reading the code, before running TLC:
 ## Results
 
 `./check.sh` runs every config and compares the outcome with the expectation below; it
-exits non-zero if any differs. Distinct states are from one run on a 4-core machine.
+exits non-zero if any differs. Distinct states are from one run (2 workers, about 6 minutes in
+all, on a shared 4-core machine); for a violated config TLC stops at the first violation, so its
+count varies a little between runs.
 
 | Config | Environment | Checks | Result | Distinct states |
 | --- | --- | --- | --- | --- |
 | `Runner.cfg` | 3 calls, 2 flights, a symlink and its file, stable; Cairn stays up | all invariants, deadlock | **holds** | 1,353,608 |
-| `Serve.cfg` | as above, plus serve's Ctrl-C (kill_running, runtime shutdown) | all invariants but `KillOnlyLiveGroups`, deadlock | **holds** | see PR |
+| `Serve.cfg` | as above, plus serve's Ctrl-C (kill_running, runtime shutdown) | all invariants but `KillOnlyLiveGroups`, deadlock | **holds** | 8,551,712 |
 | `Live.cfg` | 2 calls, serve's shutdown, waiters without a timeout | `WaiterRuns`, `EveryCallEnds` | **holds** | 474,152 |
-| `Update.cfg` | the symlink may be retargeted | `OneCallPerBinary` | violated: **bug #259**, reproduced | 77,108 |
-| `Vanish.cfg` | a file may vanish and come back | `OneCallPerBinary` | violated: same cause as #259, not reproduced (below) | 41,379 |
-| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **bug #261**, reproduced | 21,748 |
-| `Bake.cfg` | bake's Ctrl-C/SIGTERM | `ScratchRemoved` | violated: **bug #260**, reproduced | 2,020 |
-| `BakeRace.cfg` | bake's Ctrl-C/SIGTERM | `NoOrphan` | violated: real but not reproduced (below) | 3,275 |
-| `Crash.cfg` | Cairn killed outright | `NoOrphan` | violated: out of scope on Unix (below) | 116 |
-| `KillReuse.cfg` | serve's Ctrl-C/SIGTERM | `KillOnlyLiveGroups` | violated: real but harmless in practice (below) | 27,932 |
+| `Update.cfg` | the symlink may be retargeted | `OneCallPerBinary` | violated: **bug #259**, reproduced | 76,990 |
+| `Vanish.cfg` | a file may vanish and come back | `OneCallPerBinary` | violated: same cause as #259, not reproduced (below) | 40,969 |
+| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **bug #261**, reproduced | 21,519 |
+| `Bake.cfg` | bake's Ctrl-C/SIGTERM | `ScratchRemoved` | violated: **bug #260**, reproduced | 1,968 |
+| `BakeRace.cfg` | bake's Ctrl-C/SIGTERM | `NoOrphan` | violated: real but not reproduced (below) | 3,288 |
+| `Crash.cfg` | Cairn killed outright | `NoOrphan` | violated: out of scope on Unix (below) | 126 |
+| `KillReuse.cfg` | serve's Ctrl-C/SIGTERM | `KillOnlyLiveGroups` | violated: real but harmless in practice (below) | 27,752 |
 
 Each hazard config checks only the property it is about, so TLC prints that property's
 shortest trace. Together they also show the base results are not vacuous: the same model
@@ -215,7 +217,7 @@ Windows is a preview target; FV3 models Unix. What differs (`job.rs`, `runner.rs
 ## Running it
 
 ```bash
-TLA2TOOLS=/path/to/tla2tools.jar ./check.sh          # every config, about 3 minutes
+TLA2TOOLS=/path/to/tla2tools.jar ./check.sh          # every config, about 6 minutes (Serve is most of it)
 TLA2TOOLS=/path/to/tla2tools.jar ./check.sh Update   # one config
 ```
 

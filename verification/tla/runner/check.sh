@@ -13,19 +13,17 @@ jar="${TLA2TOOLS:-/root/tools/tla2tools.jar}"
 [ -f "$jar" ] || { echo "tla2tools.jar not found; set TLA2TOOLS" >&2; exit 2; }
 workers="${TLC_WORKERS:-2}"
 
-# config -> expected outcome
-declare -A expect=(
-  [Runner]=pass
-  [Serve]=pass
-  [Live]=pass
-  [Update]=OneCallPerBinary
-  [Vanish]=OneCallPerBinary
-  [Escape]=NoOrphan
-  [Bake]=ScratchRemoved
-  [BakeRace]=NoOrphan
-  [Crash]=NoOrphan
-  [KillReuse]=KillOnlyLiveGroups
-)
+# config -> expected outcome (no associative array: macOS ships bash 3.2)
+expect() {
+  case "$1" in
+    Runner|Serve|Live) echo pass ;;
+    Update|Vanish) echo OneCallPerBinary ;;
+    Escape|BakeRace|Crash) echo NoOrphan ;;
+    Bake) echo ScratchRemoved ;;
+    KillReuse) echo KillOnlyLiveGroups ;;
+    *) echo "unknown config $1" >&2; exit 2 ;;
+  esac
+}
 order=(Runner Serve Live Update Vanish Escape Bake BakeRace Crash KillReuse)
 [ $# -gt 0 ] && order=("$@")
 
@@ -33,7 +31,7 @@ out="$(mktemp -d "${TMPDIR:-/tmp}/tlc-runner.XXXXXX")"
 trap 'rm -rf "$out"' EXIT
 failed=0
 for cfg in "${order[@]}"; do
-  want="${expect[$cfg]:?unknown config $cfg}"
+  want="$(expect "$cfg")"
   log="$out/$cfg.log"
   java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$workers" -noGenerateSpecTE \
     -metadir "$out/$cfg.meta" -config "$cfg.cfg" Runner.tla >"$log" 2>&1 || true

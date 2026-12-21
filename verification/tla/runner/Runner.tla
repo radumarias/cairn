@@ -284,37 +284,26 @@ Drain(c) ==
                    initer, ran, leader, gc, inGroup, scratch, running, grabbed,
                    cairn, reusedKill>>
 
-\* `waitid` or `child.wait` fails: `run` returns Io.
-IoError(c) ==
-    /\ pc[c] \in {"running", "killed"} /\ CanStep
+\* The call stops early at an await point: it leaves the lock's queue if it
+\* was waiting, then runs the drops for what it holds.
+StopEarly(c, why) ==
     /\ pc' = [pc EXCEPT ![c] = CleanupFrom(pc[c])]
-    /\ how' = [how EXCEPT ![c] = "err"]
-    /\ UNCHANGED <<path, flight, target, present, key, queue, holder, cell,
-                   initer, ran, leader, gc, inGroup, scratch, running, grabbed,
-                   cairn, reusedKill>>
-
-\* The request's timeout fires at an await point it covers.
-Timeout(c) ==
-    /\ pc[c] \in TimeoutPoints /\ CanStep
-    /\ pc' = [pc EXCEPT ![c] = CleanupFrom(pc[c])]
-    /\ how' = [how EXCEPT ![c] = "timeout"]
+    /\ how' = [how EXCEPT ![c] = why]
     /\ queue' = IF pc[c] = "waiting"
                 THEN [queue EXCEPT ![key[c]] = Remove(@, c)] ELSE queue
     /\ UNCHANGED <<path, flight, target, present, key, holder, cell, initer,
                    ran, leader, gc, inGroup, scratch, running, grabbed, cairn,
                    reusedKill>>
+
+\* The request's timeout fires at an await point it covers.
+Timeout(c) == pc[c] \in TimeoutPoints /\ CanStep /\ StopEarly(c, "timeout")
 
 \* The caller drops the future at an await point (an HTTP client went away,
 \* a `select!` lost, the runtime shut down).
-Drop(c) ==
-    /\ pc[c] \in DropPoints /\ CanStep
-    /\ pc' = [pc EXCEPT ![c] = CleanupFrom(pc[c])]
-    /\ how' = [how EXCEPT ![c] = "dropped"]
-    /\ queue' = IF pc[c] = "waiting"
-                THEN [queue EXCEPT ![key[c]] = Remove(@, c)] ELSE queue
-    /\ UNCHANGED <<path, flight, target, present, key, holder, cell, initer,
-                   ran, leader, gc, inGroup, scratch, running, grabbed, cairn,
-                   reusedKill>>
+Drop(c) == pc[c] \in DropPoints /\ CanStep /\ StopEarly(c, "dropped")
+
+\* `waitid` or `child.wait` fails: `run` returns Io.
+IoError(c) == pc[c] \in {"running", "killed"} /\ CanStep /\ StopEarly(c, "err")
 
 (***************************************************************************)
 (* Cleanup: the drops, in the order Rust runs them: `run`'s future         *)

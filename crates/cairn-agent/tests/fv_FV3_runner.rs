@@ -112,7 +112,8 @@ async fn one_call_per_binary_across_an_update_of_its_symlink() {
         r = &mut first => panic!("the hanging call ended: {r:?}"),
         r = second => r,
     };
-    // `first` is dropped here, which kills its process group.
+    // The hanging call is dropped when the test returns, which kills its
+    // process group.
     assert!(
         calls(v2.path()).is_empty(),
         "a second call to the same `claude` ran while the first still held its lock: {second:?}"
