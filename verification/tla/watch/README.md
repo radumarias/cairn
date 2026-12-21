@@ -1,0 +1,203 @@
+# TLA+ model of the live refresh
+
+`Watch.tla` models the live refresh of `cairn serve`
+(`crates/cairn-server/src/watch/`), the snapshot swap in `AppState`, the
+broadcast of events, the SSE stream of `routes/explorer.rs`, the tab's rule
+in `ui/src/lib/live/live.svelte.ts`, and the paths warmer in
+`routes/paths.rs`. TLC checks it. Issue #246 (FV1), epic #245.
+
+**A check covers this model, not the Rust.** The table below is what links
+the two; review it first. Line numbers are at commit `ca073a8` (main when
+the model was written). A change to a mapped item updates this table and the
+spec in the same pull request.
+
+## Mapping
+
+### Variables
+
+| Variable | Rust item | Left out |
+| --- | --- | --- |
+| `src[m]` | The source files of member `m` on disk, as a version number. | Which files; their content. |
+| `edits`, `noise`, `fails` | Bounds on the environment (no Rust item). | |
+| `chan` | The unbounded `mpsc` channel, `watch/mod.rs:148`; its messages `Msg::Path`, `Msg::Rescan` (`mod.rs:419`). `k = "noise"` is a `Msg::Path` that `Filter::relative` (`mod.rs:502`) refuses. | The paths themselves, the `.gitignore` and worktree logic of `Filter` (`mod.rs:425-578`): a message is accepted or not. |
+| `lpc` | Where `run` (`mod.rs:202`) is: `"recv"` at `rx.recv()` (`:227`), `"debounce"` in the `timeout_at` loop (`:235-242`), `"running"` awaiting the `JoinHandle` (`:259-276`). | |
+| `touched` | `touched` (`mod.rs:221`). | `files` (`:220`), which only feeds `UpdateStarted.files`. |
+| `retry` | `retry` (`mod.rs:226`). | |
+| `attempted` | `attempted` (`mod.rs:247`). | |
+| `bpc`, `todo`, `failed`, `result`, `stale` | The `spawn_blocking` closure (`mod.rs:259-275`): the step it is at, the members whose graphify has not run, those whose run failed, how it ended (`Ok`, `Err(Failure)`, `JoinError`), `Failure::stale` (`system.rs:42`). | |
+| `changedOut` | Whether `GraphUpdated.changed` (from `diff`, `mod.rs:352`) is non-empty; the model takes it as "the snapshot differs". | Edges: `diff` compares nodes only (see "Left out"). |
+| `disk[m]` | `graphify-out/graph.json` of member `m`; `Corrupt` is a graph a failed or killed graphify left. | Its content. |
+| `staged[m]` | The staged copy of `m`'s graph that `engine::merge_current` merges (system only). | The merged graph file. |
+| `snap` | The `Arc<Snapshot>` in `RwLock` (`state.rs:441`, read by `AppState::snapshot` `state.rs:504`, swapped by `replace_snapshot` `state.rs:514`), as the graph version of each member it was built from. | Hierarchy, enrichment, files; the incremental `rebuild` (#226). |
+| `running` | Blocking refresh tasks alive. | |
+| `q[s]`, `lag[s]`, `sub[s]` | The `broadcast` channel (`state.rs:453`, capacity 64; `Cap` in the model): each receiver's unread messages, whether it lagged (its next `recv` gives `Lagged`), whether it exists. | Message payloads (`files`, `changed`, `message`). |
+| `tpc`, `tview`, `tloaded`, `topened`, `treload` | A browser tab: open or not, the snapshot its views show, whether its first load happened, `opened` (`live.svelte.ts:40`), a bumped `live.version` whose views have not refetched yet (`live.svelte.ts:45`, `:58`; `App.svelte:44-47`). | The views and their cache (`WorkspaceData`): one load stands for all. |
+| `wpc`, `wview` | `warm_in_background` (`routes/paths.rs:311`): building or waiting, and the snapshot the paths were built from. | The cache fingerprint. |
+| `handed` (ghost) | No Rust item: members handed to a refresh whose graphify has not succeeded since, so their graph may be stale on disk. | |
+| `inUpdate` (ghost) | No Rust item: an `UpdateStarted` was sent and its terminal event not yet. | |
+| `builds` (ghost) | No Rust item: every value the snapshot was assigned from a whole build. | |
+
+### Actions
+
+| Action | Rust item | Left out |
+| --- | --- | --- |
+| `Edit(m)` | A file of `m` changes; the notify callback sends `Msg::Path` (`mod.rs:161-164`). | The callback thread; event coalescing. |
+| `Lost(m)` | A file changes, the event is lost; notify reports an error or `need_rescan`, the callback sends `Msg::Rescan` (`mod.rs:155-160`). | |
+| `Noise(m)` | An event in an ignored path (`.git`, `graphify-out`, `target`, a worktree, a gitignored file). | |
+| `Recv` | `rx.recv()` outside a debounce, `accept` (`mod.rs:209-231`). | |
+| `DebounceRecv` | A message inside the debounce (`mod.rs:236-241`). | **Time.** The deadline is not modelled: `Deadline` is enabled whenever the channel is empty, which covers every timing. So "the deadline restarts only on accepted messages" cannot be told apart from "restarts on every message"; either gives the same behaviours here. |
+| `Deadline` | The debounce ends: `touched.append(&mut retry)`, `attempted`, `UpdateStarted`, `spawn_blocking` (`mod.rs:243-259`); in one repository `names.is_empty()` runs member 0 (`:264`). | |
+| `GraphifyOk(m)`, `GraphifyFail(m)` | One graphify run: `engine::update` in one repository (`mod.rs:308`), `engine::ensure_graph` per member in `update_all` in a system (`system.rs:84-89`, `:134`). A failure may leave `Corrupt`. | Members run in parallel (`thread::scope`, `system.rs:145`): the model interleaves them one at a time. Extract vs update. |
+| `GraphifyDone` | All runs ended: a system with failures returns `Failure { stale: failed }` (`system.rs:90-98`); one repository returns `stale: []` (`mod.rs:266-271`). | |
+| `PreflightFail` | `preflight` or `check_system` refuses before graphify: `stale = changed` (`system.rs:81-83`). | |
+| `MergeOk`, `MergeFail` | `engine::merge_current` (`system.rs:101-102`): every staged copy that differs is restaged; failure: `stale = changed`. | A merge that fails after restaging some copies (the next `MergeOk` restages all anyway). |
+| `BuildOk` | `load_graph` / `load_system_graph`, `rebuild` / `rebuild_system`, `diff`, `replace_snapshot` (`mod.rs:309-314`, `system.rs:112-126`). One atomic step: the swap is one `Arc` assignment under the write lock. | |
+| `BuildFail` | The load or the build fails: `stale = []` (`mod.rs:309-311`, `system.rs:113`, `:123`). | |
+| `Panic` | The closure panics: `JoinError`, `retry.extend(attempted)` (`mod.rs:288-293`). A panic during a graphify run may leave that graph `Corrupt`. | The runtime shutting down (the other cause of a `JoinError`). |
+| `Collect` | The `match result` and `events.send(event)` (`mod.rs:277-295`). With `FixRetry`, the proposed fix of #256. | |
+| `OpenPage(t)` | A tab opens. | |
+| `Load(t)` | The tab's first data requests (`GET /api/hierarchy` and the rest), each answered from `state.snapshot()` (`routes/explorer.rs:58-197`). | |
+| `Connect(t)` | `GET /api/events`: `stream_events` subscribes (`explorer.rs:204`); the browser fires `open`, which reloads on every open but the first (`live.svelte.ts:41-48`). With `FixFirstOpen`, the proposed fix of #258. | Subscribe and `open` are one step: events sent between them are queued and delivered after `open`. |
+| `TabRecv(t)` | The SSE stream yields its next item: `Lagged` ends it (`take_while`, `explorer.rs:205-207`) and the `EventSource` reconnects; `graph_updated` with a non-empty `changed` bumps `live.version` (`live.svelte.ts:54-58`). | The reconnect delay; `update_started`/`update_failed` only change the notice. |
+| `Fetch(t)` | The views load again after `live.version` changed. | |
+| `WarmBuild`, `WarmRecv` | `built(&state)` and the receive loop of `warm_in_background` (`paths.rs:316-328`): `GraphUpdated` or `Lagged` builds again. | |
+
+### Left out of the model
+
+- Real time: the debounce length, graphify's timeout and the kill of its
+  process group (`cairn-graph/src/engine/proc.rs`); only their outcomes
+  (a failure) are modelled.
+- Partial reads by graphify: a run reads `src[m]` at one instant. An edit that
+  lands while graphify runs is always followed by its own event, so the next
+  refresh covers it.
+- A refresh that writes into a watched, non-ignored path (it would loop).
+- Other writers: a `cairn` command run by hand in another terminal that runs
+  graphify in a member while the server refreshes.
+- `diff` compares nodes, not edges: the model takes "the snapshot differs" as
+  "`changed` is non-empty". An update that only changes edges would send an
+  empty `changed`, and a tab would not reload (not checked).
+- The worktree set of `Filter` and PR #242: the loop's behaviour only depends
+  on whether a message is accepted.
+- Dropping `WatchHandle` (`task.abort()`), which happens only at shutdown.
+
+## Properties
+
+| Name | Kind | Statement |
+| --- | --- | --- |
+| `CompleteBuild` | invariant | The served snapshot holds no broken graph and is exactly one build's output; so are every tab's view and the warm paths. |
+| `StartedThenOneEnd` | action | `UpdateStarted` is sent only when no update is open, a terminal event only when one is. |
+| `OneRefresh` | invariant | At most one refresh task is alive. |
+| `StaleRunsAgain` | action | A refresh that starts runs every member whose graph may be stale (`handed`); a successful build never happens while one is left. |
+| `StartedEnds` | liveness | Every `UpdateStarted` is followed by its terminal event. |
+| `Fresh` | liveness | After the last change, the served snapshot eventually covers it: `<>[](snap = src)`. |
+| `TabsFresh` | liveness | Every open tab eventually shows the latest snapshot. |
+| `WarmFresh` | liveness | The warm paths are eventually built from the latest snapshot. |
+
+Liveness is checked under weak fairness for the loop, the task, each tab's
+steps and the warmer, not for the environment (edits, noise), with at most
+`MaxFail` failures.
+
+### What was expected before checking
+
+From reading the code, before the first TLC run:
+
+- `CompleteBuild`, `OneRefresh`, `StartedThenOneEnd`: expected to hold; they
+  follow from one `Arc` swap under a write lock and from `run` awaiting each
+  task before it reads the channel again.
+- `StaleRunsAgain`: expected to hold. In one repository `Failure::stale` is
+  always empty, but every refresh of one repository runs graphify anyway
+  (`names.is_empty()`), so nothing is left out. In a system `stale` is the
+  failed members, or all of `changed` when nothing ran, and a `JoinError`
+  retries every attempted member.
+- `Fresh`: **expected to fail.** `retry` is only read when another accepted
+  change starts a refresh; nothing runs a failed refresh again by itself.
+- `TabsFresh`: **expected to fail.** A tab's first data load and its event
+  stream are separate requests, and `live.svelte.ts` does not reload on the
+  first `open`: an update between the two is lost to that tab. A lagging tab
+  was expected to be fine (the stream ends, the reconnect reloads).
+- `WarmFresh`: expected to hold (it subscribes before its first build and
+  treats `Lagged` as `GraphUpdated`).
+
+These predictions were made while reading the code; they were written into
+this file after the runs, which matched them.
+
+## Results
+
+`./check.sh` (TLA+ tools 2026.12.16, 2 workers, on a shared 4-core machine):
+
+| Config | Model | Properties | Result |
+| --- | --- | --- | --- |
+| `Watch.cfg` | system of 2 members, 3 edits, 1 noise, 2 failures, `Cap = 1`, 1 tab | safety | holds (7,790,712 states) |
+| `WatchLive.cfg` | same, 2 edits, 1 failure | safety, `StartedEnds`, `WarmFresh` | holds (287,216 states) |
+| `WatchSingle.cfg` | one repository, 3 edits, 2 failures | safety, `StartedEnds`, `WarmFresh` | holds (574,912 states) |
+| `WatchFixed.cfg` | system, 2 edits, 1 failure, both proposed fixes | all eight | holds (444,936 states) |
+| `WatchBug256.cfg` | system, the code as it is | `Fresh` | **violated**, reproduced: #256 |
+| `WatchBug258.cfg` | system, the code as it is | `TabsFresh` | **violated**, reproduced: #258 |
+
+`Cap = 1` makes every receiver lag after one refresh (each sends two
+events), so the `Lagged` paths of the stream and of the warmer are always
+exercised. The bounds cover a burst of changes during the debounce, a change
+during a running refresh, a failing graphify run, a failing preflight, merge
+and load, a `JoinError`, and a `Rescan`.
+
+The safety properties were mutation-tested so that they are known to bite:
+dropping `Failure::stale` from `retry`, dropping `attempted` on a
+`JoinError`, or leaving `retry` out of the next refresh each violates
+`StaleRunsAgain` (and the first violates `CompleteBuild`); assigning one
+member of a build to the snapshot instead of the whole violates
+`CompleteBuild`.
+
+### Bug #256: a failed refresh is never run again by itself
+
+Trace: a file of `b` changes; the debounce ends; the refresh fails (graphify,
+preflight, merge, load, or a panic); `UpdateFailed`. Nothing else changes.
+The loop waits for the next change and the old snapshot is served for good.
+Reproduced by `crates/cairn-server/tests/fv_FV1_watch.rs::a_failed_refresh_runs_again_without_another_change`
+(ignored with the bug number). Proposed fix: re-arm the debounce for the
+attempted members after a failure, with a backoff. `WatchFixed.cfg` models it
+(`FixRetry`) and `Fresh` holds.
+
+### Bug #258: a tab whose event stream opens after an update keeps the old graph
+
+Trace: a tab opens; its first load reads snapshot S1; a refresh swaps in S2
+and sends `GraphUpdated`; only then does the tab's stream subscribe; its first
+`open` does not reload. The tab shows S1 until a later update. Reproduced by
+`crates/cairn-server/tests/fv_FV1_watch.rs::a_tab_whose_stream_opens_after_an_update_shows_the_latest_graph`
+against the real router, with the tab's rule transcribed from
+`live.svelte.ts`. Proposed fix: reload on every `open`, the first included.
+`WatchFixed.cfg` models it (`FixFirstOpen`) and `TabsFresh` holds.
+
+### Hypotheses that are not bugs
+
+- **`Failure::stale` is always empty in one repository.** Right as it is:
+  every refresh of one repository runs graphify again, whatever `retry` holds
+  (`WatchSingle.cfg`, `StaleRunsAgain`). What is missing is a re-run without a
+  change, which is #256 and the same in a system.
+- **On a `JoinError` every attempted member is retried.** Conservative and
+  correct: members whose graphify did succeed run once more, nothing is lost.
+- **`explorer.rs` ends the stream on `Lagged`, `paths.rs` treats it as
+  `GraphUpdated`.** Both reach the latest snapshot: the tab through the
+  reconnect, whose `open` reloads (it is not the first), the warmer by
+  building again (`TabsFresh` with the fix, `WarmFresh`). The browser
+  reconnecting after the server ends an event stream normally is an
+  assumption about `EventSource` (the HTML standard reconnects on end of
+  stream), not something the model checks.
+- **The snapshot is an `Arc` under an `RwLock`.** A reader keeps the `Arc`
+  it cloned, so it holds one whole build for its whole request; only
+  `replace_snapshot` writes it, once per refresh (`CompleteBuild`). Whether
+  every handler clones the snapshot once per request is a code fact, not a
+  model one: the explorer handlers each call `state.snapshot()` once.
+
+## Running
+
+```sh
+TLA2TOOLS_JAR=/path/to/tla2tools.jar ./check.sh          # must hold, about 10 minutes
+TLA2TOOLS_JAR=/path/to/tla2tools.jar ./check.sh --bugs   # replays #256 and #258
+TLA2TOOLS_JAR=/path/to/tla2tools.jar ./check.sh WatchFixed.cfg
+```
+
+It needs Java 11 or later and `tla2tools.jar`
+(<https://github.com/tlaplus/tlaplus/releases>, MIT), nothing else. When a
+bug is fixed in the code, make the fixed behaviour the model's (drop the
+`Fix*` constant), move its property into the configurations that must hold,
+remove its `WatchBug*.cfg`, and un-ignore its test.
