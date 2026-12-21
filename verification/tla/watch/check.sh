@@ -63,6 +63,10 @@ case "${1:-}" in
         cat "$work/out"
         echo "          expected a violation: is the bug fixed? update the README" >&2
         status=1
+      elif ! grep -q 'property .* was violated' "$work/out"; then
+        # A parse or configuration error is no reproduction.
+        cat "$work/out" "$work/$c.log"
+        status=1
       else
         echo "expected  $c violates its property:"
         sed -n '2,$p' "$work/out"
