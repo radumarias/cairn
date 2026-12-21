@@ -28,6 +28,8 @@ first. Line numbers are at commit `ca073a8` (main when this spec was written).
 | `latest` | the "written last" row: `MemoryCache::latest` (`cache.rs:125`) or the row whose `content_hash` is `LATEST_HASH_MARKER` (`cache.rs:110`) | Pruning (`Store::prune_narrations`), which has no caller at `ca073a8`; bundle import (`crates/cairn-store/src/bundle/`). See "Left out". |
 | `out[r]` | the `Outcome` request `r` returns (`mod.rs:259`) | The caller's own `Fallback` added in `narrate` (`mod.rs:262-265`). |
 | `cancelled[r]`, `cancels` | the request's future was dropped (the browser tab closed and hyper dropped the handler, or a timeout) | At most `MaxCancels` cancels per run. |
+| `ours[r]`, `done[r]` | the locals `ours` and `done` of `FlightGuard::drop` (`mod.rs:385-386`) | Cleared when the drop ends. |
+| `ran[f]` | nothing: a history variable, the requests that took flight `f`'s permit | Used only by the witness `NoTakeover`. |
 
 ### Actions
 
@@ -92,6 +94,111 @@ Written from reading the code, before the first TLC run.
   claim about a library the model relies on; `crates/cairn-narrate/tests/fv_FV2_cancelled_leader.rs`
   checks it against the real code.
 
+## Bounds
+
+`MCNarration.tla` fixes the constants. `check.sh` runs:
+
+| Run | Requests | What it is for |
+| --- | --- | --- |
+| `Main` (`Narration.cfg`) | `r1`, `r2`, `r3` all for `h1` | the single-flight core, all safety and liveness properties |
+| `TwoKeys` | `r1`, `r2` for `h1`, `r3` for `h2` (same slot) | own key and the "written last" row under concurrent puts of two hashes, all properties |
+| `FourReqs` | `r1`..`r4` for `h1`, symmetry | safety only (symmetry is unsound for liveness) |
+
+All runs: up to 2 cancels, a provider that may fail, cache reads that may fail
+(a miss) and either statement of a cache write that may fail.
+
 ## Results
 
-Filled in after checking; see below.
+`./check.sh` (about 6 minutes on 2 workers):
+
+```
+PASS  Main: all properties hold (161345 distinct states found, 95s)
+PASS  TwoKeys: all properties hold (214536 distinct states found, 212s)
+PASS  FourReqs: all properties hold (365465 distinct states found, 28s)
+PASS  MutantNoCount: Invariant SingleCall is violated, as expected (11431 distinct states found, 2s)
+PASS  MutantNoPtrEq: Action property InUseNeverRemoved is violated, as expected (15751 distinct states found, 2s)
+PASS  MutantNoPtrEq4: Invariant SingleCall is violated, as expected (1038490 distinct states found, 21s)
+PASS  WitnessNoTakeover: Invariant NoTakeover is violated, as expected (612 distinct states found, 2s)
+PASS  WitnessNoOrphanPutDuringCall: Invariant NoOrphanPutDuringCall is violated, as expected (2524 distinct states found, 2s)
+PASS  WitnessNoThreeOnOneFlight: Invariant NoThreeOnOneFlight is violated, as expected (802 distinct states found, 1s)
+```
+
+| Property | Result |
+| --- | --- |
+| `SingleCall` | holds (all three bounds) |
+| `OwnKey` | holds |
+| `NoStrandedFlight` | holds |
+| `OneLiveFlight`, `InUseNeverRemoved` | hold |
+| `LatestIsCached` | holds |
+| `EveryRequestEnds` | holds (`Main`, `TwoKeys`) |
+| `FinishedFlightLeaves` | holds (`Main`, `TwoKeys`) |
+
+Every prediction above held. No counterexample came up against the model of the code,
+so there is no bug to file. The comment in `FlightGuard::drop` is right: the only
+clones are the map's and the guards', all made and dropped under the lock, and the
+removal rule (ours, and done or count one) is correct even though `done` can go
+stale before the count is read.
+
+### Why the result is not vacuous
+
+- **Mutants.** `Mutant = "no_count"` removes the entry whenever a guard leaves; TLC
+  finds a waiter that is dropped while the leader calls the agent, which removes the
+  flight, so a third request starts a second call at the same time (`SingleCall`).
+  `Mutant = "no_ptr_eq"` drops the `Arc::ptr_eq` check; TLC finds a waiter of a
+  finished, already removed flight that removes the newer flight for the same key
+  (`InUseNeverRemoved`), and with four requests a second call at the same time
+  (`SingleCall`).
+- **Witnesses** are properties that say a case never happens, and TLC shows each one
+  does: a dropped leader hands its flight to a waiter (`NoTakeover`); a dropped
+  leader's cache write is still running while the next call runs (`NoOrphanPutDuringCall`);
+  three requests wait on one unfinished flight (`NoThreeOnOneFlight`).
+- **The library assumption.** Liveness rests on tokio's `OnceCell::get_or_init`
+  releasing its permit when the initialising future is dropped, so a waiter runs its own
+  `generate`. `crates/cairn-narrate/tests/fv_FV2_cancelled_leader.rs` checks this on
+  the real `Narrator`: three requests, the one calling the provider is aborted, both
+  waiters get a narration from one second call that starts only after the first was
+  dropped, and a later request hits the cache; and a second test drops two leaders in a
+  row and lets the third call fail.
+
+### Things the model shows that are by design, not bugs
+
+- A leader dropped while its cache write runs leaves that write running on the
+  blocking pool. The waiter that takes over may read the cache before it lands and call
+  the agent a second time (after the first call ended). One wasted call, no overlap.
+- With puts of two content hashes of one slot racing, the "written last" row names the
+  hash whose second statement finished last, which need not be the hash whose
+  narration row was written last. Both rows are in the cache, so `LatestIsCached`
+  holds; `Narrator::lookup` may then show the older of two stale narrations.
+- A failed write leaves a narration row without its "written last" row (or with an
+  older one). `lookup` then shows an older stale narration, or none.
+
+## Left out
+
+- **Deleting rows.** `Store::prune_narrations` and `Store::delete_narration` have no
+  caller outside `cairn-store` (and its tests) at `ca073a8`, so rows only appear. If pruning is wired in,
+  `LatestIsCached` can fail: `touched_at` is in whole seconds and set by each statement
+  of `put` separately, and a hit on any hash of the slot refreshes the "written last"
+  row (`cache.rs:100-102`) but not the row it names, so a prune can delete the named
+  row and keep the marker. `lookup` then reports `Missing` rather than an older stale
+  narration. Model deletion before wiring a caller.
+- **Bundle import** (`crates/cairn-store/src/bundle/`) writes narration and
+  "written last" rows itself; not modelled.
+- **Several `Narrator`s over one cache.** Single-flight is per `Narrator` and its
+  clones. `crates/cairn-server/src/routes/narration.rs` keeps one per root, provider id
+  and `Choice`; two choices that differ only in effort share cache keys but not
+  `in_flight`, so two calls for one key can run at once. That is outside this module and
+  outside the model.
+- `NoProvider` and `NoSource` early returns, the citation validator and the prompt:
+  they touch no shared state.
+- Panics inside `generate`, and the runtime shutting down (a failed `spawn_blocking`
+  is a failed read, which the model has).
+- Semaphore fairness: the model lets any waiter take a released permit, which covers
+  tokio's FIFO order.
+
+## Running
+
+```bash
+verification/tla/narration/check.sh   # TLA2TOOLS=/path/to/tla2tools.jar, TLC_WORKERS=2
+```
+
+It exits non-zero if any run ends differently from the table above.
