@@ -39,6 +39,15 @@ use crate::state::{AppState, Snapshot};
 
 mod system;
 
+// Kani proofs, built only by `cargo kani`, which sets `cfg(kani)`; the
+// wrapper lets clippy accept that name without a change to Cargo.toml.
+#[allow(unexpected_cfgs)]
+#[path = "."]
+mod kani_proofs {
+    #[cfg(kani)]
+    mod proofs;
+}
+
 /// Directories that are never watched, wherever they sit in the tree.
 /// `.worktrees` is the usual home of git worktrees, which graphify skips too.
 const IGNORED_DIRS: &[&str] = &[
