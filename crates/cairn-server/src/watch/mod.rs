@@ -22,10 +22,12 @@
 //!
 //! A failed refresh runs again by itself, with no other change (#256): 1 s
 //! after the failure, then 2 s, 4 s and so on after each failure in a row, at
-//! most a minute apart, until one succeeds. A new change starts the usual
-//! debounce at once and puts the wait back to 1 s. So a graphify that fails
-//! every time costs one run, and one `UpdateStarted`/`UpdateFailed` pair, a
-//! minute once the first few retries are over.
+//! most a minute apart, until one succeeds. The wait is never shorter than
+//! the failed refresh took, so a graphify that times out runs at most half
+//! the time. A new change starts the usual debounce at once and puts the
+//! wait back to 1 s. So a graphify that fails quickly every time costs one
+//! run, and one `UpdateStarted`/`UpdateFailed` pair, a minute once the first
+//! few retries are over.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -63,10 +65,12 @@ const IGNORED_DIRS: &[&str] = &[
 
 /// How long a failed refresh waits before it runs again by itself. Each
 /// failure in a row doubles the wait, up to [`RETRY_MAX`]; a success or a
-/// new change puts it back to this.
+/// new change puts it back to this. A refresh that took longer waits as long
+/// as it took.
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 
-/// The longest wait before a failed refresh runs again by itself.
+/// The longest backoff before a failed refresh runs again by itself (a
+/// refresh that took longer still waits as long as it took).
 const RETRY_MAX: Duration = Duration::from_secs(60);
 
 /// Why the watcher could not start.
@@ -303,6 +307,7 @@ async fn run(
             Arc::clone(&members),
             config.timeout,
         );
+        let began = tokio::time::Instant::now();
         let result = tokio::task::spawn_blocking(move || {
             let names: Vec<&str> = changed_members
                 .iter()
@@ -348,7 +353,9 @@ async fn run(
             if retry.is_empty() {
                 touched.extend(attempted);
             }
-            again = Some(backoff);
+            // Never shorter than the refresh took: a graphify that times out
+            // every time then runs at most half the time.
+            again = Some(backoff.max(began.elapsed()));
             backoff = (backoff * 2).min(RETRY_MAX);
         } else {
             backoff = RETRY_FIRST;

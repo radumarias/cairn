@@ -36,10 +36,12 @@ fn fake_engine(dir: &Path, fail_first: bool) -> Engine {
 }
 
 /// [`fake_engine`] whose first `fail_runs` runs fail. It counts its runs in
-/// `runs` beside it.
+/// `runs` beside it. While a file `slow` is beside it, a run takes 2 s.
 fn flaky_engine(dir: &Path, fail_runs: u32) -> Engine {
-    let fail =
-        format!("if [ \"$n\" -le {fail_runs} ]; then echo 'graphify timed out' >&2; exit 1; fi");
+    let fail = format!(
+        "if [ -f \"$here/slow\" ]; then sleep 2; fi\n\
+         if [ \"$n\" -le {fail_runs} ]; then echo 'graphify timed out' >&2; exit 1; fi"
+    );
     let script = format!(
         "#!/bin/sh\nhere=\"$(dirname \"$0\")\"\n\
          n=$(cat \"$here/runs\" 2>/dev/null || echo 0); n=$((n+1)); echo $n > \"$here/runs\"\n\
@@ -270,6 +272,37 @@ async fn a_new_change_puts_the_retry_wait_back_to_one_second() {
     last = failed_at(&mut rx).await;
     let (_, at) = started_at(&mut rx).await;
     assert_wait(at - last, Duration::from_secs(1));
+}
+
+/// #256: a retry waits at least as long as the failed refresh took, so a
+/// graphify that times out every time runs at most half the time (with the
+/// 300 s default timeout: 300 s of graphify, then 300 s of quiet).
+#[tokio::test(start_paused = true)]
+async fn a_slow_failure_waits_as_long_as_it_took() {
+    let fx = fixture(vec![]);
+    let bin = TempDir::new().unwrap();
+    write_next_graph(bin.path());
+    fs::write(bin.path().join("slow"), "").unwrap();
+    let mut rx = fx.state.events().subscribe();
+    let engine = flaky_engine(bin.path(), u32::MAX);
+    let _watch = spawn_with(fx.state.clone(), engine, config()).unwrap();
+    settle();
+
+    edit(&fx.root);
+    settle();
+    let (_, started) = started_at(&mut rx).await;
+    // The run takes 2 s of real time; let 100 s of virtual time pass
+    // meanwhile, as a graphify that times out would.
+    tokio::time::advance(Duration::from_secs(100)).await;
+    let failed = failed_at(&mut rx).await;
+    assert_wait(failed - started, Duration::from_secs(100));
+    fs::remove_file(bin.path().join("slow")).unwrap();
+    let (_, again) = started_at(&mut rx).await;
+    assert_wait(again - failed, Duration::from_secs(100));
+    // The next failure was quick: the backoff (2 s) applies again.
+    let failed = failed_at(&mut rx).await;
+    let (_, again) = started_at(&mut rx).await;
+    assert_wait(again - failed, Duration::from_secs(2));
 }
 
 /// A graphify for a system that logs its calls to `calls.log` beside itself.
