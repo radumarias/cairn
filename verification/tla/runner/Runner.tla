@@ -390,6 +390,8 @@ Fork(c) ==
     /\ UNCHANGED leader /\ ProcUnchanged
 
 \* The helper calls setsid() or setpgid(): kill_group no longer reaches it.
+\* Nothing in Cairn ends it then; that is a documented limit on Unix (#261,
+\* the runner's module docs and README), so Escape.cfg stays violated.
 Escape(c) ==
     /\ ESCAPE /\ gc[c] = "alive" /\ inGroup[c]
     /\ inGroup' = [inGroup EXCEPT ![c] = FALSE]
