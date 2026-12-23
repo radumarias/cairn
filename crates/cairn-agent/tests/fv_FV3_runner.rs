@@ -150,12 +150,16 @@ async fn a_helper_that_leaves_the_group_outlives_the_call() {
     };
     let scratch = runner::Scratch::create(&std::env::temp_dir(), &[]).unwrap();
     let pid_file = scratch.input().join("helper.pid");
-    // The helper: `setsid sleep 30`, detached from our pipes. setsid(1) execs
-    // `sleep` in place when it is not a group leader, so `$!` is its pid.
+    // The helper, detached from our pipes, calls setsid() (setsid(1)), then
+    // writes its pid and becomes `sleep 30`. The agent exits only once the
+    // pid file is there, so the helper has left the group before `run` kills
+    // it, however slowly it starts.
     let script = format!(
-        "{} sleep 30 </dev/null >/dev/null 2>&1 & echo $! > '{}'",
-        setsid.display(),
-        pid_file.display()
+        "{setsid} /bin/sh -c 'echo $$ > \"$0.tmp\" && mv \"$0.tmp\" \"$0\" && exec sleep 30' '{pid}' \
+         </dev/null >/dev/null 2>&1 &\n\
+         while [ ! -f '{pid}' ]; do sleep 0.01; done",
+        setsid = setsid.display(),
+        pid = pid_file.display()
     );
     let out = runner::run(Invocation {
         program: PathBuf::from("/bin/sh"),
@@ -177,10 +181,20 @@ async fn a_helper_that_leaves_the_group_outlives_the_call() {
         std::thread::sleep(Duration::from_millis(20));
         process_runs(pid)
     });
-    // Do not leave it behind for the next test run.
-    let _ = std::process::Command::new("kill")
-        .args(["-KILL", &pid.to_string()])
-        .status();
+    if alive {
+        let helper_session = session(pid);
+        // Do not leave it behind for the next test run. Only while it runs:
+        // the pid of a process that has exited may be someone else's now.
+        let _ = rustix::process::kill_process(
+            rustix::process::Pid::from_raw(pid).unwrap(),
+            rustix::process::Signal::KILL,
+        );
+        assert_ne!(
+            helper_session,
+            session(std::process::id() as i32),
+            "the helper never left the session"
+        );
+    }
     assert!(
         alive,
         "helper {pid} no longer outlives the call: the documented limit #261 \
@@ -188,13 +202,20 @@ async fn a_helper_that_leaves_the_group_outlives_the_call() {
     );
 }
 
+/// The fields of `/proc/<pid>/stat` after the command name: the state
+/// first, then the parent, the process group and the session.
+fn stat(pid: i32) -> Option<Vec<String>> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(')')?;
+    Some(rest.split_whitespace().map(str::to_owned).collect())
+}
+
 /// Whether `pid` names a process that has not exited (a zombie has).
 fn process_runs(pid: i32) -> bool {
-    let out = std::process::Command::new("ps")
-        .args(["-o", "stat=", "-p", &pid.to_string()])
-        .output()
-        .unwrap();
-    let stat = String::from_utf8_lossy(&out.stdout);
-    let stat = stat.trim();
-    !stat.is_empty() && !stat.starts_with('Z')
+    stat(pid).is_some_and(|f| !matches!(f[0].as_str(), "Z" | "X"))
+}
+
+/// The session of `pid`, while it exists.
+fn session(pid: i32) -> Option<String> {
+    stat(pid).map(|f| f[3].clone())
 }
