@@ -1,0 +1,165 @@
+# The formal verification checks of verification/README.md, kept out of ci.yml
+# so that a slow checker never blocks an unrelated pull request. Every job runs
+# scripts/verify.sh, so the same command works locally.
+#
+# The loom/shuttle tests of FV6 (#251) are not here yet: add their job when they
+# merge.
+name: verify
+
+on:
+  pull_request:
+    paths:
+      - "verification/**"
+      - "crates/cairn-server/src/watch/**"
+      - "crates/cairn-server/src/state.rs"
+      - "crates/cairn-narrate/src/narration/**"
+      - "crates/cairn-agent/src/runner.rs"
+      - "crates/*/tests/fv_*.rs"
+      - "scripts/verify.sh"
+      - ".github/workflows/verify.yml"
+  schedule:
+    # Mondays; a schedule always runs on the default branch.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # tlaplus/tlaplus commit the specs were checked with (TLA+ tools 1.8, build
+  # 2026.12.16). The only 1.8 release on GitHub is rebuilt in place, so a
+  # checksum of its jar would not stay true; the jar is built from this commit.
+  TLA_REV: 7c00e6c4f31e587b17fdd8a9a619ddd150d2bd6e
+  ELAN_VERSION: v4.5.0
+  ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+  # Lean itself is pinned by verification/lean/lean-toolchain.
+  KANI_VERSION: "0.68.0"
+
+jobs:
+  tla:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tla-watch, tla-narration, tla-runner]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/cache@v4
+        id: jar
+        with:
+          path: ~/tla/tla2tools.jar
+          key: tla2tools-${{ env.TLA_REV }}-java21
+      - uses: actions/checkout@v4
+        if: steps.jar.outputs.cache-hit != 'true'
+        with:
+          repository: tlaplus/tlaplus
+          ref: ${{ env.TLA_REV }}
+          path: tlaplus
+          persist-credentials: false
+      - name: Build tla2tools.jar
+        if: steps.jar.outputs.cache-hit != 'true'
+        working-directory: tlaplus/tlatools/org.lamport.tlatools
+        # `compile` cleans test-class away and `dist` needs it to exist.
+        run: |
+          ant -f customBuild.xml compile
+          mkdir -p test-class
+          ant -f customBuild.xml dist
+          mkdir -p "$HOME/tla"
+          cp dist/tla2tools.jar "$HOME/tla/"
+      - name: Model-check
+        env:
+          TLC_WORKERS: 4
+        run: TLA2TOOLS="$HOME/tla/tla2tools.jar" scripts/verify.sh --require ${{ matrix.part }}
+
+  lean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            verification/lean/.lake
+          key: lean-${{ runner.os }}-${{ env.ELAN_VERSION }}-${{ hashFiles('verification/lean/lean-toolchain', 'verification/lean/lakefile.toml', 'verification/lean/lake-manifest.json', 'verification/lean/**/*.lean') }}
+      - name: Install elan
+        run: |
+          if [ -x "$HOME/.elan/bin/elan" ]; then exit 0; fi
+          cd "$RUNNER_TEMP"
+          curl -sSfLo elan.tar.gz "https://github.com/leanprover/elan/releases/download/$ELAN_VERSION/elan-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$ELAN_SHA256  elan.tar.gz" | sha256sum -c
+          tar xzf elan.tar.gz
+          ./elan-init -y --no-modify-path --default-toolchain none
+      - run: scripts/verify.sh --require lean
+
+  kani:
+    name: kani (${{ matrix.crate }} ${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each harness takes up to 10 minutes and the narration ones about 11 GB
+        # of memory, so those run one to a job. verify.sh deals harnesses out
+        # from `cargo kani list`, so a new one needs no change here unless a
+        # slice nears the time limit.
+        include:
+          - { crate: cairn-server, shard: 1/6 }
+          - { crate: cairn-server, shard: 2/6 }
+          - { crate: cairn-server, shard: 3/6 }
+          - { crate: cairn-server, shard: 4/6 }
+          - { crate: cairn-server, shard: 5/6 }
+          - { crate: cairn-server, shard: 6/6 }
+          - { crate: cairn-narrate, shard: 1/4 }
+          - { crate: cairn-narrate, shard: 2/4 }
+          - { crate: cairn-narrate, shard: 3/4 }
+          - { crate: cairn-narrate, shard: 4/4 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup show
+      - uses: actions/cache@v4
+        id: kani
+        with:
+          # `cargo kani setup` links ~/.kani to a nightly toolchain of rustup.
+          path: |
+            ~/.cargo/bin/kani
+            ~/.cargo/bin/cargo-kani
+            ~/.kani
+            ~/.rustup/toolchains/nightly-*
+          key: kani-${{ runner.os }}-${{ env.KANI_VERSION }}
+      - name: Install Kani
+        if: steps.kani.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup
+      - name: Prove
+        env:
+          KANI_SHARD: ${{ matrix.shard }}
+        run: scripts/verify.sh --require kani-${{ matrix.crate }}
+
+  # Runs the tests that reproduce open bugs. Green: every one still fails, as
+  # expected. Red: one passes, so its bug is fixed and its CAIRN_FV_BUGS gate
+  # must be removed (or a test no longer builds). Never blocks a pull request.
+  open-bugs:
+    name: open bugs still reproduce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/verify.sh --require bugs
