@@ -21,6 +21,11 @@
 # (default 2), KANI_SHARD=i/n (run only the i-th of n slices of a crate's
 # harnesses, i from 1).
 set -uo pipefail
+if [[ -n "${TLA2TOOLS:-}" ]]; then
+  [[ -f "$TLA2TOOLS" ]] || { echo "TLA2TOOLS is not a file: $TLA2TOOLS" >&2; exit 2; }
+  # Absolute, against the caller's directory: the scripts change directory.
+  TLA2TOOLS="$(cd "$(dirname "$TLA2TOOLS")" && pwd)/$(basename "$TLA2TOOLS")"
+fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 2
 cd "$root" || exit 2
 
@@ -95,6 +100,10 @@ kani() { # crate
   local args=(-p "$crate" -Z stubbing)
   if [[ -n "${KANI_SHARD:-}" ]]; then
     local i="${KANI_SHARD%/*}" n="${KANI_SHARD#*/}" tmp list h
+    if ! [[ "$KANI_SHARD" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || ((i > n)); then
+      echo "error: KANI_SHARD must be i/n with 1 <= i <= n, not $KANI_SHARD" >&2
+      exit 2
+    fi
     # `kani list` takes no -p: it lists the crate it runs in, and writes
     # kani-list.json there.
     (cd "crates/$crate" && cargo kani list -Z stubbing --format json) ||
@@ -104,8 +113,9 @@ kani() { # crate
     # Every n-th harness of the sorted list, so a new harness is never left out.
     list="$(python3 -I -c '
 import json, sys
-found = json.load(open(sys.argv[1]))["standard-harnesses"]
-names = sorted(h for hs in found.values() for h in hs)
+found = json.load(open(sys.argv[1]))
+names = sorted(h for kind in ("standard-harnesses", "contract-harnesses")
+               for hs in found[kind].values() for h in hs)
 print("\n".join(names[int(sys.argv[2]) - 1 :: int(sys.argv[3])]))
 ' "$tmp" "$i" "$n")" || list=""
     rm -f "$tmp"
@@ -150,9 +160,13 @@ bugs() {
       out="$(CAIRN_FV_BUGS=1 cargo test -p "$crate" --test "$stem" -- --exact "$name" 2>&1)"
       if grep -q "^test $name \.\.\. .*FAILED" <<<"$out"; then
         echo "open      $crate $stem::$name still fails (bug not fixed)"
+        # Why it failed, so a failure for another reason can be seen.
+        grep -A3 "panicked at" <<<"$out" | head -4 | sed 's/^/          /'
       elif grep -q "^test $name \.\.\. .*ok$" <<<"$out"; then
         echo "FIXED?    $crate $stem::$name passes: remove its CAIRN_FV_BUGS gate (verification/README.md)"
         bad=1
+      elif [[ "$(uname)" != Linux ]] && grep -q "^running 0 tests" <<<"$out"; then
+        echo "SKIP      $crate $stem::$name is not built on this platform"
       else
         echo "error: $crate $stem::$name neither passed nor failed:" >&2
         tail -20 <<<"$out" >&2
