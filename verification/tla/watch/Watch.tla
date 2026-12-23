@@ -25,10 +25,9 @@ CONSTANTS
     MaxFail,      \* how many failures (graphify, preflight, merge, load, panic)
     Cap,          \* capacity of the broadcast channel (64 in the code)
     Tabs,         \* browser tabs
-    FixRetry,     \* proposed fix for bug 1: re-run after a failure
     FixFirstOpen  \* proposed fix for bug 2: the tab reloads on its first open
 
-ASSUME /\ System \in BOOLEAN /\ FixRetry \in BOOLEAN /\ FixFirstOpen \in BOOLEAN
+ASSUME /\ System \in BOOLEAN /\ FixFirstOpen \in BOOLEAN
        /\ Members # {} /\ (~System => Cardinality(Members) = 1)
        /\ Cap >= 1 /\ MaxEdits >= 0 /\ MaxNoise >= 0 /\ MaxFail >= 0
 
@@ -198,17 +197,24 @@ Deadline ==
     /\ inUpdate' = TRUE
     /\ UNCHANGED <<env, disk, staged, snap, tab, warmv, builds>>
 
-\* The JoinHandle resolves: update `retry`, send the terminal event.
+\* The members a failed refresh leaves to run again.
+RetrySet == CASE result = "err"  -> retry \cup (IF System THEN stale ELSE {})
+              [] result = "join" -> retry \cup attempted
+              [] OTHER           -> retry
+
+\* The JoinHandle resolves: update `retry`, send the terminal event. After a
+\* failure the debounce is armed again by itself, with a backoff (#256): the
+\* members in `retry`, or every attempted one when the failure left none
+\* there (a failed load or build, one repository). The backoff is time,
+\* which is not modelled: `Deadline` may come at any point after this.
 Collect ==
     /\ lpc = "running" /\ bpc = "done"
-    /\ retry' = CASE result = "err"  -> retry \cup (IF System THEN stale ELSE {})
-                  [] result = "join" -> retry \cup attempted
-                  [] OTHER           -> retry
+    /\ retry' = RetrySet
     /\ Broadcast(IF result = "ok" THEN Ev("updated", changedOut)
                                   ELSE Ev("failed", FALSE))
-    /\ IF result # "ok" /\ FixRetry
-         \* proposed fix: re-arm the debounce for the attempted members
-         THEN /\ lpc' = "debounce" /\ touched' = touched \cup attempted
+    /\ IF result # "ok"
+         THEN /\ lpc' = "debounce"
+              /\ touched' = touched \cup (IF RetrySet = {} THEN attempted ELSE {})
          ELSE /\ lpc' = "recv" /\ UNCHANGED touched
     /\ bpc' = "none" /\ running' = running - 1
     /\ inUpdate' = FALSE
