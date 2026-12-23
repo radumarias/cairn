@@ -1,9 +1,6 @@
 # The formal verification checks of verification/README.md, kept out of ci.yml
 # so that a slow checker never blocks an unrelated pull request. Every job runs
 # scripts/verify.sh, so the same command works locally.
-#
-# The loom/shuttle tests of FV6 (#251) are not here yet: add their job when they
-# merge.
 name: verify
 
 on:
@@ -15,6 +12,8 @@ on:
       - "crates/cairn-narrate/src/narration/**"
       - "crates/cairn-agent/src/runner.rs"
       - "crates/*/tests/fv_*.rs"
+      - "crates/*/tests/*_interleavings.rs"
+      - "crates/cairn-agent/src/providers/claude_code.rs"
       - "scripts/verify.sh"
       - ".github/workflows/verify.yml"
   schedule:
@@ -148,6 +147,27 @@ jobs:
         env:
           KANI_SHARD: ${{ matrix.shard }}
         run: scripts/verify.sh --require kani-${{ matrix.crate }}
+
+  # FV6: the real single-flight code under loom and shuttle, the watch loop
+  # and the runner under seeded schedules. Each part takes a few minutes, most
+  # of it the build (the loom and shuttle builds set a cfg, so nothing is
+  # shared with a normal build).
+  interleavings:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [loom, shuttle, schedules-watch, schedules-runner]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.part }}
+      - run: scripts/verify.sh --require ${{ matrix.part }}
 
   # Runs the tests that reproduce open bugs. Green: every one still fails, as
   # expected. Red: one passes, so its bug is fixed and its CAIRN_FV_BUGS gate

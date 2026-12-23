@@ -4,13 +4,18 @@
 #
 #   scripts/verify.sh [--require] [PART...]
 #
-# Parts (default: tla lean kani):
+# Parts (default: tla lean kani interleavings):
 #   tla            = tla-watch tla-narration tla-runner
 #   tla-watch      live refresh model, then the replay of its open bugs
 #   tla-narration  narration single-flight model
 #   tla-runner     agent runner model
 #   lean           the Lean proofs
 #   kani           = kani-cairn-server kani-cairn-narrate
+#   interleavings  = loom shuttle schedules-watch schedules-runner
+#   loom           narration single-flight, every interleaving up to a bound (loom)
+#   shuttle        the same under random and PCT interleavings (shuttle)
+#   schedules-watch   the watch loop under seeded schedules, paused time
+#   schedules-runner  the agent runner under seeded fake-agent schedules
 #   bugs           the tests that reproduce open bugs (not in the default: it
 #                  fails as soon as one of them no longer reproduces)
 #
@@ -19,7 +24,9 @@
 #
 # Environment: TLA2TOOLS (path of tla2tools.jar, a 1.8 build), TLC_WORKERS
 # (default 2), KANI_SHARD=i/n (run only the i-th of n slices of a crate's
-# harnesses, i from 1).
+# harnesses, i from 1), CAIRN_SHUTTLE_ITERATIONS (default 100000 per
+# scheduler), CAIRN_WATCH_SCHEDULES (default 1000000), CAIRN_RUNNER_SCHEDULES
+# (default 200).
 set -uo pipefail
 if [[ -n "${TLA2TOOLS:-}" ]]; then
   [[ -f "$TLA2TOOLS" ]] || { echo "TLA2TOOLS is not a file: $TLA2TOOLS" >&2; exit 2; }
@@ -130,6 +137,43 @@ print("\n".join(names[int(sys.argv[2]) - 1 :: int(sys.argv[3])]))
   cargo kani "${args[@]}" || failed+=("$part")
 }
 
+# --- Interleavings (FV6) ----------------------------------------------------
+
+# The loom and shuttle builds set a cfg in RUSTFLAGS, which rebuilds every
+# crate; each gets a target directory of its own so it does not throw away
+# the normal build.
+cfg_test() { # part cfg
+  local part="$1" cfg="$2"
+  command -v cargo >/dev/null || { skip "$part" "cargo not found"; return; }
+  echo "==> $part"
+  CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}/cfg-$cfg" \
+    RUSTFLAGS="${RUSTFLAGS:-} --cfg $cfg" \
+    cargo test -p cairn-narrate --test single_flight_interleavings --release ||
+    failed+=("$part")
+}
+
+schedules() { # watch|runner
+  local part="schedules-$1"
+  command -v cargo >/dev/null || { skip "$part" "cargo not found"; return; }
+  echo "==> $part"
+  case "$1" in
+    watch)
+      CAIRN_WATCH_SCHEDULES="${CAIRN_WATCH_SCHEDULES:-1000000}" \
+        cargo test -p cairn-server --release --lib watch::interleavings -- --nocapture ||
+        failed+=("$part")
+      ;;
+    runner)
+      if [[ "$(uname)" != Linux ]]; then
+        skip "$part" "the runner schedules watch /proc, so they run on Linux only"
+        return
+      fi
+      CAIRN_RUNNER_SCHEDULES="${CAIRN_RUNNER_SCHEDULES:-200}" \
+        cargo test -p cairn-agent --test runner_interleavings -- --nocapture ||
+        failed+=("$part")
+      ;;
+  esac
+}
+
 # --- Tests that reproduce open bugs -----------------------------------------
 
 # Each gated test returns early unless CAIRN_FV_BUGS=1 is set. This runs every
@@ -184,13 +228,14 @@ parts=()
 for a in "$@"; do
   case "$a" in
     --require) require=1 ;;
-    tla | lean | kani | bugs | tla-watch | tla-narration | tla-runner | kani-cairn-server | kani-cairn-narrate)
+    tla | lean | kani | bugs | tla-watch | tla-narration | tla-runner | kani-cairn-server | kani-cairn-narrate | \
+      interleavings | loom | shuttle | schedules-watch | schedules-runner)
       parts+=("$a") ;;
     -h | --help) sed -n '2,/^set /{/^set /!s/^# \{0,1\}//p;}' "$0"; exit 0 ;;
     *) echo "unknown part: $a (see --help)" >&2; exit 2 ;;
   esac
 done
-[[ ${#parts[@]} -gt 0 ]] || parts=(tla lean kani)
+[[ ${#parts[@]} -gt 0 ]] || parts=(tla lean kani interleavings)
 
 for p in "${parts[@]}"; do
   case "$p" in
@@ -200,6 +245,10 @@ for p in "${parts[@]}"; do
     kani) kani cairn-server; kani cairn-narrate ;;
     kani-*) kani "${p#kani-}" ;;
     bugs) bugs ;;
+    interleavings) cfg_test loom cairn_loom; cfg_test shuttle shuttle; schedules watch; schedules runner ;;
+    loom) cfg_test loom cairn_loom ;;
+    shuttle) cfg_test shuttle shuttle ;;
+    schedules-*) schedules "${p#schedules-}" ;;
   esac
 done
 
