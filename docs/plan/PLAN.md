@@ -121,6 +121,7 @@ Each milestone ends in something that runs and has a gate task that proves it.
 | [M2 Paths and progress](https://github.com/radumarias/cairn/milestone/2) | A full learning path runs end to end with no agent configured. | T20 to T27, and #69 (9) | [T27](https://github.com/radumarias/cairn/issues/27) |
 | [M3 Narration and Ask via local agents](https://github.com/radumarias/cairn/milestone/3) | Every generated sentence cites a file and line, through a local agent CLI and with no API key. | T28 to T40 (13) | [T40](https://github.com/radumarias/cairn/issues/40) |
 | [M4 Reach](https://github.com/radumarias/cairn/milestone/4) | More languages, several repositories, packaging, teams. | T41 to T45 (5), MR0 to MR14 (15), P1 to P7 (7), TM0 to TM9 (10) | [MR12](https://github.com/radumarias/cairn/issues/152), [TM7](https://github.com/radumarias/cairn/issues/170) (the gate of each epic) |
+| [M5 Verification](https://github.com/radumarias/cairn/milestone/6) | The live refresh, narration single-flight and the agent runner are checked by TLA+ models, the incremental rebuild by Lean proofs, and tests hold the real code to them; every bug found is filed. | FV1 to FV8 (8), epic [#245](https://github.com/radumarias/cairn/issues/245) | [FV8](https://github.com/radumarias/cairn/issues/253) |
 
 ## Waves
 
@@ -144,6 +145,9 @@ A wave is a dependency level. Every task in a wave depends only on tasks in earl
 | 14 | [MR8](https://github.com/radumarias/cairn/issues/148), [TM7](https://github.com/radumarias/cairn/issues/170) | 2 | Its blockers are merged (MR7, TM2, TM3, TM4, TM5, TM6, TM9) |
 | 15 | [MR12](https://github.com/radumarias/cairn/issues/152), [TM8](https://github.com/radumarias/cairn/issues/171) | 2 | Its blockers are merged (MR8, MR9, MR10, MR11, TM7) |
 | 16 | [MR13](https://github.com/radumarias/cairn/issues/153), [MR14](https://github.com/radumarias/cairn/issues/154) | 2 | Its blockers are merged (MR12) |
+| 17 | [FV1](https://github.com/radumarias/cairn/issues/246), [FV2](https://github.com/radumarias/cairn/issues/247), [FV3](https://github.com/radumarias/cairn/issues/248), [FV4](https://github.com/radumarias/cairn/issues/249), [FV5](https://github.com/radumarias/cairn/issues/250) | 5 | Any time: no blockers |
+| 18 | [FV6](https://github.com/radumarias/cairn/issues/251), [FV7](https://github.com/radumarias/cairn/issues/252) | 2 | Its blockers are merged (FV1, FV2, FV3, FV4, FV5) |
+| 19 | [FV8](https://github.com/radumarias/cairn/issues/253) | 1 | Its blockers are merged (FV6, FV7) |
 
 The same list with checkboxes is in the tracking issue [#46](https://github.com/radumarias/cairn/issues/46).
 
@@ -156,6 +160,7 @@ Serial tasks, which run alone:
 - MR12: it runs after every other task of the several-repositories epic ([MR8](https://github.com/radumarias/cairn/issues/148), [MR9](https://github.com/radumarias/cairn/issues/149), [MR10](https://github.com/radumarias/cairn/issues/150), [MR11](https://github.com/radumarias/cairn/issues/151)) is merged and fixes integration gaps across their paths.
 - TM0: the contract for the teams epic; nothing else in the epic runs before it and its pull request contains nothing else.
 - TM7: it runs after every other task of the teams epic ([TM2](https://github.com/radumarias/cairn/issues/164) to [TM6](https://github.com/radumarias/cairn/issues/168), [TM9](https://github.com/radumarias/cairn/issues/169)) is merged and fixes integration gaps across their paths.
+- FV8: it runs after every other task of the verification epic ([FV1](https://github.com/radumarias/cairn/issues/246) to [FV7](https://github.com/radumarias/cairn/issues/252)) is merged and reviews the specs against the code.
 
 Serial steps inside otherwise parallel tasks: T24 and T36 each begin with a small pull request labelled `contract` that promotes their endpoints in `api/openapi.yaml`. That pull request merges before the rest of the task and before UI work that needs the final shapes. T24's contract pull request does not wait for T21: it can open once T12, T20, T22 and T23 are merged.
 
@@ -432,6 +437,21 @@ Model and effort are for the task as a whole; every subtask inside the issue car
 | TM7 Gate: a plan from commit to team view | [TM7](https://github.com/radumarias/cairn/issues/170) | 14 | TM2, TM3, TM4, TM5, TM6, TM9 | `claude-opus-5-5` | high | serial, gate | `tests/e2e/` (team specs), `docs/plan/PLAN.md` (status and review only), `docs/design/teams.md` (the limits paragraph only), and fixes in the paths of TM1 to TM6 and TM9 |
 | TM8 `cairn bake --narrate-plans` | [TM8](https://github.com/radumarias/cairn/issues/171) | 15 | TM7 | `claude-sonnet-5-5` | medium | parallel-ok | `crates/cairn-cli/src/commands/bake.rs`, `crates/cairn-cli/src/main.rs` (the `Bake` arguments only), `crates/cairn-cli/tests/` (bake tests), `README.md` (one paragraph) |
 | TM9 UI: plans in the Tour tab | [TM9](https://github.com/radumarias/cairn/issues/169) | 12 | TM0 | `claude-sonnet-5-5` | medium | parallel-ok | `ui/src/features/tour/` |
+
+### M5 Verification
+
+Design note: [docs/design/formal-verification.md](../design/formal-verification.md).
+
+| Task | Issue | Wave | Blocked by | Model | Effort | Mode | Owns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| FV1 Model the live refresh loop in TLA+ and check it | [FV1](https://github.com/radumarias/cairn/issues/246) | 17 | none | `claude-opus-5-5` | high | parallel-ok | `verification/tla/watch/`, and `crates/cairn-server/tests/fv_FV1_*.rs` (new: the failing tests that reproduce its counterexamples) |
+| FV2 Model narration single-flight and the cache in TLA+ and check it | [FV2](https://github.com/radumarias/cairn/issues/247) | 17 | none | `claude-opus-5-5` | high | parallel-ok | `verification/tla/narration/`, and `crates/cairn-narrate/tests/fv_FV2_*.rs` (new: the failing tests that reproduce its counterexamples) |
+| FV3 Model the agent runner's call lock and process lifecycle in TLA+ | [FV3](https://github.com/radumarias/cairn/issues/248) | 17 | none | `claude-opus-5-5` | high | parallel-ok | `verification/tla/runner/`, and `crates/cairn-agent/tests/fv_FV3_*.rs` (new: the failing tests that reproduce its counterexamples) |
+| FV4 Prove in Lean that the incremental rebuild equals a full build | [FV4](https://github.com/radumarias/cairn/issues/249) | 17 | none | `claude-opus-5-5` | high | parallel-ok | `verification/lean/`, and `crates/cairn-server/tests/fv_FV4_*.rs` (new: the failing tests that reproduce a gap the proofs find) |
+| FV5 Prove pure functions of the watcher and the cache key with Kani | [FV5](https://github.com/radumarias/cairn/issues/250) | 17 | none | `claude-sonnet-5-5` | high | parallel-ok | crates/cairn-server/src/watch/proofs.rs (new) and its one `#[cfg(kani)] mod proofs;` line in `watch/mod.rs`, the pure helpers split out of `Filter::relative` and `names_entry` in `watch/mod.rs`, crates/cairn-narrate/src/narration/proofs.rs (new) and its one `#[cfg(kani)] mod proofs;` line in `narration/mod.rs`, and the `unexpected_cfgs` check-cfg line for `cfg(kani)` under `[workspace.lints.rust]` in the root `Cargo.toml` |
+| FV6 Test the real concurrent code under every interleaving (loom, shuttle) | [FV6](https://github.com/radumarias/cairn/issues/251) | 18 | FV1, FV2, FV3, FV5 | `claude-opus-5-5` | high | parallel-ok | crates/cairn-narrate/src/narration/sync.rs (new: the `cfg(cairn_loom)`/`cfg(shuttle)` shim for `Mutex` and `Arc`), the `use` lines that switch `narration/mod.rs` to it, and the `in_flight` join and leave logic of `narration/mod.rs` moved into a function that needs no tokio runtime (public only under those two cfgs), the seam in `watch/mod.rs` through which a test feeds the loop its events and a scripted refresh, `crates/cairn-narrate/tests/single_flight_interleavings.rs`, crates/cairn-server/src/watch/interleavings.rs (new) and its one `#[cfg(test)] mod interleavings;` line in `watch/mod.rs`, `crates/cairn-agent/tests/runner_interleavings.rs`, dev-dependencies in the `Cargo.toml` of those three crates, a `[target.'cfg(cairn_loom)'.dependencies]` entry for loom and a `[target.'cfg(shuttle)'.dependencies]` entry for shuttle in `crates/cairn-narrate/Cargo.toml`, `cfg(cairn_loom)` and `cfg(shuttle)` added to the check-cfg line that FV5 adds to the root `Cargo.toml`, and `Cargo.lock` |
+| FV7 Run the specs, proofs and interleaving tests in CI | [FV7](https://github.com/radumarias/cairn/issues/252) | 18 | FV1, FV2, FV3, FV4, FV5 | `claude-sonnet-5-5` | low | parallel-ok | `.github/workflows/verify.yml`, `verification/README.md`, `scripts/verify.sh` |
+| FV8 Gate: review the specs against the code and close the epic | [FV8](https://github.com/radumarias/cairn/issues/253) | 19 | FV6, FV7 | `claude-fable-5-2` | high | serial, gate | `verification/`, docs/plan/PLAN.md (the gate result only), the fix for any gap found, in its own pull request |
 
 ## What can start now
 
