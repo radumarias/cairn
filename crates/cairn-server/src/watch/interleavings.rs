@@ -184,9 +184,11 @@ impl World {
         }
     }
 
-    fn graphify(&mut self, m: usize, ok: bool, broken: bool) {
+    /// One graphify run for `m`, which read the sources as `read` holds
+    /// them.
+    fn graphify(&mut self, read: &[u32], m: usize, ok: bool, broken: bool) {
         if ok {
-            self.disk[m] = Graph::At(self.src[m]);
+            self.disk[m] = Graph::At(read[m]);
             self.handed.remove(&m);
         } else if broken {
             self.disk[m] = Graph::Broken;
@@ -205,7 +207,7 @@ impl World {
 
     /// The end of a refresh of `members` that went as `plan`: `None` for a
     /// panic.
-    fn finish(&mut self, members: &[usize], plan: Plan) -> Option<Refreshed> {
+    fn finish(&mut self, members: &[usize], plan: Plan, read: &[u32]) -> Option<Refreshed> {
         if self.system && members.is_empty() {
             // `system::refresh` given no member returns at once.
             return Some(Ok(Vec::new()));
@@ -215,9 +217,9 @@ impl World {
             Plan::Panic(ran, broken) => {
                 for (n, &m) in members.iter().enumerate().take(ran + 1) {
                     if n < ran {
-                        self.graphify(m, true, false);
+                        self.graphify(read, m, true, false);
                     } else {
-                        self.graphify(m, false, broken);
+                        self.graphify(read, m, false, broken);
                     }
                 }
                 return None;
@@ -225,8 +227,8 @@ impl World {
             Plan::Graphify(failed) => {
                 for &m in members {
                     match failed.iter().find(|(f, _)| *f == m) {
-                        Some(&(_, broken)) => self.graphify(m, false, broken),
-                        None => self.graphify(m, true, false),
+                        Some(&(_, broken)) => self.graphify(read, m, false, broken),
+                        None => self.graphify(read, m, true, false),
                     }
                 }
                 let stale: Vec<usize> = failed.iter().map(|(m, _)| *m).collect();
@@ -235,7 +237,7 @@ impl World {
             }
             Plan::Ok | Plan::Merge | Plan::Build => {
                 for &m in members {
-                    self.graphify(m, true, false);
+                    self.graphify(read, m, true, false);
                 }
             }
         }
@@ -272,10 +274,15 @@ impl World {
 
 /// The scripted `start` of [`run_loop`]: checks what must hold when a
 /// refresh starts, then runs it on a task that takes `duration` of paused
-/// time.
+/// time. graphify reads the sources when the refresh starts or when it
+/// ends (seeded): an edit after the read is not in the graph, and only its
+/// own message can bring it in.
 fn start(world: &Arc<Mutex<World>>, members: Vec<usize>) -> JoinHandle<Refreshed> {
-    let (plan, duration) = {
+    let (plan, duration, read, members) = {
         let mut w = world.lock().unwrap();
+        // One repository: `run` refreshes the repository whatever members
+        // it is given.
+        let members = if w.system { members } else { vec![0] };
         w.refreshes += 1;
         w.running += 1;
         if w.running > 1 {
@@ -315,7 +322,9 @@ fn start(world: &Arc<Mutex<World>>, members: Vec<usize>) -> JoinHandle<Refreshed
         if duration > super::RETRY_FIRST {
             w.seen.slow += 1;
         }
-        (plan, duration)
+        let early = w.rng.next() % 2 == 0;
+        let read = early.then(|| w.src.clone());
+        (plan, duration, read, members)
     };
     let world = Arc::clone(world);
     tokio::spawn(async move {
@@ -324,7 +333,8 @@ fn start(world: &Arc<Mutex<World>>, members: Vec<usize>) -> JoinHandle<Refreshed
             let mut w = world.lock().unwrap();
             w.running -= 1;
             w.sent = 0;
-            w.finish(&members, plan)
+            let read = read.unwrap_or_else(|| w.src.clone());
+            w.finish(&members, plan, &read)
         };
         match result {
             Some(r) => r,

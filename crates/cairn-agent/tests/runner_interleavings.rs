@@ -234,11 +234,12 @@ async fn run_schedule(seed: u64) -> (Vec<String>, usize) {
                     }
                 }
                 if agents.len() > 1 {
+                    // The same two (or more) agents, still alive since `last`.
+                    let same = last.as_ref().is_some_and(|(_, before)| {
+                        agents.iter().filter(|p| before.contains(p)).count() > 1
+                    });
                     match &last {
-                        Some((at, before))
-                            if at.elapsed() >= Duration::from_millis(20)
-                                && agents.iter().filter(|p| before.contains(p)).count() > 1 =>
-                        {
+                        Some((at, _)) if same && at.elapsed() >= Duration::from_millis(20) => {
                             let exes: Vec<String> = agents
                                 .iter()
                                 .filter_map(|p| std::fs::read_link(format!("/proc/{p}/exe")).ok())
@@ -251,8 +252,9 @@ async fn run_schedule(seed: u64) -> (Vec<String>, usize) {
                                 )),
                             );
                         }
-                        Some(_) => {}
-                        None => last = Some((Instant::now(), agents)),
+                        Some(_) if same => {}
+                        // First seen together, or another set than before.
+                        _ => last = Some((Instant::now(), agents)),
                     }
                 } else {
                     last = None;

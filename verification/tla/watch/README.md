@@ -229,8 +229,11 @@ exactly, and a failure prints it. The scripted refresh keeps this model's `src`,
 | `StartedEnds`, `Fresh` | asserted in bounded form: 30 minutes after the last step, no update is open and `snap = src` |
 | `TabsFresh`, `WarmFresh` | not the loop's (the event stream, the UI, the warmer): not asserted here. #258 is about these |
 
-Reverting the fix of #256 locally makes the schedules fail at seed 3 with `Fresh`
-(`snap = [0, 0, 0]`, `src = [1, 1, 0]`). Of the mutations listed under "Results",
+Reverting the fix of #256 locally makes the schedules fail at seed 1 with `Fresh` (one
+repository, `snap = [3]`, `src = [7]`), and so does a loop that drops the messages that
+came in during a refresh (graphify reads the sources at the start or the end of a
+refresh, by seed, so such a message is the only way its edit gets in). Of the
+mutations listed under "Results",
 leaving `retry` out of the next refresh and re-running only `retry` fail the same
 way; dropping `retry.extend(attempted)` on a `JoinError`, or `Failure::stale` from
 `retry`, do not, and cannot: since #256 a failure that leaves `retry` empty re-runs
