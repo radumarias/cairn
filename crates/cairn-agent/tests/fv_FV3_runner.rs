@@ -1,7 +1,7 @@
 //! Counterexamples of the TLA+ model in `verification/tla/runner/`,
 //! reproduced against the real runner with `fake-agent`. Each test asserts
-//! the property the model checks, so it fails while the bug is there; the
-//! failing ones are ignored with the number of the bug that tracks them.
+//! the property the model checks, so it fails while the bug is there. Those
+//! for bugs still open are gated on `CAIRN_FV_BUGS=1` with the bug's number.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -49,25 +49,26 @@ fn retarget(link: &Path, to: &Path) {
     std::fs::rename(&tmp, link).unwrap();
 }
 
-/// The control for the test below (Runner.cfg): with no update, a symlink and
-/// the file it names share one lock, so the second call waits and times out.
+/// The control for the tests below (Runner.cfg): with no update, two calls
+/// to one `claude`, a symlink, share one lock, so the second call waits and
+/// times out.
 #[tokio::test]
-async fn a_symlink_and_its_target_share_one_lock() {
+async fn calls_to_one_symlink_share_one_lock() {
     let v1 = TempDir::new().unwrap();
     let bin_dir = TempDir::new().unwrap();
     let scratch = TempDir::new().unwrap();
     let real = fake_in(v1.path(), json!({"call": "hang"}));
     let link = bin_dir.path().join("claude");
     std::os::unix::fs::symlink(&real, &link).unwrap();
-    let by_link = ClaudeCode::with_binary(&link).scratch_root(scratch.path());
-    let by_file = ClaudeCode::with_binary(&real).scratch_root(scratch.path());
+    let one = ClaudeCode::with_binary(&link).scratch_root(scratch.path());
+    let other = ClaudeCode::with_binary(&link).scratch_root(scratch.path());
 
-    let first = by_link.complete(request(Duration::from_secs(30)));
+    let first = one.complete(request(Duration::from_secs(30)));
     let second = async {
         while calls(v1.path()).is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        by_file.complete(request(Duration::from_secs(1))).await
+        other.complete(request(Duration::from_secs(1))).await
     };
     tokio::pin!(first);
     let second = tokio::select! {
@@ -81,19 +82,13 @@ async fn a_symlink_and_its_target_share_one_lock() {
     assert_eq!(calls(v1.path()).len(), 1, "the second call never started");
 }
 
-/// Model trace (Update.cfg, OneCallPerBinary): call 1 locates `claude`, a
-/// symlink to version 1, takes `call_lock` keyed on version 1's canonical
-/// path and runs. An update points the symlink at version 2. Call 2 locates
-/// the same `claude`, canonicalizes it to version 2, takes a different lock,
-/// and runs while call 1 still runs.
+/// Model trace (UpdateCanonical.cfg, OneCallPerBinary), bug #259: call 1
+/// locates `claude`, a symlink to version 1, and runs. An update points the
+/// symlink at version 2. Call 2 locates the same `claude`. When the lock was
+/// keyed on the canonical path, call 2 took version 2's lock and ran beside
+/// call 1. Keyed on the path as located (Update.cfg), it waits.
 #[tokio::test]
 async fn one_call_per_binary_across_an_update_of_its_symlink() {
-    // Reproduces open bug #259, so it fails until the fix lands. CI runs ignored
-    // tests, so it is gated on CAIRN_FV_BUGS=1 instead of `#[ignore]`.
-    if std::env::var_os("CAIRN_FV_BUGS").is_none() {
-        eprintln!("skipped: reproduces open bug #259; set CAIRN_FV_BUGS=1 to run it");
-        return;
-    }
     let v1 = TempDir::new().unwrap();
     let v2 = TempDir::new().unwrap();
     let bin_dir = TempDir::new().unwrap();
@@ -121,6 +116,45 @@ async fn one_call_per_binary_across_an_update_of_its_symlink() {
     // process group.
     assert!(
         calls(v2.path()).is_empty(),
+        "a second call to the same `claude` ran while the first still held its lock: {second:?}"
+    );
+    assert!(
+        matches!(second, Err(AgentError::Timeout { .. })),
+        "{second:?}"
+    );
+}
+
+/// Bug #259 again, with the symlink one level up: `PATH` holds a directory
+/// that is a symlink to an environment (a Nix profile, a `current` version
+/// directory), and an update points it at a new one. Call 2, made after the
+/// update, waits for call 1.
+#[tokio::test]
+async fn one_call_per_binary_across_an_update_of_its_directory() {
+    let env_a = TempDir::new().unwrap();
+    let env_b = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let scratch = TempDir::new().unwrap();
+    fake_in(env_a.path(), json!({"call": "hang"}));
+    fake_in(env_b.path(), json!({}));
+    let profile = home.path().join("profile");
+    std::os::unix::fs::symlink(env_a.path(), &profile).unwrap();
+    let provider = ClaudeCode::with_binary(profile.join("claude")).scratch_root(scratch.path());
+
+    let first = provider.complete(request(Duration::from_secs(30)));
+    let second = async {
+        while calls(env_a.path()).is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        retarget(&profile, env_b.path());
+        provider.complete(request(Duration::from_secs(3))).await
+    };
+    tokio::pin!(first);
+    let second = tokio::select! {
+        r = &mut first => panic!("the hanging call ended: {r:?}"),
+        r = second => r,
+    };
+    assert!(
+        calls(env_b.path()).is_empty(),
         "a second call to the same `claude` ran while the first still held its lock: {second:?}"
     );
     assert!(
