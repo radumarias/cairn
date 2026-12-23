@@ -18,10 +18,9 @@ follow the same steps).
 
 | Model | Rust | Left out |
 | --- | --- | --- |
-| `path[c]` | the `bin` that `ClaudeCode::binary()` returns (`claude_code.rs:98`, `runner::locate`, `runner.rs:108`) | how it is found (`PATH`, `CAIRN_CLAUDE_BIN`); the model only needs the spelling |
-| `Link`, `Aliases`, `Name(s)` | a symlink such as `~/.local/bin/claude`, and other spellings of it whose directory is written differently (`bin/../bin/claude`, a symlinked directory); `Name` is what `lock_key` makes of a spelling (`runner.rs:573-581`, after #259): its directory canonicalized, its file name kept | a directory that vanishes (then `lock_key` uses the path as given, and the binary is missing too) |
+| `path[c]`, `Link` | the `bin` that `ClaudeCode::binary()` returns (`claude_code.rs:98`, `runner::locate`, `runner.rs:108`) | how it is found (`PATH`, `CAIRN_CLAUDE_BIN`); the model only needs the spelling. `Link` is a path through one symlink, the file itself (`~/.local/bin/claude`) or a directory on it (`~/.nix-profile/bin`): both are retargeted the same way |
 | `target`, `present` | the filesystem: what a spelling resolves to, and whether the file exists | permissions, symlink chains longer than one |
-| `key[c]`, `LockKey(c)` | the key `call_lock` computes, `lock_key(program)` (`runner.rs:551`, after #259). `KEY_MODE = "canonical"` is the key before #259 was fixed, `program.canonicalize()` or the path as given; only the mutation `UpdateCanonical.cfg` uses it | |
+| `key[c]`, `LockKey(c)` | the key `call_lock` computes, `lock_key(program)` (`runner.rs:551`, `:572-574`, after #259): the path as located, made absolute, nothing resolved. `KEY_MODE = "canonical"` is the key before #259 was fixed, `program.canonicalize()` or the path as given; only the mutation `UpdateCanonical.cfg` uses it | `std::path::absolute` of a relative path (Cairn's paths are absolute already) |
 | `queue[k]`, `holder[k]` | the `tokio::sync::Mutex<()>` in `LOCKS` (`runner.rs:548-559`, after #259), awaited with `lock_owned()` under the request's timeout (`claude_code.rs:205-208`). tokio's mutex is fair (FIFO), and a dropped waiter gives back a permit it was handed | the `OwnedMutexGuard` type; a handed-over-but-not-yet-polled permit is folded into `Acquire` |
 | `scratch[c]` | the call's `Scratch` (`runner.rs:162-214`), a `TempDir` removed on drop; made at `claude_code.rs:209`, dropped at `:240` or when the future ends | the contents of `work/` and `input/`; a failed `remove_dir_all` (ignored by `TempDir`) |
 | `leader[c]` | the `tokio::process::Child`: `alive`, `zombie` (exited, not reaped: `leader_exited` uses `waitid` with `NOWAIT`, `runner.rs:380-395`), `reaped` (by `child.wait()`, `runner.rs:362`, or by tokio's orphan queue after `kill_on_drop`) | exit codes, stdout and stderr contents |
@@ -81,7 +80,7 @@ follow the same steps).
 
 | Name | Kind | Says |
 | --- | --- | --- |
-| `OneCallPerBinary` | invariant | two calls whose providers locate the same path, up to how its directory is spelled, never have processes running at once, also across an update that retargets it |
+| `OneCallPerBinary` | invariant | two calls whose providers locate the same path never have processes running at once, also across an update that retargets a symlink in it |
 | `NoOrphan` | invariant | once a call has ended (its future completed or was dropped, or Cairn is gone), none of its processes runs |
 | `ScratchRemoved` | invariant | once a call has ended, its scratch directory is gone |
 | `KillOnlyLiveGroups` | invariant | `kill_group` is never sent to a pgid whose leader was already reaped |
@@ -119,8 +118,8 @@ From reading the code, before running TLC:
 ## Results
 
 `./check.sh` runs every config and compares the outcome with the expectation below; it
-exits non-zero if any differs. Distinct states are from one run (2 workers, about 35 minutes in
-all, on a shared 4-core machine; `Serve.cfg` is about half of it); for a violated config TLC stops at the first violation, so its
+exits non-zero if any differs. Distinct states are from one run (2 workers, about 15 minutes in
+all, on a shared 4-core machine, and up to 35 when it is busy; `Serve.cfg` is most of it); for a violated config TLC stops at the first violation, so its
 count varies a little between runs.
 
 | Config | Environment | Checks | Result | Distinct states |
@@ -128,14 +127,14 @@ count varies a little between runs.
 | `Runner.cfg` | 3 calls, 2 flights, a symlink and its file, stable; Cairn stays up | all invariants, deadlock | **holds** | 1,814,336 |
 | `Serve.cfg` | as above, plus serve's Ctrl-C (kill_running, runtime shutdown) | all invariants but `KillOnlyLiveGroups`, deadlock | **holds** | 13,539,644 |
 | `Live.cfg` | 2 calls, serve's shutdown, waiters without a timeout | `WaiterRuns`, `EveryCallEnds` | **holds** | 706,640 |
-| `Update.cfg` | the symlink, also spelled through a symlinked directory, may be retargeted | all invariants, deadlock | **holds** (bug #259 fixed) | 882,900 |
-| `UpdateCanonical.cfg` | as `Update.cfg`, with the lock keyed on `canonicalize()` as before the fix (a mutation) | `OneCallPerBinary` | violated, as it must be: **bug #259** | 181,344 |
-| `Vanish.cfg` | a file may vanish and come back | all invariants, deadlock | **holds** (fixed with #259) | 262,194 |
-| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **bug #261**, reproduced | 23,017 |
-| `Bake.cfg` | bake's Ctrl-C/SIGTERM | `ScratchRemoved` | violated: **bug #260**, reproduced | 2,033 |
-| `BakeRace.cfg` | bake's Ctrl-C/SIGTERM | `NoOrphan` | violated: real but not reproduced (below) | 3,292 |
-| `Crash.cfg` | Cairn killed outright | `NoOrphan` | violated: out of scope on Unix (below) | 127 |
-| `KillReuse.cfg` | serve's Ctrl-C/SIGTERM | `KillOnlyLiveGroups` | violated: real but harmless in practice (below) | 28,631 |
+| `Update.cfg` | the symlink may be retargeted | all invariants, deadlock | **holds** (bug #259 fixed) | 433,014 |
+| `UpdateCanonical.cfg` | as `Update.cfg`, with the lock keyed on `canonicalize()` as before the fix (a mutation) | `OneCallPerBinary` | violated, as it must be: **bug #259** | 94,448 |
+| `Vanish.cfg` | a file may vanish and come back | all invariants, deadlock | **holds** (fixed with #259) | 119,384 |
+| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **bug #261**, reproduced | 23,073 |
+| `Bake.cfg` | bake's Ctrl-C/SIGTERM | `ScratchRemoved` | violated: **bug #260**, reproduced | 2,016 |
+| `BakeRace.cfg` | bake's Ctrl-C/SIGTERM | `NoOrphan` | violated: real but not reproduced (below) | 3,340 |
+| `Crash.cfg` | Cairn killed outright | `NoOrphan` | violated: out of scope on Unix (below) | 116 |
+| `KillReuse.cfg` | serve's Ctrl-C/SIGTERM | `KillOnlyLiveGroups` | violated: real but harmless in practice (below) | 27,815 |
 
 Each hazard config checks only the property it is about, so TLC prints that property's
 shortest trace. Together they also show the base results are not vacuous: the same model
@@ -146,9 +145,9 @@ finds a violation as soon as the environment allows one.
 - **#259, `call_lock` across an update (fixed).** Call 1 locates `claude` (a symlink to
   version 1), takes the lock keyed on version 1 and runs. An update points the symlink at
   version 2. Call 2 locates the same `claude`, canonicalizes it to version 2, takes a
-  different lock and runs beside call 1. Fix: `lock_key` canonicalizes the directory and
-  keeps the file name, so the key is the link's own name and does not change with an
-  update (`Update.cfg` holds; `UpdateCanonical.cfg` keeps the old key as a mutation that
+  different lock and runs beside call 1. Fix: `lock_key` keys on the path as located,
+  resolving nothing, so no update of a symlink in it (the file or a directory) changes
+  the key (`Update.cfg` holds; `UpdateCanonical.cfg` keeps the old key as a mutation that
   must fail). The test,
   `crates/cairn-agent/tests/fv_FV3_runner.rs::one_call_per_binary_across_an_update_of_its_symlink`,
   is no longer gated.
@@ -189,26 +188,29 @@ finds a violation as soon as the environment allows one.
 
 ## What "one call per binary" means
 
-`call_lock` keys on `lock_key(program)`: the program's directory canonicalized, joined
-with its file name as given. So:
+`call_lock` keys on `lock_key(program)`: the path as the provider located it, made
+absolute, with nothing resolved. So:
 
-- Calls before and after an update that points the `claude` symlink at a new version
-  share one lock (#259, `Update.cfg`, and the test
-  `one_call_per_binary_across_an_update_of_its_symlink`). So do calls during a
+- Calls before and after an update share one lock, whether the update points the
+  `claude` symlink at a new version or moves a symlinked directory on `PATH` (a Nix
+  profile, a `current` directory): #259, `Update.cfg`, and the tests
+  `one_call_per_binary_across_an_update_of_its_symlink` and
+  `one_call_per_binary_across_an_update_of_its_directory`. So do calls during a
   reinstall that removes the file for a moment (`Vanish.cfg`).
-- Spellings that differ only in their directory (`bin/../bin/claude`, a path through a
-  symlinked directory) share one lock (`Aliases` in `Update.cfg`, and the control test
-  `two_spellings_of_one_binary_share_one_lock`).
-- A symlink and the file it points at, named separately, get two locks. Before the fix
-  they shared one, as long as the link did not change. This would matter only if one
-  Cairn process were configured with two spellings of one CLI. It is not: each provider
-  locates its CLI once per call, the same way (`CAIRN_CLAUDE_BIN` or `PATH`), so in
+- Two spellings of one binary (a symlink and its target, `bin/../bin/claude`, a path
+  through a symlinked directory) get two locks. Before the fix a symlink and its target
+  shared one, as long as the link did not change. This would matter only if one Cairn
+  process were configured with two spellings of one CLI. It is not: each provider
+  locates its CLI the same way on every call (`CAIRN_CLAUDE_BIN` or `PATH`), so in
   Cairn "one call per binary" is ARCHITECTURE.md's "one call at a time per provider".
   The model's `SameBinary` says the same: two calls name one binary when their paths
-  have the same `Name`.
-- A lock per provider id instead would match ARCHITECTURE.md's words exactly, but it
-  would also make tests with separate `fake-agent` binaries, which run in parallel in
-  one test process, wait for one another, so it was not taken.
+  are equal.
+- Resolving only the directory (canonicalize the parent, keep the file name) would keep
+  `bin/../bin/claude` and a symlinked directory on one lock, but an update that moves a
+  symlinked directory on `PATH` would split the lock again, so it was not taken.
+- A lock per provider id would match ARCHITECTURE.md's words exactly, but it would also
+  make tests with separate `fake-agent` binaries, which run in parallel in one test
+  process, wait for one another, so it was not taken either.
 
 ## Windows (not modelled)
 
@@ -234,7 +236,7 @@ Windows is a preview target; FV3 models Unix. What differs (`job.rs`, `runner.rs
 ## Running it
 
 ```bash
-TLA2TOOLS=/path/to/tla2tools.jar ./check.sh          # every config, about 35 minutes (Serve is half of it)
+TLA2TOOLS=/path/to/tla2tools.jar ./check.sh          # every config, about 15 minutes (Serve is most of it)
 TLA2TOOLS=/path/to/tla2tools.jar ./check.sh Update   # one config
 ```
 

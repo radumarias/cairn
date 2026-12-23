@@ -16,7 +16,7 @@
 //!   the child starts suspended inside its own job object, and the job is
 //!   terminated at the same points (see `job.rs`).
 //! - Calls to one binary run one at a time ([`call_lock`]), also across an
-//!   update of the CLI that points its symlink at a new version.
+//!   update of the CLI that points a symlink at a new version.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -542,9 +542,9 @@ fn kill_group(_pgid: u32) {}
 /// One lock per CLI binary, shared by the whole process, so calls to one
 /// agent run one at a time however many provider values exist.
 ///
-/// The binary is named by [`lock_key`]: its directory resolved, its file name
-/// kept. An update that points a `claude` symlink at a new version therefore
-/// leaves the key, and the lock, as they were.
+/// The binary is named by [`lock_key`]: the path as located, unresolved. An
+/// update that points a `claude` symlink (or a directory on `PATH`) at a new
+/// version therefore leaves the key, and the lock, as they were.
 pub fn call_lock(program: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     type Locks = std::collections::HashMap<PathBuf, std::sync::Arc<tokio::sync::Mutex<()>>>;
     static LOCKS: std::sync::OnceLock<std::sync::Mutex<Locks>> = std::sync::OnceLock::new();
@@ -558,26 +558,19 @@ pub fn call_lock(program: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
         .clone()
 }
 
-/// The key [`call_lock`] uses for `program`: its parent directory
-/// canonicalized, joined with its own file name, which is not resolved.
+/// The key [`call_lock`] uses for `program`: the path as the provider
+/// located it, made absolute. Nothing in it is resolved.
 ///
-/// The file name is kept because CLIs update themselves by pointing it at a
-/// new file (the native installer's `~/.local/bin/claude -> .../versions/<v>`,
-/// npm's `bin/claude -> .../cli.js`). Resolving it would give calls before and
-/// after an update two locks. The directory is resolved, so `bin/../bin/claude`
-/// and a path through a symlinked directory name one key. A symlink and the
-/// file it points at, named separately, get two keys; one process locates
-/// each CLI one way, so that does not happen in Cairn. When the directory
-/// cannot be resolved (it is missing, and so is the binary), the path is used
-/// as given.
+/// CLIs update themselves by pointing a symlink at a new version: the file
+/// (the native installer's `~/.local/bin/claude -> .../versions/<v>`, npm's
+/// `bin/claude -> .../cli.js`) or a directory on `PATH` (`~/.nix-profile/bin`,
+/// a `current` directory). Resolving any of them would give calls before and
+/// after an update two locks. The price is that two spellings of one binary
+/// (a symlink and its target, or `bin/../bin/claude`) get two locks; one
+/// process locates each CLI the same way every time, so that does not happen
+/// in Cairn.
 fn lock_key(program: &Path) -> PathBuf {
-    let resolved = match (program.parent(), program.file_name()) {
-        (Some(dir), Some(name)) if !dir.as_os_str().is_empty() => {
-            dir.canonicalize().ok().map(|dir| dir.join(name))
-        }
-        _ => None,
-    };
-    resolved.unwrap_or_else(|| program.to_path_buf())
+    std::path::absolute(program).unwrap_or_else(|_| program.to_path_buf())
 }
 
 /// Where scratch directories go by default: a per-user directory, so no
@@ -780,38 +773,46 @@ mod tests {
     // Unix only: makes symlinks.
     #[cfg(unix)]
     #[test]
-    fn the_lock_key_resolves_the_directory_and_keeps_the_file_name() {
+    fn the_lock_key_survives_an_update_of_any_symlink_in_the_path() {
         use std::os::unix::fs::symlink;
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
-        let (v1, v2, bin) = (base.join("v1"), base.join("v2"), base.join("bin"));
-        for d in [&v1, &v2, &bin] {
-            std::fs::create_dir(d).unwrap();
-            std::fs::write(d.join("claude"), "").unwrap();
+        let base = dir.path();
+        for d in ["v1", "v2", "env-a/bin", "env-b/bin"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+            std::fs::write(base.join(d).join("claude"), "").unwrap();
         }
-        let link = bin.join("claude.link");
-        symlink(v1.join("claude"), &link).unwrap();
+        let retarget = |link: &Path, to: &Path| {
+            std::fs::remove_file(link).unwrap();
+            symlink(to, link).unwrap();
+        };
+
+        // The file is a symlink to a version, and an update moves it.
+        let link = base.join("v1/claude.link");
+        symlink(base.join("v1/claude"), &link).unwrap();
         let key = lock_key(&link);
         assert_eq!(key, link);
-
-        // An update points the link at a new version: same key.
-        std::fs::remove_file(&link).unwrap();
-        symlink(v2.join("claude"), &link).unwrap();
+        retarget(&link, &base.join("v2/claude"));
         assert_eq!(lock_key(&link), key);
 
-        // Other spellings of its directory: same key.
-        assert_eq!(lock_key(&base.join("v1/../bin/claude.link")), key);
-        let alias = base.join("alias");
-        symlink(&bin, &alias).unwrap();
-        assert_eq!(lock_key(&alias.join("claude.link")), key);
+        // A directory on PATH is a symlink to an environment (a Nix profile),
+        // and an update moves it.
+        let profile = base.join("profile");
+        symlink(base.join("env-a"), &profile).unwrap();
+        let bin = profile.join("bin/claude");
+        let key = lock_key(&bin);
+        assert_eq!(key, bin);
+        retarget(&profile, &base.join("env-b"));
+        assert_eq!(lock_key(&bin), key);
 
-        // The file it points at, named directly, is a different key.
-        assert_ne!(lock_key(&v2.join("claude")), key);
+        // Nothing is resolved, so another spelling is another key.
+        assert_ne!(lock_key(&base.join("env-b/bin/claude")), key);
+    }
 
-        // A missing directory: the path as given.
-        let gone = base.join("gone/claude");
-        assert_eq!(lock_key(&gone), gone);
-        assert_eq!(lock_key(Path::new("claude")), Path::new("claude"));
+    #[test]
+    fn the_lock_key_of_a_relative_path_is_absolute() {
+        let key = lock_key(Path::new("bin/claude"));
+        assert!(key.is_absolute(), "{key:?}");
+        assert!(key.ends_with("bin/claude"), "{key:?}");
     }
 
     #[test]
