@@ -1,0 +1,6 @@
+name = "cairn-verify"
+version = "0.1.0"
+defaultTargets = ["CairnVerify"]
+
+[[lean_lib]]
+name = "CairnVerify"
