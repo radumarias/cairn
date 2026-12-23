@@ -23,7 +23,9 @@
 //!   `launchd` (macOS, which has no subreaper), not to Cairn. If it still
 //!   holds the agent's output pipes, `run` stops waiting for them after
 //!   `PIPE_GRACE`. Cairn runs Claude Code with no tools and no MCP servers,
-//!   so it should start no such helper; another CLI might. Windows has no
+//!   but the developer's own hooks (`~/.claude/settings.json`, such as a
+//!   `SessionStart` hook) still run and may start one with `setsid`; so may
+//!   another CLI, or a background updater. Windows has no
 //!   such limit: the job object has no breakaway flag, so every process the
 //!   agent starts stays in it.
 //! - Calls to one binary run one at a time ([`call_lock`]).

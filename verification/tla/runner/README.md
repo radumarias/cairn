@@ -208,15 +208,19 @@ The runner's module docs state the limit: on Unix, a process the agent starts th
 - **Linux.** When the agent exits, the kernel re-parents the helper to the nearest
   ancestor that is a child subreaper (`systemd --user`, a container's init), or else to
   `init`. It runs until it exits by itself. If it holds the agent's stdout or stderr,
-  `run` stops waiting for them after `PIPE_GRACE` (`runner.rs:318`, after #261) and returns what
+  `run` stops waiting for them after `PIPE_GRACE` (`runner.rs:320`, after #261) and returns what
   arrived.
 - **macOS.** It is the same, except that macOS has no subreaper: the helper goes to
   `launchd`. macOS offers neither a subreaper nor cgroups, so Cairn has no way to reach
   it either.
 - **Windows.** The limit does not apply (see below).
-- **How likely.** Cairn runs Claude Code with no tools and no MCP servers, so it should
-  start no detached helper. Another adapter's CLI (Codex, Gemini), or a future version,
-  might; Node's `spawn(..., { detached: true })` calls `setsid()`.
+- **How likely.** Cairn runs Claude Code with no tools and no MCP servers, so the model
+  cannot start one. The developer's own hooks still run (Cairn never passes `--bare`,
+  which would need an API key): a user-level `SessionStart` hook in
+  `~/.claude/settings.json` that starts a background process with `setsid` (`nohup`
+  alone keeps it in the group, which is killed) leaves one behind on every call. So may another adapter's CLI (Codex, Gemini), a
+  future version, or a background updater; Node's `spawn(..., { detached: true })`
+  calls `setsid()`.
 
 These Linux fixes were considered and not taken:
 
