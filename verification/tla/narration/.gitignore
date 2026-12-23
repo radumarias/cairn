@@ -1,0 +1,3 @@
+# TLC output when run outside check.sh
+states/
+*_TTrace_*
