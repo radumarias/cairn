@@ -130,7 +130,7 @@ count varies a little between runs.
 | `Update.cfg` | the symlink may be retargeted | all invariants, deadlock | **holds** (bug #259 fixed) | 433,014 |
 | `UpdateCanonical.cfg` | as `Update.cfg`, with the lock keyed on `canonicalize()` as before the fix (a mutation) | `OneCallPerBinary` | violated, as it must be: **bug #259** | 94,466 |
 | `Vanish.cfg` | a file may vanish and come back | all invariants, deadlock | **holds** (fixed with #259) | 119,384 |
-| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **#261**, reproduced; a documented limit on Unix (below) | 23,433 |
+| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **#261**, reproduced; a documented limit on Unix (below) | 23,118 |
 | `Bake.cfg` | bake's Ctrl-C/SIGTERM | all invariants but `KillOnlyLiveGroups`, deadlock | **holds** (bug #260 fixed) | 372,020 |
 | `BakeExit.cfg` | as `Bake.cfg`, with bake exiting right after `kill_running` as before the fix (a mutation) | `ScratchRemoved` | violated, as it must be: **bug #260** | 2,027 |
 | `BakeRace.cfg` | the same mutation | `NoOrphan` | violated, as it must be: real before the fix, not reproduced (below) | 3,333 |
