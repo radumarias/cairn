@@ -19,6 +19,15 @@
 //! only the files whose bytes changed are parsed again (#226). If the
 //! update, the merge, the load or the build fails, the previous snapshot
 //! stays in place and `Event::UpdateFailed` is sent.
+//!
+//! A failed refresh runs again by itself, with no other change (#256): 1 s
+//! after the failure, then 2 s, 4 s and so on after each failure in a row, at
+//! most a minute apart, until one succeeds. The wait is never shorter than
+//! the failed refresh took, so a graphify that times out runs at most half
+//! the time. A new change starts the usual debounce at once and puts the
+//! wait back to 1 s. So a graphify that fails quickly every time costs one
+//! run, and one `UpdateStarted`/`UpdateFailed` pair, a minute once the first
+//! few retries are over.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -53,6 +62,16 @@ const IGNORED_DIRS: &[&str] = &[
     "node_modules",
     ".worktrees",
 ];
+
+/// How long a failed refresh waits before it runs again by itself. Each
+/// failure in a row doubles the wait, up to [`RETRY_MAX`]; a success or a
+/// new change puts it back to this. A refresh that took longer waits as long
+/// as it took.
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+
+/// The longest backoff before a failed refresh runs again by itself (a
+/// refresh that took longer still waits as long as it took).
+const RETRY_MAX: Duration = Duration::from_secs(60);
 
 /// Why the watcher could not start.
 #[derive(Debug, thiserror::Error)]
@@ -225,23 +244,51 @@ async fn run(
     let mut touched: BTreeSet<usize> = BTreeSet::new();
     // The members whose graphify run failed or did not happen in a refresh
     // that failed. Their graphs may still be old on disk, so they run again
-    // with the next change, wherever it is: otherwise a change elsewhere
-    // would merge their old graphs and report success.
+    // with the next refresh: otherwise a change elsewhere would merge their
+    // old graphs and report success.
     let mut retry: BTreeSet<usize> = BTreeSet::new();
-    while let Some(first) = rx.recv().await {
-        let Some((i, f)) = accept(first) else {
-            continue;
-        };
-        files.insert(f);
-        touched.insert(i);
-        // Debounce: wait until no relevant change has come for `debounce`, in
-        // any member. Noise in ignored paths does not restart the wait.
-        let mut deadline = tokio::time::Instant::now() + config.debounce;
-        while let Ok(Some(msg)) = tokio::time::timeout_at(deadline, rx.recv()).await {
-            if let Some((i, f)) = accept(msg) {
+    // After a failed refresh, how long to wait before it runs again by
+    // itself (#256); `None` when nothing is pending. `backoff` is the wait
+    // after the next failure: it doubles with each failure in a row, and a
+    // success or an accepted change puts it back to the first.
+    let mut again: Option<Duration> = None;
+    let mut backoff = RETRY_FIRST;
+    loop {
+        let mut deadline = match again.take() {
+            Some(wait) => tokio::time::Instant::now() + wait,
+            None => {
+                let Some(first) = rx.recv().await else {
+                    return;
+                };
+                let Some((i, f)) = accept(first) else {
+                    continue;
+                };
                 files.insert(f);
                 touched.insert(i);
-                deadline = tokio::time::Instant::now() + config.debounce;
+                backoff = RETRY_FIRST;
+                tokio::time::Instant::now() + config.debounce
+            }
+        };
+        // Debounce: wait until no relevant change has come for `debounce`, in
+        // any member. Noise in ignored paths does not restart the wait. A
+        // change during a retry's wait starts the debounce as usual.
+        let mut closed = false;
+        loop {
+            match tokio::time::timeout_at(deadline, rx.recv()).await {
+                Ok(Some(msg)) => {
+                    if let Some((i, f)) = accept(msg) {
+                        files.insert(f);
+                        touched.insert(i);
+                        backoff = RETRY_FIRST;
+                        deadline = tokio::time::Instant::now() + config.debounce;
+                    }
+                }
+                // Every watcher is gone: run what is pending, then stop.
+                Ok(None) => {
+                    closed = true;
+                    break;
+                }
+                Err(_) => break,
             }
         }
         let changed_files: Vec<String> = std::mem::take(&mut files).into_iter().collect();
@@ -260,6 +307,7 @@ async fn run(
             Arc::clone(&members),
             config.timeout,
         );
+        let began = tokio::time::Instant::now();
         let result = tokio::task::spawn_blocking(move || {
             let names: Vec<&str> = changed_members
                 .iter()
@@ -290,13 +338,32 @@ async fn run(
                 }
             }
             Err(e) => {
-                retry.extend(attempted);
+                retry.extend(attempted.iter().copied());
                 Event::UpdateFailed {
                     message: format!("the update task failed: {e}"),
                 }
             }
         };
+        if matches!(event, Event::UpdateFailed { .. }) {
+            // Run it again by itself after `backoff`: the members left in
+            // `retry`, or, when the failure left none there (a failed load
+            // or build, one repository), every member it attempted. Its
+            // `UpdateStarted` lists only the files changed since this one
+            // started (none, unless a change came meanwhile).
+            if retry.is_empty() {
+                touched.extend(attempted);
+            }
+            // Never shorter than the refresh took: a graphify that times out
+            // every time then runs at most half the time.
+            again = Some(backoff.max(began.elapsed()));
+            backoff = (backoff * 2).min(RETRY_MAX);
+        } else {
+            backoff = RETRY_FIRST;
+        }
         let _ = events.send(event);
+        if closed {
+            return;
+        }
     }
 }
 

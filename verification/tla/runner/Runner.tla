@@ -19,14 +19,17 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 CONSTANTS
     Calls,          \* call ids (model values)
     Files,          \* the binaries on disk, named by their canonical paths
-    Link,           \* one more spelling: a symlink to one of Files
+    Link,           \* one more spelling: a path through a symlink (the file
+                    \* or a directory on it) to one of Files
     Flights,        \* narration cache keys (FV2's single-flight cells)
     RETARGET,       \* the symlink may be pointed at another file (an update)
     VANISH,         \* a file may disappear and come back (a reinstall)
     ESCAPE,         \* a grandchild may leave the process group (setsid)
     EXIT_MODE,      \* how Cairn ends: "none", "serve", "bake", "crash", or
                     \* "bake-exit" (bake before #260 was fixed: a mutation)
-    WAITER_TIMEOUT  \* a caller waiting on call_lock may time out
+    WAITER_TIMEOUT, \* a caller waiting on call_lock may time out
+    KEY_MODE        \* call_lock's key: "path" (the fix for #259) or
+                    \* "canonical" (before it: a mutation that must fail)
 
 Spellings == Files \cup {Link}
 None == "none"
@@ -109,8 +112,12 @@ Init ==
 (* Helpers                                                                 *)
 (***************************************************************************)
 
-\* `call_lock`: canonicalize(), or the path as given when that fails.
-LockKey(c) == IF present[target[path[c]]] THEN target[path[c]] ELSE path[c]
+\* `call_lock`'s key. "path": `lock_key`, the path as located, which no
+\* update or reinstall changes. "canonical": the key before #259 was fixed,
+\* canonicalize() or the path as given when that fails.
+LockKey(c) ==
+    IF KEY_MODE = "path" THEN path[c]
+    ELSE IF present[target[path[c]]] THEN target[path[c]] ELSE path[c]
 
 Remove(s, x) == SelectSeq(s, LAMBDA y : y # x)
 
@@ -502,11 +509,11 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 (* Properties                                                              *)
 (***************************************************************************)
 
-\* Two calls name one binary when their provider locates the same path, or
-\* their children execute the same file.
-SameBinary(c1, c2) ==
-    \/ path[c1] = path[c2]
-    \/ ran[c1] # None /\ ran[c1] = ran[c2]
+\* Two calls name one binary when their providers locate the same path. That
+\* is one configured CLI: one Cairn process locates each CLI the same way. A
+\* symlink and the file it points at, configured separately, are two binaries
+\* here (see README).
+SameBinary(c1, c2) == path[c1] = path[c2]
 
 \* Two calls to the same binary never have processes running at once.
 OneCallPerBinary ==
