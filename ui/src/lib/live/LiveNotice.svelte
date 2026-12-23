@@ -1,8 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { connect, live } from "./live.svelte";
-
-  onMount(() => (typeof EventSource === "undefined" ? undefined : connect()));
+  import { live } from "./live.svelte";
 </script>
 
 {#if live.status !== "idle"}

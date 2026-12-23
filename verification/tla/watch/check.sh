@@ -52,8 +52,8 @@ tlc() {
   return 1
 }
 
-holds="Watch.cfg WatchLive.cfg WatchSingle.cfg WatchFixed.cfg"
-bugs="WatchBug258.cfg"
+holds="Watch.cfg WatchLive.cfg WatchSingle.cfg"
+bugs=""
 
 status=0
 case "${1:-}" in
