@@ -1,7 +1,7 @@
 //! Counterexamples of the TLA+ model in `verification/tla/runner/`,
 //! reproduced against the real runner with `fake-agent`. Each test asserts
-//! the property the model checks, so it fails while the bug is there; the
-//! failing ones are ignored with the number of the bug that tracks them.
+//! the property the model checks, so it fails while the bug is there. Those
+//! for bugs still open are gated on `CAIRN_FV_BUGS=1` with the bug's number.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -49,25 +49,29 @@ fn retarget(link: &Path, to: &Path) {
     std::fs::rename(&tmp, link).unwrap();
 }
 
-/// The control for the test below (Runner.cfg): with no update, a symlink and
-/// the file it names share one lock, so the second call waits and times out.
+/// The control for the test below (Runner.cfg): with no update, two
+/// spellings of one `claude` (through a symlinked directory, as a `PATH`
+/// entry may be) share one lock, so the second call waits and times out.
 #[tokio::test]
-async fn a_symlink_and_its_target_share_one_lock() {
+async fn two_spellings_of_one_binary_share_one_lock() {
     let v1 = TempDir::new().unwrap();
     let bin_dir = TempDir::new().unwrap();
+    let alias_dir = TempDir::new().unwrap();
     let scratch = TempDir::new().unwrap();
     let real = fake_in(v1.path(), json!({"call": "hang"}));
     let link = bin_dir.path().join("claude");
     std::os::unix::fs::symlink(&real, &link).unwrap();
+    let alias = alias_dir.path().join("bin");
+    std::os::unix::fs::symlink(bin_dir.path(), &alias).unwrap();
     let by_link = ClaudeCode::with_binary(&link).scratch_root(scratch.path());
-    let by_file = ClaudeCode::with_binary(&real).scratch_root(scratch.path());
+    let by_alias = ClaudeCode::with_binary(alias.join("claude")).scratch_root(scratch.path());
 
     let first = by_link.complete(request(Duration::from_secs(30)));
     let second = async {
         while calls(v1.path()).is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        by_file.complete(request(Duration::from_secs(1))).await
+        by_alias.complete(request(Duration::from_secs(1))).await
     };
     tokio::pin!(first);
     let second = tokio::select! {
@@ -81,19 +85,13 @@ async fn a_symlink_and_its_target_share_one_lock() {
     assert_eq!(calls(v1.path()).len(), 1, "the second call never started");
 }
 
-/// Model trace (Update.cfg, OneCallPerBinary): call 1 locates `claude`, a
-/// symlink to version 1, takes `call_lock` keyed on version 1's canonical
-/// path and runs. An update points the symlink at version 2. Call 2 locates
-/// the same `claude`, canonicalizes it to version 2, takes a different lock,
-/// and runs while call 1 still runs.
+/// Model trace (UpdateCanonical.cfg, OneCallPerBinary), bug #259: call 1
+/// locates `claude`, a symlink to version 1, and runs. An update points the
+/// symlink at version 2. Call 2 locates the same `claude`. When the lock was
+/// keyed on the canonical path, call 2 took version 2's lock and ran beside
+/// call 1. Keyed on the link's own name (Update.cfg), it waits.
 #[tokio::test]
 async fn one_call_per_binary_across_an_update_of_its_symlink() {
-    // Reproduces open bug #259, so it fails until the fix lands. CI runs ignored
-    // tests, so it is gated on CAIRN_FV_BUGS=1 instead of `#[ignore]`.
-    if std::env::var_os("CAIRN_FV_BUGS").is_none() {
-        eprintln!("skipped: reproduces open bug #259; set CAIRN_FV_BUGS=1 to run it");
-        return;
-    }
     let v1 = TempDir::new().unwrap();
     let v2 = TempDir::new().unwrap();
     let bin_dir = TempDir::new().unwrap();
