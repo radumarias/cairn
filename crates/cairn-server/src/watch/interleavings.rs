@@ -322,7 +322,7 @@ fn start(world: &Arc<Mutex<World>>, members: Vec<usize>) -> JoinHandle<Refreshed
         if duration > super::RETRY_FIRST {
             w.seen.slow += 1;
         }
-        let early = w.rng.next() % 2 == 0;
+        let early = w.rng.chance(50);
         let read = early.then(|| w.src.clone());
         (plan, duration, read, members)
     };
