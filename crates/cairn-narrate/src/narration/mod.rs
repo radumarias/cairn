@@ -22,6 +22,10 @@ pub mod input;
 mod level;
 pub mod prompt;
 
+// Kani proofs, built only by `cargo kani`, which sets `cfg(kani)`.
+#[cfg(kani)]
+mod proofs;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
