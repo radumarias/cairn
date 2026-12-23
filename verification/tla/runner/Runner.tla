@@ -25,7 +25,8 @@ CONSTANTS
     RETARGET,       \* the symlink may be pointed at another file (an update)
     VANISH,         \* a file may disappear and come back (a reinstall)
     ESCAPE,         \* a grandchild may leave the process group (setsid)
-    EXIT_MODE,      \* how Cairn ends: "none", "serve", "bake" or "crash"
+    EXIT_MODE,      \* how Cairn ends: "none", "serve", "bake", "crash", or
+                    \* "bake-exit" (bake before #260 was fixed: a mutation)
     WAITER_TIMEOUT, \* a caller waiting on call_lock may time out
     KEY_MODE        \* call_lock's key: "path" (the fix for #259) or
                     \* "canonical" (before it: a mutation that must fail)
@@ -429,7 +430,7 @@ Vanish ==
 
 \* Ctrl-C or SIGTERM: kill_running takes RUNNING ...
 Interrupt ==
-    /\ EXIT_MODE \in {"serve", "bake"} /\ cairn = "up"
+    /\ EXIT_MODE \in {"serve", "bake", "bake-exit"} /\ cairn = "up"
     /\ cairn' = "stopping"
     /\ grabbed' = running /\ running' = {}
     /\ UNCHANGED <<path, flight, target, present, pc, how, key, queue, holder,
@@ -444,16 +445,25 @@ KillGrabbed(c) ==
                    cell, initer, ran, inGroup, scratch, running, cairn>>
 
 \* serve: the runtime shuts down and drops every task (Drop is then fair).
+\* bake: the handler tells the main future, which drops its work, then the
+\* runtime shuts down. Calls may still take steps that do not await before
+\* they are dropped, as in serve.
 Shutdown ==
-    /\ EXIT_MODE = "serve" /\ cairn = "stopping" /\ grabbed = {}
+    /\ EXIT_MODE \in {"serve", "bake"} /\ cairn = "stopping" /\ grabbed = {}
     /\ cairn' = "shutdown"
     /\ UNCHANGED <<path, flight, target, present, pc, how, key, queue, holder,
                    cell, initer, ran, leader, gc, inGroup, scratch, running,
                    grabbed, reusedKill>>
 
-\* bake: std::process::exit right after kill_running; no destructor runs.
+\* bake: std::process::exit once the work and the runtime are gone. In the
+\* mutation "bake-exit" (bake before #260 was fixed) it comes right after
+\* kill_running, and no destructor runs. bake's fallback exit, for work that
+\* does not yield within STOP_GRACE, is left out like serve's
+\* SHUTDOWN_GRACE (see README).
 Exit ==
-    /\ EXIT_MODE = "bake" /\ cairn = "stopping" /\ grabbed = {}
+    /\ \/ EXIT_MODE = "bake-exit" /\ cairn = "stopping" /\ grabbed = {}
+       \/ EXIT_MODE = "bake" /\ cairn = "shutdown"
+          /\ \A c \in Calls : pc[c] \in {"idle", "done"}
     /\ cairn' = "gone"
     /\ UNCHANGED <<path, flight, target, present, pc, how, key, queue, holder,
                    cell, initer, ran, leader, gc, inGroup, scratch, running,

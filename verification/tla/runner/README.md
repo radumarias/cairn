@@ -27,7 +27,7 @@ follow the same steps).
 | `gc[c]`, `inGroup[c]` | one helper process the agent starts (fake-agent's `hang` and `leave-behind` scenarios), and whether it is still in the group (`process_group(0)`, `runner.rs:325`) | more than one helper; helpers of helpers behave the same |
 | `running` | `RUNNING` (`runner.rs:454`): pgids of calls whose `GroupGuard` is alive | the pgid numbers themselves |
 | `grabbed` | the `groups` vector `kill_running` took with `mem::take` and has not killed yet (`runner.rs:460-463`) | |
-| `cairn` | the Cairn process: `up`; `stopping` (signal handled, `kill_running` running); `shutdown` (serve: `runtime.shutdown_timeout`, `cairn-cli/src/commands/serve.rs:371`, drops every task); `gone` (bake's `std::process::exit`, `bake.rs:223`, or a crash) | `SHUTDOWN_GRACE` expiring with a task still running (drops are synchronous and short) |
+| `cairn` | the Cairn process: `up`; `stopping` (signal handled, `kill_running` running); `shutdown` (serve: `runtime.shutdown_timeout`, `cairn-cli/src/commands/serve.rs:371`, drops every task; bake, after #260: the main future drops its work at the `select!`, then `runtime.shutdown_timeout`, `bake.rs:275-293`); `gone` (bake's `std::process::exit`, `bake.rs:292`, or a crash) | `SHUTDOWN_GRACE` and bake's `STOP_GRACE` expiring with a task still running (drops are synchronous and short); bake's fallback `exit` in the signal task (`bake.rs:232-235`) when the work does not yield within `STOP_GRACE` |
 | `reusedKill` | a `kill_group` (`runner.rs:496-504`) sent to a pgid whose leader was already reaped, whose number the kernel may have reused | the pid allocator |
 | `flight[c]`, `cell[f]`, `initer[f]` | FV2's narration single-flight: the `OnceCell` per cache key (`cairn-narrate/src/narration/mod.rs:166`, `get_or_init` at `:286`) whose initialiser calls `provider.complete` (`:342`). A returned value, `Ok` or `Err`, sets the cell; a dropped initialiser leaves it empty for the next waiter | the `in_flight` map and `FlightGuard` (`:294`, `:374`): a `std` mutex held only between awaits; the SQLite cache's `Mutex<Connection>` (`cairn-store/src/lib.rs:134`), taken only inside `spawn_blocking`, never while `call_lock` is held. FV2 models these |
 | `how[c]` | how the call ended: `Ok`, an `Err` (`NotInstalled`, `Io`, `Timeout`), or the future dropped | the error's text |
@@ -52,9 +52,9 @@ follow the same steps).
 | `Drop` | the caller drops the future at an await point (an HTTP client gone, a `select!` lost, runtime shutdown) |
 | `ClGuard` → `ClChild` → `ClScratch` → `ClLock` → `ClCell` | the drops, in the order Rust runs them when the future ends at an await point: `run`'s future (`GroupGuard`, then the `Child` with `kill_on_drop`, `runner.rs:323`), then `scratch`, then `_one_at_a_time` (declared first, dropped last), then the narration cell. Each step skips what does not apply (a call that ended before spawning has no guard) |
 | `OrphanReap` | tokio reaps a dropped, unreaped `Child` from its orphan queue |
-| `Interrupt`, `KillGrabbed` | `kill_running` (`runner.rs:459-464`): take `RUNNING` under its lock, then `kill_group` each pgid without it. Called by `serve.rs:368` and `bake.rs:222` |
-| `Shutdown` | serve: `runtime.shutdown_timeout` drops every task; `Drop` is then fair |
-| `Exit` | bake: `std::process::exit(code)` right after `kill_running` (`bake.rs:223`); no destructor runs |
+| `Interrupt`, `KillGrabbed` | `kill_running` (`runner.rs:459-464`): take `RUNNING` under its lock, then `kill_group` each pgid without it. Called by `serve.rs:368` and `bake.rs:231` (after #260) |
+| `Shutdown` | serve: `runtime.shutdown_timeout` drops every task; bake (after #260): the signal task sends the exit code to the main future (`bake.rs:232`), whose `select!` drops the work (`:275-279`; a code sent while the work finished without yielding is read at `:282-283`), then `runtime.shutdown_timeout` (`:291`). `Drop` is then fair |
+| `Exit` | bake (after #260): `std::process::exit(code)` once every call has ended (`bake.rs:292`). `EXIT_MODE = "bake-exit"` is bake before the fix, `exit` right after `kill_running` with no destructor run; only the mutations `BakeExit.cfg` and `BakeRace.cfg` use it |
 | `Crash` | Cairn killed outright (SIGKILL, OOM killer, abort) |
 | `Retarget`, `Vanish` | the CLI updating itself (symlink pointed at a new version) or being reinstalled (file briefly missing) |
 
@@ -128,13 +128,14 @@ count varies a little between runs.
 | `Serve.cfg` | as above, plus serve's Ctrl-C (kill_running, runtime shutdown) | all invariants but `KillOnlyLiveGroups`, deadlock | **holds** | 13,539,644 |
 | `Live.cfg` | 2 calls, serve's shutdown, waiters without a timeout | `WaiterRuns`, `EveryCallEnds` | **holds** | 706,640 |
 | `Update.cfg` | the symlink may be retargeted | all invariants, deadlock | **holds** (bug #259 fixed) | 433,014 |
-| `UpdateCanonical.cfg` | as `Update.cfg`, with the lock keyed on `canonicalize()` as before the fix (a mutation) | `OneCallPerBinary` | violated, as it must be: **bug #259** | 94,448 |
+| `UpdateCanonical.cfg` | as `Update.cfg`, with the lock keyed on `canonicalize()` as before the fix (a mutation) | `OneCallPerBinary` | violated, as it must be: **bug #259** | 94,466 |
 | `Vanish.cfg` | a file may vanish and come back | all invariants, deadlock | **holds** (fixed with #259) | 119,384 |
-| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **bug #261**, reproduced | 23,073 |
-| `Bake.cfg` | bake's Ctrl-C/SIGTERM | `ScratchRemoved` | violated: **bug #260**, reproduced | 2,016 |
-| `BakeRace.cfg` | bake's Ctrl-C/SIGTERM | `NoOrphan` | violated: real but not reproduced (below) | 3,340 |
-| `Crash.cfg` | Cairn killed outright | `NoOrphan` | violated: out of scope on Unix (below) | 116 |
-| `KillReuse.cfg` | serve's Ctrl-C/SIGTERM | `KillOnlyLiveGroups` | violated: real but harmless in practice (below) | 27,815 |
+| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **bug #261**, reproduced | 23,433 |
+| `Bake.cfg` | bake's Ctrl-C/SIGTERM | all invariants but `KillOnlyLiveGroups`, deadlock | **holds** (bug #260 fixed) | 372,020 |
+| `BakeExit.cfg` | as `Bake.cfg`, with bake exiting right after `kill_running` as before the fix (a mutation) | `ScratchRemoved` | violated, as it must be: **bug #260** | 2,027 |
+| `BakeRace.cfg` | the same mutation | `NoOrphan` | violated, as it must be: real before the fix, not reproduced (below) | 3,333 |
+| `Crash.cfg` | Cairn killed outright | `NoOrphan` | violated: out of scope on Unix (below) | 126 |
+| `KillReuse.cfg` | serve's Ctrl-C/SIGTERM | `KillOnlyLiveGroups` | violated: real but harmless in practice (below) | 28,561 |
 
 Each hazard config checks only the property it is about, so TLC prints that property's
 shortest trace. Together they also show the base results are not vacuous: the same model
@@ -151,9 +152,13 @@ finds a violation as soon as the environment allows one.
   must fail). The test,
   `crates/cairn-agent/tests/fv_FV3_runner.rs::one_call_per_binary_across_an_update_of_its_symlink`,
   is no longer gated.
-- **#260, bake leaves the scratch directory.** Bake's call creates its scratch directory
-  and runs; SIGTERM runs `kill_running` and then `std::process::exit`, which runs no
-  destructor, so the directory stays. Test:
+- **#260, bake leaves the scratch directory (fixed).** Bake's call creates its scratch
+  directory and runs; SIGTERM runs `kill_running` and then `std::process::exit`, which
+  runs no destructor, so the directory stays. Fix: the signal task hands the exit code to
+  the main future, whose `select!` drops the work (so the call's `GroupGuard` and
+  `Scratch` run their drops), then the runtime shuts down and bake exits with the code
+  (`Bake.cfg` holds; `BakeExit.cfg` keeps the old exit as a mutation that must fail).
+  The test, no longer gated:
   `crates/cairn-cli/tests/fv_FV3_bake_scratch.rs::sigterm_in_bake_removes_the_scratch_directory_of_the_call_in_flight`.
 - **#261, a helper that leaves the group.** The agent starts a helper that calls
   `setsid()`, then exits; `run` kills the group, which no longer holds the helper. Test:
@@ -167,13 +172,13 @@ finds a violation as soon as the environment allows one.
   failed (`NotFound`). Two calls ran at once only if the file vanished between `locate`
   and `call_lock` and was back before the spawn: two races of microseconds in a row. The
   new key does not depend on the file being there, so `Vanish.cfg` now holds.
-- **`BakeRace.cfg`.** Trace: a call spawns its child; before `GroupGuard::new` lists it,
+- **`BakeRace.cfg` (fixed with #260).** Trace, before the fix: a call spawns its child; before `GroupGuard::new` lists it,
   SIGTERM's handler runs `kill_running` (the list is empty) and `exit`. The child runs
   on. The window is a few instructions between `cmd.spawn()` returning and the push into
   `RUNNING`, with no await, on another thread. A test cannot aim a signal into it without
   a hook in the code, so it is not reproduced. The fix for #260 (bake shutting down like
   serve, so the call's future is dropped) closes it as well: the guard then kills the
-  group whatever `kill_running` saw.
+  group whatever `kill_running` saw, and `Bake.cfg` checks `NoOrphan`.
 - **`KillReuse.cfg`.** Trace: `kill_running` takes `RUNNING`; before it kills a pgid, that
   call unlists itself, kills its own group, and its leader is reaped; then
   `kill_running` sends `SIGKILL` to that pgid. That number names a group again only if
@@ -221,8 +226,9 @@ Windows is a preview target; FV3 models Unix. What differs (`job.rs`, `runner.rs
   it starts is in the job. There is no breakaway flag: **#261 cannot happen**.
 - The job has `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and Cairn holds its only handle. When
   Cairn exits or crashes the handle closes and the job dies: `Crash.cfg` and
-  `BakeRace.cfg` do not apply to the processes. The scratch directory of #260 is still
-  left behind.
+  `BakeRace.cfg` do not apply to the processes. Since the fix for #260, bake drops the
+  call's `Scratch` before it exits, as on Unix; its removal can still fail right after
+  the kill (below).
 - `GroupGuard` holds a job id (a counter), not a pid, and `kill_group` looks the job up in
   `JOBS`. `KillReuse.cfg` cannot happen; `run` can reap the child before dropping the guard.
 - `contain` runs between the spawn and `GroupGuard::new`; if it fails, the suspended child
@@ -246,7 +252,7 @@ workers (default 2); `TLC_JAVA_OPTS` passes options to java, such as
 
 ```bash
 CAIRN_FV_BUGS=1 cargo test -p cairn-agent --test fv_FV3_runner
-CAIRN_FV_BUGS=1 cargo test -p cairn-cli --test fv_FV3_bake_scratch
+cargo test -p cairn-cli --test fv_FV3_bake_scratch     # #260, fixed: not gated
 ```
 
 When a mapped Rust item changes, update the table and the spec in the same pull request.

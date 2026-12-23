@@ -16,15 +16,15 @@ workers="${TLC_WORKERS:-2}"   # TLC_JAVA_OPTS, such as -Xmx2g, go to java
 # config -> expected outcome (no associative array: macOS ships bash 3.2)
 expect() {
   case "$1" in
-    Runner|Serve|Live|Update|Vanish) echo pass ;;
+    Runner|Serve|Live|Bake|Update|Vanish) echo pass ;;
     UpdateCanonical) echo OneCallPerBinary ;;
     Escape|BakeRace|Crash) echo NoOrphan ;;
-    Bake) echo ScratchRemoved ;;
+    BakeExit) echo ScratchRemoved ;;
     KillReuse) echo KillOnlyLiveGroups ;;
     *) echo "unknown config $1" >&2; exit 2 ;;
   esac
 }
-order=(Runner Serve Live Update UpdateCanonical Vanish Escape Bake BakeRace Crash KillReuse)
+order=(Runner Serve Live Update UpdateCanonical Vanish Escape Bake BakeExit BakeRace Crash KillReuse)
 [ $# -gt 0 ] && order=("$@")
 
 out="$(mktemp -d "${TMPDIR:-/tmp}/tlc-runner.XXXXXX")"
