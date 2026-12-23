@@ -3,17 +3,19 @@
 //! Run: `cargo kani -p cairn-narrate -Z stubbing` (one harness: `--harness NAME`).
 //! Compiled only under `cargo kani`; the normal build never sees this file.
 //!
-//! | Model | Rust item (at `ca073a8`) | Left out |
+//! | Model | Rust item | Left out |
 //! | --- | --- | --- |
-//! | the bytes fed to the hasher | `SlotInput::content_hash`, `input.rs:653` | BLAKE3 itself (`update` records, `finalize` is constant), and the 16-byte hex of its output |
-//! | the key | `Narrator::key`, `narration/mod.rs:215`, rebuilt as a literal in `key_of` | the other fields (`prompt_version`, provider, model, level, language) are the same constants for both inputs; `Narrator` itself holds a `HashMap`, which CBMC does not finish building |
+//! | the bytes fed to the hasher | `SlotInput::content_hash`, `input.rs` | BLAKE3 itself (`update` records, `finalize` is constant), and the 16-byte hex of its output |
+//! | the key | `Narrator::key`, `narration/mod.rs`, rebuilt as a literal in `key_of` | the other fields (`prompt_version`, provider, model, level, language) are the same constants for both inputs; `Narrator` itself holds a `HashMap`, which CBMC does not finish building |
 //! | `SlotInput` fields | `slot`, `about`, `sources` (file, span, text) | `facts` and `fallback` (documented as not hashed); `SourceSlice::repo` (private) |
 //!
 //! "Different inputs, different keys" is proved up to a hash collision: the
 //! harnesses show the key differs in its slot or in the bytes its content hash
-//! is computed from. Within the shapes below it holds; in general it does not
-//! (issue #265, `tests/fv_FV5_cache_key.rs`): the file name has no length in
-//! front of it, so a longer input can be spelled by a shorter one.
+//! is computed from. The harnesses cover only the shapes below. For all inputs
+//! it rests on an argument, not a proof: the number of `about` lines comes
+//! first, every string has its length before it and every number a fixed
+//! width, so the bytes can be read back in one way only (issue #265;
+//! `tests/fv_FV5_cache_key.rs` holds two collisions of the earlier layouts).
 //!
 //! Shapes proved (every byte is any of `a`, `b`, `\x01`, `\0`): one `about`
 //! line of one byte against another; none against one empty line; one line of
@@ -141,7 +143,9 @@ fn any_input(shape: Shape) -> SlotInput {
 /// `Narrator` holds a `HashMap`, and building one is more than CBMC finishes
 /// in ten minutes. Its body is this literal, the fields from the options.)
 fn key_of(input: &SlotInput) -> (CacheKey, Vec<u8>) {
-    FED.lock().unwrap().clear();
+    // Room for every shape's bytes at once: a `Vec` that grows as the parts
+    // arrive costs CBMC more memory than a 16 GB machine has.
+    *FED.lock().unwrap() = Vec::with_capacity(64);
     let key = CacheKey {
         slot: input.slot.clone(),
         content_hash: input.content_hash(),
@@ -201,7 +205,7 @@ tells_apart_harnesses! {
     key_about_line_split(18):
         "One `about` line of two bytes and two of one byte each get different keys.",
         Shape { about: &[2], ..NONE }, Shape { about: &[1, 1], ..NONE };
-    key_no_slice_vs_one(30):
+    key_no_slice_vs_one(18):
         "An input with no slice and one with a slice get different keys.",
         NONE, Shape { slice: Some((1, 1)), ..NONE };
 }
