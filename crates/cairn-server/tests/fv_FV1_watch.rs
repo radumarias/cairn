@@ -148,12 +148,8 @@ async fn a_tab_whose_stream_opens_after_an_update_shows_the_latest_graph() {
         .unwrap();
     let res = fx.router.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), 200);
-    // `open` fires, and only now do the tab's views load.
-    let tab_view = served_span(&fx.router).await;
-    assert_eq!(
-        tab_view, 9,
-        "the tab shows the graph from before the update it missed"
-    );
+    // `open` fires, and only now do the tab's views load: they get the new graph.
+    assert_eq!(served_span(&fx.router).await, 9);
 
     // The next update finishes before the stream is first read; it is still
     // delivered, because the subscription is as old as the response.
