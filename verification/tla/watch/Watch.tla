@@ -341,14 +341,16 @@ Load(t) ==
     /\ UNCHANGED <<tpc, treload, bc>>
     /\ TabUnchanged
 
-\* GET /api/events: subscribe; the browser fires `open`. live.svelte.ts
-\* reloads on every open, the first included (#258).
+\* GET /api/events: subscribe; the browser fires `open`. live.svelte.ts loads
+\* the views at the first `open` (Load after Connect), or earlier if the stream
+\* fails or is slow (Load before Connect); an `open` that finds views already
+\* loaded loads them again (#258).
 Connect(t) ==
     /\ tpc[t] = "open" /\ ~sub[t]
     /\ sub' = [sub EXCEPT ![t] = TRUE]
     /\ q'   = [q EXCEPT ![t] = <<>>]
     /\ lag' = [lag EXCEPT ![t] = FALSE]
-    /\ treload' = [treload EXCEPT ![t] = TRUE]
+    /\ treload' = [treload EXCEPT ![t] = @ \/ tloaded[t]]
     /\ UNCHANGED <<tpc, tview, tloaded>>
     /\ TabUnchanged
 

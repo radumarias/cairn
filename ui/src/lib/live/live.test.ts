@@ -18,13 +18,13 @@ class Mock implements Source {
   }
 }
 
-function start() {
+function start(load: () => void = vi.fn()) {
   const mock = new Mock();
-  const stop = connect((u) => {
+  const stop = connect(load, (u) => {
     mock.url = u;
     return mock;
   });
-  return { mock, stop };
+  return { mock, stop, load };
 }
 
 afterEach(() => {
@@ -65,24 +65,38 @@ it("shows the error on update_failed and keeps the version", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("boom");
 });
 
-it("loads again on the first open: an update finished before the stream subscribed", () => {
+it("loads the app once the stream is subscribed, so an update before that is not missed", () => {
   let served = "S1";
-  const { mock } = start();
-  // The view's first request is answered, then a refresh swaps the graph. Nothing is
-  // subscribed yet, so no graph_updated reaches this tab.
-  let shown = served;
-  const loadedAt = live.version;
+  let shown = "";
+  const load = vi.fn(() => void (shown = served));
+  const { mock } = start(load);
+  // A refresh finishes before the stream subscribes: this tab gets no graph_updated for it.
   served = "S2";
   mock.emit("open", {});
-  if (live.version !== loadedAt) shown = served;
   expect(shown).toBe("S2");
+  expect(load).toHaveBeenCalledOnce();
+  expect(live.version).toBe(0);
+});
+
+it.each(["slow", "failing"])("loads without a %s stream, and loads again when it opens", (stream) => {
+  vi.useFakeTimers();
+  const { mock, load } = start();
+  if (stream === "failing") mock.emit("error", {});
+  else vi.advanceTimersByTime(1000);
+  expect(load).toHaveBeenCalledOnce();
+  mock.emit("open", {});
+  expect(live.version).toBe(1);
+  vi.advanceTimersByTime(1000);
+  expect(load).toHaveBeenCalledOnce();
 });
 
 it("loads again when the stream reopens", () => {
-  const { mock } = start();
+  const { mock, load } = start();
   mock.emit("open", {});
   mock.emit("update_started", { files: [] });
+  mock.emit("error", {});
   mock.emit("open", {});
-  expect(live.version).toBe(2);
+  expect(load).toHaveBeenCalledOnce();
+  expect(live.version).toBe(1);
   expect(live.status).toBe("idle");
 });

@@ -15,6 +15,7 @@ use cairn_core::api::Event;
 use cairn_graph::engine::{Engine, Version};
 use cairn_server::watch::{WatchConfig, spawn_with};
 use common::{PORT, TOKEN, fixture, get, graph_json};
+use http_body_util::BodyExt;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -119,13 +120,12 @@ async fn a_failed_refresh_runs_again_without_another_change() {
 }
 
 /// Model property `TabsFresh` (README, bug 2, fixed: #258). Trace: a tab
-/// opens; its first load reads the snapshot; a refresh swaps the snapshot and
-/// sends GraphUpdated; only then does the tab's event stream connect. The
-/// stream carries nothing about the update it missed, so `connect` in
-/// `ui/src/lib/live/live.svelte.ts` reloads on every open, the first included.
-///
-/// The server half is the real router; the tab's rule is transcribed from
-/// live.svelte.ts.
+/// opens; a refresh swaps the snapshot and sends GraphUpdated; only then does
+/// the tab's event stream connect. The stream carries nothing about the update
+/// it missed, so `connect` in `ui/src/lib/live/live.svelte.ts` loads the views
+/// only once the stream is open (or loads them again, if it had given up
+/// waiting). That rests on the server half checked here: it subscribes before
+/// it answers, so every later update reaches the tab.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tab_whose_stream_opens_after_an_update_shows_the_latest_graph() {
     let fx = fixture(vec![]);
@@ -134,16 +134,12 @@ async fn a_tab_whose_stream_opens_after_an_update_shows_the_latest_graph() {
     let mut rx = fx.state.events().subscribe();
     let _watch = spawn_with(fx.state.clone(), fake_engine(bin.path(), false), config()).unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-
-    // The tab's first load (the open view's requests).
-    let tab_view = served_span(&fx.router).await;
-    assert_eq!(tab_view, 6);
+    assert_eq!(served_span(&fx.router).await, 6);
 
     // A refresh completes before the tab's EventSource reaches the server.
     edit(&fx.root);
     assert!(matches!(next(&mut rx).await, Event::UpdateStarted { .. }));
     assert!(matches!(next(&mut rx).await, Event::GraphUpdated { .. }));
-    assert_eq!(served_span(&fx.router).await, 9);
 
     // The tab's EventSource connects: GET /api/events.
     let req = Request::get(format!("/{TOKEN}/api/events"))
@@ -152,12 +148,30 @@ async fn a_tab_whose_stream_opens_after_an_update_shows_the_latest_graph() {
         .unwrap();
     let res = fx.router.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), 200);
-    // `open` fires. live.svelte.ts: every open reloads, the first included.
+    // `open` fires, and only now do the tab's views load.
     let tab_view = served_span(&fx.router).await;
     assert_eq!(
         tab_view, 9,
         "the tab shows the graph from before the update it missed"
     );
+
+    // The next update finishes before the stream is first read; it is still
+    // delivered, because the subscription is as old as the response.
+    edit(&fx.root);
+    assert!(matches!(next(&mut rx).await, Event::UpdateStarted { .. }));
+    assert!(matches!(next(&mut rx).await, Event::GraphUpdated { .. }));
+    let mut body = res.into_body();
+    let mut sent = String::new();
+    while !sent.contains("event: graph_updated") {
+        let frame = tokio::time::timeout(Duration::from_secs(5), body.frame())
+            .await
+            .expect("the update after `open` never reached the tab")
+            .expect("the stream ended")
+            .unwrap();
+        if let Some(data) = frame.data_ref() {
+            sent.push_str(&String::from_utf8_lossy(data));
+        }
+    }
 }
 
 /// Writes `script` as an executable named `name` in `dir`.

@@ -8,7 +8,7 @@ in `ui/src/lib/live/live.svelte.ts`, and the paths warmer in
 
 **A check covers this model, not the Rust.** The table below is what links
 the two; review it first. Line numbers are at commit `ca073a8` (main when
-the model was written; the `live.svelte.ts` lines are those after the fix of
+the model was written; `live.svelte.ts` is described as of the fix of
 #258). A change to a mapped item updates this table and the
 spec in the same pull request.
 
@@ -32,7 +32,7 @@ spec in the same pull request.
 | `snap` | The `Arc<Snapshot>` in `RwLock` (`state.rs:441`, read by `AppState::snapshot` `state.rs:504`, swapped by `replace_snapshot` `state.rs:514`), as the graph version of each member it was built from. | Hierarchy, enrichment, files; the incremental `rebuild` (#226). |
 | `running` | Blocking refresh tasks alive. | |
 | `q[s]`, `lag[s]`, `sub[s]` | The `broadcast` channel (`state.rs:453`, capacity 64; `Cap` in the model): each receiver's unread messages, whether it lagged (its next `recv` gives `Lagged`), whether it exists. | Message payloads (`files`, `changed`, `message`). |
-| `tpc`, `tview`, `tloaded`, `treload` | A browser tab: open or not, the snapshot its views show, whether its first load happened, a bumped `live.version` whose views have not refetched yet (`live.svelte.ts:45`, `:56`; `App.svelte:44-47`). | The views and their cache (`WorkspaceData`): one load stands for all. |
+| `tpc`, `tview`, `tloaded`, `treload` | A browser tab: open or not, the snapshot its views show, whether its first load happened, a bumped `live.version` whose views have not refetched yet (`live.svelte.ts:56`, `:70`; `App.svelte:44-47`). | The views and their cache (`WorkspaceData`): one load stands for all. |
 | `wpc`, `wview` | `warm_in_background` (`routes/paths.rs:311`): building or waiting, and the snapshot the paths were built from. | The cache fingerprint. |
 | `handed` (ghost) | No Rust item: members handed to a refresh whose graphify has not succeeded since, so their graph may be stale on disk. | |
 | `inUpdate` (ghost) | No Rust item: an `UpdateStarted` was sent and its terminal event not yet. | |
@@ -58,8 +58,8 @@ spec in the same pull request.
 | `Collect` | The `match result` and `events.send(event)` (`mod.rs:277-295`). With `FixRetry`, the proposed fix of #256. | |
 | `OpenPage(t)` | A tab opens. | |
 | `Load(t)` | The tab's first data requests (`GET /api/hierarchy` and the rest), each answered from `state.snapshot()` (`routes/explorer.rs:58-197`). | |
-| `Connect(t)` | `GET /api/events`: `stream_events` subscribes (`explorer.rs:204`); the browser fires `open`, which reloads on every open, the first included (`live.svelte.ts:42-46`, #258). | Subscribe and `open` are one step: events sent between them are queued and delivered after `open`. |
-| `TabRecv(t)` | The SSE stream yields its next item: `Lagged` ends it (`take_while`, `explorer.rs:205-207`) and the `EventSource` reconnects; `graph_updated` with a non-empty `changed` bumps `live.version` (`live.svelte.ts:52-56`). | The reconnect delay; `update_started`/`update_failed` only change the notice. |
+| `Connect(t)` | `GET /api/events`: `stream_events` subscribes (`explorer.rs:204`); the browser fires `open`, which loads the views if none are loaded and loads them again otherwise (`live.svelte.ts:42-60`, `main.ts`, #258). | Subscribe and `open` are one step: events sent between them are queued and delivered after `open`. |
+| `TabRecv(t)` | The SSE stream yields its next item: `Lagged` ends it (`take_while`, `explorer.rs:205-207`) and the `EventSource` reconnects; `graph_updated` with a non-empty `changed` bumps `live.version` (`live.svelte.ts:66-70`). | The reconnect delay; `update_started`/`update_failed` only change the notice. |
 | `Fetch(t)` | The views load again after `live.version` changed. | |
 | `WarmBuild`, `WarmRecv` | `built(&state)` and the receive loop of `warm_in_background` (`paths.rs:316-328`): `GraphUpdated` or `Lagged` builds again. | |
 
@@ -128,10 +128,10 @@ this file after the runs, which matched them.
 
 | Config | Model | Properties | Result |
 | --- | --- | --- | --- |
-| `Watch.cfg` | system of 2 members, 3 edits, 1 noise, 2 failures, `Cap = 1`, 1 tab | safety | holds (6,513,944 states) |
-| `WatchLive.cfg` | same, 2 edits, 1 failure | safety, `StartedEnds`, `TabsFresh`, `WarmFresh` | holds (276,096 states) |
-| `WatchSingle.cfg` | one repository, 3 edits, 2 failures | safety, `StartedEnds`, `TabsFresh`, `WarmFresh` | holds (480,897 states) |
-| `WatchFixed.cfg` | system, 2 edits, 1 failure, the proposed fix of #256 | all eight | holds (411,968 states) |
+| `Watch.cfg` | system of 2 members, 3 edits, 1 noise, 2 failures, `Cap = 1`, 1 tab | safety | holds (6,657,492 states) |
+| `WatchLive.cfg` | same, 2 edits, 1 failure | safety, `StartedEnds`, `TabsFresh`, `WarmFresh` | holds (275,692 states) |
+| `WatchSingle.cfg` | one repository, 3 edits, 2 failures | safety, `StartedEnds`, `TabsFresh`, `WarmFresh` | holds (498,726 states) |
+| `WatchFixed.cfg` | system, 2 edits, 1 failure, the proposed fix of #256 | all eight | holds (409,764 states) |
 | `WatchBug256.cfg` | system, the code as it is | `Fresh` | **violated**, reproduced: #256 |
 
 `Cap = 1` makes every receiver lag after one refresh (each sends two
@@ -145,8 +145,8 @@ dropping `Failure::stale` from `retry`, dropping `attempted` on a
 `JoinError`, or leaving `retry` out of the next refresh each violates
 `StaleRunsAgain` (and the first violates `CompleteBuild`); assigning one
 member of a build to the snapshot instead of the whole violates
-`CompleteBuild`. `TabsFresh` was too: putting back the tab's old rule (no
-reload on the first `open`) violates it.
+`CompleteBuild`. `TabsFresh` was too: putting back the tab's old rule (only
+a second `open` reloads) violates it.
 
 ### Bug #256: a failed refresh is never run again by itself
 
@@ -163,12 +163,15 @@ attempted members after a failure, with a backoff. `WatchFixed.cfg` models it
 Trace: a tab opens; its first load reads snapshot S1; a refresh swaps in S2
 and sends `GraphUpdated`; only then does the tab's stream subscribe; its first
 `open` did not reload. The tab showed S1 until a later update. The fix:
-`live.svelte.ts` reloads on every `open`, the first included, and the model's
-`Connect` does the same. It costs one extra load of the open view per page
-load. `ui/src/lib/live/live.test.ts` replays the race against `connect`;
+`main.ts` loads the app from `connect` in `live.svelte.ts`, at the first
+`open`, so the stream is subscribed before the first data request and nothing
+is loaded twice. If the stream fails or has not opened after one second the
+app loads without it, and the `open` that follows loads the views again. The
+model's `Load` may come before or after `Connect`, which covers both.
+`ui/src/lib/live/live.test.ts` replays the race against `connect`.
 `crates/cairn-server/tests/fv_FV1_watch.rs::a_tab_whose_stream_opens_after_an_update_shows_the_latest_graph`
-replays it against the real router, with the tab's rule transcribed from
-`live.svelte.ts`.
+checks the server half the fix rests on: `GET /api/events` subscribes before
+it answers.
 
 ### Hypotheses that are not bugs
 
