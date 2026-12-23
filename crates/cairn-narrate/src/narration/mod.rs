@@ -18,17 +18,22 @@
 
 pub mod cache;
 pub mod cite;
+// Public only for the loom and shuttle tests of FV6.
+#[cfg(any(cairn_loom, shuttle))]
+pub mod flights;
+#[cfg(not(any(cairn_loom, shuttle)))]
+mod flights;
 pub mod input;
 mod level;
 pub mod prompt;
+mod sync;
 
 // Kani proofs, built only by `cargo kani`, which sets `cfg(kani)`.
 #[cfg(kani)]
 mod proofs;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use cairn_agent::{DEFAULT_TIMEOUT, Effort, Provider, Request};
@@ -39,6 +44,7 @@ pub use cache::{
     CacheError, CacheKey, DEFAULT_MODEL, LATEST_HASH_MARKER, MemoryCache, NarrationCache,
 };
 pub use cite::{DropReason, Dropped, Validated, validate};
+use flights::Flights;
 pub use input::{Context, EnrichedNodes, Fallback, RepoFiles, SlotInput, SourceSlice, SourceText};
 pub use level::{ReaderLevel, UnknownLevel};
 pub use prompt::PROMPT_VERSION;
@@ -167,14 +173,16 @@ impl Content {
 /// caller adds from its own input.
 type Outcome = Result<(Narration, Origin), FallbackReason>;
 
-type Flight = Arc<OnceCell<Outcome>>;
+/// One flight's cell. Its `Arc` is [`sync::Arc`], which is `std`'s in a
+/// normal build.
+type Flight = sync::Arc<OnceCell<Outcome>>;
 
 #[derive(Debug)]
 struct Inner {
     provider: Option<Arc<dyn Provider>>,
     cache: Arc<dyn NarrationCache>,
     options: NarratorOptions,
-    in_flight: Mutex<HashMap<CacheKey, Flight>>,
+    in_flight: Flights<CacheKey, OnceCell<Outcome>>,
 }
 
 /// Writes narrations through a local agent, validates their citations and
@@ -203,7 +211,7 @@ impl Narrator {
                 provider,
                 cache,
                 options,
-                in_flight: Mutex::new(HashMap::new()),
+                in_flight: Flights::new(),
             }),
         }
     }
@@ -296,12 +304,7 @@ impl Narrator {
 
     /// The flight for `key`, joined or started.
     fn join(&self, key: &CacheKey) -> FlightGuard<'_> {
-        let mut map = self
-            .inner
-            .in_flight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let cell = map.entry(key.clone()).or_default().clone();
+        let cell = self.inner.in_flight.join(key);
         FlightGuard {
             narrator: self,
             key: key.clone(),
@@ -377,27 +380,8 @@ struct FlightGuard<'a> {
 
 impl Drop for FlightGuard<'_> {
     fn drop(&mut self) {
-        let mut map = self
-            .narrator
-            .inner
-            .in_flight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let Some(cell) = self.cell.take() else {
-            return;
-        };
-        let ours = map.get(&self.key).is_some_and(|c| Arc::ptr_eq(c, &cell));
-        let done = cell.initialized();
-        // Every clone is made and dropped under this lock, so once ours is
-        // gone a count of one means only the map still holds the flight.
-        drop(cell);
-        if ours
-            && (done
-                || map
-                    .get(&self.key)
-                    .is_some_and(|c| Arc::strong_count(c) == 1))
-        {
-            map.remove(&self.key);
+        if let Some(cell) = self.cell.take() {
+            self.narrator.inner.in_flight.leave(&self.key, cell);
         }
     }
 }

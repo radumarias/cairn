@@ -41,12 +41,16 @@ use cairn_graph::engine::{self, Engine};
 use cairn_graph::load::load_graph;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::state::{AppState, Snapshot};
 
 mod system;
+
+// The watch loop under seeded schedules of changes and refreshes (FV6).
+#[cfg(test)]
+mod interleavings;
 
 // Kani proofs, built only by `cargo kani`, which sets `cfg(kani)`.
 #[cfg(kani)]
@@ -227,7 +231,7 @@ async fn run(
     engine: Arc<Engine>,
     config: WatchConfig,
     members: Arc<Vec<Watched>>,
-    mut rx: mpsc::UnboundedReceiver<Msg>,
+    rx: mpsc::UnboundedReceiver<Msg>,
 ) {
     let accept = |msg: Msg| -> Option<(usize, String)> {
         let (i, rel) = match msg {
@@ -240,6 +244,48 @@ async fn run(
         };
         Some((i, members.get(i)?.shown(rel)))
     };
+    let names: Vec<Option<String>> = members.iter().map(|m| m.name.clone()).collect();
+    let timeout = config.timeout;
+    let start = |changed_members: Vec<usize>| {
+        let (st, eng, watched) = (state.clone(), Arc::clone(&engine), Arc::clone(&members));
+        tokio::task::spawn_blocking(move || {
+            let names: Vec<&str> = changed_members
+                .iter()
+                .filter_map(|&i| watched[i].name.as_deref())
+                .collect();
+            if names.is_empty() {
+                let m = &watched[0];
+                refresh(&st, &eng, &m.root, &m.out_dir, timeout).map_err(|message| {
+                    system::Failure {
+                        message,
+                        stale: Vec::new(),
+                    }
+                })
+            } else {
+                system::refresh(&st, &eng, &names, timeout)
+            }
+        })
+    };
+    run_loop(state.events(), config.debounce, &names, accept, start, rx).await;
+}
+
+/// How a refresh ends: the ids of the nodes it changed, or why it failed.
+type Refreshed = Result<Vec<NodeId>, system::Failure>;
+
+/// The loop of [`run`], with what it needs from the world passed in, so that
+/// `interleavings.rs` can drive it with scripted changes and refreshes under
+/// paused time (FV6). `names` are the members' names (`None` for one
+/// repository), `accept` turns a message into the member and the file it
+/// names (`None`: ignore it), and `start` starts the refresh of the members
+/// it is given, at least one, on a task of its own.
+async fn run_loop(
+    events: broadcast::Sender<Event>,
+    debounce: Duration,
+    names: &[Option<String>],
+    accept: impl Fn(Msg) -> Option<(usize, String)>,
+    start: impl Fn(Vec<usize>) -> JoinHandle<Refreshed>,
+    mut rx: mpsc::UnboundedReceiver<Msg>,
+) {
     let mut files: BTreeSet<String> = BTreeSet::new();
     let mut touched: BTreeSet<usize> = BTreeSet::new();
     // The members whose graphify run failed or did not happen in a refresh
@@ -266,7 +312,7 @@ async fn run(
                 files.insert(f);
                 touched.insert(i);
                 backoff = RETRY_FIRST;
-                tokio::time::Instant::now() + config.debounce
+                tokio::time::Instant::now() + debounce
             }
         };
         // Debounce: wait until no relevant change has come for `debounce`, in
@@ -280,7 +326,7 @@ async fn run(
                         files.insert(f);
                         touched.insert(i);
                         backoff = RETRY_FIRST;
-                        deadline = tokio::time::Instant::now() + config.debounce;
+                        deadline = tokio::time::Instant::now() + debounce;
                     }
                 }
                 // Every watcher is gone: run what is pending, then stop.
@@ -296,41 +342,17 @@ async fn run(
         let changed_members: Vec<usize> = std::mem::take(&mut touched).into_iter().collect();
         // If the task dies, none of them is known to be current.
         let attempted = changed_members.clone();
-        let events = state.events();
         let _ = events.send(Event::UpdateStarted {
             files: changed_files,
         });
 
-        let (st, eng, watched, timeout) = (
-            state.clone(),
-            Arc::clone(&engine),
-            Arc::clone(&members),
-            config.timeout,
-        );
         let began = tokio::time::Instant::now();
-        let result = tokio::task::spawn_blocking(move || {
-            let names: Vec<&str> = changed_members
-                .iter()
-                .filter_map(|&i| watched[i].name.as_deref())
-                .collect();
-            if names.is_empty() {
-                let m = &watched[0];
-                refresh(&st, &eng, &m.root, &m.out_dir, timeout).map_err(|message| {
-                    system::Failure {
-                        message,
-                        stale: Vec::new(),
-                    }
-                })
-            } else {
-                system::refresh(&st, &eng, &names, timeout)
-            }
-        })
-        .await;
+        let result = start(changed_members).await;
         let event = match result {
             Ok(Ok(changed)) => Event::GraphUpdated { changed },
             Ok(Err(failure)) => {
-                retry.extend(members.iter().enumerate().filter_map(|(i, m)| {
-                    let name = m.name.as_ref()?;
+                retry.extend(names.iter().enumerate().filter_map(|(i, name)| {
+                    let name = name.as_ref()?;
                     failure.stale.contains(name).then_some(i)
                 }));
                 Event::UpdateFailed {

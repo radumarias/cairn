@@ -7,10 +7,17 @@ in `ui/src/lib/live/live.svelte.ts`, and the paths warmer in
 `routes/paths.rs`. TLC checks it. Issue #246 (FV1), epic #245.
 
 **A check covers this model, not the Rust.** The table below is what links
-the two; review it first. Line numbers in `watch/mod.rs` are at the fix of
-#256 (PR #267); `live.svelte.ts` is described as of the fix of #258 (PR #268);
-the others are at commit `ca073a8` (main when the model was written). A change
-to a mapped item updates this table and the spec in the same pull request.
+the two; review it first. Line numbers in `watch/mod.rs` are at FV6 (#251),
+which split `run` into `run`, which builds the refresh, and `run_loop`, the
+loop itself, unchanged; `live.svelte.ts` is described as of the fix of #258
+(PR #268); the others are at commit `ca073a8` (main when the model was
+written). A change to a mapped item updates this table and the spec in the
+same pull request.
+
+`crates/cairn-server/src/watch/interleavings.rs` (FV6) runs the real
+`run_loop` under seeded schedules with paused time, a scripted refresh in place
+of graphify, and the safety properties below as assertions (see "Checked on
+the code").
 
 ## Mapping
 
@@ -20,13 +27,13 @@ to a mapped item updates this table and the spec in the same pull request.
 | --- | --- | --- |
 | `src[m]` | The source files of member `m` on disk, as a version number. | Which files; their content. |
 | `edits`, `noise`, `fails` | Bounds on the environment (no Rust item). | |
-| `chan` | The unbounded `mpsc` channel, `watch/mod.rs:171`; its messages `Msg::Path`, `Msg::Rescan` (`mod.rs:490`). `k = "noise"` is a `Msg::Path` that `Filter::relative` (`mod.rs:573`) refuses. | The paths themselves, the `.gitignore` and worktree logic of `Filter` (`mod.rs:496-649`): a message is accepted or not. |
-| `lpc` | Where `run` (`mod.rs:225`) is: `"recv"` at `rx.recv()` (`:260`), `"debounce"` in the `timeout_at` loop (`:276-293`), also while a failed refresh waits to run again (`again`, `:257-258`), `"running"` awaiting the `JoinHandle` (`:311-328`). | The length of every wait: the debounce, and the retry's backoff (`backoff`, `RETRY_FIRST`, `RETRY_MAX`, `:254-255`: 1 s doubling to 60 s, and never shorter than the failed refresh took). |
-| `touched` | `touched` (`mod.rs:244`). | `files` (`:243`), which only feeds `UpdateStarted.files`. |
-| `retry` | `retry` (`mod.rs:249`). | |
-| `attempted` | `attempted` (`mod.rs:298`). | |
-| `bpc`, `todo`, `failed`, `result`, `stale` | The `spawn_blocking` closure (`mod.rs:311-327`): the step it is at, the members whose graphify has not run, those whose run failed, how it ended (`Ok`, `Err(Failure)`, `JoinError`), `Failure::stale` (`system.rs:42`). | |
-| `changedOut` | Whether `GraphUpdated.changed` (from `diff`, `mod.rs:423`) is non-empty; the model takes it as "the snapshot differs". | Edges: `diff` compares nodes only (see "Left out"). |
+| `chan` | The unbounded `mpsc` channel, `watch/mod.rs:175`; its messages `Msg::Path`, `Msg::Rescan` (`mod.rs:512`). `k = "noise"` is a `Msg::Path` that `Filter::relative` (`mod.rs:595`) refuses. | The paths themselves, the `.gitignore` and worktree logic of `Filter` (`mod.rs:518-671`): a message is accepted or not. |
+| `lpc` | Where `run_loop` (`mod.rs:281`, which `run`, `:229`, calls) is: `"recv"` at `rx.recv()` (`:306`), `"debounce"` in the `timeout_at` loop (`:322-339`), also while a failed refresh waits to run again (`again`, `:303-304`), `"running"` awaiting the `JoinHandle` `start` returned (`:350`). | The length of every wait: the debounce, and the retry's backoff (`backoff`, `RETRY_FIRST`, `RETRY_MAX`, `:300-301`: 1 s doubling to 60 s, and never shorter than the failed refresh took). |
+| `touched` | `touched` (`mod.rs:290`). | `files` (`:289`), which only feeds `UpdateStarted.files`. |
+| `retry` | `retry` (`mod.rs:295`). | |
+| `attempted` | `attempted` (`mod.rs:344`). | |
+| `bpc`, `todo`, `failed`, `result`, `stale` | The `spawn_blocking` closure that `run` passes to `run_loop` as `start` (`mod.rs:251-267`): the step it is at, the members whose graphify has not run, those whose run failed, how it ended (`Ok`, `Err(Failure)`, `JoinError`), `Failure::stale` (`system.rs:42`). | |
+| `changedOut` | Whether `GraphUpdated.changed` (from `diff`, `mod.rs:445`) is non-empty; the model takes it as "the snapshot differs". | Edges: `diff` compares nodes only (see "Left out"). |
 | `disk[m]` | `graphify-out/graph.json` of member `m`; `Corrupt` is a graph a failed or killed graphify left. | Its content. |
 | `staged[m]` | The staged copy of `m`'s graph that `engine::merge_current` merges (system only). | The merged graph file. |
 | `snap` | The `Arc<Snapshot>` in `RwLock` (`state.rs:441`, read by `AppState::snapshot` `state.rs:504`, swapped by `replace_snapshot` `state.rs:514`), as the graph version of each member it was built from. | Hierarchy, enrichment, files; the incremental `rebuild` (#226). |
@@ -42,20 +49,20 @@ to a mapped item updates this table and the spec in the same pull request.
 
 | Action | Rust item | Left out |
 | --- | --- | --- |
-| `Edit(m)` | A file of `m` changes; the notify callback sends `Msg::Path` (`mod.rs:184-187`). | The callback thread; event coalescing. |
-| `Lost(m)` | A file changes, the event is lost; notify reports an error or `need_rescan`, the callback sends `Msg::Rescan` (`mod.rs:178-183`). | |
+| `Edit(m)` | A file of `m` changes; the notify callback sends `Msg::Path` (`mod.rs:188-191`). | The callback thread; event coalescing. |
+| `Lost(m)` | A file changes, the event is lost; notify reports an error or `need_rescan`, the callback sends `Msg::Rescan` (`mod.rs:182-187`). | |
 | `Noise(m)` | An event in an ignored path (`.git`, `graphify-out`, `target`, a worktree, a gitignored file). | |
-| `Recv` | `rx.recv()` outside a debounce, `accept` (`mod.rs:232-242`, `:259-270`). | |
-| `DebounceRecv` | A message inside the debounce (`mod.rs:277-285`), also while a failed refresh waits to run again. | **Time.** The deadline is not modelled: `Deadline` is enabled whenever the channel is empty, which covers every timing. So "the deadline restarts only on accepted messages" cannot be told apart from "restarts on every message"; either gives the same behaviours here. |
-| `Deadline` | The debounce (or the retry's wait) ends: `touched.append(&mut retry)`, `attempted`, `UpdateStarted`, `spawn_blocking` (`mod.rs:291-311`); in one repository `names.is_empty()` runs member 0 (`:316`). | |
-| `GraphifyOk(m)`, `GraphifyFail(m)` | One graphify run: `engine::update` in one repository (`mod.rs:379`), `engine::ensure_graph` per member in `update_all` in a system (`system.rs:84-89`, `:134`). A failure may leave `Corrupt`. | Members run in parallel (`thread::scope`, `system.rs:145`): the model interleaves them one at a time. Extract vs update. |
-| `GraphifyDone` | All runs ended: a system with failures returns `Failure { stale: failed }` (`system.rs:90-98`); one repository returns `stale: []` (`mod.rs:318-323`). | |
+| `Recv` | `rx.recv()` outside a debounce, `accept` (`mod.rs:236-246`, `:305-316`). | |
+| `DebounceRecv` | A message inside the debounce (`mod.rs:323-331`), also while a failed refresh waits to run again. | **Time.** The deadline is not modelled: `Deadline` is enabled whenever the channel is empty, which covers every timing. So "the deadline restarts only on accepted messages" cannot be told apart from "restarts on every message"; either gives the same behaviours here. |
+| `Deadline` | The debounce (or the retry's wait) ends: `touched.append(&mut retry)`, `attempted`, `UpdateStarted`, `start` (`mod.rs:337-350`), which is `spawn_blocking` (`:251`); in one repository `names.is_empty()` runs member 0 (`:256`). | |
+| `GraphifyOk(m)`, `GraphifyFail(m)` | One graphify run: `engine::update` in one repository (`mod.rs:401`), `engine::ensure_graph` per member in `update_all` in a system (`system.rs:84-89`, `:134`). A failure may leave `Corrupt`. | Members run in parallel (`thread::scope`, `system.rs:145`): the model interleaves them one at a time. Extract vs update. |
+| `GraphifyDone` | All runs ended: a system with failures returns `Failure { stale: failed }` (`system.rs:90-98`); one repository returns `stale: []` (`mod.rs:258-263`). | |
 | `PreflightFail` | `preflight` or `check_system` refuses before graphify: `stale = changed` (`system.rs:81-83`). | |
 | `MergeOk`, `MergeFail` | `engine::merge_current` (`system.rs:101-102`): every staged copy that differs is restaged; failure: `stale = changed`. | A merge that fails after restaging some copies (the next `MergeOk` restages all anyway). |
-| `BuildOk` | `load_graph` / `load_system_graph`, `rebuild` / `rebuild_system`, `diff`, `replace_snapshot` (`mod.rs:380-385`, `system.rs:112-126`). One atomic step: the swap is one `Arc` assignment under the write lock. | |
-| `BuildFail` | The load or the build fails: `stale = []` (`mod.rs:380-382`, `system.rs:113`, `:123`). | |
-| `Panic` | The closure panics: `JoinError`, `retry.extend(attempted)` (`mod.rs:340-345`). A panic during a graphify run may leave that graph `Corrupt`. | The runtime shutting down (the other cause of a `JoinError`). |
-| `Collect` | The `match result` and `events.send(event)` (`mod.rs:329-363`). After a failure it arms the wait again (`:347-362`, #256): `lpc` becomes `"debounce"` with `retry`, or every attempted member when `retry` is empty. | The backoff's length (time). |
+| `BuildOk` | `load_graph` / `load_system_graph`, `rebuild` / `rebuild_system`, `diff`, `replace_snapshot` (`mod.rs:402-407`, `system.rs:112-126`). One atomic step: the swap is one `Arc` assignment under the write lock. | |
+| `BuildFail` | The load or the build fails: `stale = []` (`mod.rs:402-404`, `system.rs:113`, `:123`). | |
+| `Panic` | The closure panics: `JoinError`, `retry.extend(attempted)` (`mod.rs:362-367`). A panic during a graphify run may leave that graph `Corrupt`. | The runtime shutting down (the other cause of a `JoinError`). |
+| `Collect` | The `match result` and `events.send(event)` (`mod.rs:351-385`). After a failure it arms the wait again (`:369-384`, #256): `lpc` becomes `"debounce"` with `retry`, or every attempted member when `retry` is empty. | The backoff's length (time). |
 | `OpenPage(t)` | A tab opens. | |
 | `Load(t)` | The tab's first data requests (`GET /api/hierarchy` and the rest), each answered from `state.snapshot()` (`routes/explorer.rs:58-197`). | |
 | `Connect(t)` | `GET /api/events`: `stream_events` subscribes (`explorer.rs:204`); the browser fires `open`, which loads the views if none are loaded and loads them again otherwise (`live.svelte.ts:42-60`, `main.ts`, #258). | Subscribe and `open` are one step: events sent between them are queued and delivered after `open`. |
@@ -206,6 +213,37 @@ it answers.
   `replace_snapshot` writes it, once per refresh (`CompleteBuild`). Whether
   every handler clones the snapshot once per request is a code fact, not a
   model one: the explorer handlers each call `state.snapshot()` once.
+
+## Checked on the code (FV6)
+
+`src/watch/interleavings.rs` drives the real `run_loop` with 10,000 seeded schedules
+in `cargo test` (a million in `scripts/verify.sh schedules-watch`): systems of two or
+three members and one repository; edits, lost events and noise at any time, also
+during a refresh; graphify, preflight, merge, load and build failures and panics,
+at most three per schedule; refreshes that take no time, longer than the debounce,
+or 90 s. Each runs on a current-thread runtime with paused time, so a seed replays
+exactly, and a failure prints it. The scripted refresh keeps this model's `src`,
+`disk` (with `Corrupt`), `snap` and `handed`.
+
+| Property | On the code |
+| --- | --- |
+| `CompleteBuild` | asserted for what the loop decides: a successful refresh never builds over a broken graph. The swap itself (`replace_snapshot`) is not in the loop and is not run |
+| `StartedThenOneEnd` | asserted on the events the loop sends |
+| `OneRefresh` | asserted: at most one scripted refresh alive |
+| `StaleRunsAgain` | asserted: every refresh runs every member in `handed`, and at least one; no success while one is left |
+| `StartedEnds`, `Fresh` | asserted in bounded form: 30 minutes after the last step, no update is open and `snap = src` |
+| `TabsFresh`, `WarmFresh` | not the loop's (the event stream, the UI, the warmer): not asserted here. #258 is about these |
+
+Reverting the fix of #256 locally makes the schedules fail at seed 1 with `Fresh` (one
+repository, `snap = [3]`, `src = [7]`), and so does a loop that drops the messages that
+came in during a refresh (graphify reads the sources at the start or the end of a
+refresh, by seed, so such a message is the only way its edit gets in). Of the
+mutations listed under "Results",
+leaving `retry` out of the next refresh and re-running only `retry` fail the same
+way; dropping `retry.extend(attempted)` on a `JoinError`, or `Failure::stale` from
+`retry`, do not, and cannot: since #256 a failure that leaves `retry` empty re-runs
+every attempted member, a superset. They are equivalent mutants of the code as it
+is now (the model's `StaleRunsAgain` finding about them was made before #256).
 
 ## Running
 

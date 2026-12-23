@@ -29,14 +29,14 @@ follow the same steps).
 | `grabbed` | the `groups` vector `kill_running` took with `mem::take` and has not killed yet (`runner.rs:460-463`) | |
 | `cairn` | the Cairn process: `up`; `stopping` (signal handled, `kill_running` running); `shutdown` (serve: `runtime.shutdown_timeout`, `cairn-cli/src/commands/serve.rs:371`, drops every task; bake, after #260: the main future drops its work at the `select!`, then `runtime.shutdown_timeout`, `bake.rs:275-293`); `gone` (bake's `std::process::exit`, `bake.rs:292`, or a crash) | `SHUTDOWN_GRACE` and bake's `STOP_GRACE` expiring with a task still running (drops are synchronous and short); bake's fallback `exit` in the signal task (`bake.rs:232-235`) when the work does not yield within `STOP_GRACE` |
 | `reusedKill` | a `kill_group` (`runner.rs:496-504`) sent to a pgid whose leader was already reaped, whose number the kernel may have reused | the pid allocator |
-| `flight[c]`, `cell[f]`, `initer[f]` | FV2's narration single-flight: the `OnceCell` per cache key (`cairn-narrate/src/narration/mod.rs:166`, `get_or_init` at `:286`) whose initialiser calls `provider.complete` (`:342`). A returned value, `Ok` or `Err`, sets the cell; a dropped initialiser leaves it empty for the next waiter | the `in_flight` map and `FlightGuard` (`:294`, `:374`): a `std` mutex held only between awaits; the SQLite cache's `Mutex<Connection>` (`cairn-store/src/lib.rs:134`), taken only inside `spawn_blocking`, never while `call_lock` is held. FV2 models these |
+| `flight[c]`, `cell[f]`, `initer[f]` | FV2's narration single-flight: the `OnceCell` per cache key (`cairn-narrate/src/narration/mod.rs:178`, `get_or_init` at `:298`; lines at FV6, #251) whose initialiser calls `provider.complete` (`:349`). A returned value, `Ok` or `Err`, sets the cell; a dropped initialiser leaves it empty for the next waiter | the `in_flight` map and `FlightGuard` (`:306`, `:381`, and `narration/flights.rs`): a `std` mutex held only between awaits; the SQLite cache's `Mutex<Connection>` (`cairn-store/src/lib.rs:134`), taken only inside `spawn_blocking`, never while `call_lock` is held. FV2 models these |
 | `how[c]` | how the call ended: `Ok`, an `Err` (`NotInstalled`, `Io`, `Timeout`), or the future dropped | the error's text |
 
 ### Actions
 
 | Model | Rust |
 | --- | --- |
-| `Begin`, `CellWake` | `Narrator::outcome` → `join` → `cell.get_or_init` (`narration/mod.rs:269-291`) |
+| `Begin`, `CellWake` | `Narrator::outcome` → `join` → `cell.get_or_init` (`narration/mod.rs:281-303`, at FV6) |
 | `Locate` | `self.binary().ok_or(NotInstalled)` (`claude_code.rs:173-175`, `binary` at `:98`) |
 | `Enqueue`, `Acquire` | `runner::call_lock(&bin).lock_owned()` under `tokio::time::timeout(req.timeout, ..)` (`claude_code.rs:205-208`) |
 | `MakeScratch` | `self.scratch(&req.repos)?` and writing the system prompt (`claude_code.rs:209-220`); either may fail with `Io` |
@@ -289,6 +289,30 @@ Windows is a preview target; FV3 models Unix. What differs (`job.rs`, `runner.rs
   after the kill can therefore fail to be removed (`TempDir` ignores the error). Worth a
   Windows test once Windows is more than a preview.
 - `kill_on_drop` and `call_lock` work the same way.
+
+## Checked on the code (FV6)
+
+`crates/cairn-agent/tests/runner_interleavings.rs` runs seeded schedules of two to four
+`fake-agent` calls through the real `ClaudeCode::complete` and `runner::run`, under a
+real multi-thread tokio runtime (neither loom nor shuttle can run `tokio::process`).
+Every call goes through one `bin/claude` symlink that it points at its own agent first
+(quick, slow, failing, hanging with a helper, leaving a helper behind), as an updating
+CLI would; a seed also sets each call's start, timeout and whether its future is
+dropped, and whether `kill_running` comes. 12 schedules in `cargo test`, 200 in
+`scripts/verify.sh schedules-runner`.
+
+| Property | On the code |
+| --- | --- |
+| `OneCallPerBinary` | asserted from `/proc`: never two agents alive at once (seen twice, 20 ms apart) |
+| `NoOrphan` | asserted once every call has ended: no agent or helper left (#261's escaping helper, a documented limit, is not scheduled) |
+| `ScratchRemoved` | asserted once every call has ended: the scratch root is empty |
+| `EveryCallEnds`, `WaiterRuns` | asserted in bounded form: each call ends within its timeout and the pipe grace |
+| `KillOnlyLiveGroups`, `LockSane` | not visible from outside the runner: not asserted |
+
+Reverting the fix of #259 locally (`lock_key` back to `canonicalize`) fails seed 0 with
+`OneCallPerBinary`. The fix of #260 is in `bake.rs`, which these schedules do not run
+(they end calls the way `serve` and bake after the fix do: `kill_running`, then the
+futures are dropped); `cairn-cli/tests/fv_FV3_bake_scratch.rs` guards it.
 
 ## Running it
 

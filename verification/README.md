@@ -5,7 +5,7 @@ note [`docs/design/formal-verification.md`](../docs/design/formal-verification.m
 
 **A proof covers the model, not the code.** The TLA+ and Lean files are models written
 beside the code. The mapping table at the top of each spec's README is what links the
-two, and it is what a reviewer checks. Only the Kani harnesses run on the Rust itself.
+two, and it is what a reviewer checks. The Kani harnesses and the interleaving tests (below) run on the Rust itself.
 
 ## Keeping a spec up to date
 
@@ -25,16 +25,39 @@ still passes. The "Update when" column below says which changes to look for.
 | [Kani, watcher](../crates/cairn-server/src/watch/proofs.rs) | `is_remote` on short strings; ignored directories are never accepted, and `relative` does not leave the root (listed paths only) | Symbolic paths, `.gitignore` and worktrees (stubbed), `names_entry`, `replace_path` | `IGNORED_DIRS`, `Filter::relative`, `is_remote` |
 | [Kani, cache key](../crates/cairn-narrate/src/narration/proofs.rs) | Inputs that differ feed different bytes to the content hash, for a few small shapes. Open counterexample: #265 | BLAKE3 itself, several slices, a symbolic file name together with symbolic text | `SlotInput::content_hash`, `Narrator::key`, the fields of `CacheKey` |
 
-The loom/shuttle and seeded schedule tests of FV6 (#251) are not merged yet, so neither
-CI nor the script runs them. Add them here, to `scripts/verify.sh` and to
-`.github/workflows/verify.yml` when they are.
+## Interleaving tests (FV6)
+
+The real concurrent code, run under many orderings with the safety properties of the
+TLA+ specs above as assertions (#251). Each spec's README has a "Checked on the code"
+section that says which property is asserted and how.
+
+| Test | Runs | Under | Asserts (spec) | `verify.sh` part |
+| --- | --- | --- | --- | --- |
+| [`cairn-narrate/tests/single_flight_interleavings.rs`](../crates/cairn-narrate/tests/single_flight_interleavings.rs) | `Flights::join`, `Flights::leave` (the `in_flight` bookkeeping) | loom, every ordering up to a preemption bound (`--cfg cairn_loom`) | `SingleCall`, `OwnKey`, `NoStrandedFlight`, `OneLiveFlight`, `EveryRequestEnds` (`tla/narration/`) | `loom` |
+| same file | same | shuttle, random and PCT orderings (`--cfg shuttle`) | same | `shuttle` |
+| [`cairn-server/src/watch/interleavings.rs`](../crates/cairn-server/src/watch/interleavings.rs) | `run_loop`, the watch loop, with a scripted refresh | seeded schedules, paused tokio time; 10,000 in `cargo test` | `CompleteBuild` (the loop's part), `StartedThenOneEnd`, `OneRefresh`, `StaleRunsAgain`, bounded `StartedEnds` and `Fresh` (`tla/watch/`) | `schedules-watch` (1,000,000) |
+| [`cairn-agent/tests/runner_interleavings.rs`](../crates/cairn-agent/tests/runner_interleavings.rs) | `ClaudeCode::complete`, `runner::run`, `call_lock`, `kill_running` with `fake-agent` | seeded schedules, real tokio, Linux; 12 in `cargo test` | `OneCallPerBinary`, `NoOrphan`, `ScratchRemoved`, bounded `EveryCallEnds` (`tla/runner/`) | `schedules-runner` (200) |
+
+loom and shuttle replace `std`'s `Mutex` and `Arc` in the bookkeeping through
+`cairn-narrate/src/narration/sync.rs`; a normal build uses `std`'s and has neither
+dependency. The cfg is `cairn_loom`, not `loom`, which tokio reads too. A failure prints
+its seed (`CAIRN_WATCH_SEED`, `CAIRN_RUNNER_SEED`) or, for shuttle, its schedule.
+
+Each fixed bug that falls in this code has a schedule that fails with the fix
+reverted: #256 (watch, `Fresh`) and #259 (runner, `OneCallPerBinary`). #258 is in the
+UI and the event stream, #260 in `bake`'s exit, #261 is a documented limit and #265 is
+an encoding, so none of those is in reach of these tests; their own `fv_*` tests guard
+them.
 
 ## Running them
 
 ```bash
-scripts/verify.sh               # TLA+, Lean and Kani; skips what is not installed
+scripts/verify.sh               # TLA+, Lean, Kani and the interleaving tests; skips
+                                # what is not installed
 scripts/verify.sh lean          # one part: tla-watch, tla-narration, tla-runner, lean,
-                                #           kani-cairn-server, kani-cairn-narrate
+                                #           kani-cairn-server, kani-cairn-narrate, loom,
+                                #           shuttle, schedules-watch, schedules-runner
+scripts/verify.sh interleavings # the four interleaving parts
 scripts/verify.sh bugs          # the tests that reproduce open bugs (below)
 scripts/verify.sh --help
 ```
@@ -46,6 +69,7 @@ With `--require`, a missing tool is a failure instead of a skip.
 | Java + `tla2tools.jar` (MIT) | Java 11 or later (CI: 21); TLA+ tools 1.8 (CI builds commit `7c00e6c`) | The jar of the [1.8.0 release](https://github.com/tlaplus/tlaplus/releases); set `TLA2TOOLS=/path/to/tla2tools.jar`. A 1.7 jar does not work | watch about 10 minutes on 2 workers, runner 6, narration 4 (`TLC_WORKERS`) |
 | Lean (Apache-2.0) | `lean/lean-toolchain` | [elan](https://github.com/leanprover/elan) | under a minute |
 | Kani (MIT or Apache-2.0) | 0.68.0 | `cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup` | about 30 minutes for all harnesses; up to about 11 GB of memory for one harness |
+| loom (MIT), shuttle (Apache-2.0) | 0.7, 0.9 (`Cargo.lock`) | nothing: cargo fetches them for the cfg builds | loom under a minute, shuttle seconds, each after a release build of about two minutes in its own target directory (`target/cfg-cairn_loom`, `target/cfg-shuttle`); watch schedules under a minute; runner schedules about three minutes |
 
 One Kani harness: `cargo kani -p cairn-server -Z stubbing --harness NAME`. One TLA+
 configuration: see that directory's README.
@@ -53,11 +77,12 @@ configuration: see that directory's README.
 ## In CI
 
 [`.github/workflows/verify.yml`](../.github/workflows/verify.yml) runs on pull requests
-that touch `verification/`, the watcher, `state.rs`, narration, `runner.rs`, the `fv_*`
-tests, the script or the workflow, every Monday on `main`, and by hand. A change to
-another mapped item (the table above) does not start it: run the workflow by hand or
-wait for Monday. It is separate from `ci.yml`, and every job has a 15 minute limit. The
-Kani harnesses are split into slices (`KANI_SHARD`).
+that touch `verification/`, the watcher, `state.rs`, narration, `runner.rs`,
+`claude_code.rs`, the `fv_*` and `*_interleavings` tests, the script or the workflow,
+every Monday on `main`, and by hand. A change to another mapped item (the table above)
+does not start it: run the workflow by hand or wait for Monday. It is separate from
+`ci.yml`, and every job has a 15 minute limit. The Kani harnesses are split into slices
+(`KANI_SHARD`), and the interleaving tests run as four jobs, one per part.
 
 Versions are pinned at the top of the workflow. The TLA+ jar is built from a commit,
 not downloaded: the 1.8.0 release is replaced in place, so neither its content nor a
