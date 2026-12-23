@@ -15,6 +15,19 @@
 //!   out, or the call is dropped, the whole group gets `SIGKILL`. On Windows
 //!   the child starts suspended inside its own job object, and the job is
 //!   terminated at the same points (see `job.rs`).
+//! - Limit, on Unix only (#261): a process the agent starts that leaves the
+//!   group, with `setsid()` or `setpgid()` (Node's `spawn` with
+//!   `detached: true` does this), is not killed and can outlive the call and
+//!   Cairn. Nothing finds it once it has left: when the agent exits, the
+//!   kernel gives it to the nearest subreaper or to `init` (Linux) or to
+//!   `launchd` (macOS, which has no subreaper), not to Cairn. If it still
+//!   holds the agent's output pipes, `run` stops waiting for them after
+//!   `PIPE_GRACE`. Cairn runs Claude Code with no tools and no MCP servers,
+//!   but the developer's own hooks (`~/.claude/settings.json`, such as a
+//!   `SessionStart` hook) still run and may start one with `setsid`; so may
+//!   another CLI, or a background updater. Windows has no
+//!   such limit: the job object has no breakaway flag, so every process the
+//!   agent starts stays in it.
 //! - Calls to one binary run one at a time ([`call_lock`]), also across an
 //!   update of the CLI that points a symlink at a new version.
 

@@ -9,9 +9,10 @@ in `ui/src/lib/live/live.svelte.ts`, and the paths warmer in
 **A check covers this model, not the Rust.** The table below is what links
 the two; review it first. Line numbers in `watch/mod.rs` are at FV6 (#251),
 which split `run` into `run`, which builds the refresh, and `run_loop`, the
-loop itself, unchanged; the others are at commit `ca073a8` (main when the
-model was written). A change to a mapped item updates this table and the spec
-in the same pull request.
+loop itself, unchanged; `live.svelte.ts` is described as of the fix of #258
+(PR #268); the others are at commit `ca073a8` (main when the model was
+written). A change to a mapped item updates this table and the spec in the
+same pull request.
 
 `crates/cairn-server/src/watch/interleavings.rs` (FV6) runs the real
 `run_loop` under seeded schedules with paused time, a scripted refresh in place
@@ -38,7 +39,7 @@ the code").
 | `snap` | The `Arc<Snapshot>` in `RwLock` (`state.rs:441`, read by `AppState::snapshot` `state.rs:504`, swapped by `replace_snapshot` `state.rs:514`), as the graph version of each member it was built from. | Hierarchy, enrichment, files; the incremental `rebuild` (#226). |
 | `running` | Blocking refresh tasks alive. | |
 | `q[s]`, `lag[s]`, `sub[s]` | The `broadcast` channel (`state.rs:453`, capacity 64; `Cap` in the model): each receiver's unread messages, whether it lagged (its next `recv` gives `Lagged`), whether it exists. | Message payloads (`files`, `changed`, `message`). |
-| `tpc`, `tview`, `tloaded`, `topened`, `treload` | A browser tab: open or not, the snapshot its views show, whether its first load happened, `opened` (`live.svelte.ts:40`), a bumped `live.version` whose views have not refetched yet (`live.svelte.ts:45`, `:58`; `App.svelte:44-47`). | The views and their cache (`WorkspaceData`): one load stands for all. |
+| `tpc`, `tview`, `tloaded`, `treload` | A browser tab: open or not, the snapshot its views show, whether its first load happened, a bumped `live.version` whose views have not refetched yet (`live.svelte.ts:56`, `:70`; `App.svelte:44-47`). | The views and their cache (`WorkspaceData`): one load stands for all. |
 | `wpc`, `wview` | `warm_in_background` (`routes/paths.rs:311`): building or waiting, and the snapshot the paths were built from. | The cache fingerprint. |
 | `handed` (ghost) | No Rust item: members handed to a refresh whose graphify has not succeeded since, so their graph may be stale on disk. | |
 | `inUpdate` (ghost) | No Rust item: an `UpdateStarted` was sent and its terminal event not yet. | |
@@ -64,8 +65,8 @@ the code").
 | `Collect` | The `match result` and `events.send(event)` (`mod.rs:351-385`). After a failure it arms the wait again (`:369-384`, #256): `lpc` becomes `"debounce"` with `retry`, or every attempted member when `retry` is empty. | The backoff's length (time). |
 | `OpenPage(t)` | A tab opens. | |
 | `Load(t)` | The tab's first data requests (`GET /api/hierarchy` and the rest), each answered from `state.snapshot()` (`routes/explorer.rs:58-197`). | |
-| `Connect(t)` | `GET /api/events`: `stream_events` subscribes (`explorer.rs:204`); the browser fires `open`, which reloads on every open but the first (`live.svelte.ts:41-48`). With `FixFirstOpen`, the proposed fix of #258. | Subscribe and `open` are one step: events sent between them are queued and delivered after `open`. |
-| `TabRecv(t)` | The SSE stream yields its next item: `Lagged` ends it (`take_while`, `explorer.rs:205-207`) and the `EventSource` reconnects; `graph_updated` with a non-empty `changed` bumps `live.version` (`live.svelte.ts:54-58`). | The reconnect delay; `update_started`/`update_failed` only change the notice. |
+| `Connect(t)` | `GET /api/events`: `stream_events` subscribes (`explorer.rs:204`); the browser fires `open`, which loads the views if none are loaded and loads them again otherwise (`live.svelte.ts:42-60`, `main.ts`, #258). | Subscribe and `open` are one step: events sent between them are queued and delivered after `open`. |
+| `TabRecv(t)` | The SSE stream yields its next item: `Lagged` ends it (`take_while`, `explorer.rs:205-207`) and the `EventSource` reconnects; `graph_updated` with a non-empty `changed` bumps `live.version` (`live.svelte.ts:66-70`). | The reconnect delay; `update_started`/`update_failed` only change the notice. |
 | `Fetch(t)` | The views load again after `live.version` changed. | |
 | `WarmBuild`, `WarmRecv` | `built(&state)` and the receive loop of `warm_in_background` (`paths.rs:316-328`): `GraphUpdated` or `Lagged` builds again. | |
 
@@ -119,8 +120,8 @@ From reading the code, before the first TLC run:
 - `Fresh`: **expected to fail.** `retry` is only read when another accepted
   change starts a refresh; nothing runs a failed refresh again by itself.
 - `TabsFresh`: **expected to fail.** A tab's first data load and its event
-  stream are separate requests, and `live.svelte.ts` does not reload on the
-  first `open`: an update between the two is lost to that tab. A lagging tab
+  stream are separate requests, and `live.svelte.ts` did not reload on the
+  first `open`: an update between the two was lost to that tab. A lagging tab
   was expected to be fine (the stream ends, the reconnect reloads).
 - `WarmFresh`: expected to hold (it subscribes before its first build and
   treats `Lagged` as `GraphUpdated`).
@@ -135,11 +136,9 @@ rerun with the fix of #256, which made the retry part of the model):
 
 | Config | Model | Properties | Result |
 | --- | --- | --- | --- |
-| `Watch.cfg` | system of 2 members, 3 edits, 1 noise, 2 failures, `Cap = 1`, 1 tab | safety | holds (17,617,256 states, 20 min) |
-| `WatchLive.cfg` | same, 2 edits, 1 failure | safety, `StartedEnds`, `Fresh`, `WarmFresh` | holds (466,200 states) |
-| `WatchSingle.cfg` | one repository, 3 edits, 2 failures | safety, `StartedEnds`, `Fresh`, `WarmFresh` | holds (1,206,900 states) |
-| `WatchFixed.cfg` | system, 2 edits, 1 failure, the proposed fix of #258 | all eight | holds (457,464 states) |
-| `WatchBug258.cfg` | system, the code as it is | `TabsFresh` | **violated**, reproduced: #258 |
+| `Watch.cfg` | system of 2 members, 3 edits, 1 noise, 2 failures, `Cap = 1`, 1 tab | safety | holds (14,299,492 states) |
+| `WatchLive.cfg` | same, 2 edits, 1 failure | safety, `StartedEnds`, `Fresh`, `TabsFresh`, `WarmFresh` | holds (420,308 states) |
+| `WatchSingle.cfg` | one repository, 3 edits, 2 failures | safety, `StartedEnds`, `Fresh`, `TabsFresh`, `WarmFresh` | holds (989,053 states) |
 
 `Cap = 1` makes every receiver lag after one refresh (each sends two
 events), so the `Lagged` paths of the stream and of the warmer are always
@@ -152,7 +151,8 @@ dropping `Failure::stale` from `retry`, dropping `attempted` on a
 `JoinError`, or leaving `retry` out of the next refresh each violates
 `StaleRunsAgain` (and the first violates `CompleteBuild`); assigning one
 member of a build to the snapshot instead of the whole violates
-`CompleteBuild`. For the retry of #256 (on `WatchLive.cfg`): taking the re-arm
+`CompleteBuild`. `TabsFresh` was too: putting back the tab's old rule (only
+a second `open` reloads) violates it. For the retry of #256 (on `WatchLive.cfg`): taking the re-arm
 out of `Collect` (the code before the fix) violates `Fresh` (a panic, then
 stuttering with the old snapshot), and re-arming only `retry`, never the
 attempted members, violates `StaleRunsAgain` (a failed build leaves `retry`
@@ -172,21 +172,26 @@ none there (a failed load or build; always in one repository). The wait is
 the failed refresh took; a success or an accepted change puts it back to
 1 s, and a change during the wait starts the usual debounce. This is now the model's `Collect` (the `FixRetry` constant
 and `WatchBug256.cfg` are gone) and `Fresh` holds in `WatchLive.cfg`,
-`WatchSingle.cfg` and `WatchFixed.cfg`. The backoff itself is time, which the
+and `WatchSingle.cfg`. The backoff itself is time, which the
 model leaves out; the paused-time tests in `fv_FV1_watch.rs` check it
 (1, 2, 4, ... 60 s; as long as a slow failed run took; reset by a change;
 stops after a success; in a system the retry runs only the member that
 failed, then merges all).
 
-### Bug #258: a tab whose event stream opens after an update keeps the old graph
+### Bug #258: a tab whose event stream opens after an update kept the old graph (fixed)
 
 Trace: a tab opens; its first load reads snapshot S1; a refresh swaps in S2
 and sends `GraphUpdated`; only then does the tab's stream subscribe; its first
-`open` does not reload. The tab shows S1 until a later update. Reproduced by
+`open` did not reload. The tab showed S1 until a later update. The fix:
+`main.ts` loads the app from `connect` in `live.svelte.ts`, at the first
+`open`, so the stream is subscribed before the first data request and nothing
+is loaded twice. If the stream fails or has not opened after one second the
+app loads without it, and the `open` that follows loads the views again. The
+model's `Load` may come before or after `Connect`, which covers both.
+`ui/src/lib/live/live.test.ts` replays the race against `connect`.
 `crates/cairn-server/tests/fv_FV1_watch.rs::a_tab_whose_stream_opens_after_an_update_shows_the_latest_graph`
-against the real router, with the tab's rule transcribed from
-`live.svelte.ts`. Proposed fix: reload on every `open`, the first included.
-`WatchFixed.cfg` models it (`FixFirstOpen`) and `TabsFresh` holds.
+checks the server half the fix rests on: `GET /api/events` subscribes before
+it answers.
 
 ### Hypotheses that are not bugs
 
@@ -198,8 +203,8 @@ against the real router, with the tab's rule transcribed from
   correct: members whose graphify did succeed run once more, nothing is lost.
 - **`explorer.rs` ends the stream on `Lagged`, `paths.rs` treats it as
   `GraphUpdated`.** Both reach the latest snapshot: the tab through the
-  reconnect, whose `open` reloads (it is not the first), the warmer by
-  building again (`TabsFresh` with the fix, `WarmFresh`). The browser
+  reconnect, whose `open` reloads, the warmer by
+  building again (`TabsFresh`, `WarmFresh`). The browser
   reconnecting after the server ends an event stream normally is an
   assumption about `EventSource` (the HTML standard reconnects on end of
   stream), not something the model checks.
@@ -244,8 +249,8 @@ is now (the model's `StaleRunsAgain` finding about them was made before #256).
 
 ```sh
 TLA2TOOLS_JAR=/path/to/tla2tools.jar ./check.sh          # must hold, about 50 minutes
-TLA2TOOLS_JAR=/path/to/tla2tools.jar ./check.sh --bugs   # replays #258
-TLA2TOOLS_JAR=/path/to/tla2tools.jar ./check.sh WatchFixed.cfg
+TLA2TOOLS_JAR=/path/to/tla2tools.jar ./check.sh --bugs   # no open bug to replay
+TLA2TOOLS_JAR=/path/to/tla2tools.jar ./check.sh WatchLive.cfg
 ```
 
 It needs Java 11 or later and `tla2tools.jar`

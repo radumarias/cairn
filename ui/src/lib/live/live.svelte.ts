@@ -9,6 +9,8 @@ export const live = $state<{ version: number; status: LiveStatus; message: strin
 
 /** How long the "updated" notice stays. */
 const NOTICE_MS = 4000;
+/** How long the app waits for the event stream before it loads without it. */
+const OPEN_WAIT_MS = 1000;
 
 /** The part of `EventSource` this module uses, so tests can pass a mock. */
 export interface Source {
@@ -28,23 +30,33 @@ function parse(e: MessageEvent<string>): Record<string, unknown> {
 }
 
 /**
- * Subscribes to the event stream. A `graph_updated` event bumps `live.version`, which
- * the app shell uses to load the open view again. Returns a function that stops it.
+ * Subscribes to the event stream, then calls `load` once, which loads the app. A
+ * `graph_updated` event bumps `live.version`, which the app shell uses to load the open
+ * view again. Returns a function that stops it.
  * The URL is relative: the page lives at `/{token}/`, so the token is carried along.
  */
-export function connect(open: (url: string) => Source = (u) => new EventSource(u)): () => void {
+export function connect(load: () => void, open: (url: string) => Source = (u) => new EventSource(u)): () => void {
   const src = open("api/events");
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // The server ends the stream when a client lags, and the browser reconnects: events may
-  // have been missed, so load the open view again on every open after the first.
-  let opened = false;
+  // Events sent while no stream is subscribed are never delivered, so the app is not loaded
+  // until the stream is open: every later update is then announced. Any other `open` finds
+  // views that may be older than the subscription (a reconnect after the server ended a
+  // lagging stream, or a first stream that failed or was too slow), so they load again.
+  let waiting = true;
+  const start = () => {
+    waiting = false;
+    clearTimeout(wait);
+    load();
+  };
+  const wait = setTimeout(start, OPEN_WAIT_MS);
   src.addEventListener("open", () => {
-    if (opened) {
-      clearTimeout(timer);
-      live.status = "idle";
-      live.version += 1;
-    }
-    opened = true;
+    if (waiting) return start();
+    clearTimeout(timer);
+    live.status = "idle";
+    live.version += 1;
+  });
+  src.addEventListener("error", () => {
+    if (waiting) start();
   });
   src.addEventListener("update_started", () => {
     clearTimeout(timer);
@@ -70,6 +82,7 @@ export function connect(open: (url: string) => Source = (u) => new EventSource(u
     live.message = typeof message === "string" ? message : "The update failed.";
   });
   return () => {
+    clearTimeout(wait);
     clearTimeout(timer);
     src.close();
   };
