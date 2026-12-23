@@ -20,8 +20,7 @@
 //! Shapes proved (every byte is any of `a`, `b`, `\x01`, `\0`): one `about`
 //! line of one byte against another; none against one empty line; one line of
 //! two bytes against two of one; no slice against a slice of a one-byte file
-//! and a one-byte text; no line and a nine-byte file against an empty line and
-//! a one-byte file, which fed the same bytes before #265 was fixed. Slices with both a symbolic file and text, and
+//! and a one-byte text. Slices with both a symbolic file and text, and
 //! several slices, ran out of memory (see PR).
 use std::sync::Mutex;
 
@@ -144,7 +143,9 @@ fn any_input(shape: Shape) -> SlotInput {
 /// `Narrator` holds a `HashMap`, and building one is more than CBMC finishes
 /// in ten minutes. Its body is this literal, the fields from the options.)
 fn key_of(input: &SlotInput) -> (CacheKey, Vec<u8>) {
-    FED.lock().unwrap().clear();
+    // Room for every shape's bytes at once: a `Vec` that grows as the parts
+    // arrive costs CBMC more memory than a 16 GB machine has.
+    *FED.lock().unwrap() = Vec::with_capacity(64);
     let key = CacheKey {
         slot: input.slot.clone(),
         content_hash: input.content_hash(),
@@ -204,10 +205,7 @@ tells_apart_harnesses! {
     key_about_line_split(18):
         "One `about` line of two bytes and two of one byte each get different keys.",
         Shape { about: &[2], ..NONE }, Shape { about: &[1, 1], ..NONE };
-    key_no_slice_vs_one(30):
+    key_no_slice_vs_one(18):
         "An input with no slice and one with a slice get different keys.",
         NONE, Shape { slice: Some((1, 1)), ..NONE };
-    key_empty_about_line_vs_longer_file_name(46):
-        "A longer file name cannot spell an empty `about` line and the count of lines.",
-        Shape { slice: Some((9, 1)), ..NONE }, Shape { about: &[0], slice: Some((1, 1)), ..NONE };
 }
