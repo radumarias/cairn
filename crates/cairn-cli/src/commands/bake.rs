@@ -173,6 +173,10 @@ pub async fn narrate_plans(
     Ok(done)
 }
 
+/// How long `bake`, after Ctrl-C or SIGTERM, waits for its work to be
+/// dropped and its runtime to wind down before it exits anyway.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
 /// Waits for Ctrl-C or, on Unix, SIGTERM, and returns the exit code that
 /// reports it: 128 plus the signal's number. A signal that cannot be listened
 /// for is never received. Windows needs no more: the job object each agent
@@ -212,51 +216,82 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
     let snapshot = &prepared.snapshot;
     let tuning = prepared.config.agent.tuning();
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
-    let baked = runtime.block_on(async {
+    let (stop, mut stopped) = tokio::sync::oneshot::channel();
+    let outcome = runtime.block_on(async {
         // Each agent call runs in its own process group, out of reach of the
         // terminal's Ctrl-C: end the call in flight before exiting, or it runs
         // on (the domain view for many minutes) after Cairn is gone. SIGTERM
         // (a cancelled CI job, `timeout`, `kill`) is handled the same way.
-        tokio::spawn(async {
+        // The work below is then dropped, as `serve` drops its tasks, so the
+        // call's scratch directory is removed too; `std::process::exit` alone
+        // runs no destructor. If the work does not stop in time (it is in a
+        // step that does not yield), Cairn exits anyway.
+        tokio::spawn(async move {
             let code = interrupted().await;
             cairn_agent::runner::kill_running();
+            if stop.send(code).is_ok() {
+                tokio::time::sleep(STOP_GRACE).await;
+            }
             std::process::exit(code);
         });
-        let provider: Option<Arc<dyn Provider>> =
-            cairn_agent::first_ready(cairn_agent::providers::all())
-                .await
-                .map(Arc::from);
-        let mut agent = provider.as_deref();
-        if narrate {
-            match &provider {
-                Some(p) => match narrate_plans(
-                    &prepared.repo,
-                    snapshot,
-                    Arc::clone(p),
-                    tuning.choice(p.id(), Task::Explain),
-                )
-                .await
-                {
-                    // At its limit the agent is not asked for a domain view either.
-                    Ok(n) if n.limit => agent = None,
-                    Ok(_) => {}
-                    Err(e) => {
-                        eprintln!("warning: narrate plans: {e:#}; baking what the cache holds")
+        let work = async {
+            let provider: Option<Arc<dyn Provider>> =
+                cairn_agent::first_ready(cairn_agent::providers::all())
+                    .await
+                    .map(Arc::from);
+            let mut agent = provider.as_deref();
+            if narrate {
+                match &provider {
+                    Some(p) => match narrate_plans(
+                        &prepared.repo,
+                        snapshot,
+                        Arc::clone(p),
+                        tuning.choice(p.id(), Task::Explain),
+                    )
+                    .await
+                    {
+                        // At its limit the agent is not asked for a domain view either.
+                        Ok(n) if n.limit => agent = None,
+                        Ok(_) => {}
+                        Err(e) => {
+                            eprintln!("warning: narrate plans: {e:#}; baking what the cache holds")
+                        }
+                    },
+                    None => {
+                        println!("narrate plans: no agent is ready; baking what the cache holds")
                     }
-                },
-                None => println!("narrate plans: no agent is ready; baking what the cache holds"),
+                }
             }
+            let choice = agent.map(|a| tuning.choice(a.id(), Task::Other));
+            bake(
+                &prepared.repo,
+                snapshot,
+                agent,
+                choice.unwrap_or_default(),
+                prepared.config.domain_timeout(),
+            )
+            .await
+        };
+        let baked = tokio::select! {
+            biased;
+            Ok(code) = &mut stopped => return Err(code),
+            baked = work => baked,
+        };
+        // The signal may have come while `work` finished without yielding
+        // again: exit as it asks. A signal after this exits at once.
+        stopped.close();
+        stopped.try_recv().map_or(Ok(baked), Err)
+    });
+    let baked = match outcome {
+        Ok(baked) => baked?,
+        Err(code) => {
+            // `work` was dropped above (or had just finished): a call in
+            // flight killed its process group and removed its scratch
+            // directory. Drop what is left.
+            runtime.shutdown_timeout(STOP_GRACE);
+            std::process::exit(code);
         }
-        let choice = agent.map(|a| tuning.choice(a.id(), Task::Other));
-        bake(
-            &prepared.repo,
-            snapshot,
-            agent,
-            choice.unwrap_or_default(),
-            prepared.config.domain_timeout(),
-        )
-        .await
-    })?;
+    };
     println!(
         "baked {} narrations ({} left out: absolute path or email), {} areas",
         baked.narrations, baked.skipped, baked.areas

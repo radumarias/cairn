@@ -28,7 +28,8 @@
 //!   another CLI, or a background updater. Windows has no
 //!   such limit: the job object has no breakaway flag, so every process the
 //!   agent starts stays in it.
-//! - Calls to one binary run one at a time ([`call_lock`]).
+//! - Calls to one binary run one at a time ([`call_lock`]), also across an
+//!   update of the CLI that points a symlink at a new version.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -553,12 +554,14 @@ fn kill_group(_pgid: u32) {}
 
 /// One lock per CLI binary, shared by the whole process, so calls to one
 /// agent run one at a time however many provider values exist.
+///
+/// The binary is named by [`lock_key`]: the path as located, unresolved. An
+/// update that points a `claude` symlink (or a directory on `PATH`) at a new
+/// version therefore leaves the key, and the lock, as they were.
 pub fn call_lock(program: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     type Locks = std::collections::HashMap<PathBuf, std::sync::Arc<tokio::sync::Mutex<()>>>;
     static LOCKS: std::sync::OnceLock<std::sync::Mutex<Locks>> = std::sync::OnceLock::new();
-    let key = program
-        .canonicalize()
-        .unwrap_or_else(|_| program.to_path_buf());
+    let key = lock_key(program);
     LOCKS
         .get_or_init(Default::default)
         .lock()
@@ -566,6 +569,21 @@ pub fn call_lock(program: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
         .entry(key)
         .or_default()
         .clone()
+}
+
+/// The key [`call_lock`] uses for `program`: the path as the provider
+/// located it, made absolute. Nothing in it is resolved.
+///
+/// CLIs update themselves by pointing a symlink at a new version: the file
+/// (the native installer's `~/.local/bin/claude -> .../versions/<v>`, npm's
+/// `bin/claude -> .../cli.js`) or a directory on `PATH` (`~/.nix-profile/bin`,
+/// a `current` directory). Resolving any of them would give calls before and
+/// after an update two locks. The price is that two spellings of one binary
+/// (a symlink and its target, or `bin/../bin/claude`) get two locks; one
+/// process locates each CLI the same way every time, so that does not happen
+/// in Cairn.
+fn lock_key(program: &Path) -> PathBuf {
+    std::path::absolute(program).unwrap_or_else(|_| program.to_path_buf())
 }
 
 /// Where scratch directories go by default: a per-user directory, so no
@@ -763,6 +781,51 @@ mod tests {
         let c = call_lock(Path::new("/nonexistent/c"));
         assert!(std::sync::Arc::ptr_eq(&a, &b));
         assert!(!std::sync::Arc::ptr_eq(&a, &c));
+    }
+
+    // Unix only: makes symlinks.
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_key_survives_an_update_of_any_symlink_in_the_path() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        for d in ["v1", "v2", "env-a/bin", "env-b/bin"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+            std::fs::write(base.join(d).join("claude"), "").unwrap();
+        }
+        let retarget = |link: &Path, to: &Path| {
+            std::fs::remove_file(link).unwrap();
+            symlink(to, link).unwrap();
+        };
+
+        // The file is a symlink to a version, and an update moves it.
+        let link = base.join("v1/claude.link");
+        symlink(base.join("v1/claude"), &link).unwrap();
+        let key = lock_key(&link);
+        assert_eq!(key, link);
+        retarget(&link, &base.join("v2/claude"));
+        assert_eq!(lock_key(&link), key);
+
+        // A directory on PATH is a symlink to an environment (a Nix profile),
+        // and an update moves it.
+        let profile = base.join("profile");
+        symlink(base.join("env-a"), &profile).unwrap();
+        let bin = profile.join("bin/claude");
+        let key = lock_key(&bin);
+        assert_eq!(key, bin);
+        retarget(&profile, &base.join("env-b"));
+        assert_eq!(lock_key(&bin), key);
+
+        // Nothing is resolved, so another spelling is another key.
+        assert_ne!(lock_key(&base.join("env-b/bin/claude")), key);
+    }
+
+    #[test]
+    fn the_lock_key_of_a_relative_path_is_absolute() {
+        let key = lock_key(Path::new("bin/claude"));
+        assert!(key.is_absolute(), "{key:?}");
+        assert!(key.ends_with("bin/claude"), "{key:?}");
     }
 
     #[test]

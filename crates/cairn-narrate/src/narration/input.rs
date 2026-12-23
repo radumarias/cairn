@@ -633,14 +633,18 @@ impl SlotInput {
     /// cached narration's citations still hold, and [`SlotInput::about`].
     /// BLAKE3, first 16 bytes in hex.
     ///
+    /// The hasher is fed the number of `about` lines and then each line, and
+    /// for each slice its file, first and last line and text. Every string has
+    /// its length before it and every number a fixed width, so no two lists of
+    /// lines and slices feed it the same bytes.
+    ///
     /// For a node's own input ([`SlotInput::node`]) whose slices lie in one
     /// repository, a slice's file is hashed as its path inside that repository, so a node of a member
     /// has the same hash in a system as when the member is served alone,
     /// and a lesson baked there is found here (its citations gain the
     /// member's name on import, see `cairn_store::bundle::import_member`).
     /// A node's id names its member, so the member cannot change under the
-    /// same key. For one repository that path is the file itself, so its
-    /// hashes are what they always were.
+    /// same key. For one repository that path is the file itself.
     ///
     /// Every other slot (a step, an area, a path's opening, a node with
     /// slices in several members) hashes each file with its member's name:
@@ -654,14 +658,15 @@ impl SlotInput {
         let in_repo = self.slot.kind == SlotKind::Node
             && self.sources.windows(2).all(|w| w[0].repo == w[1].repo);
         let mut h = blake3::Hasher::new();
+        h.update(&(self.about.len() as u64).to_le_bytes());
         for item in &self.about {
             h.update(&(item.len() as u64).to_le_bytes());
             h.update(item.as_bytes());
         }
-        h.update(&(self.about.len() as u64).to_le_bytes());
         for s in &self.sources {
             let file = if in_repo { s.file_in_repo() } else { &s.file };
             for part in [
+                &(file.len() as u64).to_le_bytes(),
                 file.as_bytes(),
                 &s.span.start.to_le_bytes(),
                 &s.span.end.to_le_bytes(),
@@ -802,8 +807,8 @@ mod tests {
             fallback: Fallback::default(),
         };
         let base = input("a.rs", 1, "fn a() {}").content_hash();
-        // Pinned: the hash of one repository did not change with systems.
-        assert_eq!(base, "a234e1c991a2b1087cfd9bf506680281");
+        // Pinned: a change to the bytes hashed makes every cached lesson stale.
+        assert_eq!(base, "49c62c68c7780ec959e94a04acdab43e");
         assert_eq!(base, input("a.rs", 1, "fn a() {}").content_hash());
         assert_ne!(base, input("a.rs", 1, "fn b() {}").content_hash());
         assert_ne!(base, input("a.rs", 2, "fn a() {}").content_hash());
@@ -884,8 +889,7 @@ mod tests {
             with_source += usize::from(!s.sources.is_empty());
         }
         assert!(with_source >= 10, "{with_source}");
-        // The hash of one repository is what it was before systems: the
-        // cache of a repository served alone still hits.
+        // Pinned over real source, as above.
         let id = NodeId::new("src_validate_check_title");
         let a = SlotInput::node(&alone, &id).unwrap();
         assert!(
@@ -894,7 +898,7 @@ mod tests {
             "{:?}",
             a.facts
         );
-        assert_eq!(a.content_hash(), "a8ec921d740670d9c60ec7fff58c0ada");
+        assert_eq!(a.content_hash(), "1151ca41affbb9986c8b25bb24ae5775");
         let s = SlotInput::node(&system, &NodeId::new("core::src_validate_check_title")).unwrap();
         assert_ne!(a.facts, s.facts);
     }
