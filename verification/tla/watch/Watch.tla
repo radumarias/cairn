@@ -452,9 +452,11 @@ StartedThenOneEnd ==
 OneRefresh == running <= 1 /\ (bpc # "none" <=> running = 1)
 
 \* S4. A refresh that starts after a failed one runs every member whose
-\* graph may be stale; so a success never merges a stale graph.
+\* graph may be stale; so a success never merges a stale graph. And it runs
+\* at least one: `system::refresh` given no member returns at once, without
+\* a merge, so a retry with nothing to run would report a success it is not.
 StaleRunsAgain ==
-    /\ [][Deadline => handed \subseteq RunSet]_vars
+    /\ [][Deadline => handed \subseteq RunSet /\ RunSet # {}]_vars
     /\ [][BuildOk => handed = {}]_vars
 
 \* L0. Every UpdateStarted is eventually followed by its terminal event.

@@ -3,7 +3,7 @@
 # else: set TLA2TOOLS_JAR, or put tla2tools.jar beside this script or in
 # ~/tools. Exits non-zero when a property is violated.
 #
-#   ./check.sh          the configurations that must hold (about 10 minutes)
+#   ./check.sh          the configurations that must hold (about 50 minutes)
 #   ./check.sh --bugs   replay the counterexamples of the open bugs; exits
 #                       non-zero if one of them no longer fails (then the bug
 #                       is fixed in the model or the model changed: update
