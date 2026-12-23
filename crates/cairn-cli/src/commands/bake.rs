@@ -216,7 +216,7 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
     let snapshot = &prepared.snapshot;
     let tuning = prepared.config.agent.tuning();
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
-    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let (stop, mut stopped) = tokio::sync::oneshot::channel();
     let outcome = runtime.block_on(async {
         // Each agent call runs in its own process group, out of reach of the
         // terminal's Ctrl-C: end the call in flight before exiting, or it runs
@@ -272,17 +272,22 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
             )
             .await
         };
-        tokio::select! {
+        let baked = tokio::select! {
             biased;
-            Ok(code) = stopped => Err(code),
-            baked = work => Ok(baked),
-        }
+            Ok(code) = &mut stopped => return Err(code),
+            baked = work => baked,
+        };
+        // The signal may have come while `work` finished without yielding
+        // again: exit as it asks. A signal after this exits at once.
+        stopped.close();
+        stopped.try_recv().map_or(Ok(baked), Err)
     });
     let baked = match outcome {
         Ok(baked) => baked?,
         Err(code) => {
-            // `work` was dropped above: the call in flight killed its process
-            // group and removed its scratch directory. Drop what is left.
+            // `work` was dropped above (or had just finished): a call in
+            // flight killed its process group and removed its scratch
+            // directory. Drop what is left.
             runtime.shutdown_timeout(STOP_GRACE);
             std::process::exit(code);
         }
