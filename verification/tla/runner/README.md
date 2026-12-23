@@ -5,7 +5,8 @@
 Issue #248, epic #245, design note `docs/design/formal-verification.md`.
 
 **A proof covers the model, not the code.** The table below is what links the two.
-Review it before you trust any result. Line numbers are at commit `ca073a8`.
+Review it before you trust any result. Line numbers are at commit `ca073a8`, except in
+rows that name the fix that changed them.
 
 ## Mapping table
 
@@ -128,7 +129,7 @@ count varies a little between runs.
 | `Live.cfg` | 2 calls, serve's shutdown, waiters without a timeout | `WaiterRuns`, `EveryCallEnds` | **holds** | 474,152 |
 | `Update.cfg` | the symlink may be retargeted | `OneCallPerBinary` | violated: **bug #259**, reproduced | 76,990 |
 | `Vanish.cfg` | a file may vanish and come back | `OneCallPerBinary` | violated: same cause as #259, not reproduced (below) | 40,969 |
-| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **bug #261**, reproduced | 21,519 |
+| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **#261**, reproduced; a documented limit on Unix (below) | 21,519 |
 | `Bake.cfg` | bake's Ctrl-C/SIGTERM | `ScratchRemoved` | violated: **bug #260**, reproduced | 1,968 |
 | `BakeRace.cfg` | bake's Ctrl-C/SIGTERM | `NoOrphan` | violated: real but not reproduced (below) | 3,288 |
 | `Crash.cfg` | Cairn killed outright | `NoOrphan` | violated: out of scope on Unix (below) | 126 |
@@ -149,9 +150,14 @@ finds a violation as soon as the environment allows one.
   and runs; SIGTERM runs `kill_running` and then `std::process::exit`, which runs no
   destructor, so the directory stays. Test:
   `crates/cairn-cli/tests/fv_FV3_bake_scratch.rs::sigterm_in_bake_removes_the_scratch_directory_of_the_call_in_flight`.
-- **#261, a helper that leaves the group.** The agent starts a helper that calls
-  `setsid()`, then exits; `run` kills the group, which no longer holds the helper. Test:
-  `crates/cairn-agent/tests/fv_FV3_runner.rs::a_helper_that_leaves_the_group_outlives_the_call`.
+- **#261, a helper that leaves the group (a documented limit, not fixed).** The agent
+  starts a helper that calls `setsid()`, then exits; `run` kills the group, which no
+  longer holds the helper. The test,
+  `crates/cairn-agent/tests/fv_FV3_runner.rs::a_helper_that_leaves_the_group_outlives_the_call`,
+  is no longer gated. It asserts the limit: the helper outlives the call. If that ever
+  stops being true, the test fails, and this entry, the runner's module docs and
+  `Escape.cfg`'s expectation are updated. See "A helper that leaves the group" below for
+  what happens on each system and the fixes that were not taken.
 
 ### Violations not filed as bugs, and why
 
@@ -193,6 +199,48 @@ new version gives calls before and after it two different locks (#259). It matte
 (at most one extra concurrent call, around an update), but it breaks ARCHITECTURE.md's
 "one call at a time per provider".
 
+## A helper that leaves the group (#261)
+
+The runner's module docs state the limit: on Unix, a process the agent starts that calls
+`setsid()` or `setpgid()` is not killed, and it can outlive the call and Cairn.
+`Escape.cfg` stays violated, as the model of that limit.
+
+- **Linux.** When the agent exits, the kernel re-parents the helper to the nearest
+  ancestor that is a child subreaper (`systemd --user`, a container's init), or else to
+  `init`. It runs until it exits by itself. If it holds the agent's stdout or stderr,
+  `run` stops waiting for them after `PIPE_GRACE` (`runner.rs:318`, after #261) and returns what
+  arrived.
+- **macOS.** It is the same, except that macOS has no subreaper: the helper goes to
+  `launchd`. macOS offers neither a subreaper nor cgroups, so Cairn has no way to reach
+  it either.
+- **Windows.** The limit does not apply (see below).
+- **How likely.** Cairn runs Claude Code with no tools and no MCP servers, so it should
+  start no detached helper. Another adapter's CLI (Codex, Gemini), or a future version,
+  might; Node's `spawn(..., { detached: true })` calls `setsid()`.
+
+These Linux fixes were considered and not taken:
+
+- **Making Cairn a child subreaper** (`prctl(PR_SET_CHILD_SUBREAPER)`). Escaped helpers
+  would come back to Cairn, but the setting is process-wide. Every orphan of every
+  process Cairn starts, `graphify` and `git` included, would come back too. Cairn could
+  not tell which call a re-parented process came from, or tell it from a child that
+  another thread has just spawned. Its zombies would pile up in a long `cairn serve`
+  unless Cairn reaped with `waitpid(-1)`, which would take exit statuses that tokio and
+  `std::process` wait for.
+- **A small subreaper between Cairn and each agent.** It is robust, but it needs a
+  program to run. Re-executing Cairn does not work: the runner is a library, and in the
+  tests `current_exe` is the test binary. Shipping a helper binary is a packaging
+  change. Forking it in `pre_exec` means running a reaper loop in a forked child of a
+  multi-threaded process, with only async-signal-safe calls and much `unsafe`.
+- **A cgroup per call.** It is the most robust, but it needs cgroup v2 delegated to the
+  user, which depends on how the system is set up.
+- **A seccomp filter that refuses `setsid` and `setpgid` in the agent's tree.** It needs
+  no privileges (`PR_SET_NO_NEW_PRIVS`) and is inherited by every descendant, but it
+  changes what the agent may do. A CLI that spawns a detached helper would get `EPERM`
+  and might fail, so it is a product decision, not a bug fix. It would also need raw BPF
+  for each architecture, or a crate such as `seccompiler` (Apache-2.0). The `libseccomp`
+  crate is LGPL, which needs the owner's agreement.
+
 ## Windows (not modelled)
 
 Windows is a preview target; FV3 models Unix. What differs (`job.rs`, `runner.rs:327`,
@@ -230,5 +278,6 @@ CAIRN_FV_BUGS=1 cargo test -p cairn-cli --test fv_FV3_bake_scratch
 ```
 
 When a mapped Rust item changes, update the table and the spec in the same pull request.
-When one of the bugs is fixed, update the model (`LockKey`, `Exit`, or the escape note),
+When one of the bugs is fixed, update the model (`LockKey`, `Exit`, or the escape note
+on `Escape` in `Runner.tla`),
 flip its config's expectation in `check.sh` to `pass`, and drop the test's `#[ignore]`.

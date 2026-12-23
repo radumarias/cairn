@@ -1,7 +1,8 @@
 //! Counterexamples of the TLA+ model in `verification/tla/runner/`,
 //! reproduced against the real runner with `fake-agent`. Each test asserts
-//! the property the model checks, so it fails while the bug is there; the
-//! failing ones are ignored with the number of the bug that tracks them.
+//! the property the model checks, so it fails while the bug is there; those
+//! for bugs still open are gated on `CAIRN_FV_BUGS=1` with the bug's number.
+//! The one for #261 asserts a documented limit instead, and is not gated.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -132,14 +133,13 @@ async fn one_call_per_binary_across_an_update_of_its_symlink() {
 /// Model trace (Escape.cfg, NoOrphan): the agent starts a helper, the helper
 /// calls `setsid()`, the agent exits; `run` kills the agent's process group,
 /// which no longer holds the helper, and returns. The helper runs on.
+///
+/// This is a documented limit (#261, the runner's module docs and the FV3
+/// README), not a bug to fix, so the test asserts it: the helper outlives
+/// the call. If a change makes Cairn end such helpers, this fails; update the
+/// docs, the README and Escape.cfg's expectation, then flip the assertion.
 #[tokio::test]
 async fn a_helper_that_leaves_the_group_outlives_the_call() {
-    // Reproduces open bug #261, so it fails until the fix lands. CI runs ignored
-    // tests, so it is gated on CAIRN_FV_BUGS=1 instead of `#[ignore]`.
-    if std::env::var_os("CAIRN_FV_BUGS").is_none() {
-        eprintln!("skipped: reproduces open bug #261; set CAIRN_FV_BUGS=1 to run it");
-        return;
-    }
     let Some(setsid) = ["/usr/bin/setsid", "/bin/setsid"]
         .into_iter()
         .map(PathBuf::from)
@@ -177,13 +177,15 @@ async fn a_helper_that_leaves_the_group_outlives_the_call() {
         std::thread::sleep(Duration::from_millis(20));
         process_runs(pid)
     });
-    if alive {
-        // Do not leave it behind for the next test run.
-        let _ = std::process::Command::new("kill")
-            .args(["-KILL", &pid.to_string()])
-            .status();
-    }
-    assert!(!alive, "helper {pid} outlived the call that started it");
+    // Do not leave it behind for the next test run.
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+    assert!(
+        alive,
+        "helper {pid} no longer outlives the call: the documented limit #261 \
+         is gone, so update the runner's docs, the FV3 README and Escape.cfg"
+    );
 }
 
 /// Whether `pid` names a process that has not exited (a zombie has).
