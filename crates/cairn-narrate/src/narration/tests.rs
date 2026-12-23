@@ -343,7 +343,7 @@ fn slow(delay_ms: u64) -> Arc<Slow> {
 }
 
 fn in_flight(n: &Narrator) -> usize {
-    n.inner.in_flight.lock().unwrap().len()
+    n.inner.in_flight.len()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

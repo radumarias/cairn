@@ -21,6 +21,15 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 
+# The loom and shuttle tests of single-flight (FV6): `narration/sync.rs` uses
+# their `Mutex` and `Arc` under these cfgs, so they are dependencies of the
+# library, not dev-dependencies. A normal build has neither.
+[target.'cfg(cairn_loom)'.dependencies]
+loom = "0.7"
+
+[target.'cfg(shuttle)'.dependencies]
+shuttle = "0.9"
+
 [dev-dependencies]
 cairn-enrich = { workspace = true }
 cairn-paths = { workspace = true }
