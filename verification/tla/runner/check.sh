@@ -11,20 +11,20 @@ cd "$(dirname "$0")"
 
 jar="${TLA2TOOLS:-/root/tools/tla2tools.jar}"
 [ -f "$jar" ] || { echo "tla2tools.jar not found; set TLA2TOOLS" >&2; exit 2; }
-workers="${TLC_WORKERS:-2}"
+workers="${TLC_WORKERS:-2}"   # TLC_JAVA_OPTS, such as -Xmx2g, go to java
 
 # config -> expected outcome (no associative array: macOS ships bash 3.2)
 expect() {
   case "$1" in
-    Runner|Serve|Live) echo pass ;;
-    Update|Vanish) echo OneCallPerBinary ;;
+    Runner|Serve|Live|Update|Vanish) echo pass ;;
+    UpdateCanonical) echo OneCallPerBinary ;;
     Escape|BakeRace|Crash) echo NoOrphan ;;
     Bake) echo ScratchRemoved ;;
     KillReuse) echo KillOnlyLiveGroups ;;
     *) echo "unknown config $1" >&2; exit 2 ;;
   esac
 }
-order=(Runner Serve Live Update Vanish Escape Bake BakeRace Crash KillReuse)
+order=(Runner Serve Live Update UpdateCanonical Vanish Escape Bake BakeRace Crash KillReuse)
 [ $# -gt 0 ] && order=("$@")
 
 out="$(mktemp -d "${TMPDIR:-/tmp}/tlc-runner.XXXXXX")"
@@ -33,7 +33,8 @@ failed=0
 for cfg in "${order[@]}"; do
   want="$(expect "$cfg")"
   log="$out/$cfg.log"
-  java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$workers" -noGenerateSpecTE \
+  # shellcheck disable=SC2086 # TLC_JAVA_OPTS is a list of options
+  java -XX:+UseParallelGC ${TLC_JAVA_OPTS:-} -cp "$jar" tlc2.TLC -workers "$workers" -noGenerateSpecTE \
     -metadir "$out/$cfg.meta" -config "$cfg.cfg" Runner.tla >"$log" 2>&1 || true
   if grep -q "Model checking completed. No error has been found." "$log"; then
     got=pass
@@ -51,7 +52,7 @@ for cfg in "${order[@]}"; do
     echo "ok   $cfg: $got ($states)"
   else
     echo "FAIL $cfg: expected $want, got $got"
-    sed -n '/Error:/,$p' "$log" | grep -v "^Picked up" | head -80
+    { sed -n '/Error:/,$p' "$log" | grep -v "^Picked up" | head -80; } || true
     failed=1
   fi
 done
