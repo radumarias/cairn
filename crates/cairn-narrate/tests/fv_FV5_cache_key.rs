@@ -57,3 +57,23 @@ fn the_count_of_about_lines_is_not_read_as_part_of_a_slice() {
     assert_eq!(a.sources[0].span.end, 1 << 24);
     assert_ne!(a.content_hash(), b.content_hash());
 }
+
+/// Without a length in front of the file name, one long name could spell the
+/// rest of a slice and the name of the next one, so one slice and two fed the
+/// hasher the same bytes.
+#[test]
+fn a_file_name_does_not_read_as_two_slices() {
+    let with = |files: &[&str]| SlotInput {
+        sources: files
+            .iter()
+            .map(|f| SourceSlice::new(*f, 1, "x").unwrap())
+            .collect(),
+        ..input(&[], "a")
+    };
+    // "a", then line 1 to line 1, one byte of text, "x", the 0 byte, then "b".
+    let long = "a\u{1}\0\0\0\u{1}\0\0\0\u{1}\0\0\0\0\0\0\0x\0b";
+    assert_ne!(
+        with(&["a", "b"]).content_hash(),
+        with(&[long]).content_hash()
+    );
+}
