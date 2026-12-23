@@ -1,0 +1,234 @@
+# TLA+ model of the agent runner (FV3)
+
+`Runner.tla` models how Cairn runs an agent CLI on Unix: one call per binary at a time
+(`call_lock`), the call's process group and scratch directory, and every way a call ends.
+Issue #248, epic #245, design note `docs/design/formal-verification.md`.
+
+**A proof covers the model, not the code.** The table below is what links the two.
+Review it before you trust any result. Line numbers are at commit `ca073a8`.
+
+## Mapping table
+
+Paths are under `crates/`. `runner.rs` is `cairn-agent/src/runner.rs`; `claude_code.rs`
+is `cairn-agent/src/providers/claude_code.rs` (`codex.rs:207-243` and `gemini.rs:204-234`
+follow the same steps).
+
+### Variables
+
+| Model | Rust | Left out |
+| --- | --- | --- |
+| `path[c]` | the `bin` that `ClaudeCode::binary()` returns (`claude_code.rs:98`, `runner::locate`, `runner.rs:108`) | how it is found (`PATH`, `CAIRN_CLAUDE_BIN`); the model only needs the spelling |
+| `target`, `present` | the filesystem: what a spelling resolves to, and whether the file exists | permissions, symlink chains longer than one |
+| `key[c]`, `LockKey(c)` | the key `call_lock` computes: `program.canonicalize()` or, if that fails, the path as given (`runner.rs:546-548`) | |
+| `queue[k]`, `holder[k]` | the `tokio::sync::Mutex<()>` in `LOCKS` (`runner.rs:543-556`), awaited with `lock_owned()` under the request's timeout (`claude_code.rs:205-208`). tokio's mutex is fair (FIFO), and a dropped waiter gives back a permit it was handed | the `OwnedMutexGuard` type; a handed-over-but-not-yet-polled permit is folded into `Acquire` |
+| `scratch[c]` | the call's `Scratch` (`runner.rs:162-214`), a `TempDir` removed on drop; made at `claude_code.rs:209`, dropped at `:240` or when the future ends | the contents of `work/` and `input/`; a failed `remove_dir_all` (ignored by `TempDir`) |
+| `leader[c]` | the `tokio::process::Child`: `alive`, `zombie` (exited, not reaped: `leader_exited` uses `waitid` with `NOWAIT`, `runner.rs:380-395`), `reaped` (by `child.wait()`, `runner.rs:362`, or by tokio's orphan queue after `kill_on_drop`) | exit codes, stdout and stderr contents |
+| `gc[c]`, `inGroup[c]` | one helper process the agent starts (fake-agent's `hang` and `leave-behind` scenarios), and whether it is still in the group (`process_group(0)`, `runner.rs:325`) | more than one helper; helpers of helpers behave the same |
+| `running` | `RUNNING` (`runner.rs:454`): pgids of calls whose `GroupGuard` is alive | the pgid numbers themselves |
+| `grabbed` | the `groups` vector `kill_running` took with `mem::take` and has not killed yet (`runner.rs:460-463`) | |
+| `cairn` | the Cairn process: `up`; `stopping` (signal handled, `kill_running` running); `shutdown` (serve: `runtime.shutdown_timeout`, `cairn-cli/src/commands/serve.rs:371`, drops every task); `gone` (bake's `std::process::exit`, `bake.rs:223`, or a crash) | `SHUTDOWN_GRACE` expiring with a task still running (drops are synchronous and short) |
+| `reusedKill` | a `kill_group` (`runner.rs:496-504`) sent to a pgid whose leader was already reaped, whose number the kernel may have reused | the pid allocator |
+| `flight[c]`, `cell[f]`, `initer[f]` | FV2's narration single-flight: the `OnceCell` per cache key (`cairn-narrate/src/narration/mod.rs:166`, `get_or_init` at `:286`) whose initialiser calls `provider.complete` (`:342`). A returned value, `Ok` or `Err`, sets the cell; a dropped initialiser leaves it empty for the next waiter | the `in_flight` map and `FlightGuard` (`:294`, `:374`): a `std` mutex held only between awaits; the SQLite cache's `Mutex<Connection>` (`cairn-store/src/lib.rs:134`), taken only inside `spawn_blocking`, never while `call_lock` is held. FV2 models these |
+| `how[c]` | how the call ended: `Ok`, an `Err` (`NotInstalled`, `Io`, `Timeout`), or the future dropped | the error's text |
+
+### Actions
+
+| Model | Rust |
+| --- | --- |
+| `Begin`, `CellWake` | `Narrator::outcome` → `join` → `cell.get_or_init` (`narration/mod.rs:269-291`) |
+| `Locate` | `self.binary().ok_or(NotInstalled)` (`claude_code.rs:173-175`, `binary` at `:98`) |
+| `Enqueue`, `Acquire` | `runner::call_lock(&bin).lock_owned()` under `tokio::time::timeout(req.timeout, ..)` (`claude_code.rs:205-208`) |
+| `MakeScratch` | `self.scratch(&req.repos)?` and writing the system prompt (`claude_code.rs:209-220`); either may fail with `Io` |
+| `Spawn` | `spawn_retrying(&mut cmd)` (`runner.rs:328`, `:438-451`): exec resolves the spelling now; a missing file is `NotFound` |
+| `Register` | `GroupGuard::new(group)` (`runner.rs:339`, `:473-478`). No `.await` lies between the spawn and this step, so the future cannot be dropped in between, but another thread can run |
+| `Fork`, `Escape`, `LeaderExits`, `HelperExits` | the agent and its helper (not Cairn's code). `Escape` is `setsid()`/`setpgid()` |
+| `Observe` | `leader_exited(pid).await` returns (`runner.rs:352-354`) |
+| `DropGuard` | `drop(guard)` in `waited` (`runner.rs:361`): unlist from `RUNNING`, then `kill_group`, before the reap |
+| `Reap` | `child.wait().await` (`runner.rs:362`) |
+| `Drain` | the grace period: `stdout.finish(grace)` and `stderr.finish(grace)`, `grace = min(PIPE_GRACE, time left)` but at least 100 ms (`runner.rs:369-374`, `:424-433`); then `run` returns `Ok` and `drop(scratch)` (`claude_code.rs:240`) |
+| `IoError` | `waitid` or `child.wait` fails (`runner.rs:353`, `:362`) |
+| `Timeout` | `tokio::time::timeout` fires: on the lock wait (`claude_code.rs:206`) or on `waited` (`runner.rs:366`). The grace period is not under it |
+| `Drop` | the caller drops the future at an await point (an HTTP client gone, a `select!` lost, runtime shutdown) |
+| `ClGuard` → `ClChild` → `ClScratch` → `ClLock` → `ClCell` | the drops, in the order Rust runs them when the future ends at an await point: `run`'s future (`GroupGuard`, then the `Child` with `kill_on_drop`, `runner.rs:323`), then `scratch`, then `_one_at_a_time` (declared first, dropped last), then the narration cell. Each step skips what does not apply (a call that ended before spawning has no guard) |
+| `OrphanReap` | tokio reaps a dropped, unreaped `Child` from its orphan queue |
+| `Interrupt`, `KillGrabbed` | `kill_running` (`runner.rs:459-464`): take `RUNNING` under its lock, then `kill_group` each pgid without it. Called by `serve.rs:368` and `bake.rs:222` |
+| `Shutdown` | serve: `runtime.shutdown_timeout` drops every task; `Drop` is then fair |
+| `Exit` | bake: `std::process::exit(code)` right after `kill_running` (`bake.rs:223`); no destructor runs |
+| `Crash` | Cairn killed outright (SIGKILL, OOM killer, abort) |
+| `Retarget`, `Vanish` | the CLI updating itself (symlink pointed at a new version) or being reinstalled (file briefly missing) |
+
+### Left out on purpose
+
+- Time. Timeouts and the grace period are events that may happen at any await point they
+  cover. A `SIGKILL` kills at once; in the kernel a process may finish its current system
+  call first, which no property here depends on.
+- `detect` (`run_quick`, `claude_code.rs:120-134`) does not take `call_lock`, so a
+  `--version` or `auth status` process may run beside a `-p` call. That is by design
+  (detection is short and read-only) and not a "call" in the sense of the property.
+- One Cairn process. `LOCKS` is per process: a `cairn bake` and a `cairn serve` on one
+  machine each have their own lock.
+- The environment, prompt and arguments (R3 is covered by tests, not by this model).
+- The stdin writer task and the two pipe readers. They hold no lock; once the group is
+  dead their pipes close. A reader left on a pipe held by an escaped helper is aborted
+  after the grace period on the normal path and detached on the others.
+- The Ollama provider (HTTP, its own `GATE`) and the server's `DETECTING` and `CHECKING`
+  mutexes (`cairn-server/src/routes/agents.rs:109`, `:224`), which are held around
+  detection only and never around `complete`.
+
+## Properties
+
+| Name | Kind | Says |
+| --- | --- | --- |
+| `OneCallPerBinary` | invariant | two calls that name the same path, or whose children execute the same file, never have processes running at once |
+| `NoOrphan` | invariant | once a call has ended (its future completed or was dropped, or Cairn is gone), none of its processes runs |
+| `ScratchRemoved` | invariant | once a call has ended, its scratch directory is gone |
+| `KillOnlyLiveGroups` | invariant | `kill_group` is never sent to a pgid whose leader was already reaped |
+| `LockSane` | invariant | a lock's holder is one of its callers, in a state that holds it |
+| `WaiterRuns` | liveness | a caller waiting on `call_lock` gets it however the holder ends (including a dropped future), unless it is itself dropped or times out |
+| `EveryCallEnds` | liveness | every call that starts ends; this also rules out a deadlock between FV2's narration cells and `call_lock` |
+| deadlock | TLC | no reachable state has no next step |
+
+Fairness: a task that can make progress is polled, the timer fires, and on serve's
+shutdown the runtime drops every task. The agent, the user, the filesystem and signals
+get no fairness: an agent may hang forever, which the timeout must cover.
+
+## What we expected before checking
+
+From reading the code, before running TLC:
+
+- **Expected to hold:** all invariants with stable files, no escape and Cairn not
+  exiting; the liveness properties (tokio's mutex is fair, and every holder ends because
+  `run` is under a timeout and the grace period is bounded); no deadlock with FV2's
+  locks (the only lock held across an await while `call_lock` is awaited is a narration
+  cell, and nothing awaits a cell while holding `call_lock`).
+- **Expected to fail:**
+  - `OneCallPerBinary` when the `claude` symlink is pointed at a new version during a
+    call: `canonicalize` is computed per call, so calls before and after an update get
+    two locks. Also when `canonicalize` fails and the fallback key differs.
+  - `NoOrphan` when a helper calls `setsid()`: the code kills a process group, and the
+    `PIPE_GRACE` comment already says something can escape it.
+  - `ScratchRemoved` in `cairn bake` on Ctrl-C or SIGTERM: `std::process::exit` runs no
+    destructor.
+  - `NoOrphan` in bake for a child spawned but not yet in `RUNNING` when `kill_running`
+    takes the list.
+  - `KillOnlyLiveGroups`: `kill_running` kills after releasing `RUNNING`'s lock, so the
+    call may unlist, kill and reap its own group in between.
+
+## Results
+
+`./check.sh` runs every config and compares the outcome with the expectation below; it
+exits non-zero if any differs. Distinct states are from one run (2 workers, about 6 minutes in
+all, on a shared 4-core machine); for a violated config TLC stops at the first violation, so its
+count varies a little between runs.
+
+| Config | Environment | Checks | Result | Distinct states |
+| --- | --- | --- | --- | --- |
+| `Runner.cfg` | 3 calls, 2 flights, a symlink and its file, stable; Cairn stays up | all invariants, deadlock | **holds** | 1,353,608 |
+| `Serve.cfg` | as above, plus serve's Ctrl-C (kill_running, runtime shutdown) | all invariants but `KillOnlyLiveGroups`, deadlock | **holds** | 8,551,712 |
+| `Live.cfg` | 2 calls, serve's shutdown, waiters without a timeout | `WaiterRuns`, `EveryCallEnds` | **holds** | 474,152 |
+| `Update.cfg` | the symlink may be retargeted | `OneCallPerBinary` | violated: **bug #259**, reproduced | 76,990 |
+| `Vanish.cfg` | a file may vanish and come back | `OneCallPerBinary` | violated: same cause as #259, not reproduced (below) | 40,969 |
+| `Escape.cfg` | a helper may call `setsid()` | `NoOrphan` | violated: **bug #261**, reproduced | 21,519 |
+| `Bake.cfg` | bake's Ctrl-C/SIGTERM | `ScratchRemoved` | violated: **bug #260**, reproduced | 1,968 |
+| `BakeRace.cfg` | bake's Ctrl-C/SIGTERM | `NoOrphan` | violated: real but not reproduced (below) | 3,288 |
+| `Crash.cfg` | Cairn killed outright | `NoOrphan` | violated: out of scope on Unix (below) | 126 |
+| `KillReuse.cfg` | serve's Ctrl-C/SIGTERM | `KillOnlyLiveGroups` | violated: real but harmless in practice (below) | 27,752 |
+
+Each hazard config checks only the property it is about, so TLC prints that property's
+shortest trace. Together they also show the base results are not vacuous: the same model
+finds a violation as soon as the environment allows one.
+
+### Confirmed bugs (reproduced with a failing Rust test, gated on `CAIRN_FV_BUGS=1` until fixed)
+
+- **#259, `call_lock` across an update.** Call 1 locates `claude` (a symlink to version
+  1), takes the lock keyed on version 1 and runs. An update points the symlink at version
+  2. Call 2 locates the same `claude`, canonicalizes it to version 2, takes a different
+  lock and runs beside call 1. Test:
+  `crates/cairn-agent/tests/fv_FV3_runner.rs::one_call_per_binary_across_an_update_of_its_symlink`.
+- **#260, bake leaves the scratch directory.** Bake's call creates its scratch directory
+  and runs; SIGTERM runs `kill_running` and then `std::process::exit`, which runs no
+  destructor, so the directory stays. Test:
+  `crates/cairn-cli/tests/fv_FV3_bake_scratch.rs::sigterm_in_bake_removes_the_scratch_directory_of_the_call_in_flight`.
+- **#261, a helper that leaves the group.** The agent starts a helper that calls
+  `setsid()`, then exits; `run` kills the group, which no longer holds the helper. Test:
+  `crates/cairn-agent/tests/fv_FV3_runner.rs::a_helper_that_leaves_the_group_outlives_the_call`.
+
+### Violations not filed as bugs, and why
+
+- **`Vanish.cfg`.** The fallback key differs from the canonical one only when
+  `canonicalize` fails, which in practice means the file is missing. Then `locate` has
+  already refused the call (`NotInstalled`) or the spawn fails (`NotFound`). Two calls run
+  at once only if the file vanishes between `locate` and `call_lock` and is back before
+  the spawn: two races of microseconds in a row. Not reproducible by a test; the fix for
+  #259 (a key that does not resolve the final symlink) removes it too.
+- **`BakeRace.cfg`.** Trace: a call spawns its child; before `GroupGuard::new` lists it,
+  SIGTERM's handler runs `kill_running` (the list is empty) and `exit`. The child runs
+  on. The window is a few instructions between `cmd.spawn()` returning and the push into
+  `RUNNING`, with no await, on another thread. A test cannot aim a signal into it without
+  a hook in the code, so it is not reproduced. The fix for #260 (bake shutting down like
+  serve, so the call's future is dropped) closes it as well: the guard then kills the
+  group whatever `kill_running` saw.
+- **`KillReuse.cfg`.** Trace: `kill_running` takes `RUNNING`; before it kills a pgid, that
+  call unlists itself, kills its own group, and its leader is reaped; then
+  `kill_running` sends `SIGKILL` to that pgid. That number names a group again only if
+  the kernel hands out the same pid in that window, which on Linux needs the pid counter
+  to wrap (`pid_max` is 32,768 to 4,194,304) within microseconds. Not
+  reproducible; harmless in practice. Killing while still holding `RUNNING`'s lock would
+  close it, because a call unlists itself (under that lock) before it reaps.
+- **`Crash.cfg`.** When Cairn is killed outright, no Cairn code runs, and on Unix nothing
+  kills a process group whose parent died. The runner's docs promise the kill on exit,
+  timeout and drop, not on Cairn's own death. On Linux, `PR_SET_PDEATHSIG` would end the
+  leader (not its helpers). On Windows the job object does this already (below).
+
+## "One call per binary" when `canonicalize` fails
+
+`call_lock` keys on `program.canonicalize()`, falling back to the path as given. While the
+binary exists and stays put, every spelling of it (a symlink, `bin/../bin/claude`, the
+file itself) canonicalizes to one key, so they share one lock (`Runner.cfg`, and the
+control test `a_symlink_and_its_target_share_one_lock`). `canonicalize` fails mainly when
+the file is missing, and then the call fails anyway, so the fallback almost never lets two
+calls run at once (`Vanish.cfg` above). The real weakness is the other way round: the
+canonical path is not stable over time. An update that points the `claude` symlink at a
+new version gives calls before and after it two different locks (#259). It matters little
+(at most one extra concurrent call, around an update), but it breaks ARCHITECTURE.md's
+"one call at a time per provider".
+
+## Windows (not modelled)
+
+Windows is a preview target; FV3 models Unix. What differs (`job.rs`, `runner.rs:327`,
+`:335-336`, `:506-536`):
+
+- The child starts suspended, is put in its own job object, then resumed, so every process
+  it starts is in the job. There is no breakaway flag: **#261 cannot happen**.
+- The job has `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and Cairn holds its only handle. When
+  Cairn exits or crashes the handle closes and the job dies: `Crash.cfg` and
+  `BakeRace.cfg` do not apply to the processes. The scratch directory of #260 is still
+  left behind.
+- `GroupGuard` holds a job id (a counter), not a pid, and `kill_group` looks the job up in
+  `JOBS`. `KillReuse.cfg` cannot happen; `run` can reap the child before dropping the guard.
+- `contain` runs between the spawn and `GroupGuard::new`; if it fails, the suspended child
+  is dropped and `kill_on_drop` ends it before it ran.
+- `TerminateJobObject` does not wait for the processes to exit, and Windows refuses to
+  delete a directory that is some process's working directory. A `Scratch` dropped right
+  after the kill can therefore fail to be removed (`TempDir` ignores the error). Worth a
+  Windows test once Windows is more than a preview.
+- `kill_on_drop` and `call_lock` work the same way.
+
+## Running it
+
+```bash
+TLA2TOOLS=/path/to/tla2tools.jar ./check.sh          # every config, about 6 minutes (Serve is most of it)
+TLA2TOOLS=/path/to/tla2tools.jar ./check.sh Update   # one config
+```
+
+Needs Java 11 or later and `tla2tools.jar` (MIT). `TLC_WORKERS` sets the number of TLC
+workers (default 2). The reproducing tests:
+
+```bash
+CAIRN_FV_BUGS=1 cargo test -p cairn-agent --test fv_FV3_runner
+CAIRN_FV_BUGS=1 cargo test -p cairn-cli --test fv_FV3_bake_scratch
+```
+
+When a mapped Rust item changes, update the table and the spec in the same pull request.
+When one of the bugs is fixed, update the model (`LockKey`, `Exit`, or the escape note),
+flip its config's expectation in `check.sh` to `pass`, and drop the test's `#[ignore]`.
