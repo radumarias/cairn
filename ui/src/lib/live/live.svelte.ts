@@ -35,16 +35,14 @@ function parse(e: MessageEvent<string>): Record<string, unknown> {
 export function connect(open: (url: string) => Source = (u) => new EventSource(u)): () => void {
   const src = open("api/events");
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // The server ends the stream when a client lags, and the browser reconnects: events may
-  // have been missed, so load the open view again on every open after the first.
-  let opened = false;
+  // Events sent while no stream was subscribed are never delivered, so load the open view
+  // again on every open: after a reconnect (the server ends the stream when a client lags),
+  // and on the first open too, since the view's first requests can be answered before an
+  // update that finishes before the stream subscribes.
   src.addEventListener("open", () => {
-    if (opened) {
-      clearTimeout(timer);
-      live.status = "idle";
-      live.version += 1;
-    }
-    opened = true;
+    clearTimeout(timer);
+    live.status = "idle";
+    live.version += 1;
   });
   src.addEventListener("update_started", () => {
     clearTimeout(timer);

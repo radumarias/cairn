@@ -1,6 +1,6 @@
 //! Counterexamples of the TLA+ model in `verification/tla/watch/`, replayed
 //! against the real code: the watch loop, the router and a fake graphify.
-//! Each test fails today and is ignored with the number of its bug issue.
+//! A test of an open bug fails today, so it is gated on `CAIRN_FV_BUGS=1`.
 #![cfg(unix)]
 
 mod common;
@@ -15,8 +15,6 @@ use cairn_core::api::Event;
 use cairn_graph::engine::{Engine, Version};
 use cairn_server::watch::{WatchConfig, spawn_with};
 use common::{PORT, TOKEN, fixture, get, graph_json};
-use http_body_util::BodyExt;
-use serde_json::Value;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -120,23 +118,16 @@ async fn a_failed_refresh_runs_again_without_another_change() {
     assert_eq!(served_span(&fx.router).await, 9);
 }
 
-/// Model property `TabsFresh` (README, bug 2). Trace: a tab opens; its
-/// first load reads the snapshot; a refresh swaps the snapshot and sends
-/// GraphUpdated; only then does the tab's event stream connect. The stream
-/// carries nothing about the update it missed, and `connect` in
-/// `ui/src/lib/live/live.svelte.ts` reloads on every open but the first, so
-/// the tab shows the old graph until some later update.
+/// Model property `TabsFresh` (README, bug 2, fixed: #258). Trace: a tab
+/// opens; its first load reads the snapshot; a refresh swaps the snapshot and
+/// sends GraphUpdated; only then does the tab's event stream connect. The
+/// stream carries nothing about the update it missed, so `connect` in
+/// `ui/src/lib/live/live.svelte.ts` reloads on every open, the first included.
 ///
 /// The server half is the real router; the tab's rule is transcribed from
-/// live.svelte.ts (lines 38 to 48 and 54 to 58 at ca073a8).
+/// live.svelte.ts.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tab_whose_stream_opens_after_an_update_shows_the_latest_graph() {
-    // Reproduces open bug #258, so it fails until the fix lands. CI runs ignored
-    // tests, so it is gated on CAIRN_FV_BUGS=1 instead of `#[ignore]`.
-    if std::env::var_os("CAIRN_FV_BUGS").is_none() {
-        eprintln!("skipped: reproduces open bug #258; set CAIRN_FV_BUGS=1 to run it");
-        return;
-    }
     let fx = fixture(vec![]);
     let bin = TempDir::new().unwrap();
     write_next_graph(bin.path());
@@ -145,7 +136,7 @@ async fn a_tab_whose_stream_opens_after_an_update_shows_the_latest_graph() {
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     // The tab's first load (the open view's requests).
-    let mut tab_view = served_span(&fx.router).await;
+    let tab_view = served_span(&fx.router).await;
     assert_eq!(tab_view, 6);
 
     // A refresh completes before the tab's EventSource reaches the server.
@@ -161,35 +152,12 @@ async fn a_tab_whose_stream_opens_after_an_update_shows_the_latest_graph() {
         .unwrap();
     let res = fx.router.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), 200);
-    // `open` fires. live.svelte.ts: the first open does not reload.
-    let first_open = true;
-    let mut reload = !first_open;
-    // Whatever the stream sends in the next second (keep-alive is every 15 s).
-    let mut body = res.into_body();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
-    while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(deadline, body.frame()).await {
-        if let Some(data) = frame.data_ref() {
-            let text = String::from_utf8_lossy(data);
-            reload |= text.contains("event: graph_updated") && changed_any(&text);
-        }
-    }
-    if reload {
-        tab_view = served_span(&fx.router).await;
-    }
+    // `open` fires. live.svelte.ts: every open reloads, the first included.
+    let tab_view = served_span(&fx.router).await;
     assert_eq!(
-        tab_view,
-        served_span(&fx.router).await,
+        tab_view, 9,
         "the tab shows the graph from before the update it missed"
     );
-}
-
-/// Whether a `graph_updated` frame lists any changed node.
-fn changed_any(frame: &str) -> bool {
-    frame
-        .lines()
-        .filter_map(|l| l.strip_prefix("data: "))
-        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
-        .any(|v| v["changed"].as_array().is_some_and(|c| !c.is_empty()))
 }
 
 /// Writes `script` as an executable named `name` in `dir`.

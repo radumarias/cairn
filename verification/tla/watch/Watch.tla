@@ -25,10 +25,9 @@ CONSTANTS
     MaxFail,      \* how many failures (graphify, preflight, merge, load, panic)
     Cap,          \* capacity of the broadcast channel (64 in the code)
     Tabs,         \* browser tabs
-    FixRetry,     \* proposed fix for bug 1: re-run after a failure
-    FixFirstOpen  \* proposed fix for bug 2: the tab reloads on its first open
+    FixRetry      \* proposed fix for bug 1: re-run after a failure
 
-ASSUME /\ System \in BOOLEAN /\ FixRetry \in BOOLEAN /\ FixFirstOpen \in BOOLEAN
+ASSUME /\ System \in BOOLEAN /\ FixRetry \in BOOLEAN
        /\ Members # {} /\ (~System => Cardinality(Members) = 1)
        /\ Cap >= 1 /\ MaxEdits >= 0 /\ MaxNoise >= 0 /\ MaxFail >= 0
 
@@ -68,7 +67,6 @@ VARIABLES
     tpc,        \* [Tabs -> {"closed", "open"}]
     tview,      \* [Tabs -> [Members -> Int]]  the snapshot the tab shows
     tloaded,    \* [Tabs -> BOOLEAN]
-    topened,    \* [Tabs -> BOOLEAN]  `opened` in live.svelte.ts
     treload,    \* [Tabs -> BOOLEAN]  live.version bumped, views not refetched
     \* Warm
     wpc,        \* "build" | "wait"
@@ -84,7 +82,7 @@ loop  == <<lpc, touched, retry, attempted>>
 task  == <<bpc, todo, failed, result, stale, changedOut>>
 store == <<disk, staged, snap, running>>
 bc    == <<q, lag, sub>>
-tab   == <<tpc, tview, tloaded, topened, treload>>
+tab   == <<tpc, tview, tloaded, treload>>
 warmv == <<wpc, wview>>
 ghost == <<handed, inUpdate, builds>>
 vars  == <<env, loop, task, store, bc, tab, warmv, ghost>>
@@ -128,7 +126,6 @@ Init ==
     /\ tpc = [t \in Tabs |-> "closed"]
     /\ tview = [t \in Tabs |-> [m \in Members |-> NoView]]
     /\ tloaded = [t \in Tabs |-> FALSE]
-    /\ topened = [t \in Tabs |-> FALSE]
     /\ treload = [t \in Tabs |-> FALSE]
     /\ wpc = "build" /\ wview = [m \in Members |-> NoView]
     /\ handed = {} /\ inUpdate = FALSE /\ builds = {Zero}
@@ -333,7 +330,7 @@ TabUnchanged == UNCHANGED <<env, loop, task, store, warmv, ghost>>
 OpenPage(t) ==
     /\ tpc[t] = "closed"
     /\ tpc' = [tpc EXCEPT ![t] = "open"]
-    /\ UNCHANGED <<tview, tloaded, topened, treload, bc>>
+    /\ UNCHANGED <<tview, tloaded, treload, bc>>
     /\ TabUnchanged
 
 \* The first load of the open view (GET /api/hierarchy and the rest).
@@ -341,18 +338,17 @@ Load(t) ==
     /\ tpc[t] = "open" /\ ~tloaded[t]
     /\ tview' = [tview EXCEPT ![t] = snap]
     /\ tloaded' = [tloaded EXCEPT ![t] = TRUE]
-    /\ UNCHANGED <<tpc, topened, treload, bc>>
+    /\ UNCHANGED <<tpc, treload, bc>>
     /\ TabUnchanged
 
 \* GET /api/events: subscribe; the browser fires `open`. live.svelte.ts
-\* reloads on every open after the first.
+\* reloads on every open, the first included (#258).
 Connect(t) ==
     /\ tpc[t] = "open" /\ ~sub[t]
     /\ sub' = [sub EXCEPT ![t] = TRUE]
     /\ q'   = [q EXCEPT ![t] = <<>>]
     /\ lag' = [lag EXCEPT ![t] = FALSE]
-    /\ treload' = [treload EXCEPT ![t] = @ \/ topened[t] \/ FixFirstOpen]
-    /\ topened' = [topened EXCEPT ![t] = TRUE]
+    /\ treload' = [treload EXCEPT ![t] = TRUE]
     /\ UNCHANGED <<tpc, tview, tloaded>>
     /\ TabUnchanged
 
@@ -369,7 +365,7 @@ TabRecv(t) ==
               /\ treload' = [treload EXCEPT ![t] =
                                @ \/ (Head(q[t]).t = "updated" /\ Head(q[t]).c)]
               /\ UNCHANGED <<sub, lag>>
-    /\ UNCHANGED <<tpc, tview, tloaded, topened>>
+    /\ UNCHANGED <<tpc, tview, tloaded>>
     /\ TabUnchanged
 
 \* live.version changed: the views fetch again from the current snapshot.
@@ -377,7 +373,7 @@ Fetch(t) ==
     /\ treload[t] /\ tloaded[t]
     /\ tview' = [tview EXCEPT ![t] = snap]
     /\ treload' = [treload EXCEPT ![t] = FALSE]
-    /\ UNCHANGED <<tpc, tloaded, topened, bc>>
+    /\ UNCHANGED <<tpc, tloaded, bc>>
     /\ TabUnchanged
 
 -----------------------------------------------------------------------------

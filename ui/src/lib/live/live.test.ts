@@ -65,12 +65,24 @@ it("shows the error on update_failed and keeps the version", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("boom");
 });
 
-it("loads again when the stream reopens, not on the first open", () => {
+it("loads again on the first open: an update finished before the stream subscribed", () => {
+  let served = "S1";
+  const { mock } = start();
+  // The view's first request is answered, then a refresh swaps the graph. Nothing is
+  // subscribed yet, so no graph_updated reaches this tab.
+  let shown = served;
+  const loadedAt = live.version;
+  served = "S2";
+  mock.emit("open", {});
+  if (live.version !== loadedAt) shown = served;
+  expect(shown).toBe("S2");
+});
+
+it("loads again when the stream reopens", () => {
   const { mock } = start();
   mock.emit("open", {});
-  expect(live.version).toBe(0);
   mock.emit("update_started", { files: [] });
   mock.emit("open", {});
-  expect(live.version).toBe(1);
+  expect(live.version).toBe(2);
   expect(live.status).toBe("idle");
 });

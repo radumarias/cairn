@@ -53,7 +53,7 @@ tlc() {
 }
 
 holds="Watch.cfg WatchLive.cfg WatchSingle.cfg WatchFixed.cfg"
-bugs="WatchBug256.cfg WatchBug258.cfg"
+bugs="WatchBug256.cfg"
 
 status=0
 case "${1:-}" in
