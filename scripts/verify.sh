@@ -139,7 +139,7 @@ bugs() {
   command -v cargo >/dev/null || { skip bugs "cargo not found"; return; }
   echo "==> bugs"
   local file crate stem names name out ran=0 bad=0
-  if grep -rl CAIRN_FV_BUGS crates/*/src; then
+  if grep -rl 'var_os("CAIRN_FV_BUGS")' crates/*/src; then
     echo "error: a gated test under src/ is not run by this script" >&2
     bad=1
   fi
@@ -173,7 +173,7 @@ bugs() {
         bad=1
       fi
     done
-  done < <(grep -l CAIRN_FV_BUGS crates/*/tests/*.rs 2>/dev/null)
+  done < <(grep -l 'var_os("CAIRN_FV_BUGS")' crates/*/tests/*.rs 2>/dev/null)
   echo "bugs: $ran gated test(s) run"
   [[ $bad -eq 0 ]] || failed+=(bugs)
 }
