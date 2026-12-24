@@ -76,10 +76,12 @@ export interface paths {
         };
         /**
          * Source slice
-         * @description Lines of one source file. Only files named in the graph or in graphify's
-         *     manifest are served, and only when the path, once normalised and with
-         *     symbolic links resolved, lies inside the repository; any other path
-         *     gets `404`, whatever the graph says. In a system the first segment of
+         * @description Lines of one source file. Only files named in the graph, in graphify's
+         *     manifest or in `getAtlas` are served, and only when the path, once
+         *     normalised and with symbolic links resolved, lies inside the
+         *     repository; any other path gets `404`, whatever the graph says. A file
+         *     that only `getAtlas` names is served only while it is a regular file
+         *     and not a symbolic link. In a system the first segment of
          *     the path names the repository and the rest must lie inside that
          *     repository: a first segment that names none, and a path that reaches
          *     from one repository into another, get `404` too. A file with no text
@@ -262,6 +264,98 @@ export interface paths {
          *     Cairn does not read an export back.
          */
         post: operations["exportGraph"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/atlas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The whole codebase in one answer
+         * @description Every file, symbol and link, in the layers and groups the map draws. It
+         *     is built once for each graph; open views load it again after
+         *     `graph_updated`.
+         */
+        get: operations["getAtlas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ideas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ideas of the language in one file
+         * @description Where a file uses an idea of its language that a newcomer may not know.
+         *     The explanations are part of Cairn; no agent is involved.
+         */
+        get: operations["getIdeas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The lessons
+         * @description Chapters, flows and the drawings behind them. With no trail file in
+         *     `.cairn/trail/` they are made from the graph alone. With one, its
+         *     chapters come first and those from the graph stand beside them. This
+         *     operation never starts an agent. Trail files are read again when they
+         *     change, so the next request shows an edit.
+         */
+        get: operations["getTrail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trail/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The reader's place in the trail
+         * @description What was read, answered and written so far. Empty at the beginning.
+         */
+        get: operations["getTrailProgress"];
+        put?: never;
+        /**
+         * Keep the reader's place in the trail
+         * @description Replaces what is kept with the body. The page sends the whole of it a
+         *     moment after each change.
+         */
+        post: operations["saveTrailProgress"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2399,6 +2493,2199 @@ export interface components {
             /** @description The id of a provider listed by `listAgents`. `null` goes back to the first ready provider. */
             id: string | null;
         };
+        /**
+         * @description A horizontal band of the map: a part of the codebase that others stand on
+         *     or that stands on others.
+         * @example {
+         *       "id": "serving",
+         *       "title": "Server and router",
+         *       "summary": "Takes requests and picks what answers them.",
+         *       "row": 0,
+         *       "area": "area:serving"
+         *     }
+         */
+        AtlasLayer: {
+            /** @description A short name for the layer, unique in the atlas. */
+            id: string;
+            /** @description The layer's name, for the reader. */
+            title: string;
+            /** @description One sentence that says what is in it. */
+            summary: string;
+            /**
+             * @description How far down the layer stands, from 0. A layer that uses another
+             *     stands above it, and two layers can share a row.
+             */
+            row: number;
+            /**
+             * @description The area the layer was made from. `null` when a trail file names the
+             *     layers, and for the layer of files that belong to no area.
+             */
+            area: components["schemas"]["AreaId"] | null;
+        };
+        /**
+         * @description Files of one layer that lie together: a box inside the layer's band.
+         * @example {
+         *       "layer": 0,
+         *       "title": "src",
+         *       "path": "src"
+         *     }
+         */
+        AtlasGroup: {
+            /** @description The position in `layers` of the layer the group belongs to. */
+            layer: number;
+            /**
+             * @description The group's name: what is left of its path below what the whole layer
+             *     shares.
+             */
+            title: string;
+            /**
+             * @description What the names of its files start with. In a system that includes the
+             *     repository's name. Empty for the top of a single repository.
+             */
+            path: string;
+        };
+        /**
+         * @description One named thing in a file: a node of the graph with what the map and the
+         *     lessons show of it.
+         * @example {
+         *       "id": "router_router_route",
+         *       "name": "route",
+         *       "kind": "method",
+         *       "span": {
+         *         "start": 13,
+         *         "end": 21
+         *       },
+         *       "complexity": "moderate",
+         *       "summary": "Picks the store call that answers a request.",
+         *       "signature": "pub fn route(&self, request: &Request) -> Response",
+         *       "owner": "Router"
+         *     }
+         */
+        AtlasSymbol: {
+            /** @description The node. */
+            id: components["schemas"]["NodeId"];
+            /** @description The bare name, without the dot or the brackets graphify's label carries. */
+            name: string;
+            /** @description What it is. Never `file` or `external`. */
+            kind: components["schemas"]["NodeKind"];
+            /** @description The lines it covers. */
+            span: components["schemas"]["Span"];
+            /**
+             * @description How much there is to hold in mind to read it. `null` when it was not
+             *     graded.
+             */
+            complexity: components["schemas"]["Complexity"] | null;
+            /** @description The first sentence of its doc comment. `null` when it has none. */
+            summary: string | null;
+            /**
+             * @description The declaration without its body, on one line. `null` when enrichment
+             *     found none.
+             */
+            signature: string | null;
+            /**
+             * @description The name of the type it belongs to, for a method or an enum variant.
+             *     `null` for everything else.
+             */
+            owner: string | null;
+        };
+        /**
+         * @description One file of the codebase.
+         * @example {
+         *       "path": "src/router.rs",
+         *       "category": "code",
+         *       "layer": 0,
+         *       "group": 0,
+         *       "lines": 22,
+         *       "complexity": "moderate",
+         *       "summary": "Decides which part of the program answers a request.",
+         *       "node": "router",
+         *       "in_graph": true,
+         *       "changed_days": 3,
+         *       "symbols": [
+         *         {
+         *           "id": "router_router_route",
+         *           "name": "route",
+         *           "kind": "method",
+         *           "span": {
+         *             "start": 13,
+         *             "end": 21
+         *           },
+         *           "complexity": "moderate",
+         *           "summary": "Picks the store call that answers a request.",
+         *           "signature": "pub fn route(&self, request: &Request) -> Response",
+         *           "owner": "Router"
+         *         }
+         *       ]
+         *     }
+         */
+        AtlasFile: {
+            /** @description The file, named as `file` of a node names it. */
+            path: string;
+            /** @description What the file is for. */
+            category: components["schemas"]["NodeCategory"];
+            /** @description The position in `layers` of its layer. */
+            layer: number;
+            /** @description The position in `groups` of its group. */
+            group: number;
+            /** @description How many lines it has. */
+            lines: number;
+            /** @description The grade of the file as a whole. `null` when it was not graded. */
+            complexity: components["schemas"]["Complexity"] | null;
+            /**
+             * @description One sentence that says what the file is, from its opening comment.
+             *     `null` when it has none.
+             */
+            summary: string | null;
+            /**
+             * @description The graph's node for the file. `null` for a file that is not in the
+             *     graph, such as a Markdown page, and for one the graph has only symbols
+             *     of.
+             */
+            node: components["schemas"]["NodeId"] | null;
+            /**
+             * @description Whether the graph names the file. `getSource` serves every file listed
+             *     here.
+             */
+            in_graph: boolean;
+            /**
+             * @description How many days before the newest commit the file last changed. In a
+             *     system, the newest commit of the file's own repository. `null` when
+             *     git does not know the file.
+             */
+            changed_days: number | null;
+            /** @description The named things in it, in the order of their lines. */
+            symbols: components["schemas"]["AtlasSymbol"][];
+        };
+        /**
+         * @description Every edge of the graph between two different things, containment left
+         *     out, as columns: entry `i` of each of the six lists of numbers is about
+         *     link `i`.
+         *
+         *     An end is a number. From 0 up it is a symbol, counted through the symbols
+         *     of `files` in order; below 0 it is a whole file, `-1 - n` for file `n`.
+         * @example {
+         *       "relations": [
+         *         "calls",
+         *         "imports_from"
+         *       ],
+         *       "confidences": [
+         *         "EXTRACTED",
+         *         "INFERRED"
+         *       ],
+         *       "source": [
+         *         0,
+         *         -2
+         *       ],
+         *       "target": [
+         *         1,
+         *         -3
+         *       ],
+         *       "relation": [
+         *         0,
+         *         1
+         *       ],
+         *       "confidence": [
+         *         1,
+         *         0
+         *       ],
+         *       "score": [
+         *         80,
+         *         100
+         *       ],
+         *       "line": [
+         *         15,
+         *         2
+         *       ]
+         *     }
+         */
+        AtlasLinks: {
+            /** @description The relations that occur, each once. */
+            relations: components["schemas"]["Relation"][];
+            /** @description The confidences that occur, each once. */
+            confidences: components["schemas"]["Confidence"][];
+            /** @description The end each link leaves. */
+            source: number[];
+            /** @description The end each link reaches. */
+            target: number[];
+            /** @description The position in `relations` of each link's relation. */
+            relation: number[];
+            /** @description The position in `confidences` of each link's confidence. */
+            confidence: number[];
+            /**
+             * @description graphify's confidence score of each link in hundredths, from 0 to 100.
+             *     100 when it gave none.
+             */
+            score: number[];
+            /**
+             * @description The line in the source's file where each link appears. 0 when graphify
+             *     gave none.
+             */
+            line: number[];
+        };
+        /**
+         * @description `getAtlas`: the whole codebase in one answer, small enough to send at
+         *     once. The map, its filters, the chain between two files, what a change
+         *     reaches and the surroundings of a symbol are worked out from it with no
+         *     further request.
+         * @example {
+         *       "name": "pebble",
+         *       "commit": "3f9c2ab",
+         *       "layers": [
+         *         {
+         *           "id": "serving",
+         *           "title": "Server and router",
+         *           "summary": "Takes requests and picks what answers them.",
+         *           "row": 0,
+         *           "area": "area:serving"
+         *         }
+         *       ],
+         *       "groups": [
+         *         {
+         *           "layer": 0,
+         *           "title": "src",
+         *           "path": "src"
+         *         }
+         *       ],
+         *       "files": [
+         *         {
+         *           "path": "src/router.rs",
+         *           "category": "code",
+         *           "layer": 0,
+         *           "group": 0,
+         *           "lines": 22,
+         *           "complexity": "moderate",
+         *           "summary": "Decides which part of the program answers a request.",
+         *           "node": "router",
+         *           "in_graph": true,
+         *           "changed_days": 3,
+         *           "symbols": [
+         *             {
+         *               "id": "router_router_route",
+         *               "name": "route",
+         *               "kind": "method",
+         *               "span": {
+         *                 "start": 13,
+         *                 "end": 21
+         *               },
+         *               "complexity": "moderate",
+         *               "summary": "Picks the store call that answers a request.",
+         *               "signature": "pub fn route(&self, request: &Request) -> Response",
+         *               "owner": "Router"
+         *             }
+         *           ]
+         *         }
+         *       ],
+         *       "links": {
+         *         "relations": [],
+         *         "confidences": [],
+         *         "source": [],
+         *         "target": [],
+         *         "relation": [],
+         *         "confidence": [],
+         *         "score": [],
+         *         "line": []
+         *       },
+         *       "entry_points": [
+         *         0
+         *       ]
+         *     }
+         */
+        Atlas: {
+            /** @description The repository's name. In a system, the system's name. */
+            name: string;
+            /**
+             * @description The commit the files on disk are based on, as git shortens it. `null`
+             *     outside a git work tree and in a system.
+             */
+            commit: string | null;
+            /** @description The layers, in display order. */
+            layers: components["schemas"]["AtlasLayer"][];
+            /** @description The groups, layer by layer. */
+            groups: components["schemas"]["AtlasGroup"][];
+            /**
+             * @description The files, sorted by path: those the graph names, and beside them the
+             *     text files that git tracks and that have a category. Only regular
+             *     files of the repository are listed, never a symbolic link, and none
+             *     whose name says that it holds a secret. `getSource` serves these
+             *     files.
+             */
+            files: components["schemas"]["AtlasFile"][];
+            /** @description How the symbols and files use each other. */
+            links: components["schemas"]["AtlasLinks"];
+            /**
+             * @description The symbols where execution starts, as positions among the symbols of
+             *     `files`.
+             */
+            entry_points: number[];
+        };
+        /**
+         * @description A place where the source uses an idea of its language that a newcomer may
+         *     not know, with a short explanation of it.
+         * @example {
+         *       "line": 14,
+         *       "title": "Pattern matching",
+         *       "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits."
+         *     }
+         */
+        IdeaMark: {
+            /** @description The line, from 1. */
+            line: number;
+            /** @description The idea's name, for example `The ? operator`. */
+            title: string;
+            /** @description What it means, in a few sentences. Plain text with `code` in backticks. */
+            text: string;
+        };
+        /**
+         * @description `getIdeas`: the ideas of the language in one file.
+         * @example {
+         *       "file": "src/router.rs",
+         *       "language": "Rust",
+         *       "marks": [
+         *         {
+         *           "line": 14,
+         *           "title": "Pattern matching",
+         *           "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits."
+         *         }
+         *       ]
+         *     }
+         */
+        LanguageIdeas: {
+            /** @description The file that was asked for. */
+            file: string;
+            /**
+             * @description The name of the file's language, for example `Rust`. `null` when Cairn
+             *     does not read it.
+             */
+            language: string | null;
+            /**
+             * @description The places, in the order of their lines, at most one for a line. Empty
+             *     for a language Cairn has no explanations for.
+             */
+            marks: components["schemas"]["IdeaMark"][];
+        };
+        /**
+         * @description A place in the code that a lesson rests on. The server has checked it: the
+         *     file is one of `Atlas.files`, it has the lines, and the graph has the
+         *     node.
+         * @example {
+         *       "file": "src/router.rs",
+         *       "span": {
+         *         "start": 15,
+         *         "end": 15
+         *       },
+         *       "node": null,
+         *       "note": "`route` calls `get`",
+         *       "confidence": "INFERRED",
+         *       "score": 0.8
+         *     }
+         */
+        Anchor: {
+            /** @description The file, one of `Atlas.files`. */
+            file: string;
+            /** @description The lines meant. `null` for the file as a whole. */
+            span: components["schemas"]["Span"] | null;
+            /** @description The symbol meant. `null` for a file or for single lines. */
+            node: components["schemas"]["NodeId"] | null;
+            /**
+             * @description What to see there, in a few words. `null` when the text around it says
+             *     enough.
+             */
+            note: string | null;
+            /**
+             * @description For a place that stands for a link, such as a call: how graphify came
+             *     by the link. `null` for any other place.
+             */
+            confidence: components["schemas"]["Confidence"] | null;
+            /**
+             * @description For such a place, the link's confidence score from 0 to 1. `null` when
+             *     there is none.
+             */
+            score: number | null;
+        };
+        /**
+         * @description Who made a chapter. `graph`: Cairn, from the graph alone. It says what is
+         *     where and who uses what, and gives no reasons. `written`: a person or the
+         *     developer's own agent, in a trail file of the repository.
+         * @example graph
+         * @enum {string}
+         */
+        TrailAuthor: "graph" | "written";
+        /**
+         * @description What the stage of a chapter draws. `picture`: the big picture,
+         *     `Trail.picture`. `flow`: the chapter's flow, one step for each stop.
+         *     `stack`: the parts and which one leans on which, `Trail.stack`. `near`:
+         *     the surroundings of the stop's symbol or file. `map`: the map of all
+         *     files. `code`: the code the stop is about. `own`: each stop brings a
+         *     drawing of its own.
+         * @example picture
+         * @enum {string}
+         */
+        StageKind: "picture" | "flow" | "stack" | "near" | "map" | "code" | "own";
+        /**
+         * @description The three ways to look at a stop. `diagram`: the drawing. `map`: the map
+         *     of all files. `code`: the code.
+         * @example diagram
+         * @enum {string}
+         */
+        StageView: "diagram" | "map" | "code";
+        /**
+         * @description How a question is answered. `choose`: by choosing among `options`: the
+         *     ones at the positions in `answers`, no more and no fewer. `order`: by
+         *     putting `options` in order. The list holds them in the right order; the
+         *     client shows them in another. `line`: by clicking a line inside `at`: any
+         *     of `lines`. `file`: by clicking a file on the map: any of `files`. `part`:
+         *     by clicking a part of the stack: any of `parts`. Only in a chapter that
+         *     draws the stack, at a stop with no drawing of its own.
+         * @example choose
+         * @enum {string}
+         */
+        QuestionKind: "choose" | "order" | "line" | "file" | "part";
+        /**
+         * @description A question at the end of a stop. It carries its answer, so the page can
+         *     grade it at once; a lesson is not an exam. A list that the kind does not
+         *     use is empty.
+         * @example {
+         *       "kind": "line",
+         *       "text": "Click the line where `route` calls `get`.",
+         *       "hint": "Look for `get` followed by a bracket.",
+         *       "why": "The call is on line 15 of `router.rs`.",
+         *       "proof": [
+         *         {
+         *           "file": "src/router.rs",
+         *           "span": {
+         *             "start": 15,
+         *             "end": 15
+         *           },
+         *           "node": null,
+         *           "note": "`route` calls `get`",
+         *           "confidence": "INFERRED",
+         *           "score": 0.8
+         *         }
+         *       ],
+         *       "options": [],
+         *       "answers": [],
+         *       "at": {
+         *         "file": "src/router.rs",
+         *         "span": {
+         *           "start": 13,
+         *           "end": 21
+         *         },
+         *         "node": "router_router_route",
+         *         "note": null,
+         *         "confidence": null,
+         *         "score": null
+         *       },
+         *       "lines": [
+         *         15
+         *       ],
+         *       "files": [],
+         *       "parts": []
+         *     }
+         */
+        StopQuestion: {
+            /** @description How it is answered. */
+            kind: components["schemas"]["QuestionKind"];
+            /** @description The question. */
+            text: string;
+            /** @description What to say after a first miss. `null` when there is no hint. */
+            hint: string | null;
+            /** @description Why the answer is right. */
+            why: string;
+            /** @description The places in the code that prove it. */
+            proof: components["schemas"]["Anchor"][];
+            /** @description The options of `choose` and `order`. */
+            options: string[];
+            /**
+             * @description For `choose`, the positions in `options` that are right. Never all of
+             *     them.
+             */
+            answers: number[];
+            /** @description For `line`, the code to look in. `null` for every other kind. */
+            at: components["schemas"]["Anchor"] | null;
+            /** @description For `line`, the lines that are right. */
+            lines: number[];
+            /** @description For `file`, the files that are right. */
+            files: string[];
+            /** @description For `part`, the ids of the parts of `Trail.stack` that are right. */
+            parts: string[];
+        };
+        /**
+         * @description A question a reader may have at a stop, with its answer. It needs no agent.
+         * @example {
+         *       "question": "Can a request skip the router?",
+         *       "answer": "No. `handle` is the only caller of the store's side of the program, and it goes through `route`.",
+         *       "proof": [
+         *         {
+         *           "file": "src/router.rs",
+         *           "span": {
+         *             "start": 15,
+         *             "end": 15
+         *           },
+         *           "node": null,
+         *           "note": "`route` calls `get`",
+         *           "confidence": "INFERRED",
+         *           "score": 0.8
+         *         }
+         *       ]
+         *     }
+         */
+        PreparedAnswer: {
+            /** @description The question. */
+            question: string;
+            /** @description The answer. */
+            answer: string;
+            /** @description The places in the code it rests on. */
+            proof: components["schemas"]["Anchor"][];
+        };
+        /**
+         * @description Something about the code that is easy to get wrong.
+         * @example {
+         *       "said": "The router keeps the values.",
+         *       "right": "It only picks the call. The store keeps them.",
+         *       "at": {
+         *         "file": "src/router.rs",
+         *         "span": {
+         *           "start": 15,
+         *           "end": 15
+         *         },
+         *         "node": null,
+         *         "note": "`route` calls `get`",
+         *         "confidence": "INFERRED",
+         *         "score": 0.8
+         *       }
+         *     }
+         */
+        Trap: {
+            /** @description The wrong belief, in the words of someone who holds it. */
+            said: string;
+            /** @description What is true instead. */
+            right: string;
+            /** @description The place that shows it. */
+            at: components["schemas"]["Anchor"];
+        };
+        /**
+         * @description A short lesson on an idea of the language that the stop's code uses.
+         * @example {
+         *       "language": "Rust",
+         *       "title": "Pattern matching",
+         *       "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
+         *       "at": {
+         *         "file": "src/router.rs",
+         *         "span": {
+         *           "start": 15,
+         *           "end": 15
+         *         },
+         *         "node": null,
+         *         "note": "`route` calls `get`",
+         *         "confidence": "INFERRED",
+         *         "score": 0.8
+         *       },
+         *       "author": "graph"
+         *     }
+         */
+        LanguageNote: {
+            /** @description The language's name, for example `Rust`. */
+            language: string;
+            /** @description The idea. */
+            title: string;
+            /** @description What it means here. */
+            text: string;
+            /** @description Where the code uses it. `null` when the lesson does not point at a line. */
+            at: components["schemas"]["Anchor"] | null;
+            /**
+             * @description Who wrote it. `graph` is one of the explanations Cairn carries for
+             *     every codebase.
+             */
+            author: components["schemas"]["TrailAuthor"];
+        };
+        /**
+         * @description The content of a drawing: any JSON value, whose shape follows from the
+         *     drawing's kind.
+         *
+         *     A place in the code inside it is written as an `Anchor`, at any depth, and
+         *     only so: no line number, file name or node id stands on its own. The
+         *     server puts the anchors there, from the references in the trail file. One
+         *     that no longer resolves is `null`, with an entry in `Trail.problems`, so a
+         *     drawing never points at a wrong line.
+         * @example {
+         *       "nodes": [
+         *         {
+         *           "file": "src/router.rs",
+         *           "span": {
+         *             "start": 15,
+         *             "end": 15
+         *           },
+         *           "node": null,
+         *           "note": "`route` calls `get`",
+         *           "confidence": "INFERRED",
+         *           "score": 0.8
+         *         }
+         *       ]
+         *     }
+         */
+        DrawingData: unknown;
+        /**
+         * @description A drawing that a stop brings along.
+         * @example {
+         *       "kind": "chain",
+         *       "data": {
+         *         "nodes": [
+         *           {
+         *             "file": "src/router.rs",
+         *             "span": {
+         *               "start": 15,
+         *               "end": 15
+         *             },
+         *             "node": null,
+         *             "note": "`route` calls `get`",
+         *             "confidence": "INFERRED",
+         *             "score": 0.8
+         *           }
+         *         ]
+         *       }
+         *     }
+         */
+        Drawing: {
+            /**
+             * @description What to draw. Known today: `ring`, `forms`, `fields`, `chain`, `sets`,
+             *     `plug`, `play`, `life`, `guard`, `bars`, `disk` and `tables`;
+             *     `docs/design/learn.md` says what is in the data of each. The set is
+             *     open: a client that does not know the kind shows the code instead.
+             */
+            kind: string;
+            /** @description What is in it. */
+            data: components["schemas"]["DrawingData"];
+        };
+        /**
+         * @description One stop of a chapter: a short lesson beside a stage. In its texts, `code`
+         *     is in backticks, `**strong**` in double asterisks, and `{1}` to `{9}`
+         *     point at the entries of `parts`, counted from 1.
+         * @example {
+         *       "id": "request-route",
+         *       "title": "`handle` calls `route`",
+         *       "short": "The router picks the store call that answers.",
+         *       "body": [
+         *         "`handle` has just called `route` {1}."
+         *       ],
+         *       "deep": [],
+         *       "comparison": "A signpost where the path splits.",
+         *       "asks": [
+         *         {
+         *           "question": "Can a request skip the router?",
+         *           "answer": "No. `handle` is the only caller of the store's side of the program, and it goes through `route`.",
+         *           "proof": [
+         *             {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 15,
+         *                 "end": 15
+         *               },
+         *               "node": null,
+         *               "note": "`route` calls `get`",
+         *               "confidence": "INFERRED",
+         *               "score": 0.8
+         *             }
+         *           ]
+         *         }
+         *       ],
+         *       "idea": {
+         *         "language": "Rust",
+         *         "title": "Pattern matching",
+         *         "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
+         *         "at": {
+         *           "file": "src/router.rs",
+         *           "span": {
+         *             "start": 15,
+         *             "end": 15
+         *           },
+         *           "node": null,
+         *           "note": "`route` calls `get`",
+         *           "confidence": "INFERRED",
+         *           "score": 0.8
+         *         },
+         *         "author": "graph"
+         *       },
+         *       "trap": {
+         *         "said": "The router keeps the values.",
+         *         "right": "It only picks the call. The store keeps them.",
+         *         "at": {
+         *           "file": "src/router.rs",
+         *           "span": {
+         *             "start": 15,
+         *             "end": 15
+         *           },
+         *           "node": null,
+         *           "note": "`route` calls `get`",
+         *           "confidence": "INFERRED",
+         *           "score": 0.8
+         *         }
+         *       },
+         *       "boxes": [],
+         *       "part": "serving",
+         *       "step": "b",
+         *       "around": null,
+         *       "reach_of": null,
+         *       "view": "code",
+         *       "parts": [
+         *         {
+         *           "file": "src/router.rs",
+         *           "span": {
+         *             "start": 15,
+         *             "end": 15
+         *           },
+         *           "node": null,
+         *           "note": "`route` calls `get`",
+         *           "confidence": "INFERRED",
+         *           "score": 0.8
+         *         }
+         *       ],
+         *       "code": [
+         *         {
+         *           "file": "src/router.rs",
+         *           "span": {
+         *             "start": 15,
+         *             "end": 15
+         *           },
+         *           "node": null,
+         *           "note": "`route` calls `get`",
+         *           "confidence": "INFERRED",
+         *           "score": 0.8
+         *         }
+         *       ],
+         *       "question": {
+         *         "kind": "line",
+         *         "text": "Click the line where `route` calls `get`.",
+         *         "hint": "Look for `get` followed by a bracket.",
+         *         "why": "The call is on line 15 of `router.rs`.",
+         *         "proof": [
+         *           {
+         *             "file": "src/router.rs",
+         *             "span": {
+         *               "start": 15,
+         *               "end": 15
+         *             },
+         *             "node": null,
+         *             "note": "`route` calls `get`",
+         *             "confidence": "INFERRED",
+         *             "score": 0.8
+         *           }
+         *         ],
+         *         "options": [],
+         *         "answers": [],
+         *         "at": {
+         *           "file": "src/router.rs",
+         *           "span": {
+         *             "start": 13,
+         *             "end": 21
+         *           },
+         *           "node": "router_router_route",
+         *           "note": null,
+         *           "confidence": null,
+         *           "score": null
+         *         },
+         *         "lines": [
+         *           15
+         *         ],
+         *         "files": [],
+         *         "parts": []
+         *       },
+         *       "drawing": {
+         *         "kind": "chain",
+         *         "data": {
+         *           "nodes": [
+         *             {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 15,
+         *                 "end": 15
+         *               },
+         *               "node": null,
+         *               "note": "`route` calls `get`",
+         *               "confidence": "INFERRED",
+         *               "score": 0.8
+         *             }
+         *           ]
+         *         }
+         *       },
+         *       "minutes": 1.5
+         *     }
+         */
+        Stop: {
+            /**
+             * @description The stop's id, unique in the trail. It stays the same when stops are
+             *     added or moved: a trail file gives it, and a stop from the graph is
+             *     named after its symbol or file. Progress and links to a stop hold on
+             *     to it, so nothing else is read from it.
+             */
+            id: string;
+            /** @description What the stop is about. */
+            title: string;
+            /** @description The stop in one sentence, for a reader in a hurry. Can be empty. */
+            short: string;
+            /** @description The lesson, one text for each paragraph. */
+            body: string[];
+            /**
+             * @description What lies beneath it, for a reader who wants more. Empty when there is
+             *     nothing.
+             */
+            deep: string[];
+            /**
+             * @description The stop as a picture from the life of a walker, to remember it by.
+             *     `null` when there is none.
+             */
+            comparison: string | null;
+            /** @description Questions with answers written in advance. */
+            asks: components["schemas"]["PreparedAnswer"][];
+            /** @description A short lesson on the language. `null` when there is none. */
+            idea: components["schemas"]["LanguageNote"] | null;
+            /** @description What is easy to get wrong. `null` when there is nothing. */
+            trap: components["schemas"]["Trap"] | null;
+            /**
+             * @description In a chapter that draws the big picture: the boxes to light, the
+             *     stop's own box first. `*` stands for all of them.
+             */
+            boxes: string[];
+            /**
+             * @description In a chapter that draws the stack: the part that is selected. `null`
+             *     otherwise.
+             */
+            part: string | null;
+            /**
+             * @description In a chapter that draws a flow: the step this stop tells. `null`
+             *     otherwise.
+             */
+            step: string | null;
+            /**
+             * @description In a chapter that draws surroundings: the symbol or the file in the
+             *     middle, when it is not the first of `parts`. `null` everywhere else.
+             */
+            around: components["schemas"]["Anchor"] | null;
+            /**
+             * @description A symbol whose reach the map shows in place of `parts`: what uses it,
+             *     by distance. `null` for a stop that is not about reach.
+             */
+            reach_of: components["schemas"]["NodeId"] | null;
+            /** @description What to show first. `null` leaves it to the chapter. */
+            view: components["schemas"]["StageView"] | null;
+            /** @description The places the lesson points at. */
+            parts: components["schemas"]["Anchor"][];
+            /** @description The places to read, the first one shown first. Can repeat `parts`. */
+            code: components["schemas"]["Anchor"][];
+            /** @description The question. `null` when the code gives none. */
+            question: components["schemas"]["StopQuestion"] | null;
+            /** @description The stop's own drawing. `null` for the chapter's. */
+            drawing: components["schemas"]["Drawing"] | null;
+            /** @description About how long the stop takes, in minutes. */
+            minutes: number;
+        };
+        /**
+         * @description The end of a chapter: the reader says it in their own words and compares.
+         * @example {
+         *       "ask": "Tell a colleague how a request is answered.",
+         *       "model": "The server hands it to the router, and the router picks the store call.",
+         *       "points": [
+         *         "The router keeps nothing itself"
+         *       ]
+         *     }
+         */
+        ExplainBack: {
+            /** @description What to explain. */
+            ask: string;
+            /** @description One good way to say it. */
+            model: string;
+            /** @description What a good explanation mentions, to tick off. */
+            points: string[];
+        };
+        /**
+         * @description A chapter on one page, to look things up later.
+         * @example {
+         *       "question": "How is a request answered?",
+         *       "answer": "The router picks a store call and the server returns its result.",
+         *       "left_out": [
+         *         "What happens when the store is full."
+         *       ]
+         *     }
+         */
+        ChapterSheet: {
+            /** @description The question the chapter answers. */
+            question: string;
+            /** @description The answer in a few sentences. */
+            answer: string;
+            /** @description What the page does not tell. */
+            left_out: string[];
+        };
+        /**
+         * @description A row of stops on one subject.
+         * @example {
+         *       "id": "request",
+         *       "title": "Follow a request",
+         *       "goal": "Follow the calls from `main` down to `get`, and back.",
+         *       "can": [
+         *         "Say which function hands over to which"
+         *       ],
+         *       "author": "graph",
+         *       "aside": false,
+         *       "stage": "flow",
+         *       "flow": "request-flow",
+         *       "explain": {
+         *         "ask": "Tell a colleague how a request is answered.",
+         *         "model": "The server hands it to the router, and the router picks the store call.",
+         *         "points": [
+         *           "The router keeps nothing itself"
+         *         ]
+         *       },
+         *       "sheet": {
+         *         "question": "How is a request answered?",
+         *         "answer": "The router picks a store call and the server returns its result.",
+         *         "left_out": [
+         *           "What happens when the store is full."
+         *         ]
+         *       },
+         *       "drawing": {
+         *         "kind": "chain",
+         *         "data": {
+         *           "nodes": [
+         *             {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 15,
+         *                 "end": 15
+         *               },
+         *               "node": null,
+         *               "note": "`route` calls `get`",
+         *               "confidence": "INFERRED",
+         *               "score": 0.8
+         *             }
+         *           ]
+         *         }
+         *       },
+         *       "stops": [
+         *         {
+         *           "id": "request-route",
+         *           "title": "`handle` calls `route`",
+         *           "short": "The router picks the store call that answers.",
+         *           "body": [
+         *             "`handle` has just called `route` {1}."
+         *           ],
+         *           "deep": [],
+         *           "comparison": "A signpost where the path splits.",
+         *           "asks": [
+         *             {
+         *               "question": "Can a request skip the router?",
+         *               "answer": "No. `handle` is the only caller of the store's side of the program, and it goes through `route`.",
+         *               "proof": [
+         *                 {
+         *                   "file": "src/router.rs",
+         *                   "span": {
+         *                     "start": 15,
+         *                     "end": 15
+         *                   },
+         *                   "node": null,
+         *                   "note": "`route` calls `get`",
+         *                   "confidence": "INFERRED",
+         *                   "score": 0.8
+         *                 }
+         *               ]
+         *             }
+         *           ],
+         *           "idea": {
+         *             "language": "Rust",
+         *             "title": "Pattern matching",
+         *             "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
+         *             "at": {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 15,
+         *                 "end": 15
+         *               },
+         *               "node": null,
+         *               "note": "`route` calls `get`",
+         *               "confidence": "INFERRED",
+         *               "score": 0.8
+         *             },
+         *             "author": "graph"
+         *           },
+         *           "trap": {
+         *             "said": "The router keeps the values.",
+         *             "right": "It only picks the call. The store keeps them.",
+         *             "at": {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 15,
+         *                 "end": 15
+         *               },
+         *               "node": null,
+         *               "note": "`route` calls `get`",
+         *               "confidence": "INFERRED",
+         *               "score": 0.8
+         *             }
+         *           },
+         *           "boxes": [],
+         *           "part": "serving",
+         *           "step": "b",
+         *           "around": null,
+         *           "reach_of": null,
+         *           "view": "code",
+         *           "parts": [
+         *             {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 15,
+         *                 "end": 15
+         *               },
+         *               "node": null,
+         *               "note": "`route` calls `get`",
+         *               "confidence": "INFERRED",
+         *               "score": 0.8
+         *             }
+         *           ],
+         *           "code": [
+         *             {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 15,
+         *                 "end": 15
+         *               },
+         *               "node": null,
+         *               "note": "`route` calls `get`",
+         *               "confidence": "INFERRED",
+         *               "score": 0.8
+         *             }
+         *           ],
+         *           "question": {
+         *             "kind": "line",
+         *             "text": "Click the line where `route` calls `get`.",
+         *             "hint": "Look for `get` followed by a bracket.",
+         *             "why": "The call is on line 15 of `router.rs`.",
+         *             "proof": [
+         *               {
+         *                 "file": "src/router.rs",
+         *                 "span": {
+         *                   "start": 15,
+         *                   "end": 15
+         *                 },
+         *                 "node": null,
+         *                 "note": "`route` calls `get`",
+         *                 "confidence": "INFERRED",
+         *                 "score": 0.8
+         *               }
+         *             ],
+         *             "options": [],
+         *             "answers": [],
+         *             "at": {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 13,
+         *                 "end": 21
+         *               },
+         *               "node": "router_router_route",
+         *               "note": null,
+         *               "confidence": null,
+         *               "score": null
+         *             },
+         *             "lines": [
+         *               15
+         *             ],
+         *             "files": [],
+         *             "parts": []
+         *           },
+         *           "drawing": {
+         *             "kind": "chain",
+         *             "data": {
+         *               "nodes": [
+         *                 {
+         *                   "file": "src/router.rs",
+         *                   "span": {
+         *                     "start": 15,
+         *                     "end": 15
+         *                   },
+         *                   "node": null,
+         *                   "note": "`route` calls `get`",
+         *                   "confidence": "INFERRED",
+         *                   "score": 0.8
+         *                 }
+         *               ]
+         *             }
+         *           },
+         *           "minutes": 1.5
+         *         }
+         *       ]
+         *     }
+         */
+        Chapter: {
+            /** @description The chapter's id, unique in the trail. */
+            id: string;
+            /** @description Its name. */
+            title: string;
+            /** @description What it is for, in one sentence. */
+            goal: string;
+            /** @description What the reader can do after it. */
+            can: string[];
+            /** @description Who made it. */
+            author: components["schemas"]["TrailAuthor"];
+            /**
+             * @description Whether the chapter stands beside the trail: one made from the graph
+             *     in a repository whose trail is written.
+             */
+            aside: boolean;
+            /** @description What its stage draws. */
+            stage: components["schemas"]["StageKind"];
+            /** @description The flow it follows, for the stage `flow`. `null` otherwise. */
+            flow: string | null;
+            /** @description What to explain at its end. `null` for a chapter from the graph. */
+            explain: components["schemas"]["ExplainBack"] | null;
+            /** @description Its page. `null` for a chapter from the graph. */
+            sheet: components["schemas"]["ChapterSheet"] | null;
+            /** @description What the drawings of its stops share. `null` when they share nothing. */
+            drawing: components["schemas"]["Drawing"] | null;
+            /** @description The stops, in order. Never empty. */
+            stops: components["schemas"]["Stop"][];
+        };
+        /**
+         * @description Someone or something that takes part in a flow.
+         * @example {
+         *       "id": "router",
+         *       "title": "Router",
+         *       "words": [
+         *         "the router"
+         *       ]
+         *     }
+         */
+        FlowActor: {
+            /** @description Its id, unique in the flow. */
+            id: string;
+            /** @description Its name. */
+            title: string;
+            /** @description Words in a lesson that mean it, so that a click on them lights it up. */
+            words: string[];
+        };
+        /**
+         * @description One arrow of a flow.
+         * @example {
+         *       "id": "b",
+         *       "from": "server",
+         *       "to": "router",
+         *       "returns": false,
+         *       "message": "route",
+         *       "title": "`handle` calls `route`",
+         *       "body": [
+         *         "`handle` has just called `route` {1}."
+         *       ],
+         *       "deep": [],
+         *       "at": {
+         *         "file": "src/router.rs",
+         *         "span": {
+         *           "start": 15,
+         *           "end": 15
+         *         },
+         *         "node": null,
+         *         "note": "`route` calls `get`",
+         *         "confidence": "INFERRED",
+         *         "score": 0.8
+         *       },
+         *       "purpose": "answering"
+         *     }
+         */
+        TrailStep: {
+            /** @description Its id, unique in the flow. */
+            id: string;
+            /** @description The actor it leaves. */
+            from: string;
+            /**
+             * @description The actor it reaches. The same as `from` for something an actor does
+             *     by itself.
+             */
+            to: string;
+            /** @description Whether it brings an answer back. */
+            returns: boolean;
+            /** @description What is on the arrow. */
+            message: string;
+            /** @description What happens, as a heading. */
+            title: string;
+            /**
+             * @description What happens, one text for each paragraph, written as in `Stop.body`;
+             *     `{1}` points at `at`.
+             */
+            body: string[];
+            /** @description What lies beneath it. */
+            deep: string[];
+            /** @description The place in the code. `null` when it was lost with a change of the code. */
+            at: components["schemas"]["Anchor"] | null;
+            /**
+             * @description The job it is part of, one of `Trail.purposes`. `null` when there is
+             *     none.
+             */
+            purpose: string | null;
+        };
+        /**
+         * @description One way a flow can go.
+         * @example {
+         *       "id": "all",
+         *       "title": "Start to finish",
+         *       "when": [
+         *         "The key exists"
+         *       ],
+         *       "steps": [
+         *         "a",
+         *         "b"
+         *       ]
+         *     }
+         */
+        FlowWay: {
+            /** @description Its id, unique in the flow. */
+            id: string;
+            /** @description Its name. */
+            title: string;
+            /** @description When it goes this way. */
+            when: string[];
+            /** @description The ids of its steps, in order. A step can be in several ways. */
+            steps: string[];
+        };
+        /**
+         * @description A stretch of a flow with a name.
+         * @example {
+         *       "title": "Getting in",
+         *       "steps": [
+         *         "a",
+         *         "b"
+         *       ]
+         *     }
+         */
+        FlowPhase: {
+            /** @description Its name. */
+            title: string;
+            /** @description The ids of the steps in it. */
+            steps: string[];
+        };
+        /**
+         * @description One question put to every way of a flow, to show them side by side.
+         * @example {
+         *       "question": "Is the store touched?",
+         *       "answers": [
+         *         "Once, to read"
+         *       ]
+         *     }
+         */
+        FlowComparison: {
+            /** @description The question. */
+            question: string;
+            /** @description The answer for each way, in the order of `ways`. */
+            answers: string[];
+        };
+        /**
+         * @description Something the program does from start to end, told arrow by arrow.
+         * @example {
+         *       "id": "request-flow",
+         *       "title": "Follow a request",
+         *       "ask": "What happens when `main` runs?",
+         *       "author": "graph",
+         *       "actors": [
+         *         {
+         *           "id": "router",
+         *           "title": "Router",
+         *           "words": [
+         *             "the router"
+         *           ]
+         *         }
+         *       ],
+         *       "steps": [
+         *         {
+         *           "id": "b",
+         *           "from": "server",
+         *           "to": "router",
+         *           "returns": false,
+         *           "message": "route",
+         *           "title": "`handle` calls `route`",
+         *           "body": [
+         *             "`handle` has just called `route` {1}."
+         *           ],
+         *           "deep": [],
+         *           "at": {
+         *             "file": "src/router.rs",
+         *             "span": {
+         *               "start": 15,
+         *               "end": 15
+         *             },
+         *             "node": null,
+         *             "note": "`route` calls `get`",
+         *             "confidence": "INFERRED",
+         *             "score": 0.8
+         *           },
+         *           "purpose": "answering"
+         *         }
+         *       ],
+         *       "ways": [
+         *         {
+         *           "id": "all",
+         *           "title": "Start to finish",
+         *           "when": [
+         *             "The key exists"
+         *           ],
+         *           "steps": [
+         *             "a",
+         *             "b"
+         *           ]
+         *         }
+         *       ],
+         *       "phases": [
+         *         {
+         *           "title": "Getting in",
+         *           "steps": [
+         *             "a",
+         *             "b"
+         *           ]
+         *         }
+         *       ],
+         *       "comparisons": [
+         *         {
+         *           "question": "Is the store touched?",
+         *           "answers": [
+         *             "Once, to read"
+         *           ]
+         *         }
+         *       ]
+         *     }
+         */
+        TrailFlow: {
+            /** @description Its id, unique in the trail. */
+            id: string;
+            /** @description Its name. */
+            title: string;
+            /** @description The question it answers, beginning with `What happens when`. */
+            ask: string;
+            /** @description Who made it. */
+            author: components["schemas"]["TrailAuthor"];
+            /** @description Who takes part, from left to right. */
+            actors: components["schemas"]["FlowActor"][];
+            /** @description Every step of every way. */
+            steps: components["schemas"]["TrailStep"][];
+            /** @description The ways it can go, the usual one first. Never empty. */
+            ways: components["schemas"]["FlowWay"][];
+            /** @description Its stretches. Empty when it has none. */
+            phases: components["schemas"]["FlowPhase"][];
+            /** @description What to compare the ways by. Empty when there is nothing. */
+            comparisons: components["schemas"]["FlowComparison"][];
+        };
+        /**
+         * @description A job the program does, which steps of several flows can be part of.
+         * @example {
+         *       "id": "answering",
+         *       "title": "Answering",
+         *       "summary": "Turns a request into a response.",
+         *       "rule": "A request never waits for another.",
+         *       "code": [
+         *         {
+         *           "file": "src/router.rs",
+         *           "span": {
+         *             "start": 15,
+         *             "end": 15
+         *           },
+         *           "node": null,
+         *           "note": "`route` calls `get`",
+         *           "confidence": "INFERRED",
+         *           "score": 0.8
+         *         }
+         *       ]
+         *     }
+         */
+        Purpose: {
+            /** @description Its id, unique in the trail. */
+            id: string;
+            /** @description Its name. */
+            title: string;
+            /** @description What it is for. */
+            summary: string;
+            /** @description The rule that always holds in it. */
+            rule: string;
+            /** @description The symbols that carry it out. */
+            code: components["schemas"]["Anchor"][];
+        };
+        /**
+         * @description A selection of stops for a reader with a certain aim or little time.
+         * @example {
+         *       "id": "quick",
+         *       "title": "Ten minutes",
+         *       "summary": "Enough to follow a conversation.",
+         *       "stops": [
+         *         "request-main",
+         *         "request-route"
+         *       ]
+         *     }
+         */
+        TrailRoute: {
+            /** @description Its id, unique in the trail. */
+            id: string;
+            /** @description Its name. */
+            title: string;
+            /** @description Whom it is for. */
+            summary: string;
+            /** @description The ids of its stops, in order. `null` for the whole trail. */
+            stops: string[] | null;
+        };
+        /**
+         * @description A question to start from, which leads straight to the stop that answers it.
+         * @example {
+         *       "question": "What happens when the program runs?",
+         *       "shows": "A sequence, call by call",
+         *       "stop": "request-main",
+         *       "glyph": "seq"
+         *     }
+         */
+        Starter: {
+            /** @description The question. */
+            question: string;
+            /** @description What the reader will see there, in a few words. */
+            shows: string;
+            /** @description The stop. */
+            stop: string;
+            /**
+             * @description A small picture of the drawing that waits there, for example `layers`
+             *     or `seq`. The set is open.
+             */
+            glyph: string;
+        };
+        /**
+         * @description A box of the big picture.
+         * @example {
+         *       "id": "server",
+         *       "row": 1,
+         *       "column": 0,
+         *       "width": 6,
+         *       "title": "Server",
+         *       "summary": "Takes requests",
+         *       "outside": false,
+         *       "paths": [
+         *         "src/server.rs"
+         *       ],
+         *       "words": [
+         *         "the server"
+         *       ]
+         *     }
+         */
+        PictureBox: {
+            /** @description Its id, unique in the picture. */
+            id: string;
+            /** @description Its row, from 0 at the top. */
+            row: number;
+            /** @description Where it starts, from 0 to 6. */
+            column: number;
+            /** @description How wide it is, of 6. */
+            width: number;
+            /** @description Its name. */
+            title: string;
+            /** @description What it does, in a few words. */
+            summary: string;
+            /** @description Whether it is not part of the program, such as another program it calls. */
+            outside: boolean;
+            /**
+             * @description What the names of its files start with, in a system with the
+             *     repository's name first. The longest match decides. Empty for
+             *     something that is not in the codebase.
+             */
+            paths: string[];
+            /** @description Words in a lesson that mean it. */
+            words: string[];
+        };
+        /**
+         * @description The frame around the boxes that are the program itself.
+         * @example {
+         *       "from_row": 1,
+         *       "to_row": 2,
+         *       "label": "pebble, one program"
+         *     }
+         */
+        PictureZone: {
+            /** @description Its first row. */
+            from_row: number;
+            /** @description Its last row. */
+            to_row: number;
+            /** @description What it says. */
+            label: string;
+        };
+        /**
+         * @description An arrow of the big picture.
+         * @example {
+         *       "from": "server",
+         *       "to": "store"
+         *     }
+         */
+        PictureArrow: {
+            /** @description The box it leaves. */
+            from: string;
+            /** @description The box it reaches. */
+            to: string;
+        };
+        /**
+         * @description An arrow of the big picture that the graph cannot show, with the reason.
+         * @example {
+         *       "from": "browser",
+         *       "to": "server",
+         *       "why": "The browser reaches the server over HTTP, not by a call."
+         *     }
+         */
+        UnseenLink: {
+            /** @description The box it leaves. */
+            from: string;
+            /** @description The box it reaches. */
+            to: string;
+            /** @description Why the graph has no link for it. */
+            why: string;
+        };
+        /**
+         * @description The big picture: boxes that rest on each other.
+         * @example {
+         *       "zone": {
+         *         "from_row": 1,
+         *         "to_row": 2,
+         *         "label": "pebble, one program"
+         *       },
+         *       "boxes": [
+         *         {
+         *           "id": "server",
+         *           "row": 1,
+         *           "column": 0,
+         *           "width": 6,
+         *           "title": "Server",
+         *           "summary": "Takes requests",
+         *           "outside": false,
+         *           "paths": [
+         *             "src/server.rs"
+         *           ],
+         *           "words": [
+         *             "the server"
+         *           ]
+         *         }
+         *       ],
+         *       "arrows": [
+         *         {
+         *           "from": "server",
+         *           "to": "store"
+         *         }
+         *       ],
+         *       "unseen": [
+         *         {
+         *           "from": "browser",
+         *           "to": "server",
+         *           "why": "The browser reaches the server over HTTP, not by a call."
+         *         }
+         *       ]
+         *     }
+         */
+        Picture: {
+            /** @description The frame around the program itself. `null` when there is none. */
+            zone: components["schemas"]["PictureZone"] | null;
+            /** @description The boxes. */
+            boxes: components["schemas"]["PictureBox"][];
+            /** @description The arrows. */
+            arrows: components["schemas"]["PictureArrow"][];
+            /**
+             * @description The arrows the graph has no link for. The page that compares the
+             *     picture with the graph shows them.
+             */
+            unseen: components["schemas"]["UnseenLink"][];
+        };
+        /**
+         * @description A part of the stack.
+         * @example {
+         *       "id": "serving",
+         *       "title": "Server and router",
+         *       "summary": "Takes requests.",
+         *       "paths": [
+         *         "src/server.rs",
+         *         "src/router.rs"
+         *       ],
+         *       "words": [
+         *         "the server"
+         *       ]
+         *     }
+         */
+        StackPart: {
+            /** @description Its id, unique in the stack. */
+            id: string;
+            /** @description Its name. */
+            title: string;
+            /** @description What it is for. */
+            summary: string;
+            /**
+             * @description What the names of its files start with, in a system with the
+             *     repository's name first.
+             */
+            paths: string[];
+            /** @description Words in a lesson that mean it. */
+            words: string[];
+        };
+        /**
+         * @description One part leans on another.
+         * @example {
+         *       "from": "serving",
+         *       "to": "storage"
+         *     }
+         */
+        StackUse: {
+            /** @description The part that uses. */
+            from: string;
+            /** @description The part that is used. */
+            to: string;
+        };
+        /**
+         * @description The parts of the program and which one leans on which, taken from the
+         *     graph: from the packages' manifests where the parts are packages, and from
+         *     the links between their files where they are not.
+         * @example {
+         *       "noun": "part",
+         *       "parts": [
+         *         {
+         *           "id": "serving",
+         *           "title": "Server and router",
+         *           "summary": "Takes requests.",
+         *           "paths": [
+         *             "src/server.rs",
+         *             "src/router.rs"
+         *           ],
+         *           "words": [
+         *             "the server"
+         *           ]
+         *         }
+         *       ],
+         *       "uses": [
+         *         {
+         *           "from": "serving",
+         *           "to": "storage"
+         *         }
+         *       ]
+         *     }
+         */
+        Stack: {
+            /** @description What a part is called, for example `crate` or `part`. */
+            noun: string;
+            /** @description The parts. */
+            parts: components["schemas"]["StackPart"][];
+            /**
+             * @description Which one uses which. Of two parts that use each other, the one that
+             *     uses more is the user.
+             */
+            uses: components["schemas"]["StackUse"][];
+        };
+        /**
+         * @description Something in a trail file that could not be used as it is written, most
+         *     often a place in the code that has moved on.
+         * @example {
+         *       "file": "request.json",
+         *       "place": "request-route",
+         *       "message": "no symbol `Router::route` in src/router.rs"
+         *     }
+         */
+        TrailProblem: {
+            /** @description The name of the trail file. */
+            file: string;
+            /** @description Where in it, for example the id of a stop. Empty for the file as a whole. */
+            place: string;
+            /** @description What is wrong, for the person who can mend it. */
+            message: string;
+        };
+        /**
+         * @description `getTrail`: the lessons about the codebase.
+         * @example {
+         *       "author": "written",
+         *       "blurb": "A tiny key value server.",
+         *       "chapters": [
+         *         {
+         *           "id": "request",
+         *           "title": "Follow a request",
+         *           "goal": "Follow the calls from `main` down to `get`, and back.",
+         *           "can": [
+         *             "Say which function hands over to which"
+         *           ],
+         *           "author": "graph",
+         *           "aside": false,
+         *           "stage": "flow",
+         *           "flow": "request-flow",
+         *           "explain": {
+         *             "ask": "Tell a colleague how a request is answered.",
+         *             "model": "The server hands it to the router, and the router picks the store call.",
+         *             "points": [
+         *               "The router keeps nothing itself"
+         *             ]
+         *           },
+         *           "sheet": {
+         *             "question": "How is a request answered?",
+         *             "answer": "The router picks a store call and the server returns its result.",
+         *             "left_out": [
+         *               "What happens when the store is full."
+         *             ]
+         *           },
+         *           "drawing": {
+         *             "kind": "chain",
+         *             "data": {
+         *               "nodes": [
+         *                 {
+         *                   "file": "src/router.rs",
+         *                   "span": {
+         *                     "start": 15,
+         *                     "end": 15
+         *                   },
+         *                   "node": null,
+         *                   "note": "`route` calls `get`",
+         *                   "confidence": "INFERRED",
+         *                   "score": 0.8
+         *                 }
+         *               ]
+         *             }
+         *           },
+         *           "stops": [
+         *             {
+         *               "id": "request-route",
+         *               "title": "`handle` calls `route`",
+         *               "short": "The router picks the store call that answers.",
+         *               "body": [
+         *                 "`handle` has just called `route` {1}."
+         *               ],
+         *               "deep": [],
+         *               "comparison": "A signpost where the path splits.",
+         *               "asks": [
+         *                 {
+         *                   "question": "Can a request skip the router?",
+         *                   "answer": "No. `handle` is the only caller of the store's side of the program, and it goes through `route`.",
+         *                   "proof": [
+         *                     {
+         *                       "file": "src/router.rs",
+         *                       "span": {
+         *                         "start": 15,
+         *                         "end": 15
+         *                       },
+         *                       "node": null,
+         *                       "note": "`route` calls `get`",
+         *                       "confidence": "INFERRED",
+         *                       "score": 0.8
+         *                     }
+         *                   ]
+         *                 }
+         *               ],
+         *               "idea": {
+         *                 "language": "Rust",
+         *                 "title": "Pattern matching",
+         *                 "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
+         *                 "at": {
+         *                   "file": "src/router.rs",
+         *                   "span": {
+         *                     "start": 15,
+         *                     "end": 15
+         *                   },
+         *                   "node": null,
+         *                   "note": "`route` calls `get`",
+         *                   "confidence": "INFERRED",
+         *                   "score": 0.8
+         *                 },
+         *                 "author": "graph"
+         *               },
+         *               "trap": {
+         *                 "said": "The router keeps the values.",
+         *                 "right": "It only picks the call. The store keeps them.",
+         *                 "at": {
+         *                   "file": "src/router.rs",
+         *                   "span": {
+         *                     "start": 15,
+         *                     "end": 15
+         *                   },
+         *                   "node": null,
+         *                   "note": "`route` calls `get`",
+         *                   "confidence": "INFERRED",
+         *                   "score": 0.8
+         *                 }
+         *               },
+         *               "boxes": [],
+         *               "part": "serving",
+         *               "step": "b",
+         *               "around": null,
+         *               "reach_of": null,
+         *               "view": "code",
+         *               "parts": [
+         *                 {
+         *                   "file": "src/router.rs",
+         *                   "span": {
+         *                     "start": 15,
+         *                     "end": 15
+         *                   },
+         *                   "node": null,
+         *                   "note": "`route` calls `get`",
+         *                   "confidence": "INFERRED",
+         *                   "score": 0.8
+         *                 }
+         *               ],
+         *               "code": [
+         *                 {
+         *                   "file": "src/router.rs",
+         *                   "span": {
+         *                     "start": 15,
+         *                     "end": 15
+         *                   },
+         *                   "node": null,
+         *                   "note": "`route` calls `get`",
+         *                   "confidence": "INFERRED",
+         *                   "score": 0.8
+         *                 }
+         *               ],
+         *               "question": {
+         *                 "kind": "line",
+         *                 "text": "Click the line where `route` calls `get`.",
+         *                 "hint": "Look for `get` followed by a bracket.",
+         *                 "why": "The call is on line 15 of `router.rs`.",
+         *                 "proof": [
+         *                   {
+         *                     "file": "src/router.rs",
+         *                     "span": {
+         *                       "start": 15,
+         *                       "end": 15
+         *                     },
+         *                     "node": null,
+         *                     "note": "`route` calls `get`",
+         *                     "confidence": "INFERRED",
+         *                     "score": 0.8
+         *                   }
+         *                 ],
+         *                 "options": [],
+         *                 "answers": [],
+         *                 "at": {
+         *                   "file": "src/router.rs",
+         *                   "span": {
+         *                     "start": 13,
+         *                     "end": 21
+         *                   },
+         *                   "node": "router_router_route",
+         *                   "note": null,
+         *                   "confidence": null,
+         *                   "score": null
+         *                 },
+         *                 "lines": [
+         *                   15
+         *                 ],
+         *                 "files": [],
+         *                 "parts": []
+         *               },
+         *               "drawing": {
+         *                 "kind": "chain",
+         *                 "data": {
+         *                   "nodes": [
+         *                     {
+         *                       "file": "src/router.rs",
+         *                       "span": {
+         *                         "start": 15,
+         *                         "end": 15
+         *                       },
+         *                       "node": null,
+         *                       "note": "`route` calls `get`",
+         *                       "confidence": "INFERRED",
+         *                       "score": 0.8
+         *                     }
+         *                   ]
+         *                 }
+         *               },
+         *               "minutes": 1.5
+         *             }
+         *           ]
+         *         }
+         *       ],
+         *       "flows": [
+         *         {
+         *           "id": "request-flow",
+         *           "title": "Follow a request",
+         *           "ask": "What happens when `main` runs?",
+         *           "author": "graph",
+         *           "actors": [
+         *             {
+         *               "id": "router",
+         *               "title": "Router",
+         *               "words": [
+         *                 "the router"
+         *               ]
+         *             }
+         *           ],
+         *           "steps": [
+         *             {
+         *               "id": "b",
+         *               "from": "server",
+         *               "to": "router",
+         *               "returns": false,
+         *               "message": "route",
+         *               "title": "`handle` calls `route`",
+         *               "body": [
+         *                 "`handle` has just called `route` {1}."
+         *               ],
+         *               "deep": [],
+         *               "at": {
+         *                 "file": "src/router.rs",
+         *                 "span": {
+         *                   "start": 15,
+         *                   "end": 15
+         *                 },
+         *                 "node": null,
+         *                 "note": "`route` calls `get`",
+         *                 "confidence": "INFERRED",
+         *                 "score": 0.8
+         *               },
+         *               "purpose": "answering"
+         *             }
+         *           ],
+         *           "ways": [
+         *             {
+         *               "id": "all",
+         *               "title": "Start to finish",
+         *               "when": [
+         *                 "The key exists"
+         *               ],
+         *               "steps": [
+         *                 "a",
+         *                 "b"
+         *               ]
+         *             }
+         *           ],
+         *           "phases": [
+         *             {
+         *               "title": "Getting in",
+         *               "steps": [
+         *                 "a",
+         *                 "b"
+         *               ]
+         *             }
+         *           ],
+         *           "comparisons": [
+         *             {
+         *               "question": "Is the store touched?",
+         *               "answers": [
+         *                 "Once, to read"
+         *               ]
+         *             }
+         *           ]
+         *         }
+         *       ],
+         *       "purposes": [
+         *         {
+         *           "id": "answering",
+         *           "title": "Answering",
+         *           "summary": "Turns a request into a response.",
+         *           "rule": "A request never waits for another.",
+         *           "code": [
+         *             {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 15,
+         *                 "end": 15
+         *               },
+         *               "node": null,
+         *               "note": "`route` calls `get`",
+         *               "confidence": "INFERRED",
+         *               "score": 0.8
+         *             }
+         *           ]
+         *         }
+         *       ],
+         *       "routes": [
+         *         {
+         *           "id": "quick",
+         *           "title": "Ten minutes",
+         *           "summary": "Enough to follow a conversation.",
+         *           "stops": [
+         *             "request-main",
+         *             "request-route"
+         *           ]
+         *         }
+         *       ],
+         *       "starters": [
+         *         {
+         *           "question": "What happens when the program runs?",
+         *           "shows": "A sequence, call by call",
+         *           "stop": "request-main",
+         *           "glyph": "seq"
+         *         }
+         *       ],
+         *       "picture": {
+         *         "zone": {
+         *           "from_row": 1,
+         *           "to_row": 2,
+         *           "label": "pebble, one program"
+         *         },
+         *         "boxes": [
+         *           {
+         *             "id": "server",
+         *             "row": 1,
+         *             "column": 0,
+         *             "width": 6,
+         *             "title": "Server",
+         *             "summary": "Takes requests",
+         *             "outside": false,
+         *             "paths": [
+         *               "src/server.rs"
+         *             ],
+         *             "words": [
+         *               "the server"
+         *             ]
+         *           }
+         *         ],
+         *         "arrows": [
+         *           {
+         *             "from": "server",
+         *             "to": "store"
+         *           }
+         *         ],
+         *         "unseen": [
+         *           {
+         *             "from": "browser",
+         *             "to": "server",
+         *             "why": "The browser reaches the server over HTTP, not by a call."
+         *           }
+         *         ]
+         *       },
+         *       "stack": {
+         *         "noun": "part",
+         *         "parts": [
+         *           {
+         *             "id": "serving",
+         *             "title": "Server and router",
+         *             "summary": "Takes requests.",
+         *             "paths": [
+         *               "src/server.rs",
+         *               "src/router.rs"
+         *             ],
+         *             "words": [
+         *               "the server"
+         *             ]
+         *           }
+         *         ],
+         *         "uses": [
+         *           {
+         *             "from": "serving",
+         *             "to": "storage"
+         *           }
+         *         ]
+         *       },
+         *       "problems": [
+         *         {
+         *           "file": "request.json",
+         *           "place": "request-route",
+         *           "message": "no symbol `Router::route` in src/router.rs"
+         *         }
+         *       ]
+         *     }
+         */
+        Trail: {
+            /** @description Who made the chapters of the trail itself. */
+            author: components["schemas"]["TrailAuthor"];
+            /** @description One sentence that says what the codebase is. Can be empty. */
+            blurb: string;
+            /** @description The chapters: first the trail's own, then those that stand beside it. */
+            chapters: components["schemas"]["Chapter"][];
+            /** @description What the program does, step by step. */
+            flows: components["schemas"]["TrailFlow"][];
+            /** @description The jobs that the steps are part of. Empty in a trail from the graph. */
+            purposes: components["schemas"]["Purpose"][];
+            /** @description Ways through the trail. Empty in a trail from the graph. */
+            routes: components["schemas"]["TrailRoute"][];
+            /** @description Questions to start from. */
+            starters: components["schemas"]["Starter"][];
+            /** @description The big picture. `null` when nobody drew one. */
+            picture: components["schemas"]["Picture"] | null;
+            /**
+             * @description The parts and which one leans on which. `null` when there are fewer
+             *     than two.
+             */
+            stack: components["schemas"]["Stack"] | null;
+            /**
+             * @description What the trail files say that could not be used. Empty in a trail from
+             *     the graph.
+             */
+            problems: components["schemas"]["TrailProblem"][];
+        };
+        /**
+         * @description How much a stop tells. `overview`: one sentence. `learn`: the lesson and
+         *     its question. `deep`: the lesson and what lies beneath it.
+         * @example overview
+         * @enum {string}
+         */
+        TrailDepth: "overview" | "learn" | "deep";
+        /**
+         * @description How the reader did on a question.
+         * @example {
+         *       "stop": "request-route",
+         *       "right": true,
+         *       "first_try": false,
+         *       "tries": 2
+         *     }
+         */
+        TrailAnswer: {
+            /** @description The stop whose question it is. */
+            stop: string;
+            /**
+             * @description Whether the last answer was right. A question whose last answer was
+             *     wrong is offered again.
+             */
+            right: boolean;
+            /** @description Whether it was right at the first try. */
+            first_try: boolean;
+            /** @description How many times it was answered. */
+            tries: number;
+        };
+        /**
+         * @description What the reader wrote at the end of a chapter.
+         * @example {
+         *       "chapter": "request",
+         *       "text": "The router picks, the store answers.",
+         *       "points": [
+         *         0
+         *       ]
+         *     }
+         */
+        TrailNote: {
+            /** @description The chapter. */
+            chapter: string;
+            /** @description Their own explanation. Empty when only `points` are ticked. */
+            text: string;
+            /** @description The positions in `ExplainBack.points` they ticked. */
+            points: number[];
+        };
+        /**
+         * @description The reader's place in the trail. It is kept in the repository's
+         *     `.cairn/cairn.db` and stays on the machine. An id of a stop or a chapter
+         *     that no longer exists is kept, since the trail can change back.
+         * @example {
+         *       "read": [
+         *         "request-main"
+         *       ],
+         *       "answers": [
+         *         {
+         *           "stop": "request-route",
+         *           "right": true,
+         *           "first_try": false,
+         *           "tries": 2
+         *         }
+         *       ],
+         *       "notes": [
+         *         {
+         *           "chapter": "request",
+         *           "text": "The router picks, the store answers.",
+         *           "points": [
+         *             0
+         *           ]
+         *         }
+         *       ],
+         *       "last": "request-route",
+         *       "route": "quick",
+         *       "depth": "learn"
+         *     }
+         */
+        TrailProgress: {
+            /** @description The ids of the stops that were read. */
+            read: string[];
+            /** @description The questions that were answered. */
+            answers: components["schemas"]["TrailAnswer"][];
+            /** @description What was written at the ends of chapters. */
+            notes: components["schemas"]["TrailNote"][];
+            /** @description The stop that was open last. `null` at the beginning. */
+            last: string | null;
+            /** @description The route that was chosen. `null` for the whole trail. */
+            route: string | null;
+            /** @description How much the stops tell. */
+            depth: components["schemas"]["TrailDepth"];
+        };
     };
     responses: {
         /** @description A parameter or body is missing or malformed. Code `invalid_request`. */
@@ -2782,6 +5069,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphExport"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    getAtlas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The atlas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Atlas"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    getIdeas: {
+        parameters: {
+            query: {
+                /** @description A file of the atlas. */
+                file: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The marks. Empty for a language Cairn has no explanations for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LanguageIdeas"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    getTrail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trail. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    getTrailProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The progress. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrailProgress"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Failure"];
+        };
+    };
+    saveTrailProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrailProgress"];
+            };
+        };
+        responses: {
+            /** @description What is kept now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrailProgress"];
                 };
             };
             400: components["responses"]["InvalidRequest"];
