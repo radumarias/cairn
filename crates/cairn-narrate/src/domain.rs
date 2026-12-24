@@ -1280,7 +1280,12 @@ pub struct Built {
 }
 
 /// A request for `prompt` and `schema` with `system`, asked as `options` say.
-fn request(prompt: String, schema: Value, system: String, options: &BuildOptions) -> Request {
+pub(crate) fn request(
+    prompt: String,
+    schema: Value,
+    system: String,
+    options: &BuildOptions,
+) -> Request {
     let mut req = Request::new(prompt, schema)
         .system(system)
         .timeout(options.timeout)

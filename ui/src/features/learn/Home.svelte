@@ -128,6 +128,14 @@
           >
         </section>
       {/if}
+      {#if cb.trail.author === "graph"}
+        <section>
+          <h2>Made from the graph</h2>
+          <p class="small">
+            These chapters say what is where and who uses what. <code>cairn trail write</code> asks your own agent for chapters that also say why, and checks every place they name against the code.
+          </p>
+        </section>
+      {/if}
       {#if cb.aside.length}
         <section>
           <h2>Deeper, made from the graph</h2>

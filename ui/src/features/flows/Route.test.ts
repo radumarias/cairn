@@ -169,6 +169,7 @@ describe("Flows", () => {
     expect(screen.getByRole("heading", { name: "Where a flow comes from" })).toBeInTheDocument();
     expect(screen.getByText(/It has found none here/)).toBeInTheDocument();
     expect(screen.getByText(/A flow can also be written down/)).toHaveTextContent(".cairn/trail/");
+    expect(screen.getByText("cairn trail write")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Explore the map" })).toHaveAttribute("href", "#/atlas");
     expect(screen.queryByText(/^Step/)).not.toBeInTheDocument();
   });

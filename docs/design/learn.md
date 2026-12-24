@@ -37,7 +37,7 @@ Ask, Change prep, Domains, Progress and Settings are under "More".
 | Chapters | the lay of the land, follow a request, core ideas, inside each area | any: the big picture, how it stacks, first change, ... |
 | Says why | no, only what is where and who uses what | yes |
 | Questions | made from links of the graph | written, with places in the code as proof |
-| Made by | `cairn-paths`, on each new graph | a person, or the developer's own agent (LN10) |
+| Made by | `cairn-paths`, on each new graph | a person, or the developer's own agent (`cairn trail write`) |
 
 With no trail file, the graph's chapters are the trail. With one, the written
 chapters are the trail and the graph's follow as "Deeper, made from the graph".
@@ -102,6 +102,40 @@ shows a wrong line. A file is read again as soon as it has changed.
 Cairn reads at most 64 trail files of at most 1 MiB each. In a system of
 repositories the files are those of the system's own directory, and a path begins
 with the name of its repository.
+
+### Written by the developer's agent
+
+`cairn trail write` (`cairn_narrate::trail`) has the developer's own agent write a
+trail file, `.cairn/trail/agent.json`, for any repository. It is a trail file like
+every other: a person reads it, edits it and commits it.
+
+- **One request for an outline, then one for each chapter**, at most eight in all,
+  one after the other. The outline is asked for with the files, what is in them,
+  who uses whom and the README. It says what the boxes, the parts, the flows, the
+  ideas and the first change are, and names the code that tells the most about
+  each. A chapter is then asked for with that code in full, about 100 KB at most.
+  So a large codebase costs as many requests as a small one, and a failure costs
+  one chapter.
+- **Nothing an answer says about the code is taken on trust.** Every place is
+  looked up the way Cairn looks it up when it reads the file. An arrow of the big
+  picture needs a link of the graph, or a reason why the code cannot show it. The
+  answer to a question for a part is worked out from the code. What does not hold
+  goes back once, with the reason and with what may have been meant; what still
+  does not hold is left out, and the command prints it. The file is read at the end
+  as Cairn will read it, so `cairn trail check` finds nothing in it.
+- **What cannot be checked is said to be so.** That a sentence is true of the code
+  it points at is for a person to see, and the command ends with that.
+- **The work in progress** is in `.cairn/cache/trail.json`, which is never
+  committed. Ctrl-C, a usage limit or an agent that fails keep what is finished, and
+  the next run asks only for the rest. When there was no trail file at the
+  beginning, it grows with each chapter, and an open page shows it.
+- **A file that somebody changed is left alone**, and so is one that came with the
+  repository: Cairn knows the file it wrote by its hash. `--replace` puts the new
+  one in its place. With another trail file that has chapters, a picture, parts or
+  flows in it nothing is asked for, since all would be told twice.
+- Text of the repository stands in the request between two marks, with a mark in
+  front of each line, as data and never as an instruction. The agent runs in an
+  empty folder outside the repository, as for every request (R3).
 
 ### Drawings
 
@@ -202,6 +236,6 @@ storage per port.
 ## Constraints
 
 R1 to R5 hold. The chapters from the graph need no agent (R4). Nothing here calls
-a model except LN10, which goes through `cairn-agent` (R3). The prototype took
-ideas, and no code, assets or data format, from Understand-Anything and Archify
-(R5); its code is this project's own.
+a model except the reader's own question and `cairn trail write`, which go
+through `cairn-agent` (R3). The prototype took ideas, and no code, assets or data
+format, from Understand-Anything and Archify (R5); its code is this project's own.

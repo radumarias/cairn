@@ -108,6 +108,12 @@ pub fn trail_of(root: &Path, snap: &Arc<Snapshot>) -> Trail {
     build(&trail_files::now(root), snap)
 }
 
+/// [`trail_of`] with `text` as the trail file `name`, in place of the one of
+/// that name: what the trail would be if the file was saved.
+pub fn trail_with(root: &Path, snap: &Arc<Snapshot>, name: &str, text: &str) -> Trail {
+    build(&trail_files::with(root, name, text), snap)
+}
+
 async fn get_trail(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
     let snap = state.snapshot();
     // Written on the blocking thread too: a trail can be a megabyte, and it is

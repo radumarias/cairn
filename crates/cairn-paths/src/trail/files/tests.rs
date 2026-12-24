@@ -600,3 +600,52 @@ fn no_link_is_followed() {
         ]
     );
 }
+
+#[test]
+fn a_file_that_is_not_saved_can_be_tried() {
+    let dir = repo_with(&[("b.json", b"{}"), ("c.json", b"{}")]);
+    let mut raw = read(dir.path());
+    let before = raw.fingerprint();
+    raw.put("a.json", r#"{"chapters": [], "blurb": "New."}"#);
+    raw.put("c.json", r#"{"chapters": 1}"#);
+    assert_ne!(raw.fingerprint(), before);
+    let files = raw.parse();
+    let names: Vec<&str> = files.files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["a.json", "b.json"]);
+    assert_eq!(files.problems.len(), 1, "the new text is read");
+    assert_eq!(files.problems[0].file, "c.json");
+}
+
+#[test]
+fn a_file_tells_a_trail_when_there_is_more_than_a_map_in_it() {
+    let chapters = json!({"chapters": [chapter("code", json!([]))]}).to_string();
+    let files = TrailFiles::of(&[
+        ("blurb.json", r#"{"blurb": "One thing."}"#),
+        ("chapters.json", &chapters),
+    ]);
+    assert_eq!(files.telling().collect::<Vec<_>>(), ["chapters.json"]);
+}
+
+#[test]
+fn a_place_can_be_looked_up_alone() {
+    let made = one("rust-notes");
+    let atlas = made.atlas();
+    let places = Places::new(&atlas, &made.graph, &made.roots);
+    let store = "src/store.rs";
+    let found = places
+        .find(store, Some("MemoryStore::save"), Some("self.next_id"))
+        .expect_err("two lines");
+    assert_eq!(found, "2 lines of `src/store.rs` hold `self.next_id`");
+    let found = places.find(store, None, Some("self.next_id += 1;"));
+    assert_eq!(lines(&found.expect("there")), (28, 28));
+
+    let save = Some("MemoryStore::save");
+    let (shown, line) = places
+        .find_line(store, save, "self.next_id += 1;")
+        .expect("one line");
+    assert_eq!((lines(&shown), line), ((26, 36), 28));
+    let gone = places
+        .find_line(store, save, "self.gone")
+        .expect_err("gone");
+    assert_eq!(gone, "no line of `src/store.rs` holds `self.gone`");
+}

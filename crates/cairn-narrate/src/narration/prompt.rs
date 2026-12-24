@@ -128,7 +128,7 @@ Answer with JSON that matches the given schema.",
 /// `text` on one line: every character that could end a line (control
 /// characters, which include `\r`, NEL, VT and FF, and the Unicode line and
 /// paragraph separators) becomes a space. Tabs stay, for indentation.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.chars()
         .map(|c| {
             if (c.is_control() && c != '\t') || matches!(c, '\u{2028}' | '\u{2029}') {

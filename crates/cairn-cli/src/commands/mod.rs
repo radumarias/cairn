@@ -1,5 +1,6 @@
 //! The subcommands.
 
+mod agent;
 pub mod bake;
 pub mod build;
 pub mod doctor;
