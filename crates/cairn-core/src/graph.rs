@@ -223,6 +223,12 @@ impl Relation {
         matches!(self.as_str(), Self::CONTAINS | Self::METHOD | Self::CASE_OF)
     }
 
+    /// Whether the edge says that its source runs its target (`calls`,
+    /// `indirect_call`, `invokes`).
+    pub fn is_call(&self) -> bool {
+        matches!(self.as_str(), Self::CALLS | "indirect_call" | "invokes")
+    }
+
     /// Whether the relation has no direction (`same_type_as`): it says that
     /// its two ends are alike, and which of them is written as the source is
     /// an accident. Such an edge is shown and is never followed as a
@@ -282,6 +288,13 @@ pub struct Edge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_is_told_from_other_links() {
+        let is = |name: &str| Relation::from(name).is_call();
+        assert!(is("calls") && is("indirect_call") && is("invokes"));
+        assert!(!is("references") && !is("imports_from") && !is("contains"));
+    }
 
     #[test]
     fn file_labels_are_path_suffixes_at_a_slash() {
