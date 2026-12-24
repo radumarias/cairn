@@ -72,34 +72,62 @@ impl Pins {
 
     /// `text` with its numbers changed. One that goes takes the space before it
     /// along. Code in backticks stays as it is.
+    ///
+    /// The page reads the marks in `ui/src/lib/atlas/text.ts`, and
+    /// `fixtures/trails/marks.json` holds the two together: of two marks that
+    /// cross, the one that begins first counts, and one with no end, or with
+    /// nothing in it, is text.
     pub fn text(&mut self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
-        for (i, piece) in text.split('`').enumerate() {
-            if i > 0 {
-                out.push('`');
-            }
-            if i % 2 == 1 {
-                out.push_str(piece);
-                continue;
-            }
-            let mut rest = piece;
-            while let Some((before, n, after)) = next(rest) {
+        let mut rest = text;
+        while let Some(at) = rest.find(['`', '*']) {
+            self.numbers(&rest[..at], &mut out);
+            rest = &rest[at..];
+            if let Some((code, after)) = enclosed(rest, "`") {
+                out.extend(["`", code, "`"]);
                 rest = after;
-                out.push_str(before);
-                match self.to.get(n - 1) {
-                    Some(Some(new)) => out.push_str(&format!("{{{new}}}")),
-                    gone => {
-                        out.truncate(out.trim_end().len());
-                        if gone.is_none() {
-                            self.astray.insert(n);
-                        }
+            } else if let Some((strong, after)) = enclosed(rest, "**") {
+                let strong = self.text(strong);
+                // Of `**{1}**` there may be nothing left.
+                if !strong.is_empty() {
+                    out.extend(["**", &strong, "**"]);
+                }
+                rest = after;
+            } else {
+                out.push_str(&rest[..1]);
+                rest = &rest[1..];
+            }
+        }
+        self.numbers(rest, &mut out);
+        out
+    }
+
+    /// Adds `text`, which has no other mark in it, to `out`.
+    fn numbers(&mut self, text: &str, out: &mut String) {
+        let mut rest = text;
+        while let Some((before, n, after)) = next(rest) {
+            rest = after;
+            out.push_str(before);
+            match self.to.get(n - 1) {
+                Some(Some(new)) => out.push_str(&format!("{{{new}}}")),
+                gone => {
+                    out.truncate(out.trim_end().len());
+                    if gone.is_none() {
+                        self.astray.insert(n);
                     }
                 }
             }
-            out.push_str(rest);
         }
-        out
+        out.push_str(rest);
     }
+}
+
+/// What `text` has between a `mark` at its beginning and the next one, and what
+/// is behind that. The signs of the mark cannot stand alone in between.
+fn enclosed<'a>(text: &'a str, mark: &str) -> Option<(&'a str, &'a str)> {
+    let inner = text.strip_prefix(mark)?;
+    let end = inner.find(&mark[..1]).filter(|end| *end > 0)?;
+    Some((&inner[..end], inner[end..].strip_prefix(mark)?))
 }
 
 /// The first number in `text`, with what is before and after it.
@@ -147,6 +175,40 @@ mod tests {
             "`{1}` is {x}, {0}, {12} or { 1 }"
         );
         assert_eq!(pins.text("é {1}"), "é");
+    }
+
+    #[test]
+    fn a_mark_with_no_end_is_text() {
+        let mut pins = Pins::of(&[None, Some(()), Some(())]);
+        assert_eq!(
+            pins.text("A lone ` before {2} and {7}, **{1}** and **the {3}**."),
+            "A lone ` before {1} and,  and **the {2}**."
+        );
+        assert_eq!(pins.astray(), [7]);
+    }
+
+    #[test]
+    fn the_numbers_are_those_that_the_page_reads() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            text: String,
+            numbers: Vec<usize>,
+        }
+        let cases = include_str!("../../../../fixtures/trails/marks.json");
+        let cases: Vec<Case> = serde_json::from_str(cases).unwrap();
+        for Case { text, numbers } in cases {
+            let mut pins = Pins::none();
+            pins.text(&text);
+            assert_eq!(pins.astray(), numbers, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_text_with_no_end_in_it_is_quick() {
+        let mut pins = Pins::none();
+        for piece in ["`", "*", "**", "**a", "**a*", "{", "{1", "** `"] {
+            pins.text(&piece.repeat(200_000));
+        }
     }
 
     #[test]

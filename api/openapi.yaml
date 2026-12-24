@@ -4144,6 +4144,7 @@ components:
         One stop of a chapter: a short lesson beside a stage. In its texts, `code`
         is in backticks, `**strong**` in double asterisks, and `{1}` to `{9}`
         point at the entries of `parts`, counted from 1.
+        A mark with no end is text, and so is a number in `code`.
       type: object
       additionalProperties: false
       required: [id, title, short, body, deep, comparison, asks, idea, trap, boxes, part, step, around, reach_of, view, parts, code, question, drawing, minutes]
