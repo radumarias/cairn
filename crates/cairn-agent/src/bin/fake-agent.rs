@@ -15,8 +15,10 @@
 //! - `call`: `success` (default), `not-signed-in`, `schema-failure`, `limit`,
 //!   `malformed`, `hang` (starts a grandchild, then sleeps) or
 //!   `leave-behind` (answers, leaving a grandchild that holds stdout open),
-//!   or `cite` (answers a narration, Ask or domain-view prompt from what it shows:
-//!   see [`cite`]).
+//!   or `cite` (answers a narration, Ask, domain-view or trail prompt from what
+//!   it shows: see [`cite`]).
+//! - `limit_after`: with `cite`, the number of calls that are answered before
+//!   the usage limit is reached. The calls are counted by the lines of `record`.
 //! - `record`: a file to which each `-p` call appends one JSON line with its
 //!   arguments, working directory, number of entries in it, environment
 //!   variable names, stdin, system prompt, start and end times, and the
@@ -148,6 +150,7 @@ fn call(args: &[String], scenario: &str, config: &Value) {
         "schema-failure" => (SCHEMA_FAILURE, 1),
         "limit" => (LIMIT, 1),
         "malformed" => (MALFORMED, 0),
+        "cite" if limit_reached(config) => (LIMIT, 1),
         "cite" => {
             cited = cite(args, &stdin);
             (cited.as_str(), 0)
@@ -159,6 +162,15 @@ fn call(args: &[String], scenario: &str, config: &Value) {
     print!("{out}");
     let _ = std::io::stdout().flush();
     std::process::exit(code);
+}
+
+/// Whether `limit_after` calls are on record.
+fn limit_reached(config: &Value) -> bool {
+    let after = config.get("limit_after").and_then(Value::as_u64);
+    let record = config.get("record").and_then(Value::as_str);
+    let calls = record.and_then(|path| std::fs::read_to_string(path).ok());
+    let calls = calls.map_or(0, |text| text.lines().count() as u64);
+    after.is_some_and(|after| calls >= after)
 }
 
 /// The sentence the `cite` scenario adds with a citation outside the source it
@@ -182,6 +194,18 @@ fn cite(args: &[String], prompt: &str) -> String {
     let props = &schema["properties"];
     if props.get("domains").is_some() && props.get("flows").is_some() {
         return domain_answer(prompt);
+    }
+    if props.get("boxes").is_some() {
+        return envelope(trail::outline(prompt));
+    }
+    if props.get("stops").is_some() {
+        return envelope(trail::lesson(
+            &props["stops"]["items"]["properties"],
+            prompt,
+        ));
+    }
+    if props.get("steps").is_some() && props.get("ways").is_some() {
+        return envelope(trail::flow(prompt));
     }
     if props.get("sentences").is_none() {
         return SUCCESS.to_owned();
@@ -216,6 +240,11 @@ fn cite(args: &[String], prompt: &str) -> String {
             "answered"
         });
     }
+    envelope(output)
+}
+
+/// The success envelope with `output` in it.
+fn envelope(output: Value) -> String {
     let mut envelope: Value = serde_json::from_str(SUCCESS).unwrap_or_else(|_| json!({}));
     envelope["structured_output"] = output;
     envelope.to_string()
@@ -264,9 +293,7 @@ fn domain_answer(prompt: &str) -> String {
             "flows": [{"name": "Fake flow", "steps": steps}],
         });
     }
-    let mut envelope: Value = serde_json::from_str(SUCCESS).unwrap_or_else(|_| json!({}));
-    envelope["structured_output"] = output;
-    envelope.to_string()
+    envelope(output)
 }
 
 /// The node ids of the prompt's NODES block, in order: each line is
@@ -292,6 +319,286 @@ fn shown(prompt: &str) -> Vec<(String, u64, u64)> {
             Some((file.to_owned(), a.parse().ok()?, b.parse().ok()?))
         })
         .collect()
+}
+
+/// The `cite` scenario's answers to the prompts of `cairn trail write`, made
+/// from their FILES, LINKS and CODE blocks. Each answer names two places that
+/// are not in the code, [`GONE`](trail::GONE) and [`NEVER`](trail::NEVER). When
+/// it is sent back, the first is put right and the second stays, so Cairn has to
+/// leave that out.
+mod trail {
+    use std::collections::HashSet;
+
+    use serde_json::{Value, json};
+
+    /// A symbol that is no longer named once an answer was sent back.
+    pub const GONE: &str = "FakeGone";
+    /// A symbol that is named in every answer.
+    pub const NEVER: &str = "FakeNever";
+
+    /// The entries of a block.
+    fn entries<'a>(prompt: &'a str, block: &str) -> Vec<&'a str> {
+        let (begin, end) = (format!("BEGIN {block}"), format!("END {block}"));
+        let lines = prompt.lines().skip_while(|l| *l != begin).skip(1);
+        let lines = lines.take_while(|l| *l != end);
+        lines.filter_map(|l| l.strip_prefix("- ")).collect()
+    }
+
+    /// The files of the FILES block with the first name in each.
+    fn files(prompt: &str) -> Vec<(&str, &str)> {
+        let named = |entry: &'_ str| -> Option<(usize, usize, usize)> {
+            let file = entry.find(" | ")?;
+            let names = entry.rfind(" | ")? + 3;
+            let name = entry[names..].find(" (")?;
+            Some((file, names, name))
+        };
+        let entries = entries(prompt, "FILES").into_iter();
+        entries
+            .filter_map(|e| {
+                let (file, names, name) = named(e)?;
+                Some((&e[..file], &e[names..names + name]))
+            })
+            .collect()
+    }
+
+    /// The file, the symbol and the lines of each CODE block about a symbol.
+    fn code(prompt: &str) -> Vec<(&str, &str, Vec<&str>)> {
+        let mut out = Vec::new();
+        let mut lines = prompt.lines();
+        while let Some(line) = lines.next() {
+            let Some(title) = line.strip_prefix("BEGIN CODE ") else {
+                continue;
+            };
+            let body: Vec<&str> = lines
+                .by_ref()
+                .take_while(|l| *l != "END CODE")
+                .filter_map(|l| l.strip_prefix("| "))
+                .collect();
+            let mut title = title.split(" | ");
+            if let (Some(file), Some(name)) = (title.next(), title.next())
+                && !name.contains(' ')
+            {
+                out.push((file, name, body));
+            }
+        }
+        out
+    }
+
+    fn sent_back(prompt: &str) -> bool {
+        prompt.lines().any(|l| l == "BEGIN PROBLEMS")
+    }
+
+    fn place(file: &str, symbol: &str) -> Value {
+        json!({"f": file, "s": symbol, "m": "", "n": ""})
+    }
+
+    /// The places of a stop or a box, with the one that is not there at first.
+    fn with_gone(prompt: &str, file: &str, symbol: &str) -> Vec<Value> {
+        let gone = (!sent_back(prompt)).then(|| place(file, GONE));
+        gone.into_iter().chain([place(file, symbol)]).collect()
+    }
+
+    fn last(path: &str) -> &str {
+        path.rsplit('/').next().unwrap_or(path)
+    }
+
+    /// Ids take no dot.
+    fn id(path: &str) -> String {
+        path.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+    }
+
+    pub fn outline(prompt: &str) -> Value {
+        let files = files(prompt);
+        // Files that are linked, so that the parts lean on each other.
+        let links = entries(prompt, "LINKS BETWEEN FILES");
+        let links: Vec<(&str, &str)> = links
+            .iter()
+            .filter_map(|l| {
+                let (a, rest) = l.split_once(" uses ")?;
+                Some((a, rest.rsplit_once(" (")?.0))
+            })
+            .collect();
+        let mut seen = HashSet::new();
+        let linked = links.iter().flat_map(|(a, b)| [*a, *b]);
+        let chosen: Vec<(&str, &str)> = linked
+            .filter(|f| seen.insert(*f))
+            .filter_map(|f| files.iter().find(|(g, _)| *g == f).copied())
+            .take(4)
+            .collect();
+        let Some(&(first, name)) = chosen.first() else {
+            return json!({});
+        };
+        let mut boxes = vec![json!({
+            "id": "you", "title": "You", "summary": "who asks", "row": 0, "outside": true,
+            "paths": [], "words": ["you"], "key": [],
+        })];
+        let mut parts = Vec::new();
+        for (i, (file, name)) in chosen.iter().enumerate() {
+            boxes.push(json!({
+                "id": id(file), "title": last(file), "summary": "a file", "row": i + 1,
+                "outside": false, "paths": [file], "words": [],
+                "key": with_gone(prompt, file, name),
+            }));
+            parts.push(json!({
+                "id": id(file), "title": last(file), "summary": "a file", "paths": [file],
+                "words": [], "key": [place(file, name)],
+            }));
+        }
+        let is_chosen = |f: &str| chosen.iter().any(|(g, _)| *g == f);
+        let mut arrows = vec![json!({"from": "you", "to": id(first), "why": "You ask for it"})];
+        for (a, b) in links.iter().filter(|(a, b)| is_chosen(a) && is_chosen(b)) {
+            arrows.push(json!({"from": id(a), "to": id(b), "why": ""}));
+        }
+        // No link of the code goes there.
+        arrows.push(json!({"from": id(first), "to": "you", "why": ""}));
+        let key: Vec<Value> = chosen.iter().map(|(f, n)| place(f, n)).collect();
+        let ideas: Vec<Value> = chosen
+            .iter()
+            .map(|(f, n)| json!({"title": n, "about": "What it is.", "key": [place(f, n)]}))
+            .chain([json!({"title": NEVER, "about": "Nothing.", "key": [place(first, NEVER)]})])
+            .collect();
+        json!({
+            "blurb": "fake-agent: a small codebase.",
+            "boxes": boxes,
+            "links": arrows,
+            "noun": "file",
+            "parts": parts,
+            "purposes": [{
+                "id": "job", "title": "The job", "summary": "fake-agent: what it does.",
+                "rule": "It is always done.", "code": [place(first, name)],
+            }],
+            "flows": [{
+                "id": "ask", "title": "Ask for it", "ask": "What happens when you ask?",
+                "key": key.clone(),
+            }],
+            "ideas": ideas,
+            "change": {"title": "Add one more", "about": "Do it again.", "key": key},
+        })
+    }
+
+    fn choose(file: &str, symbol: &str) -> Value {
+        json!({
+            "answered_by": "choose", "ask": format!("fake-agent: where is `{symbol}`?"),
+            "hint": "Look at its name.", "why": "The file says so.",
+            "proof": [place(file, symbol)],
+            "right": [format!("In `{}`", last(file))], "wrong": ["Nowhere", "In another program"],
+        })
+    }
+
+    /// A question for the first line of the code that no other line repeats.
+    fn line(file: &str, symbol: &str, body: &[&str]) -> Option<Value> {
+        let once = |l: &&&str| body.iter().filter(|o| o.contains(l.trim())).count() == 1;
+        let right = body.iter().filter(|l| l.trim().len() > 5).find(once)?;
+        Some(json!({
+            "answered_by": "line", "ask": "fake-agent: click the line that stands alone.",
+            "hint": "", "why": "It is there once.", "proof": [],
+            "at": {"f": file, "s": symbol}, "line": right.trim(),
+        }))
+    }
+
+    fn end() -> (Value, Value) {
+        (
+            json!({"ask": "Say it.", "model": "fake-agent: it works.", "points": ["It works"]}),
+            json!({"question": "Does it work?", "answer": "fake-agent: yes.", "left_out": []}),
+        )
+    }
+
+    /// A chapter: `stop` is the schema of its stops, which says what they hold.
+    pub fn lesson(stop: &Value, prompt: &str) -> Value {
+        let has = |field: &str| stop.get(field).is_some();
+        let (explain, sheet) = end();
+        let mut stops = Vec::new();
+        if has("at") {
+            let lit = entries(prompt, if has("part") { "PARTS" } else { "BOXES" });
+            let lit: Vec<&str> = lit.iter().filter_map(|l| l.split(" | ").next()).collect();
+            for (i, (file, name, body)) in code(prompt).into_iter().take(4).enumerate() {
+                let mut one = json!({
+                    "title": format!("About {name}"),
+                    "body": [format!("fake-agent: `{name}` is here {{1}}.")],
+                    "deep": [], "comparison": "",
+                    "at": with_gone(prompt, file, name),
+                    "readers_ask": [{
+                        "question": "Is it there?", "answer": "fake-agent: no.",
+                        "proof": [place(file, NEVER)],
+                    }],
+                    "idea": [], "trap": [],
+                    "question": [if i % 2 == 0 || has("part") {
+                        choose(file, name)
+                    } else {
+                        line(file, name, &body).unwrap_or_else(|| choose(file, name))
+                    }],
+                });
+                if has("part") {
+                    one["part"] = json!(lit.get(i));
+                } else if has("boxes") {
+                    one["boxes"] = json!([lit.get(i + 1)]);
+                }
+                stops.push(one);
+            }
+        } else {
+            for (file, name) in files(prompt).into_iter().take(3) {
+                stops.push(json!({
+                    "title": format!("Lost in {}", last(file)),
+                    "body": ["fake-agent: something is wrong. Which file do you open?"],
+                    "deep": [], "comparison": "",
+                    "question": [{
+                        "answered_by": "file", "ask": "Click the file.", "hint": "",
+                        "why": "It is in there.", "proof": [place(file, name)], "files": [file],
+                    }],
+                }));
+            }
+            stops.push(json!({
+                "title": "Lost for good", "body": ["fake-agent: nobody finds it."],
+                "deep": [], "comparison": "",
+                "question": [{
+                    "answered_by": "file", "ask": "Click the file.", "hint": "",
+                    "why": "It is gone.", "proof": [], "files": [NEVER],
+                }],
+            }));
+        }
+        json!({
+            "goal": "fake-agent: know this.", "can": ["Say what it is"], "stops": stops,
+            "explain": explain, "sheet": sheet,
+        })
+    }
+
+    pub fn flow(prompt: &str) -> Value {
+        let (explain, sheet) = end();
+        let code = code(prompt);
+        let mut steps: Vec<Value> = code
+            .iter()
+            .take(5)
+            .enumerate()
+            .map(|(i, (file, name, _))| {
+                let known = i > 0 || sent_back(prompt);
+                json!({
+                    "id": format!("s{i}"), "from": "you", "to": "program", "returns": false,
+                    "message": "go on", "title": format!("Into {name}"),
+                    "body": [format!("fake-agent: it goes through `{name}` {{1}}.")], "deep": [],
+                    "at": place(file, if known { name } else { GONE }),
+                    "purpose": "job", "question": [choose(file, name)],
+                })
+            })
+            .collect();
+        steps.push(json!({
+            "id": "never", "from": "program", "to": "you", "returns": true, "message": "nothing",
+            "title": "Nothing comes back", "body": ["fake-agent: nothing."], "deep": [],
+            "at": place(code.first().map_or("", |c| c.0), NEVER), "purpose": "", "question": [],
+        }));
+        let ids: Vec<&str> = steps.iter().filter_map(|s| s["id"].as_str()).collect();
+        json!({
+            "goal": "fake-agent: follow it.", "can": ["Follow it"],
+            "actors": [
+                {"id": "you", "title": "You", "words": ["you"]},
+                {"id": "program", "title": "The program", "words": []},
+            ],
+            "ways": [{"id": "usual", "title": "It works", "when": ["Always"], "steps": ids}],
+            "steps": steps,
+            "stretches": [{"title": "All of it", "steps": ids}],
+            "ways_compared": [],
+            "explain": explain, "sheet": sheet,
+        })
+    }
 }
 
 fn now_ms() -> u128 {

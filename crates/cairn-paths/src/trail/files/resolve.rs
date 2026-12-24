@@ -81,7 +81,7 @@ impl<'a> Resolver<'a> {
     /// Where a place is. `None`, and a problem, when it is not there or not
     /// clear.
     pub fn find(&mut self, place: &Place) -> Option<Anchor> {
-        self.look(place)
+        look(self.index, place)
             .map_err(|message| self.problem(message))
             .ok()
     }
@@ -106,53 +106,11 @@ impl<'a> Resolver<'a> {
         found
     }
 
-    fn look(&self, place: &Place) -> Result<Anchor, String> {
-        let index = self.index;
-        let file = index
-            .find_file(&place.f)
-            .ok_or_else(|| format!("there is no file `{}` on the map", place.f))?;
-        let symbol = match &place.s {
-            Some(name) => Some(symbol(index, file, name)?),
-            None => None,
-        };
-        let mut span = symbol.map(|s| index.symbol(s).span);
-        if let Some(text) = &place.m {
-            span = Some(line(index, file, span, text)?);
-        }
-        Ok(Anchor {
-            file: place.f.clone(),
-            span,
-            node: symbol.map(|s| index.symbol(s).id.clone()),
-            note: place.n.clone(),
-            confidence: None,
-            score: None,
-        })
-    }
-
-    /// The lines a question of the kind `line` looks in: the whole of `at`
-    /// with its comment and attributes and `before` lines more, and the right
-    /// line in them.
+    /// Where a question of the kind `line` looks, see [`line_in`].
     pub fn line_in(&mut self, at: &Place, before: u32, text: &str) -> Option<(Anchor, u32)> {
-        let mut found = self.find(at)?;
-        let file = self.index.find_file(&at.f)?;
-        let span = found.span.unwrap_or(Span {
-            start: 1,
-            end: self.index.file(file).lines,
-        });
-        let start = self.index.widened(file, span.start);
-        let span = Span {
-            start: start.saturating_sub(before).max(1),
-            end: span.end,
-        };
-        found.span = Some(span);
-        found.note = None;
-        match line(self.index, file, Some(span), text) {
-            Ok(line) => Some((found, line.start)),
-            Err(message) => {
-                self.problem(message);
-                None
-            }
-        }
+        line_in(self.index, at, before, text)
+            .map_err(|message| self.problem(message))
+            .ok()
     }
 
     /// `data` with every place in it found. One that is not there becomes
@@ -176,6 +134,56 @@ impl<'a> Resolver<'a> {
             other => other.clone(),
         }
     }
+}
+
+/// Where a place is, or why it is not there.
+pub(super) fn look(index: &Index<'_>, place: &Place) -> Result<Anchor, String> {
+    let file = index
+        .find_file(&place.f)
+        .ok_or_else(|| format!("there is no file `{}` on the map", place.f))?;
+    let symbol = match &place.s {
+        Some(name) => Some(symbol(index, file, name)?),
+        None => None,
+    };
+    let mut span = symbol.map(|s| index.symbol(s).span);
+    if let Some(text) = &place.m {
+        span = Some(line(index, file, span, text)?);
+    }
+    Ok(Anchor {
+        file: place.f.clone(),
+        span,
+        node: symbol.map(|s| index.symbol(s).id.clone()),
+        note: place.n.clone(),
+        confidence: None,
+        score: None,
+    })
+}
+
+/// The lines a question of the kind `line` looks in: the whole of `at` with its
+/// comment and attributes and `before` lines more, and the right line in them.
+pub(super) fn line_in(
+    index: &Index<'_>,
+    at: &Place,
+    before: u32,
+    text: &str,
+) -> Result<(Anchor, u32), String> {
+    let mut found = look(index, at)?;
+    let file = index
+        .find_file(&at.f)
+        .ok_or_else(|| format!("there is no file `{}` on the map", at.f))?;
+    let span = found.span.unwrap_or(Span {
+        start: 1,
+        end: index.file(file).lines,
+    });
+    let start = index.widened(file, span.start);
+    let span = Span {
+        start: start.saturating_sub(before).max(1),
+        end: span.end,
+    };
+    found.span = Some(span);
+    found.note = None;
+    let line = line(index, file, Some(span), text)?;
+    Ok((found, line.start))
 }
 
 /// An object with `f` and nothing but what a place has is a place.

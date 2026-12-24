@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import atlas from "../../../../fixtures/api/getAtlas.json";
+import made from "../../../../fixtures/api/getTrail.json";
 import blank from "../../../../fixtures/api/getTrailProgress.json";
 import written from "../../../../fixtures/api/getTrail.written.json";
 import type { Trail } from "../../lib/atlas/codebase";
@@ -89,6 +90,19 @@ describe("the start page", () => {
   it("lists what the trail files get wrong, without hiding the trail", async () => {
     await open("#/learn");
     expect(screen.getByText(/no symbol `?MemoryStore::remove`? in src\/store\.rs/)).toBeInTheDocument();
+  });
+
+  it("says how to get the reasons when all of it is made from the graph", async () => {
+    await open("#/learn");
+    expect(screen.queryByText("cairn trail write")).not.toBeInTheDocument();
+    cleanup();
+    loader.codebase = null;
+    const rest = answer;
+    answer = (path, u) => (path.endsWith("/trail") ? made : rest(path, u));
+    session.arrive(crypto.randomUUID());
+    await open("#/learn");
+    expect(screen.getByRole("heading", { name: "Made from the graph" })).toBeInTheDocument();
+    expect(screen.getByText("cairn trail write")).toBeInTheDocument();
   });
 
   it("says what is missing when the server does not answer, and tries again", async () => {

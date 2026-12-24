@@ -48,13 +48,17 @@ use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
-use cairn_core::trail::TrailProblem;
+use cairn_core::atlas::Atlas;
+use cairn_core::trail::{Anchor, TrailProblem};
+use cairn_graph::load::{Graph, SourceRoots};
 
 use crate::atlas::{LayerPlan, Plan};
 use crate::committed::{self, Folder, Refused};
 
+use super::index::Index;
+
 pub(super) use compose::compose;
-use parse::File;
+use parse::{File, Place};
 
 /// Where trail files live, relative to the repository root.
 pub const TRAIL_DIR: &str = ".cairn/trail";
@@ -125,6 +129,15 @@ pub fn read(root: &Path) -> RawTrail {
 }
 
 impl RawTrail {
+    /// Puts `text` in place of the file `name`, which need not be there: the
+    /// trail as it would be with it.
+    pub fn put(&mut self, name: &str, text: &str) {
+        self.files.retain(|(n, _)| n != name);
+        let at = self.files.partition_point(|(n, _)| n.as_str() < name);
+        let bytes = Ok(text.as_bytes().to_vec());
+        self.files.insert(at, (name.to_owned(), bytes));
+    }
+
     /// A number that changes when a file does.
     pub fn fingerprint(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
@@ -193,6 +206,21 @@ impl TrailFiles {
         self.files.is_empty() && self.problems.is_empty()
     }
 
+    /// The names of the files that tell a trail of their own: with a chapter, a
+    /// picture, a stack or a flow in it.
+    pub fn telling(&self) -> impl Iterator<Item = &str> {
+        let tells = |f: &File| {
+            !f.chapters.is_empty()
+                || !f.flows.is_empty()
+                || f.picture.is_some()
+                || f.stack.is_some()
+        };
+        let files = self.files.iter();
+        files
+            .filter(move |(_, f)| tells(f))
+            .map(|(name, _)| name.as_str())
+    }
+
     /// Whether there are chapters in them.
     pub fn has_chapters(&self) -> bool {
         self.files.iter().any(|(_, f)| !f.chapters.is_empty())
@@ -219,5 +247,55 @@ impl TrailFiles {
                 .collect(),
             leave_out: files().flat_map(|f| f.leave_out.clone()).collect(),
         }
+    }
+}
+
+/// Finds places one at a time, for who writes a trail file and wants to know
+/// what will hold.
+pub struct Places<'a>(Index<'a>);
+
+impl std::fmt::Debug for Places<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Places").finish_non_exhaustive()
+    }
+}
+
+impl<'a> Places<'a> {
+    /// Finds places in `atlas`, which is made from `graph` and the files at
+    /// `roots`.
+    pub fn new(atlas: &'a Atlas, graph: &Graph, roots: &'a SourceRoots) -> Self {
+        Self(Index::new(atlas, graph, roots))
+    }
+
+    /// Where the place `{"f": file, "s": symbol, "m": text}` is, or why it is
+    /// not there.
+    pub fn find(
+        &self,
+        file: &str,
+        symbol: Option<&str>,
+        text: Option<&str>,
+    ) -> Result<Anchor, String> {
+        resolve::look(&self.0, &place(file, symbol, text))
+    }
+
+    /// The lines that a question with the answer `line` shows of `symbol`, or
+    /// of the file, and which of them is right. An error when there is not
+    /// exactly one.
+    pub fn find_line(
+        &self,
+        file: &str,
+        symbol: Option<&str>,
+        line: &str,
+    ) -> Result<(Anchor, u32), String> {
+        resolve::line_in(&self.0, &place(file, symbol, None), 0, line)
+    }
+}
+
+fn place(file: &str, symbol: Option<&str>, text: Option<&str>) -> Place {
+    Place {
+        f: file.to_owned(),
+        s: symbol.map(str::to_owned),
+        m: text.map(str::to_owned),
+        n: None,
     }
 }

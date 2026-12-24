@@ -92,7 +92,8 @@ enum Command {
         #[command(subcommand)]
         command: PlanCommand,
     },
-    /// Check the chapters the repository brings along (`.cairn/trail/*.json`).
+    /// Check the chapters the repository brings along (`.cairn/trail/*.json`), or
+    /// have your agent write them.
     Trail {
         #[command(subcommand)]
         command: TrailCommand,
@@ -101,6 +102,18 @@ enum Command {
 
 #[derive(Subcommand, Debug)]
 enum TrailCommand {
+    /// Ask your own agent for the chapters of this repository, and save them as
+    /// `.cairn/trail/agent.json`. Every place they name is looked up in the
+    /// code. It says how many requests it makes before it begins, they count
+    /// against your agent's limits, and Ctrl-C keeps what is finished.
+    Write {
+        /// Repository.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Put the new file in place of one that somebody has changed.
+        #[arg(long)]
+        replace: bool,
+    },
     /// Check every chapter against the code. Exit 1 when a place, a name or a
     /// question in it no longer holds; Cairn leaves such a thing out.
     Check {
@@ -209,6 +222,9 @@ fn run(cli: Cli) -> Result<()> {
             ),
         },
         Command::Trail { command } => match command {
+            TrailCommand::Write { repo, replace } => {
+                commands::trail::write(&engine, &repo, replace)
+            }
             TrailCommand::Check { repo } => commands::trail::check(&engine, &repo),
         },
     }

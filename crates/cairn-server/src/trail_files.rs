@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cairn_paths::atlas::Plan;
-use cairn_paths::trail::files::{self, TrailFiles};
+use cairn_paths::trail::files::{self, RawTrail, TrailFiles};
 
 /// The most repositories whose files are kept. A server has one.
 const MAX_KEPT: usize = 4;
@@ -38,15 +38,27 @@ pub(crate) fn now(root: &Path) -> Now {
     {
         return now.clone();
     }
-    let files = raw.parse();
-    let now = Now {
-        root: root.to_owned(),
-        fingerprint,
-        plan: Arc::new(files.plan()),
-        files: Arc::new(files),
-    };
+    let now = parsed(root, raw);
     seen.retain(|n| n.root != root);
     seen.truncate(MAX_KEPT - 1);
     seen.insert(0, now.clone());
     now
+}
+
+/// The same with `text` as the file `name`. It is not kept.
+pub(crate) fn with(root: &Path, name: &str, text: &str) -> Now {
+    let mut raw = files::read(root);
+    raw.put(name, text);
+    parsed(root, raw)
+}
+
+fn parsed(root: &Path, raw: RawTrail) -> Now {
+    let fingerprint = raw.fingerprint();
+    let files = raw.parse();
+    Now {
+        root: root.to_owned(),
+        fingerprint,
+        plan: Arc::new(files.plan()),
+        files: Arc::new(files),
+    }
 }

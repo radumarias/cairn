@@ -5,6 +5,7 @@
 //! builds it when the server starts and after each `graph_updated`.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use axum::extract::State;
@@ -58,6 +59,13 @@ static BUILT: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
 /// call it on a blocking thread.
 pub(crate) fn built(state: &AppState, snap: &Arc<Snapshot>) -> Arc<Atlas> {
     built_by(&trail_files::now(state.repo_root()).plan, snap)
+}
+
+/// The atlas of the repository at `root` as `getAtlas` gives it, for a program
+/// that starts no server. It reads files and runs git, so call it on a blocking
+/// thread.
+pub fn atlas_of(root: &Path, snap: &Arc<Snapshot>) -> Arc<Atlas> {
+    built_by(&trail_files::now(root).plan, snap)
 }
 
 /// The atlas of `snap` as `plan` lays it out.
