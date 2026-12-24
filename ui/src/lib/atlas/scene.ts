@@ -1,7 +1,7 @@
 /** Paints the map on a canvas. What to show comes as a `Scene`; where things are comes from the layout. */
 import type { Camera, Hit } from "./camera";
 import type { Codebase, CodeFile } from "./codebase";
-import { GROUP_HEAD, TILE_H, type Layout, type Rect, type Size } from "./layout";
+import { GROUP_HEAD, SYMBOL_H, TILE_H, type Layout, type Rect, type Size } from "./layout";
 import { ageOf, type Chain, type Shown } from "./links";
 
 export type Colouring = "category" | "level" | "age" | "read";
@@ -130,6 +130,23 @@ function aroundSymbol(cb: Codebase, shown: Shown, i: number): Around {
   return around;
 }
 
+/** The rows of symbols in as few rectangles as it takes: neighbours in a row become one, and so do full rows below each other. */
+export function blocksOf(symbols: readonly Rect[]): Rect[] {
+  const rows: Rect[] = [];
+  for (const r of symbols) {
+    const row = rows.at(-1);
+    if (row && row.y === r.y && r.x - row.x - row.w < 3) row.w = r.x + r.w - row.x;
+    else rows.push({ ...r, h: SYMBOL_H });
+  }
+  const blocks: Rect[] = [];
+  for (const r of rows) {
+    const block = blocks.at(-1);
+    if (block && block.x === r.x && Math.abs(block.w - r.w) < 1 && Math.abs(block.y + block.h - r.y) < 1) block.h += r.h;
+    else blocks.push(r);
+  }
+  return blocks;
+}
+
 type Tone = readonly [CanvasPattern | string, number];
 
 /** Paints one frame. `labels` holds the numbered labels over the canvas, one element for each, with the file in `data-f`. */
@@ -145,7 +162,8 @@ export function drawMap(canvas: HTMLCanvasElement, labels: HTMLElement | null, c
   const seen = (r: Rect, m = 0) => X(r.x + r.w) > -m && X(r.x) < size.w + m && Y(r.y + r.h) > -m && Y(r.y) < size.h + m;
   const round = (x: number, y: number, w: number, h: number, r: number) => {
     c.beginPath();
-    c.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
+    // From far away a tile is thinner than the line around it.
+    c.roundRect(x, y, Math.max(0, w), Math.max(0, h), Math.max(0, Math.min(r, w / 2, h / 2)));
   };
   const write = (weight: number, px: number) => {
     c.font = `${weight} ${px}px ${font}`;
@@ -232,6 +250,30 @@ export function drawMap(canvas: HTMLCanvasElement, labels: HTMLElement | null, c
   };
 
   const named: [f: CodeFile, x: number, y: number, w: number, h: number, a: number][] = [];
+  /** A corner costs time, and nobody sees one of less than a pixel. */
+  const tile = (x: number, y: number, w: number, h: number, r: number) => {
+    if (r < 0.7) return c.fillRect(x, y, w, h);
+    round(x, y, w, h, r);
+    c.fill();
+  };
+  const special = (i: number): string | null =>
+    selected?.type === "symbol" && selected.i === i ? ink.accent : around?.usesSymbols?.has(i) ? ink.uses : around?.usedSymbols?.has(i) ? ink.used : null;
+  /** From far away the rows of symbols run together: few blocks look the same, and keep a map of 50,000 symbols moving. */
+  const paintBlocks = (f: CodeFile, colour: CanvasPattern | string, a: number) => {
+    const seenHere = f.symbols.filter((q) => shown.symbol[q.i] && layout.symbol[q.i]);
+    c.fillStyle = colour;
+    c.globalAlpha = 0.87 * (0.42 * a + 0.03);
+    for (const r of blocksOf(seenHere.map((q) => layout.symbol[q.i]!))) c.fillRect(X(r.x), Y(r.y), r.w * s, r.h * s);
+    c.globalAlpha = 1;
+    if (!around) return;
+    for (const q of seenHere) {
+      const mark = special(q.i);
+      if (!mark) continue;
+      const r = layout.symbol[q.i]!;
+      c.fillStyle = mark;
+      c.fillRect(X(r.x), Y(r.y), r.w * s, r.h * s);
+    }
+  };
   const paintSymbols = (f: CodeFile, colour: CanvasPattern | string, a: number) => {
     for (const q of f.symbols) {
       const r = layout.symbol[q.i];
@@ -248,20 +290,14 @@ export function drawMap(canvas: HTMLCanvasElement, labels: HTMLElement | null, c
         c.stroke();
         continue;
       }
-      const me = selected?.type === "symbol" && selected.i === q.i;
-      const tie = me || !around ? null : around.usesSymbols?.has(q.i) ? ink.uses : around.usedSymbols?.has(q.i) ? ink.used : null;
-      c.fillStyle = me ? ink.accent : (tie ?? colour);
-      c.globalAlpha = me || tie ? 1 : (h > 11 ? 0.18 : 0.42) * a + 0.03;
-      // Corners cost time, and nobody sees them this far out.
-      if (h < 4) c.fillRect(x, y, w, h);
-      else {
-        round(x, y, w, h, 3);
-        c.fill();
-      }
+      const mark = special(q.i);
+      c.fillStyle = mark ?? colour;
+      c.globalAlpha = mark ? 1 : (h > 11 ? 0.18 : 0.42) * a + 0.03;
+      tile(x, y, w, h, h < 4 ? 0 : 3);
       c.globalAlpha = 1;
       if (h > 14.5) {
         write(q.kind === "test" || q.kind === "unknown" ? 400 : 500, 13);
-        c.fillStyle = me || tie ? ink.bg : a < 0.5 ? ink.faint : ink.text;
+        c.fillStyle = mark ? ink.bg : a < 0.5 ? ink.faint : ink.text;
         c.fillText(clip(c, q.name, w - 10), x + 5, y + h / 2 + 0.5);
       }
     }
@@ -285,17 +321,15 @@ export function drawMap(canvas: HTMLCanvasElement, labels: HTMLElement | null, c
     const [col, a] = tone(f);
     // The longer the file, the longer its bar.
     const long = Math.max(0.06, Math.sqrt(f.lines / cb.longest));
-    round(x, y, w, h, corner);
     c.globalAlpha = 0.2 * a + 0.04;
     c.fillStyle = col;
-    c.fill();
+    tile(x, y, w, h, corner);
     c.globalAlpha = a;
-    if (names) round(x + 3, y + th - 5, Math.max(3, (w - 6) * long), 3, 1.5);
-    else round(x, y, Math.max(2.5, w * long), th, corner);
-    c.fill();
+    if (names) tile(x + 3, y + th - 5, Math.max(3, (w - 6) * long), 3, 1.5);
+    else tile(x, y, Math.max(2.5, w * long), th, corner);
     c.globalAlpha = 1;
     if (names) named.push([f, x, y, w, th, a]);
-    if (symbols) paintSymbols(f, col, a);
+    if (symbols) (SYMBOL_H * s < 2.2 ? paintBlocks : paintSymbols)(f, col, a);
   }
 
   // ---- links of what is selected
@@ -441,7 +475,8 @@ export function drawMap(canvas: HTMLCanvasElement, labels: HTMLElement | null, c
     const y = Y(r.y);
     const w = r.w * s;
     const n = l.files.filter((f) => shown.file[f.i]).length;
-    const number = n === l.files.length ? `${n}` : `${n} of ${l.files.length}`;
+    const all = l.files.length.toLocaleString("en");
+    const number = n === l.files.length ? all : `${n.toLocaleString("en")} of ${all}`;
     write(600, 14);
     const title = clip(c, l.title, w - 26 - (w > 150 ? 34 : 0));
     const tw = c.measureText(title).width;

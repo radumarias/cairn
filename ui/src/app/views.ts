@@ -5,7 +5,7 @@ import CardCanvas from "../features/canvas/Route.svelte";
 import DomainView from "../features/domain/Route.svelte";
 import { VIEW_ID as CARDS, crumbHash } from "../features/canvas/url";
 import { mapHash, mapHref } from "../features/map/url";
-import { LEARN, homeHref, stopHref } from "../lib/atlas/address";
+import { ATLAS, LEARN, homeHref, stopHref } from "../lib/atlas/address";
 import { loader } from "../lib/atlas/load.svelte";
 import { progress } from "../lib/atlas/progress.svelte";
 import { views as registry } from "../lib/registry";
@@ -44,6 +44,7 @@ const extra: Record<string, Partial<CanvasView>> = {
 
 export const canvasViews: CanvasView[] = [
   { id: LEARN, label: "Learn", component: registry[LEARN]!, primary: true, wide: true, href: (_, open) => learnHref(open) },
+  { id: ATLAS, label: "Explore", component: registry[ATLAS]!, primary: true, wide: true },
   // The canvas keeps a level without a node (an area, a directory) in the fragment.
   { id: CARDS, label: "Cards", component: CardCanvas, primary: false, crumbHref: crumbHash },
   ...routes.map((r) => ({

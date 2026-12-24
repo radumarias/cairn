@@ -47,6 +47,19 @@ export function facetsOf(cb: Codebase): Facet[] {
   return all.filter((g) => g.values.length > 1);
 }
 
+/** Hides a value, or shows it again. */
+export function toggled(hidden: Hidden, id: FacetId, value: FacetValue): Hidden {
+  const values = new Set(hidden[id]);
+  if (!values.delete(value)) values.add(value);
+  return { ...hidden, [id]: values };
+}
+
+/** Of one group only this value stays. */
+export const only = (hidden: Hidden, facet: Facet, value: FacetValue): Hidden => ({
+  ...hidden,
+  [facet.id]: new Set(facet.values.map((v) => v.value).filter((v) => v !== value)),
+});
+
 /** How much one file uses another. */
 export interface Use {
   n: number;

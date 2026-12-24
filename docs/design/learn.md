@@ -166,6 +166,16 @@ storage per port.
   the prototype could only show answers written in advance. Those stay as
   suggestions, and with no agent they are all there is.
 - The prototype's page is Preact; the app stays Svelte (decision 7 in PLAN.md).
+- On the map, a press on a numbered label of a path goes to that step of the walk;
+  in the prototype it began a new path. "Show me an example" is worked out from the
+  codebase: from where the program starts, through code alone, to a file three
+  steps away that much of the code uses.
+- A search in the list of files shows 300 at most, and says how many there are.
+  When the map is so far away that a row of symbols is thinner than two pixels,
+  the symbols of a file are painted as blocks: it looks the same, and a map of
+  50,000 files and symbols pans at more than 30 frames a second.
+- What is selected on the map stays selected when a new graph arrives, unless it is
+  gone from the code.
 - The addresses are `#/learn`, `#/learn/<stop>`, `#/atlas` and `#/flows`, beside
   those of the older views.
 

@@ -38,6 +38,17 @@ export const SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
+    title: "Explore",
+    items: [
+      { keys: ["f"], description: "Open or close the filter" },
+      { keys: ["s"], description: "Show or hide the symbols in the files" },
+      { keys: ["+", "-", "0"], description: "Closer, further away, or the whole map" },
+      { keys: ["Arrows"], description: "Move the map" },
+      { keys: ["Left", "Right"], description: "Walk along a path" },
+      { keys: ["Esc"], description: "Take back the last step: code, path or selection" },
+    ],
+  },
+  {
     title: "Overview graph",
     items: [
       { keys: ["Arrows"], description: "Move between items" },

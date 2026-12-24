@@ -2,6 +2,7 @@
 import { ApiError, get } from "../../api/client";
 import { live } from "../live";
 import { Codebase } from "./codebase";
+import { explore } from "./explore.svelte";
 import { progress } from "./progress.svelte";
 
 class Loader {
@@ -19,7 +20,9 @@ class Loader {
     try {
       const [atlas, trail] = await Promise.all([get("/api/atlas"), get("/api/trail")]);
       if (turn !== this.#turn) return;
-      this.codebase = new Codebase(atlas, trail);
+      const cb = new Codebase(atlas, trail);
+      if (this.codebase) explore.follow(this.codebase, cb);
+      this.codebase = cb;
       this.#version = version;
       this.error = null;
     } catch (e) {

@@ -46,6 +46,7 @@ const RELATION: Partial<Record<string, string>> = {
   inherits: "Builds on",
   extends: "Builds on",
   depends_on: "Depends on a package",
+  declares: "Depends on a package",
   rationale_for: "Explains",
 };
 const VERB: Partial<Record<string, string>> = {
