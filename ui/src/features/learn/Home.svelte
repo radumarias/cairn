@@ -3,6 +3,7 @@
   import type { Codebase } from "../../lib/atlas/codebase";
   import { plural } from "../../lib/atlas/labels";
   import { progress } from "../../lib/atlas/progress.svelte";
+  import { session } from "../../lib/atlas/session.svelte";
   import Glyph from "../../lib/atlas/ui/Glyph.svelte";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
   import Prose from "../../lib/atlas/ui/Prose.svelte";
@@ -118,6 +119,7 @@
             class="link"
             onclick={() => {
               progress.forget();
+              session.drafts.clear();
               chosen = null;
             }}>Start over</button
           >

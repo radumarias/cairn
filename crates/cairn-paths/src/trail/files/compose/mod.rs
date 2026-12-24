@@ -6,6 +6,7 @@ mod lessons;
 mod questions;
 mod whole;
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
 use cairn_core::trail::{Stack, Trail, TrailAuthor, TrailRoute};
@@ -28,6 +29,7 @@ pub(in crate::trail) fn compose(
         find: Resolver::new(index, files.problems.clone()),
         crates,
         written: HashSet::new(),
+        between: OnceCell::new(),
         trail: Trail {
             author: TrailAuthor::Written,
             blurb: String::new(),
@@ -126,7 +128,18 @@ struct Composer<'a> {
     /// Every id the files give, used or not: its kind, the flow it belongs to
     /// and the id.
     written: HashSet<(What, String, String)>,
+    /// What the files of one part of the stack have to do with those of another.
+    /// `None` when the parts are crates: their manifests say it all.
+    between: OnceCell<Option<Between>>,
     trail: Trail,
+}
+
+/// `[a][b]` for the parts `a` and `b` of the stack.
+struct Between {
+    /// How many links go from `a` to `b`.
+    links: Vec<Vec<usize>>,
+    /// Whether the code of `a` names a type of `b`.
+    naming: Vec<Vec<bool>>,
 }
 
 impl Composer<'_> {

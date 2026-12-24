@@ -369,10 +369,17 @@ impl<'a> Index<'a> {
     /// Whether the text of `f` names the file `other` or a type of it. The graph
     /// misses a link now and then.
     pub fn may_use(&self, f: usize, other: usize) -> bool {
-        self.mentions(f, None, &self.stem(other))
-            || self
-                .types_of(other)
-                .any(|s| self.mentions(f, None, &self.symbol(s).name))
+        if self.mentions(f, None, &self.stem(other)) {
+            return true;
+        }
+        let Some(lines) = self.lines(f) else {
+            return true;
+        };
+        let types = self.types_of(other).map(|s| self.symbol(s).name.as_str());
+        let (plain, odd): (HashSet<&str>, HashSet<&str>) = types.partition(|name| is_word(name));
+        lines.iter().any(|l| {
+            words(l).any(|w| plain.contains(w)) || odd.iter().any(|name| has_word(l, name))
+        })
     }
 
     /// The files outside its own that name `s` in their code, whether the graph
@@ -428,7 +435,7 @@ impl<'a> Index<'a> {
     }
 
     /// Whether a line outside `s` and `known` reads like a call of `s`.
-    pub fn seems_called(&self, s: usize, known: &[usize]) -> bool {
+    pub fn seems_called(&self, s: usize, known: &HashSet<usize>) -> bool {
         let (own, name) = (self.file_of(s), &self.symbol(s).name);
         self.naming(name)
             .into_iter()
@@ -437,17 +444,18 @@ impl<'a> Index<'a> {
                 let Some(lines) = self.lines(f) else {
                     return false;
                 };
-                let mut calls = (1_u32..)
-                    .zip(lines.iter())
-                    .filter(|(_, l)| has_call(l, name) && !is_comment(l));
-                calls.any(|(n, _)| {
-                    !self.symbols_of(f).any(|t| {
-                        let span = self.symbol(t).span;
-                        let whole = t == s || known.contains(&t);
-                        (whole && (span.start..=span.end).contains(&n))
-                            || (span.start == n && self.symbol(t).name == *name)
-                    })
-                })
+                // The lines of `s` and `known`, and those that begin a namesake.
+                let mut told = HashSet::new();
+                for t in self.symbols_of(f) {
+                    let span = self.symbol(t).span;
+                    if t == s || known.contains(&t) {
+                        told.extend(numbered(&lines, Some(span)).map(|(n, _)| n));
+                    } else if self.symbol(t).name == *name {
+                        told.insert(span.start);
+                    }
+                }
+                numbered(&lines, None)
+                    .any(|(n, l)| !told.contains(&n) && !is_comment(l) && has_call(l, name))
             })
     }
 
@@ -459,11 +467,8 @@ impl<'a> Index<'a> {
         };
         numbered(&lines, Some(symbol.span))
             .filter(|(_, l)| !is_comment(l))
-            .any(|(_, l)| {
-                words(l).any(|word| {
-                    word != symbol.name && self.functions().contains(word) && has_call(l, word)
-                })
-            })
+            .flat_map(|(_, l)| calls_in(l))
+            .any(|called| called != symbol.name && self.functions().contains(called))
     }
 
     /// The names of the functions here.
@@ -507,7 +512,7 @@ impl<'a> Index<'a> {
         for of_word in of_words {
             files.retain(|f| of_word.binary_search(f).is_ok());
         }
-        if !name.chars().all(|c| in_name(Some(c))) {
+        if !is_word(name) {
             files.retain(|&f| self.names_in_code(f, name));
         }
         files
@@ -776,18 +781,28 @@ fn numbered(lines: &[String], span: Option<Span>) -> impl Iterator<Item = (u32, 
     (from..).zip(inside)
 }
 
-/// Whether a line is all comment.
+/// Whether a line is all comment. One within a block begins with a star, and so
+/// does code such as `*slot = save();`.
 fn is_comment(line: &str) -> bool {
     let line = line.trim_start();
-    ["//", "/*", "*", "# ", "<!--"]
+    let code = |c: char| in_name(Some(c)) || matches!(c, '(' | '*');
+    ["//", "/*", "# ", "<!--"]
         .iter()
         .any(|mark| line.starts_with(mark))
+        || line
+            .strip_prefix('*')
+            .is_some_and(|rest| !rest.starts_with(code))
 }
 
 /// The names in a line, and whatever else has letters in it.
 fn words(line: &str) -> impl Iterator<Item = &str> {
     let words = line.split(|c| !in_name(Some(c)));
     words.filter(|w| !w.is_empty())
+}
+
+/// Whether `name` is one of the [`words`] of a line, and not more than one.
+fn is_word(name: &str) -> bool {
+    name.chars().all(|c| in_name(Some(c)))
 }
 
 /// Whether `word` stands in `line` and is not part of a longer name.
@@ -806,19 +821,33 @@ fn in_name(c: Option<char>) -> bool {
 
 /// Whether `line` has `name` with a bracket behind it, also after `::<T>`.
 fn has_call(line: &str, name: &str) -> bool {
-    // Where the last `<T>(` ends. A stranger's line can begin a million of them.
     let typed = line.rfind(">(");
     !name.is_empty()
         && line.match_indices(name).any(|(i, _)| {
-            let rest = line[i + name.len()..].trim_start();
-            let rest = rest.strip_prefix("::").unwrap_or(rest);
-            let called = if rest.starts_with('<') {
-                typed.is_some_and(|end| end > line.len() - rest.len())
-            } else {
-                rest.starts_with('(')
-            };
-            called && !in_name(line[..i].chars().next_back())
+            is_called(line, i + name.len(), typed) && !in_name(line[..i].chars().next_back())
         })
+}
+
+/// The names in `line` that have a bracket behind them, also after `::<T>`.
+fn calls_in(line: &str) -> impl Iterator<Item = &str> {
+    let typed = line.rfind(">(");
+    words(line).filter(move |word| {
+        let start = word.as_ptr().addr() - line.as_ptr().addr();
+        is_called(line, start + word.len(), typed)
+    })
+}
+
+/// Whether a bracket follows the name that ends at `end`. `typed` is where the
+/// last `>(` of the line is, found once: a stranger's line can begin a million
+/// of them.
+fn is_called(line: &str, end: usize, typed: Option<usize>) -> bool {
+    let rest = line[end..].trim_start();
+    let rest = rest.strip_prefix("::").unwrap_or(rest);
+    if rest.starts_with('<') {
+        typed.is_some_and(|last| last > line.len() - rest.len())
+    } else {
+        rest.starts_with('(')
+    }
 }
 
 /// Hands out ids that are never the same twice.
@@ -875,6 +904,25 @@ mod tests {
         assert!(!has_call("(a)", ""));
         // A line with no end must not take the time of its length squared.
         assert!(!has_call(&"save<".repeat(200_000), "save"));
+        assert_eq!(calls_in(&"save,".repeat(200_000)).count(), 0);
+        let line = "let é = save::<T>(a, b.read (c), stop, 1 < 2);";
+        assert_eq!(calls_in(line).collect::<Vec<_>>(), ["save", "read"]);
+    }
+
+    #[test]
+    fn a_line_that_begins_with_a_star_can_be_code() {
+        for line in [
+            "  * Saves it.",
+            " *",
+            " */",
+            "/** Saves it. */",
+            "// Saves it.",
+        ] {
+            assert!(is_comment(line), "{line}");
+        }
+        for line in ["*slot = save();", "    *(at) = save();", "**both = save();"] {
+            assert!(!is_comment(line), "{line}");
+        }
     }
 
     #[test]

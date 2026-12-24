@@ -31,7 +31,7 @@
     return uses.has(id) ? "uses" : used.has(id) ? "used" : selected ? "off" : "";
   }
   /** Crates say what they use. Of other parts the graph can miss a link, or leave out the lesser of two. */
-  const told = $derived(stack.noun === "crate");
+  const told = $derived(stack.noun === "crate" && stack.parts.every((p) => p.paths.length === 1));
   $effect(() => {
     void layout;
     paintLamp();

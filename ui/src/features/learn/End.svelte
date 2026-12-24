@@ -33,14 +33,17 @@
   });
 
   const note = $derived(progress.notes.get(id));
-  const text = $derived(session.drafts[id] ?? note?.text ?? "");
+  const text = $derived(session.drafts.get(id) ?? note?.text ?? "");
   const long = $derived(text.trim().length >= 20);
 
   /** What was compared is kept as it is changed: there is nothing more to press. */
   function write(to: string) {
     const kept = !!note?.text && !!to.trim();
-    session.drafts[id] = kept ? undefined : to;
-    if (kept) progress.setNote(id, to);
+    if (!kept) session.drafts.set(id, to);
+    else {
+      session.drafts.delete(id);
+      progress.setNote(id, to);
+    }
   }
   function tick(i: number, on: boolean) {
     const now = note?.points ?? [];
@@ -85,7 +88,7 @@
             disabled={!long}
             onclick={() => {
               progress.setNote(id, text);
-              session.drafts[id] = undefined;
+              session.drafts.delete(id);
             }}>Compare</button
           ><span class="small">{long ? "" : "Write a sentence first."}</span>
         {:else}
@@ -100,7 +103,7 @@
               type="button"
               class="link"
               onclick={() => {
-                session.drafts[id] = text;
+                session.drafts.set(id, text);
                 progress.setNote(id, "");
               }}>Write it again</button
             >

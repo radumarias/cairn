@@ -69,7 +69,9 @@ fn ways_to_answer(kinds: &[Kind]) -> String {
             Kind::Part => {
                 "\n- `part`: the reader clicks a part of the drawing. With an id in `using`, every \
                  part that uses that one is right. With `using` empty, every part that no other part \
-                 uses is right. The USES block says which these are."
+                 uses is right. The USES block says which these are, but for two parts that use each \
+                 other it holds only the one that uses more. A part that is used in the code after \
+                 all is not right, so if you are told that no part is right, ask something else."
             }
         });
     }

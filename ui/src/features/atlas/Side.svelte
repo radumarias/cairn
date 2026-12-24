@@ -35,8 +35,7 @@
   ];
   function open(tab: Tab) {
     if (tab === "path") {
-      const file = selected?.type === "symbol" ? cb.symbols[selected.i]!.file : selected?.type === "file" ? selected.i : null;
-      explore.openPath(file);
+      explore.openPath(cb.fileAt(selected));
       return;
     }
     // The code of a step goes with the way it is a step of.

@@ -70,6 +70,11 @@ pub fn holds_a_secret(file: &str) -> bool {
         "bak" | "backup" | "old" | "orig" => return holds_a_secret(stem),
         _ => {}
     }
+    // What the Finder calls a copy: `.env copy`, `.npmrc copy 2`.
+    let numbered = name.trim_end_matches(|c: char| c == ' ' || c.is_ascii_digit());
+    if let Some(original) = numbered.strip_suffix(" copy") {
+        return holds_a_secret(original);
+    }
     let hidden = name.strip_prefix('.');
     let settings = matches!(
         ext,
@@ -96,7 +101,7 @@ pub fn holds_a_secret(file: &str) -> bool {
             let last = rest.rsplit(between).next().unwrap_or(rest);
             rest == "rc"
                 || rest.is_empty()
-                || (rest.starts_with(['.', '-', '_'])
+                || (rest.starts_with(between)
                     && !matches!(last, "example" | "sample" | "template" | "dist"))
         });
     env || ext == "env"

@@ -185,7 +185,7 @@ export function drawMap(canvas: HTMLCanvasElement, labels: HTMLElement | null, c
   };
   const quiet = ink["c-quiet"];
   const focused = focus?.length ? new Set(focus) : null;
-  const one = selected?.type === "file" ? selected.i : selected?.type === "symbol" ? cb.symbols[selected.i]!.file : null;
+  const one = cb.fileAt(selected ?? null);
   const layerOn = selected?.type === "layer" ? selected.i : null;
   const around: Around | null =
     one === null || distance || chain ? null : selected!.type === "symbol" ? aroundSymbol(cb, shown, selected!.i) : { uses: shown.uses[one]!, used: shown.used[one]! };

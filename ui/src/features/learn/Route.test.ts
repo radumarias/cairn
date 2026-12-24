@@ -376,6 +376,16 @@ describe("the end of a chapter, and the chapter on one page", () => {
     expect(progress.notes.get("start")).toBeUndefined();
   });
 
+  it("forgets what is half written when the reader starts over", async () => {
+    progress.markRead("start-line");
+    await open("#/learn/start/end");
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "It reads and" } });
+    await go("#/learn");
+    await fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+    await go("#/learn/start/end");
+    expect(screen.getByRole("textbox")).toHaveValue("");
+  });
+
   it("puts the answer, the proof and what is left out on one page", async () => {
     await open("#/learn/start/page");
     expect(title()).toBe("The big picture");

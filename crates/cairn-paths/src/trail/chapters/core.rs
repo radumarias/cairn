@@ -75,14 +75,14 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<Chapter> {
             [only] => format!("{} uses it: {only}.", capital(&others)),
             most => format!("{} use it, most of all {}.", capital(&others), list(most)),
         };
-        let missed = index.missed(&using, &[s]).len();
-        if missed > 0 {
-            second.push_str(&more_by_the_code(missed));
+        let missed = index.missed(&using, &[s]);
+        if !missed.is_empty() {
+            second.push_str(&more_by_the_code(missed.len()));
         }
 
         let id = m.ids.take(format!("{id}-{}", slug(&name)));
         let ask_files = || index.ask_files_using(s, &id);
-        let ask_map = || index.ask_any_user(&using, &[s], &code(&name));
+        let ask_map = || index.ask_any_user(&using, &missed, &code(&name));
         let question = if stops.len() % 2 == 0 {
             ask_files().or_else(ask_map)
         } else {

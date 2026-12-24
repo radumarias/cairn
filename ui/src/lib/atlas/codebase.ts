@@ -5,6 +5,7 @@
  * knows which codebase it is.
  */
 import type { Schemas } from "../../api/client";
+import type { Hit } from "./camera";
 import type { Category, Kind } from "./labels";
 import { relationName, sureOf } from "./labels";
 
@@ -272,6 +273,12 @@ export class Codebase {
   /** The number of the file that an end of a link is in. */
   fileOf(end: number): number {
     return end >= 0 ? this.symbols[end]!.file : -1 - end;
+  }
+
+  /** The number of the file that something on the map is, or that it is in. */
+  fileAt(hit: Hit | null): number | null {
+    if (hit?.type === "symbol") return this.fileOf(hit.i);
+    return hit?.type === "file" ? hit.i : null;
   }
 
   file(path: string): CodeFile | undefined {

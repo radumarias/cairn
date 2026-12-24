@@ -7,7 +7,7 @@ use cairn_core::trail::{Picture, PictureBox, Stack, StackPart, StackUse, longest
 
 use super::super::parse::{BoxDef, PartDef, PictureDef, StackDef};
 use super::super::{MAX_STACK_PARTS, REST, TrailFiles};
-use super::{Composer, What};
+use super::{Between, Composer, What};
 use crate::atlas::{Crate, covers};
 
 /// How wide the big picture is, in columns.
@@ -126,6 +126,21 @@ impl Composer<'_> {
         count
     }
 
+    /// Every question about the stack asks this, so it is worked out once.
+    fn between(&self, parts: &[StackPart]) -> Option<&Between> {
+        let between = self.between.get_or_init(|| {
+            if self.all_crates(parts).is_some() {
+                return None;
+            }
+            let part = self.parts_of_files(parts);
+            Some(Between {
+                links: self.links(parts, &part),
+                naming: self.find.index.parts_naming(&part, parts.len()),
+            })
+        });
+        between.as_ref()
+    }
+
     /// The parts that use the part `id`, also those that it uses more and that
     /// have no arrow to it. The graph misses a link now and then, so a part whose
     /// code names a type of it is one of them.
@@ -135,24 +150,22 @@ impl Composer<'_> {
         let drawn = drawn.filter_map(|u| parts.iter().position(|p| p.id == u.from));
         let mut users: BTreeSet<usize> = drawn.collect();
         let to = parts.iter().position(|p| p.id == id);
-        if let (Some(to), None) = (to, self.all_crates(parts)) {
-            let part = self.parts_of_files(parts);
-            let links = self.links(parts, &part);
-            let naming = self.find.index.parts_naming(&part, parts.len());
+        if let (Some(to), Some(between)) = (to, self.between(parts)) {
             let others = (0..parts.len()).filter(|&a| a != to);
-            users.extend(others.filter(|&a| links[a][to] > 0 || naming[a][to]));
+            users.extend(others.filter(|&a| between.links[a][to] > 0 || between.naming[a][to]));
         }
         users
     }
 
-    /// The parts that no link from another part leads to.
+    /// The parts that no link from another part leads to, and of which the code of
+    /// no other part names a type.
     pub(super) fn unused(&self, stack: &Stack) -> BTreeSet<usize> {
         let parts = &stack.parts;
         let mut unused: BTreeSet<usize> = (0..parts.len()).collect();
         unused.retain(|&b| stack.uses.iter().all(|u| u.to != parts[b].id));
-        if self.all_crates(parts).is_none() {
-            let links = self.links(parts, &self.parts_of_files(parts));
-            unused.retain(|&b| (0..parts.len()).all(|a| a == b || links[a][b] == 0));
+        if let Some(between) = self.between(parts) {
+            let uses = |a: usize, b: usize| between.links[a][b] > 0 || between.naming[a][b];
+            unused.retain(|&b| (0..parts.len()).all(|a| a == b || !uses(a, b)));
         }
         unused
     }

@@ -1,6 +1,8 @@
 //! Follow a request: one stop for each call of a chain, and one for the way
 //! back.
 
+use std::collections::HashSet;
+
 use cairn_core::Path;
 use cairn_core::trail::{
     Anchor, Chapter, FlowActor, FlowWay, QuestionKind, StageKind, StopQuestion, TrailAuthor,
@@ -261,7 +263,7 @@ fn tell(index: &Index<'_>, entry: Option<EntryKind>, chain: &[usize], i: usize) 
         .filter(|by| Some(*by) != before)
         .collect();
     let tests = others.iter().filter(|&&by| index.is_test(by)).count();
-    let known: Vec<usize> = others.iter().copied().chain(before).collect();
+    let known: HashSet<usize> = others.iter().copied().chain(before).collect();
     let sure = !index.seems_called(s, &known);
     let also = also_called(others.len() - tests, tests, before.is_some(), sure);
 

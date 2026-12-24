@@ -32,7 +32,7 @@ pub use crates::{Crate, Crates};
 pub(crate) use layers::covers;
 pub use layers::{LayerPlan, Plan};
 pub use read::{MAX_FILE_BYTES, holds_a_secret, is_plain_file, read_text};
-pub(crate) use text::sentence;
+pub(crate) use text::sentence_of_text;
 
 /// What git knows about the files, named as the graph names them. Empty when
 /// there is no work tree.

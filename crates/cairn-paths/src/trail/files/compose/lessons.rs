@@ -8,7 +8,7 @@ use cairn_core::trail::{
 
 use super::super::parse::{ChapterDef, DrawingDef, Place, StopDef};
 use super::{Composer, What};
-use crate::atlas::sentence;
+use crate::atlas::sentence_of_text;
 use crate::trail::chapters::minutes;
 
 impl Composer<'_> {
@@ -130,7 +130,7 @@ impl Composer<'_> {
             Some(short) => pins.text(short),
             None => body
                 .first()
-                .and_then(|text| sentence(&Pins::none().text(text)))
+                .and_then(|text| sentence_of_text(&Pins::none().text(text)))
                 .unwrap_or_default(),
         };
         let comparison = def.comparison.as_ref().map(|text| pins.text(text));

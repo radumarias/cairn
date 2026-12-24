@@ -3,6 +3,7 @@
  * being answered. It lasts as long as the page, and stays when a new graph makes
  * the views load again. The same for the map is in `explore.svelte.ts`.
  */
+import { SvelteMap } from "svelte/reactivity";
 import type { Place } from "./codebase";
 
 export type StageView = "diagram" | "map" | "code";
@@ -40,7 +41,7 @@ class Session {
   rail = $state(false);
   quiz = $state<Quiz | null>(null);
   /** What is being written at the end of a chapter, by its id. None: what was kept. */
-  drafts = $state<Record<string, string | undefined>>({});
+  readonly drafts = new SvelteMap<string, string>();
   /** The next stop opens at its question. */
   toQuestion = $state(false);
   /** The stop to go back to from the map. */

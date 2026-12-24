@@ -412,22 +412,17 @@ impl Index<'_> {
         })
     }
 
-    /// Click any file that uses `what`, which is `symbols` or the file they are
-    /// in. Tests are right too, but one file of the program must be among them,
-    /// and so is a file that names one of `symbols` without a link in the graph.
+    /// Click any file that uses `what`. Tests are right too, but one file of the
+    /// program must be among them, and so are the files that the graph `missed`.
     pub(super) fn ask_any_user(
         &self,
         using: &[Neighbour],
-        symbols: &[usize],
+        missed: &BTreeSet<usize>,
         what: &str,
     ) -> Option<StopQuestion> {
         let (tests, mut files): (Vec<Neighbour>, Vec<Neighbour>) =
             using.iter().partition(|n| self.file_is_test(n.file));
-        if files.is_empty() || using.len() > MOST_FILES {
-            return None;
-        }
-        let others = self.missed(using, symbols);
-        if using.len() + others.len() > MOST_FILES {
+        if files.is_empty() || using.len() + missed.len() > MOST_FILES {
             return None;
         }
         let mut layers: Vec<String> = Vec::new();
@@ -440,7 +435,7 @@ impl Index<'_> {
         files.extend(tests);
         let names: Vec<String> = files.iter().map(|n| self.file_code(n.file)).collect();
         let (which, mut why) = match names.as_slice() {
-            [only] if others.is_empty() => ("the", format!("Only {only} does.")),
+            [only] if missed.is_empty() => ("the", format!("Only {only} does.")),
             [one] => ("a", format!("{one} does.")),
             _ if names.len() <= 3 => (
                 "a",
@@ -459,8 +454,8 @@ impl Index<'_> {
                 ),
             ),
         };
-        if !others.is_empty() {
-            why.push_str(&more_by_the_code(others.len()));
+        if !missed.is_empty() {
+            why.push_str(&more_by_the_code(missed.len()));
         }
         Some(StopQuestion {
             hint: Some(format!("Look in the {} layer.", layers.join(" or the "))),
@@ -475,7 +470,7 @@ impl Index<'_> {
             files: files
                 .iter()
                 .map(|n| n.file)
-                .chain(others)
+                .chain(missed.iter().copied())
                 .map(|f| self.file_key(f))
                 .collect(),
             ..blank(

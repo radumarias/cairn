@@ -28,21 +28,30 @@ pub(crate) fn bare_name(label: &str) -> &str {
 /// The first sentence of a comment, on one line. `code` stays in backticks, a
 /// link keeps only its text, and a tag such as `@param` ends it. A heading
 /// counts when there is no text below it. `None` when there is no text.
-pub(crate) fn sentence(doc: &str) -> Option<String> {
+pub(super) fn sentence(doc: &str) -> Option<String> {
+    first_sentence(doc, is_tag)
+}
+
+/// [`sentence`] of a text that is no comment, so that no line of it is a tag.
+pub(crate) fn sentence_of_text(text: &str) -> Option<String> {
+    first_sentence(text, |_| false)
+}
+
+fn first_sentence(doc: &str, is_tag: impl Fn(&str) -> bool) -> Option<String> {
     let mut lines = doc.lines().map(str::trim).peekable();
     let mut title = None;
     while let Some(line) = lines.next_if(|l| l.is_empty() || is_markup(l) || heading(l).is_some()) {
         // One of a single word, such as `# Panics`, says nothing.
-        title = title.or(heading(line).filter(|t| t.contains(' ')));
+        title = title.or(heading(line).filter(|t| !is_one_word(t)));
     }
     let next = lines.peek().copied().unwrap_or("```");
-    if is_code(next) || (title.is_some() && is_no_text(next)) {
-        return title.map(|t| cut(&without_links(t), MAX_SENTENCE));
+    if is_code(next) || (title.is_some() && (is_no_text(next) || is_tag(next))) {
+        return title.map(|t| cut(&without_links(start_of(t, MAX_PARAGRAPH)), MAX_SENTENCE));
     }
     let first = lines.next().unwrap_or_default();
     let paragraph = std::iter::once(first.strip_prefix("> ").unwrap_or(first))
         .chain(lines)
-        .take_while(|l| !l.is_empty() && !l.starts_with('@'))
+        .take_while(|l| !l.is_empty() && !is_tag(l))
         .collect::<Vec<_>>()
         .join(" ");
     let text = without_links(start_of(
@@ -85,6 +94,21 @@ fn heading(line: &str) -> Option<&str> {
     ((1..=6).contains(&marks) && text.starts_with(' ')).then(|| text.trim())
 }
 
+/// Whether `text` is a single word. Chinese and Japanese have no blanks between
+/// theirs, so only plain letters tell.
+fn is_one_word(text: &str) -> bool {
+    text.is_ascii() && !text.contains(char::is_whitespace)
+}
+
+/// Whether a line of a comment begins with a tag such as `@param`.
+/// `@scope/name` is a package.
+fn is_tag(line: &str) -> bool {
+    line.strip_prefix('@').is_some_and(|tag| {
+        let word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+        !tag.trim_start_matches(word).starts_with('/')
+    })
+}
+
 /// Whether a line begins a block of code.
 fn is_code(line: &str) -> bool {
     line.starts_with("```") || line.starts_with("~~~")
@@ -107,6 +131,7 @@ fn is_markup(line: &str) -> bool {
 
 /// `[text](url)`, `[text][name]` and `` [`Name`] `` as `text` and `` `Name` ``.
 /// What is in backticks is code, and `` `grid[y][x]` `` has no link in it.
+/// Neither has `grid[y][x]` without them.
 fn without_links(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -120,6 +145,9 @@ fn without_links(text: &str) -> String {
             continue;
         }
         out.push_str(&rest[..open]);
+        let before = rest[..open].chars().next_back();
+        let is_index =
+            before.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ')' | ']'));
         let tail = &rest[open + 1..];
         let Some(close) = tail.find(']') else {
             rest = &rest[open..];
@@ -130,7 +158,8 @@ fn without_links(text: &str) -> String {
             let (_, rest) = after.strip_prefix(open)?.split_once(close)?;
             Some(rest)
         };
-        match target('(', ')').or_else(|| target('[', ']')) {
+        let named = || target('[', ']').filter(|_| !is_index);
+        match target('(', ')').or_else(named) {
             Some(r) if !inner.is_empty() => {
                 out.push_str(inner);
                 rest = r;
@@ -190,7 +219,7 @@ pub(super) fn opening(path: &str, text: &str) -> Option<String> {
         if said.peek().is_some_and(|l| !is_notice(l)) {
             let said = said.collect::<Vec<_>>().join("\n");
             // One word is a heading for what comes next: `// Std`.
-            if said.contains(char::is_whitespace) {
+            if !is_one_word(&said) {
                 return sentence(without_file_tag(&said));
             }
         }
@@ -202,8 +231,7 @@ pub(super) fn opening(path: &str, text: &str) -> Option<String> {
 /// Whether a comment that begins with `line` says nothing about the file: it is
 /// about the licence, or a tag such as `@import` or `@typedef`.
 fn is_notice(line: &str) -> bool {
-    const NOTICES: [&str; 11] = [
-        "@",
+    const NOTICES: [&str; 10] = [
         "copyright",
         "(c) ",
         "\u{a9}",
@@ -216,14 +244,16 @@ fn is_notice(line: &str) -> bool {
         "use of this source code",
     ];
     let line = without_file_tag(line).to_lowercase();
-    NOTICES.iter().any(|n| line.starts_with(n))
+    is_tag(&line) || NOTICES.iter().any(|n| line.starts_with(n))
 }
 
-/// `text` without the tag that says that it is about the whole file.
+/// `text` without the tag that says that it is about the whole file. The tag can
+/// have a line of its own.
 fn without_file_tag(text: &str) -> &str {
-    let tags = ["@fileoverview ", "@overview ", "@file "];
+    let tags = ["@fileoverview", "@overview", "@file"];
     let rest = tags.iter().find_map(|t| text.strip_prefix(t));
-    rest.unwrap_or(text)
+    let rest = rest.filter(|r| r.is_empty() || r.starts_with(char::is_whitespace));
+    rest.map_or(text, str::trim_start)
 }
 
 /// Whether a line of a comment is for a tool and not for a person: `@ts-check`,
@@ -285,7 +315,7 @@ fn markdown(text: &str) -> Option<String> {
                 .starts_with(['#', '>', '!', '[', '<', '|', '-', '*'])
     })?;
     let lines: Vec<&str> = body.lines().skip(start).collect();
-    sentence(&lines.join("\n").replace("**", "").replace("__", ""))
+    sentence_of_text(&lines.join("\n").replace("**", "").replace("__", ""))
 }
 
 #[cfg(test)]
@@ -338,6 +368,17 @@ mod tests {
                 Some("Not for paths."),
             ),
             ("> A tool for notes.", Some("A tool for notes.")),
+            ("# The store\n@module store", Some("The store")),
+            ("# 配置说明", Some("配置说明")),
+            ("读取[配置][c]的文件", Some("读取配置的文件")),
+            (
+                "Used by\n@acme/widgets and others.",
+                Some("Used by @acme/widgets and others."),
+            ),
+            (
+                "Reads grid[y][x] of a [group][g].",
+                Some("Reads grid[y][x] of a group."),
+            ),
         ] {
             assert_eq!(sentence(doc).as_deref(), said, "{doc}");
         }
@@ -358,9 +399,11 @@ mod tests {
     #[test]
     fn a_paragraph_is_read_only_so_far() {
         let row = format!("An odd page {}", "[é".repeat(1_000_000));
-        let said = sentence(&row).expect("a sentence");
-        assert!(said.starts_with("An odd page"));
-        assert!(said.chars().count() <= MAX_SENTENCE);
+        for text in [format!("# {row}"), row] {
+            let said = sentence(&text).expect("a sentence");
+            assert!(said.starts_with("An odd page"));
+            assert!(said.chars().count() <= MAX_SENTENCE);
+        }
         assert_eq!(start_of("éa", 1), "é");
         assert_eq!(start_of("éa", 9), "éa");
     }
@@ -447,6 +490,22 @@ mod tests {
                 "c.js",
                 "// @ts-check\n// Draws the map of a codebase\n// @param a the map\n",
                 Some("Draws the map of a codebase"),
+            ),
+            (
+                "d.js",
+                "/**\n * @fileoverview\n * Draws the map of a codebase.\n */\n",
+                Some("Draws the map of a codebase."),
+            ),
+            // These words have no blanks between them.
+            (
+                "d.go",
+                "// 解析配置文件并返回结果\npackage d\n",
+                Some("解析配置文件并返回结果"),
+            ),
+            (
+                "README.md",
+                "# Widgets\n\n@acme/widgets draws buttons,\n@media rules and more.\n",
+                Some("@acme/widgets draws buttons, @media rules and more."),
             ),
         ] {
             assert_eq!(opening(path, text).as_deref(), want, "{path}");

@@ -28,9 +28,7 @@
   const shown = $derived(filtered(cb, explore.hidden));
 
   const selected = $derived(explore.selected);
-  /** The file of what was pressed. With the symbols shown, most of a file is its symbols. */
-  const fileIn = (hit: Hit | null) => (hit?.type === "file" ? hit.i : hit?.type === "symbol" ? cb.symbols[hit.i]!.file : null);
-  const file = $derived(fileIn(selected));
+  const file = $derived(cb.fileAt(selected));
   const isHidden = $derived(file !== null && !shown.file[file]);
   const touched = $derived(explore.reaching && file !== null ? reach(cb, shown, { file, symbol: selected?.type === "symbol" ? selected.i : undefined }) : null);
 
@@ -78,7 +76,7 @@
 
   function onpick(hit: Hit | null, pin?: number) {
     if (explore.path) {
-      const at = fileIn(hit);
+      const at = cb.fileAt(hit);
       if (pin !== undefined) walkTo(pin - 1);
       // The first press is where the way starts, the next one where it ends, and then it starts anew.
       else if (at === null) explore.code = null;

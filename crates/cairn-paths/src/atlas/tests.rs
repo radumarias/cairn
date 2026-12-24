@@ -413,6 +413,10 @@ fn names_that_say_a_file_holds_a_secret() {
         "deploy/credentials",
         ".env-prod",
         "web/.env_staging",
+        ".env copy",
+        "web/.env 2",
+        "prod.env copy",
+        ".npmrc copy 2",
     ] {
         assert!(holds_a_secret(file), "{file}");
     }
@@ -434,6 +438,8 @@ fn names_that_say_a_file_holds_a_secret() {
         "secretary.json",
         "src/secret_store.rs",
         ".env-example",
+        ".env example",
+        ".env.example copy",
         ".environment",
         "bin/rotate-secrets",
         ".secrets.baseline",

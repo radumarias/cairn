@@ -1,6 +1,7 @@
 //! Inside an area: its files, what others lean on first.
 
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
 use cairn_core::trail::{Anchor, Chapter, StageKind, StopQuestion};
 use cairn_core::{NodeCategory, NodeKind, Path};
@@ -104,9 +105,9 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(String, Chapter
             0 => second.push('.'),
             n => second.push_str(&format!(". It leans on {} itself.", count(n, "file"))),
         }
-        let missed = index.missed(index.used_by(f), &index.shared_types(f)).len();
-        if missed > 0 {
-            second.push_str(&more_by_the_code(missed));
+        let missed = index.missed(index.used_by(f), &index.shared_types(f));
+        if !missed.is_empty() {
+            second.push_str(&more_by_the_code(missed.len()));
         }
 
         let parts: Vec<Anchor> = if named.is_empty() {
@@ -131,7 +132,7 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(String, Chapter
                 n => format!("{} in {lines}.", capital(&count(n, "named thing"))),
             });
         stop.body = vec![first, second];
-        stop.question = question(index, f, &named, i, &stop.id);
+        stop.question = question(index, f, &named, &missed, i, &stop.id);
         stop.minutes = minutes(&stop);
         stops.push(stop);
     }
@@ -158,16 +159,13 @@ fn question(
     index: &Index<'_>,
     f: usize,
     named: &[usize],
+    missed: &BTreeSet<usize>,
     i: usize,
     seed: &str,
 ) -> Option<StopQuestion> {
     let ask = |kind: usize| match kind {
         0 => index.ask_who_uses(f, seed),
-        1 => index.ask_any_user(
-            index.used_by(f),
-            &index.shared_types(f),
-            &index.file_code(f),
-        ),
+        1 => index.ask_any_user(index.used_by(f), missed, &index.file_code(f)),
         2 => index.ask_leans_on(f, seed),
         _ => {
             let called = |s: &&usize| {

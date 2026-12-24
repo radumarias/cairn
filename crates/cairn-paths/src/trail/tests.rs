@@ -487,7 +487,7 @@ fn a_file_that_names_it_is_right_without_a_link() {
     let index = Index::new(&atlas, &made.graph, &made.roots);
     let note = symbol(&index, "src/note.rs", "Note");
     let using = index.files_using(note);
-    let q = index.ask_any_user(&using, &[note], "`Note`");
+    let q = index.ask_any_user(&using, &index.missed(&using, &[note]), "`Note`");
     let q = q.expect("a question");
     assert_eq!(q.files, ["src/a.rs", "src/b.rs"]);
     assert_eq!(q.text, "Click a file that uses `Note`.");
@@ -693,6 +693,34 @@ fn a_part_that_names_a_type_uses_the_other_part() {
     assert!(std::mem::take(&mut naming[1][0]));
     naming[0][0] = false;
     assert_eq!(naming, vec![vec![false; 3]; 3]);
+}
+
+/// A question of a trail file for the part that nothing uses has no answer that
+/// the code speaks against.
+#[test]
+fn a_part_whose_type_another_part_names_is_not_unused() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let made = small(
+        dir.path(),
+        &[
+            ("notes/note.rs", "Note", "pub struct Note;\n"),
+            ("shell/open.rs", "open()", "fn open(n: Note) {}\n"),
+            ("tools/count.rs", "count()", "fn count() {}\n"),
+        ],
+        &[],
+    );
+    let file = r#"{
+        "stack": {"noun": "part", "parts": [
+            {"id": "notes", "title": "Notes", "paths": ["notes/"]},
+            {"id": "shell", "title": "Shell", "paths": ["shell/"]},
+            {"id": "tools", "title": "Tools", "paths": ["tools/"]}]},
+        "chapters": [{"id": "c", "title": "One", "goal": "Know.", "stage": "stack", "stops": [
+            {"id": "s", "title": "A stop", "body": ["Look."], "question":
+                {"kind": "part", "text": "Which?", "why": "Because.", "unused": true}}]}]}"#;
+    let (_, trail) = trail_of(&made, &TrailFiles::of(&[("a.json", file)]));
+    assert_eq!(trail.problems, []);
+    let question = trail.chapters[0].stops[0].question.as_ref();
+    assert_eq!(question.expect("a question").parts, ["shell", "tools"]);
 }
 
 /// The methods of `impl<T> Shelf<T>` hang on the block in the graph. Without
