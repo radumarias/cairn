@@ -40,7 +40,8 @@ pub struct LayerPlan {
     pub paths: Vec<String>,
 }
 
-fn covers(path: &str, file: &str) -> bool {
+/// Whether a path of a [`LayerPlan`] names `file`.
+pub(crate) fn covers(path: &str, file: &str) -> bool {
     if path.is_empty() || path.ends_with('/') {
         file.starts_with(path)
     } else {
@@ -85,7 +86,11 @@ fn the_rest(layers: &[AtlasLayer], summary: &str) -> AtlasLayer {
         id: "rest".to_owned(),
         title: "Everything else".to_owned(),
         summary: summary.to_owned(),
-        row: layers.iter().map(|l| l.row + 1).max().unwrap_or(0),
+        row: layers
+            .iter()
+            .map(|l| l.row.saturating_add(1))
+            .max()
+            .unwrap_or(0),
         area: None,
     }
 }

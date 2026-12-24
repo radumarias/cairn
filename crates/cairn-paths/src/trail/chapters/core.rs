@@ -18,7 +18,7 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<Chapter> {
         let Some(s) = step.focus.first().and_then(|id| m.index.find(id)) else {
             continue;
         };
-        let index = &m.index;
+        let index = m.index;
         let symbol = index.symbol(s);
         let name = index.name(s);
         let using = index.files_using(s);

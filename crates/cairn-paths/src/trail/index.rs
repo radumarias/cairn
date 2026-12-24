@@ -337,6 +337,36 @@ impl<'a> Index<'a> {
         lines[from..to].iter().any(|l| has_word(l, name))
     }
 
+    /// The lines that hold `text`, inside `span` when one is given. None for an
+    /// empty text and for a file that cannot be read.
+    pub fn lines_with(&self, f: usize, span: Option<Span>, text: &str) -> Vec<u32> {
+        let Some(lines) = self.lines(f).filter(|_| !text.trim().is_empty()) else {
+            return Vec::new();
+        };
+        let inside = |n: u32| span.is_none_or(|s| (s.start..=s.end).contains(&n));
+        (1..)
+            .zip(lines.iter())
+            .filter(|(n, l)| inside(*n) && l.contains(text))
+            .map(|(n, _)| n)
+            .collect()
+    }
+
+    /// The line where the comment and the attributes above `line` begin.
+    pub fn widened(&self, f: usize, line: u32) -> u32 {
+        let Some(lines) = self.lines(f) else {
+            return line;
+        };
+        let belongs = |l: &String| {
+            let l = l.trim_start();
+            ["///", "//!", "/**", "*", "#[", "@"]
+                .iter()
+                .any(|mark| l.starts_with(mark))
+        };
+        let above = lines.iter().take(line.saturating_sub(1) as usize);
+        let above = above.rev().take_while(|l| belongs(l)).count();
+        line - u32::try_from(above).unwrap_or(0)
+    }
+
     /// The line where a link names `name`: its own line, or one a little below
     /// when an import is spread over several. `None` when the text does not
     /// bear the link out.

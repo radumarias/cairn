@@ -92,6 +92,22 @@ enum Command {
         #[command(subcommand)]
         command: PlanCommand,
     },
+    /// Check the chapters the repository brings along (`.cairn/trail/*.json`).
+    Trail {
+        #[command(subcommand)]
+        command: TrailCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum TrailCommand {
+    /// Check every chapter against the code. Exit 1 when a place, a name or a
+    /// question in it no longer holds; Cairn leaves such a thing out.
+    Check {
+        /// Repository.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -191,6 +207,9 @@ fn run(cli: Cli) -> Result<()> {
                 &repo,
                 &commands::plan::PinArgs { plan, steps, all },
             ),
+        },
+        Command::Trail { command } => match command {
+            TrailCommand::Check { repo } => commands::trail::check(&engine, &repo),
         },
     }
 }

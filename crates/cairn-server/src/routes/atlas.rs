@@ -1,7 +1,7 @@
 //! `getAtlas` and `getIdeas`.
 //!
 //! The atlas comes from `cairn_paths::atlas`. It is built once for each
-//! snapshot and kept until the snapshot is replaced; [`warm_in_background`]
+//! snapshot, and again when the trail files lay the map out in another way; [`warm_in_background`]
 //! builds it when the server starts and after each `graph_updated`.
 
 use std::collections::{HashMap, HashSet};
@@ -23,7 +23,7 @@ use serde::Deserialize;
 use super::explorer::Q;
 use crate::error::{ApiError, ApiResult};
 use crate::state::{AppState, Snapshot};
-use crate::{git, source};
+use crate::{git, source, trail_files};
 
 /// The routes, relative to the token.
 pub fn router() -> Router<AppState> {
@@ -32,7 +32,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/ideas", get(get_ideas))
 }
 
-fn build(snap: &Snapshot) -> Atlas {
+fn build(snap: &Snapshot, plan: &Plan) -> Atlas {
     let lookup = |id: &NodeId| snap.node(id);
     atlas::build(&Input {
         nodes: Context::new(snap.graph()).with_nodes(&lookup),
@@ -41,12 +41,13 @@ fn build(snap: &Snapshot) -> Atlas {
         roots: snap.roots(),
         entry_points: &snap.summary().entry_points,
         git: &git::facts(snap.roots()),
-        plan: &Plan::default(),
+        plan,
     })
 }
 
 struct Cached {
     snap: Weak<Snapshot>,
+    plan: Arc<Plan>,
     atlas: Arc<Atlas>,
 }
 
@@ -55,17 +56,29 @@ static BUILT: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
 
 /// The atlas of `snap`, built the first time. It reads files and runs git, so
 /// call it on a blocking thread.
-pub(crate) fn built(_state: &AppState, snap: &Arc<Snapshot>) -> Arc<Atlas> {
+pub(crate) fn built(state: &AppState, snap: &Arc<Snapshot>) -> Arc<Atlas> {
+    built_by(&trail_files::now(state.repo_root()).plan, snap)
+}
+
+/// The atlas of `snap` as `plan` lays it out.
+pub(crate) fn built_by(plan: &Arc<Plan>, snap: &Arc<Snapshot>) -> Arc<Atlas> {
     // The lock is held across the build, so requests that arrive together
     // build once.
     let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
     seen.retain(|c| c.snap.strong_count() > 0);
-    if let Some(c) = seen.iter().find(|c| c.snap.as_ptr() == Arc::as_ptr(snap)) {
-        return Arc::clone(&c.atlas);
+    let at = seen
+        .iter()
+        .position(|c| c.snap.as_ptr() == Arc::as_ptr(snap));
+    if let Some(at) = at {
+        if seen[at].plan == *plan {
+            return Arc::clone(&seen[at].atlas);
+        }
+        seen.swap_remove(at);
     }
-    let atlas = Arc::new(build(snap));
+    let atlas = Arc::new(build(snap, plan));
     seen.push(Cached {
         snap: Arc::downgrade(snap),
+        plan: Arc::clone(plan),
         atlas: Arc::clone(&atlas),
     });
     atlas
