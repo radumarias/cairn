@@ -1595,6 +1595,34 @@ fn assert_question(atlas: &Atlas, trail: &Trail, question: &StopQuestion, what: 
     assert!(question.parts.iter().all(|id| parts.contains(id.as_str())));
 }
 
+/// A place inside a drawing's data is an anchor and nothing less, so the
+/// server can find it and check it.
+fn assert_drawing(atlas: &Atlas, data: &Value, what: &str) {
+    match data {
+        Value::Object(map) if map.contains_key("file") => {
+            assert_anchor(atlas, &read(data), what);
+        }
+        Value::Object(map) => {
+            for value in map.values() {
+                assert_drawing(atlas, value, what);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                assert_drawing(atlas, item, what);
+            }
+        }
+        Value::String(text) => {
+            let symbols = atlas.files.iter().flat_map(|file| &file.symbols);
+            assert!(
+                !symbols.into_iter().any(|symbol| symbol.id.as_str() == text),
+                "{what}: `{text}` stands on its own in a drawing"
+            );
+        }
+        _ => {}
+    }
+}
+
 fn assert_chapter(atlas: &Atlas, trail: &Trail, chapter: &Chapter) {
     let what = &chapter.id;
     assert!(!chapter.stops.is_empty(), "{what}: a chapter has a stop");
@@ -1608,17 +1636,28 @@ fn assert_chapter(atlas: &Atlas, trail: &Trail, chapter: &Chapter) {
     assert_eq!(flow.is_some(), chapter.stage == StageKind::Flow, "{what}");
     assert!(chapter.stage != StageKind::Picture || trail.picture.is_some());
     assert!(chapter.stage != StageKind::Stack || trail.stack.is_some());
-    for (i, stop) in chapter.stops.iter().enumerate() {
+    for stop in &chapter.stops {
         let what = &stop.id;
-        assert_eq!(*what, format!("{}-{}", chapter.id, i + 1));
         let asks = stop.asks.iter().flat_map(|ask| &ask.proof);
         for anchor in stop.parts.iter().chain(&stop.code).chain(asks) {
             assert_anchor(atlas, anchor, what);
         }
         if let Some(question) = &stop.question {
             assert_question(atlas, trail, question, what);
+            assert!(
+                question.kind != QuestionKind::Part
+                    || (chapter.stage == StageKind::Stack && stop.drawing.is_none()),
+                "{what}: the stack is on the stage when a part of it is asked for"
+            );
         }
         assert_eq!(stop.step.is_some(), flow.is_some(), "{what}: its step");
+        assert!(
+            stop.around.is_none() || chapter.stage == StageKind::Near,
+            "{what}: only a chapter of surroundings has a middle"
+        );
+        if let Some(drawing) = &stop.drawing {
+            assert_drawing(atlas, &json!(drawing.data), what);
+        }
         if let (Some(step), Some(flow)) = (&stop.step, flow) {
             assert!(flow.steps.iter().any(|s| s.id == *step), "{what}: `{step}`");
         }

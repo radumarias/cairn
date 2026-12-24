@@ -262,10 +262,12 @@ paths:
       tags: [explorer]
       summary: Source slice
       description: |
-        Lines of one source file. Only files named in the graph or in graphify's
-        manifest are served, and only when the path, once normalised and with
-        symbolic links resolved, lies inside the repository; any other path
-        gets `404`, whatever the graph says. In a system the first segment of
+        Lines of one source file. Only files named in the graph, in graphify's
+        manifest or in `getAtlas` are served, and only when the path, once
+        normalised and with symbolic links resolved, lies inside the
+        repository; any other path gets `404`, whatever the graph says. A file
+        that only `getAtlas` names is served only while it is a regular file
+        and not a symbolic link. In a system the first segment of
         the path names the repository and the rest must lie inside that
         repository: a first segment that names none, and a path that reaches
         from one repository into another, get `404` too. A file with no text
@@ -3462,8 +3464,8 @@ components:
           type: string
         path:
           description: |
-            What the paths of its files start with, relative to the repository
-            root. Empty for the top of the repository.
+            What the names of its files start with. In a system that includes the
+            repository's name. Empty for the top of a single repository.
           type: string
       examples:
         - layer: 0
@@ -3563,12 +3565,15 @@ components:
             - $ref: "#/components/schemas/NodeId"
             - type: "null"
         in_graph:
-          description: Whether the graph names the file. `getSource` serves it either way.
+          description: |
+            Whether the graph names the file. `getSource` serves every file listed
+            here.
           type: boolean
         changed_days:
           description: |
-            How many days before the newest commit the file last changed. `null`
-            when git does not know the file.
+            How many days before the newest commit the file last changed. In a
+            system, the newest commit of the file's own repository. `null` when
+            git does not know the file.
           type: [integer, "null"]
           minimum: 0
         symbols:
@@ -3697,9 +3702,11 @@ components:
             $ref: "#/components/schemas/AtlasGroup"
         files:
           description: |
-            The files: those the graph names and those git tracks beside them,
-            sorted by path. A file whose name says that it holds a secret is not
-            listed.
+            The files, sorted by path: those the graph names, and beside them the
+            text files that git tracks and that have a category. Only regular
+            files of the repository are listed, never a symbolic link, and none
+            whose name says that it holds a secret. `getSource` serves these
+            files.
           type: array
           items:
             $ref: "#/components/schemas/AtlasFile"
@@ -3786,11 +3793,16 @@ components:
         `getIdeas`: the ideas of the language in one file.
       type: object
       additionalProperties: false
-      required: [file, marks]
+      required: [file, language, marks]
       properties:
         file:
           description: The file that was asked for.
           type: string
+        language:
+          description: |
+            The name of the file's language, for example `Rust`. `null` when Cairn
+            does not read it.
+          type: [string, "null"]
         marks:
           description: |
             The places, in the order of their lines, at most one for a line. Empty
@@ -3800,14 +3812,16 @@ components:
             $ref: "#/components/schemas/IdeaMark"
       examples:
         - file: "src/router.rs"
+          language: "Rust"
           marks:
             - line: 14
               title: "Pattern matching"
               text: "`match` compares a value with patterns in turn and runs the arm of the first that fits."
     Anchor:
       description: |
-        A place in the code that a lesson rests on. The server has checked that it
-        exists in the graph being served and on disk.
+        A place in the code that a lesson rests on. The server has checked it: the
+        file is one of `Atlas.files`, it has the lines, and the graph has the
+        node.
       type: object
       additionalProperties: false
       required: [file, span, node, note, confidence, score]
@@ -3888,7 +3902,8 @@ components:
         putting `options` in order. The list holds them in the right order; the
         client shows them in another. `line`: by clicking a line inside `at`: any
         of `lines`. `file`: by clicking a file on the map: any of `files`. `part`:
-        by clicking a part of the stack: any of `parts`.
+        by clicking a part of the stack: any of `parts`. Only in a chapter that
+        draws the stack, at a stop with no drawing of its own.
       type: string
       enum: [choose, order, line, file, part]
       examples:
@@ -4041,8 +4056,11 @@ components:
       description: A short lesson on an idea of the language that the stop's code uses.
       type: object
       additionalProperties: false
-      required: [title, text, at, author]
+      required: [language, title, text, at, author]
       properties:
+        language:
+          description: The language's name, for example `Rust`.
+          type: string
         title:
           description: The idea.
           type: string
@@ -4060,7 +4078,8 @@ components:
             every codebase.
           $ref: "#/components/schemas/TrailAuthor"
       examples:
-        - title: "Pattern matching"
+        - language: "Rust"
+          title: "Pattern matching"
           text: "`match` compares a value with patterns in turn and runs the arm of the first that fits."
           at:
             file: "src/router.rs"
@@ -4075,10 +4094,23 @@ components:
     DrawingData:
       description: |
         The content of a drawing: any JSON value, whose shape follows from the
-        drawing's kind. Each place in the code inside it is an `Anchor`, checked
-        like every other.
+        drawing's kind.
+
+        A place in the code inside it is written as an `Anchor`, at any depth, and
+        only so: no line number, file name or node id stands on its own. The
+        server puts the anchors there, from the references in the trail file. One
+        that no longer resolves is `null`, with an entry in `Trail.problems`, so a
+        drawing never points at a wrong line.
       examples:
-        - nodes: ["router_router_route"]
+        - nodes:
+            - file: "src/router.rs"
+              span:
+                start: 15
+                end: 15
+              node: null
+              note: "`route` calls `get`"
+              confidence: "INFERRED"
+              score: 0.8
     Drawing:
       description: A drawing that a stop brings along.
       type: object
@@ -4087,8 +4119,10 @@ components:
       properties:
         kind:
           description: |
-            What to draw, for example `chain` or `tables`. The set is open: a
-            client that does not know the kind shows the code instead.
+            What to draw. Known today: `ring`, `forms`, `fields`, `chain`, `sets`,
+            `plug`, `play`, `life`, `guard`, `bars`, `disk` and `tables`;
+            `docs/design/learn.md` says what is in the data of each. The set is
+            open: a client that does not know the kind shows the code instead.
           type: string
         data:
           description: What is in it.
@@ -4096,7 +4130,15 @@ components:
       examples:
         - kind: "chain"
           data:
-            nodes: ["router_router_route"]
+            nodes:
+              - file: "src/router.rs"
+                span:
+                  start: 15
+                  end: 15
+                node: null
+                note: "`route` calls `get`"
+                confidence: "INFERRED"
+                score: 0.8
     Stop:
       description: |
         One stop of a chapter: a short lesson beside a stage. In its texts, `code`
@@ -4108,8 +4150,10 @@ components:
       properties:
         id:
           description: |
-            The stop's id, unique in the trail: the chapter's id, `-`, and its
-            place in it.
+            The stop's id, unique in the trail. It stays the same when stops are
+            added or moved: a trail file gives it, and a stop from the graph is
+            named after its symbol or file. Progress and links to a stop hold on
+            to it, so nothing else is read from it.
           type: string
         title:
           description: What the stop is about.
@@ -4169,14 +4213,14 @@ components:
         around:
           description: |
             In a chapter that draws surroundings: the symbol or the file in the
-            middle. `null` for the first of `parts`.
+            middle, when it is not the first of `parts`. `null` everywhere else.
           oneOf:
             - $ref: "#/components/schemas/Anchor"
             - type: "null"
         reach_of:
           description: |
-            A symbol whose reach the map shows: what uses it, by distance. `null`
-            when the map shows `parts`.
+            A symbol whose reach the map shows in place of `parts`: what uses it,
+            by distance. `null` for a stop that is not about reach.
           oneOf:
             - $ref: "#/components/schemas/NodeId"
             - type: "null"
@@ -4210,7 +4254,7 @@ components:
           type: number
           minimum: 0
       examples:
-        - id: "request-2"
+        - id: "request-route"
           title: "`handle` calls `route`"
           short: "The router picks the store call that answers."
           body: ["`handle` has just called `route` {1}."]
@@ -4229,6 +4273,7 @@ components:
                   confidence: "INFERRED"
                   score: 0.8
           idea:
+            language: "Rust"
             title: "Pattern matching"
             text: "`match` compares a value with patterns in turn and runs the arm of the first that fits."
             at:
@@ -4256,16 +4301,8 @@ components:
           boxes: []
           part: "serving"
           step: "b"
-          around:
-            file: "src/router.rs"
-            span:
-              start: 15
-              end: 15
-            node: null
-            note: "`route` calls `get`"
-            confidence: "INFERRED"
-            score: 0.8
-          reach_of: "router_router_route"
+          around: null
+          reach_of: null
           view: "code"
           parts:
             - file: "src/router.rs"
@@ -4316,7 +4353,15 @@ components:
           drawing:
             kind: "chain"
             data:
-              nodes: ["router_router_route"]
+              nodes:
+                - file: "src/router.rs"
+                  span:
+                    start: 15
+                    end: 15
+                  node: null
+                  note: "`route` calls `get`"
+                  confidence: "INFERRED"
+                  score: 0.8
           minutes: 1.5
     ExplainBack:
       description: |
@@ -4435,9 +4480,17 @@ components:
           drawing:
             kind: "chain"
             data:
-              nodes: ["router_router_route"]
+              nodes:
+                - file: "src/router.rs"
+                  span:
+                    start: 15
+                    end: 15
+                  node: null
+                  note: "`route` calls `get`"
+                  confidence: "INFERRED"
+                  score: 0.8
           stops:
-            - id: "request-2"
+            - id: "request-route"
               title: "`handle` calls `route`"
               short: "The router picks the store call that answers."
               body: ["`handle` has just called `route` {1}."]
@@ -4456,6 +4509,7 @@ components:
                       confidence: "INFERRED"
                       score: 0.8
               idea:
+                language: "Rust"
                 title: "Pattern matching"
                 text: "`match` compares a value with patterns in turn and runs the arm of the first that fits."
                 at:
@@ -4483,16 +4537,8 @@ components:
               boxes: []
               part: "serving"
               step: "b"
-              around:
-                file: "src/router.rs"
-                span:
-                  start: 15
-                  end: 15
-                node: null
-                note: "`route` calls `get`"
-                confidence: "INFERRED"
-                score: 0.8
-              reach_of: "router_router_route"
+              around: null
+              reach_of: null
               view: "code"
               parts:
                 - file: "src/router.rs"
@@ -4543,7 +4589,15 @@ components:
               drawing:
                 kind: "chain"
                 data:
-                  nodes: ["router_router_route"]
+                  nodes:
+                    - file: "src/router.rs"
+                      span:
+                        start: 15
+                        end: 15
+                      node: null
+                      note: "`route` calls `get`"
+                      confidence: "INFERRED"
+                      score: 0.8
               minutes: 1.5
     FlowActor:
       description: Someone or something that takes part in a flow.
@@ -4837,7 +4891,7 @@ components:
         - id: "quick"
           title: "Ten minutes"
           summary: "Enough to follow a conversation."
-          stops: ["request-1", "request-2"]
+          stops: ["request-main", "request-route"]
     Starter:
       description: A question to start from, which leads straight to the stop that answers it.
       type: object
@@ -4861,7 +4915,7 @@ components:
       examples:
         - question: "What happens when the program runs?"
           shows: "A sequence, call by call"
-          stop: "request-1"
+          stop: "request-main"
           glyph: "seq"
     PictureBox:
       description: A box of the big picture.
@@ -4895,8 +4949,9 @@ components:
           type: boolean
         paths:
           description: |
-            What the paths of its files start with. The longest match decides.
-            Empty for something that is not in the repository.
+            What the names of its files start with, in a system with the
+            repository's name first. The longest match decides. Empty for
+            something that is not in the codebase.
           type: array
           items:
             type: string
@@ -5037,7 +5092,9 @@ components:
           description: What it is for.
           type: string
         paths:
-          description: What the paths of its files start with.
+          description: |
+            What the names of its files start with, in a system with the
+            repository's name first.
           type: array
           items:
             type: string
@@ -5121,7 +5178,7 @@ components:
           type: string
       examples:
         - file: "request.json"
-          place: "request-2"
+          place: "request-route"
           message: "no symbol `Router::route` in src/router.rs"
     Trail:
       description: |
@@ -5204,9 +5261,17 @@ components:
               drawing:
                 kind: "chain"
                 data:
-                  nodes: ["router_router_route"]
+                  nodes:
+                    - file: "src/router.rs"
+                      span:
+                        start: 15
+                        end: 15
+                      node: null
+                      note: "`route` calls `get`"
+                      confidence: "INFERRED"
+                      score: 0.8
               stops:
-                - id: "request-2"
+                - id: "request-route"
                   title: "`handle` calls `route`"
                   short: "The router picks the store call that answers."
                   body: ["`handle` has just called `route` {1}."]
@@ -5225,6 +5290,7 @@ components:
                           confidence: "INFERRED"
                           score: 0.8
                   idea:
+                    language: "Rust"
                     title: "Pattern matching"
                     text: "`match` compares a value with patterns in turn and runs the arm of the first that fits."
                     at:
@@ -5252,16 +5318,8 @@ components:
                   boxes: []
                   part: "serving"
                   step: "b"
-                  around:
-                    file: "src/router.rs"
-                    span:
-                      start: 15
-                      end: 15
-                    node: null
-                    note: "`route` calls `get`"
-                    confidence: "INFERRED"
-                    score: 0.8
-                  reach_of: "router_router_route"
+                  around: null
+                  reach_of: null
                   view: "code"
                   parts:
                     - file: "src/router.rs"
@@ -5312,7 +5370,15 @@ components:
                   drawing:
                     kind: "chain"
                     data:
-                      nodes: ["router_router_route"]
+                      nodes:
+                        - file: "src/router.rs"
+                          span:
+                            start: 15
+                            end: 15
+                          node: null
+                          note: "`route` calls `get`"
+                          confidence: "INFERRED"
+                          score: 0.8
                   minutes: 1.5
           flows:
             - id: "request-flow"
@@ -5371,11 +5437,11 @@ components:
             - id: "quick"
               title: "Ten minutes"
               summary: "Enough to follow a conversation."
-              stops: ["request-1", "request-2"]
+              stops: ["request-main", "request-route"]
           starters:
             - question: "What happens when the program runs?"
               shows: "A sequence, call by call"
-              stop: "request-1"
+              stop: "request-main"
               glyph: "seq"
           picture:
             zone:
@@ -5412,7 +5478,7 @@ components:
                 to: "storage"
           problems:
             - file: "request.json"
-              place: "request-2"
+              place: "request-route"
               message: "no symbol `Router::route` in src/router.rs"
     TrailDepth:
       description: |
@@ -5426,29 +5492,27 @@ components:
       description: How the reader did on a question.
       type: object
       additionalProperties: false
-      required: [stop, right, first_try, again, tries]
+      required: [stop, right, first_try, tries]
       properties:
         stop:
           description: The stop whose question it is.
           type: string
         right:
-          description: Whether it has been answered right.
+          description: |
+            Whether the last answer was right. A question whose last answer was
+            wrong is offered again.
           type: boolean
         first_try:
           description: Whether it was right at the first try.
-          type: boolean
-        again:
-          description: Whether it should be asked again.
           type: boolean
         tries:
           description: How many times it was answered.
           type: integer
           minimum: 0
       examples:
-        - stop: "request-2"
+        - stop: "request-route"
           right: true
           first_try: false
-          again: true
           tries: 2
     TrailNote:
       description: What the reader wrote at the end of a chapter.
@@ -5506,17 +5570,16 @@ components:
           description: How much the stops tell.
           $ref: "#/components/schemas/TrailDepth"
       examples:
-        - read: ["request-1"]
+        - read: ["request-main"]
           answers:
-            - stop: "request-2"
+            - stop: "request-route"
               right: true
               first_try: false
-              again: true
               tries: 2
           notes:
             - chapter: "request"
               text: "The router picks, the store answers."
               points: [0]
-          last: "request-2"
+          last: "request-route"
           route: "quick"
           depth: "learn"

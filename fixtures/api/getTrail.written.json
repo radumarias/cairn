@@ -32,7 +32,7 @@
       "drawing": null,
       "stops": [
         {
-          "id": "start-1",
+          "id": "start-line",
           "title": "A line comes in",
           "short": "The server reads one line at a time.",
           "body": [
@@ -157,7 +157,7 @@
           "minutes": 1.0
         },
         {
-          "id": "start-2",
+          "id": "start-store",
           "title": "The store answers",
           "short": "One look-up, and the answer goes back.",
           "body": [
@@ -204,8 +204,8 @@
             }
           ],
           "question": {
-            "kind": "part",
-            "text": "Click the part that keeps the values.",
+            "kind": "file",
+            "text": "Click the file that keeps the values.",
             "hint": null,
             "why": "`MemoryStore` is in `store.rs`.",
             "proof": [
@@ -225,19 +225,59 @@
             "answers": [],
             "at": null,
             "lines": [],
-            "files": [],
-            "parts": [
-              "storage"
-            ]
+            "files": [
+              "src/store.rs"
+            ],
+            "parts": []
           },
           "drawing": {
             "kind": "chain",
             "data": {
               "nodes": [
-                "server_run",
-                "server_handle",
-                "router_router_route",
-                "store_memorystore_get"
+                {
+                  "file": "src/server.rs",
+                  "span": {
+                    "start": 8,
+                    "end": 15
+                  },
+                  "node": "server_run",
+                  "note": null,
+                  "confidence": null,
+                  "score": null
+                },
+                {
+                  "file": "src/server.rs",
+                  "span": {
+                    "start": 18,
+                    "end": 23
+                  },
+                  "node": "server_handle",
+                  "note": null,
+                  "confidence": null,
+                  "score": null
+                },
+                {
+                  "file": "src/router.rs",
+                  "span": {
+                    "start": 13,
+                    "end": 21
+                  },
+                  "node": "router_router_route",
+                  "note": null,
+                  "confidence": null,
+                  "score": null
+                },
+                {
+                  "file": "src/store.rs",
+                  "span": {
+                    "start": 17,
+                    "end": 19
+                  },
+                  "node": "store_memorystore_get",
+                  "note": null,
+                  "confidence": null,
+                  "score": null
+                }
               ]
             }
           },
@@ -259,7 +299,7 @@
       "drawing": null,
       "stops": [
         {
-          "id": "answer-1",
+          "id": "answer-parse",
           "title": "The line is parsed",
           "short": "Parsing comes first.",
           "body": [
@@ -307,7 +347,7 @@
           "minutes": 1.0
         },
         {
-          "id": "answer-2",
+          "id": "answer-back",
           "title": "The value goes back",
           "short": "The value goes back the way it came.",
           "body": [
@@ -357,6 +397,95 @@
       ]
     },
     {
+      "id": "parts",
+      "title": "Who leans on whom",
+      "goal": "Know which part can change without the other.",
+      "can": [],
+      "author": "written",
+      "aside": false,
+      "stage": "stack",
+      "flow": null,
+      "explain": null,
+      "sheet": null,
+      "drawing": null,
+      "stops": [
+        {
+          "id": "parts-storage",
+          "title": "The store stands alone",
+          "short": "The store does not know the server.",
+          "body": [
+            "{1} names nothing of the server."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [],
+          "idea": null,
+          "trap": null,
+          "boxes": [],
+          "part": "storage",
+          "step": null,
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 4,
+                "end": 9
+              },
+              "node": "store_store",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "code": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 4,
+                "end": 9
+              },
+              "node": "store_store",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": {
+            "kind": "part",
+            "text": "Click the part that can change without the other noticing.",
+            "hint": null,
+            "why": "Nothing in the store uses the server, and the server uses the store.",
+            "proof": [
+              {
+                "file": "src/store.rs",
+                "span": {
+                  "start": 4,
+                  "end": 9
+                },
+                "node": "store_store",
+                "note": null,
+                "confidence": null,
+                "score": null
+              }
+            ],
+            "options": [],
+            "answers": [],
+            "at": null,
+            "lines": [],
+            "files": [],
+            "parts": [
+              "serving"
+            ]
+          },
+          "drawing": null,
+          "minutes": 1.0
+        }
+      ]
+    },
+    {
       "id": "g-request",
       "title": "Follow a request",
       "goal": "Follow the calls from `main` down to `get`, and back.",
@@ -370,7 +499,7 @@
       "drawing": null,
       "stops": [
         {
-          "id": "g-request-1",
+          "id": "g-request-main",
           "title": "`main`",
           "short": "",
           "body": [
@@ -384,18 +513,8 @@
           "boxes": [],
           "part": null,
           "step": "a",
-          "around": {
-            "file": "src/main.rs",
-            "span": {
-              "start": 3,
-              "end": 5
-            },
-            "node": "main_main",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "main_main",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -428,7 +547,7 @@
           "minutes": 1.0
         },
         {
-          "id": "g-request-2",
+          "id": "g-request-run",
           "title": "`main` calls `run`",
           "short": "",
           "body": [
@@ -460,18 +579,8 @@
           "boxes": [],
           "part": null,
           "step": "b",
-          "around": {
-            "file": "src/server.rs",
-            "span": {
-              "start": 8,
-              "end": 15
-            },
-            "node": "server_run",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "server_run",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -515,7 +624,7 @@
           "minutes": 1.0
         },
         {
-          "id": "g-request-3",
+          "id": "g-request-handle",
           "title": "`run` calls `handle`",
           "short": "",
           "body": [
@@ -547,18 +656,8 @@
           "boxes": [],
           "part": null,
           "step": "c",
-          "around": {
-            "file": "src/server.rs",
-            "span": {
-              "start": 18,
-              "end": 23
-            },
-            "node": "server_handle",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "server_handle",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -638,7 +737,7 @@
           "minutes": 1.0
         },
         {
-          "id": "g-request-4",
+          "id": "g-request-route",
           "title": "`handle` calls `route`",
           "short": "",
           "body": [
@@ -666,6 +765,7 @@
             }
           ],
           "idea": {
+            "language": "Rust",
             "title": "Pattern matching",
             "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
             "at": {
@@ -685,18 +785,8 @@
           "boxes": [],
           "part": null,
           "step": "d",
-          "around": {
-            "file": "src/router.rs",
-            "span": {
-              "start": 13,
-              "end": 21
-            },
-            "node": "router_router_route",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "router_router_route",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -782,7 +872,7 @@
           "minutes": 1.0
         },
         {
-          "id": "g-request-5",
+          "id": "g-request-get",
           "title": "`route` calls `get`",
           "short": "",
           "body": [
@@ -815,18 +905,8 @@
           "boxes": [],
           "part": null,
           "step": "e",
-          "around": {
-            "file": "src/store.rs",
-            "span": {
-              "start": 17,
-              "end": 19
-            },
-            "node": "store_memorystore_get",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "store_memorystore_get",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -911,7 +991,7 @@
       "drawing": null,
       "stops": [
         {
-          "id": "g-core-1",
+          "id": "g-core-route",
           "title": "`route`",
           "short": "",
           "body": [
@@ -925,18 +1005,8 @@
           "boxes": [],
           "part": null,
           "step": null,
-          "around": {
-            "file": "src/router.rs",
-            "span": {
-              "start": 13,
-              "end": 21
-            },
-            "node": "router_router_route",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "router_router_route",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -969,7 +1039,7 @@
           "minutes": 1.0
         },
         {
-          "id": "g-core-2",
+          "id": "g-core-get",
           "title": "`get`",
           "short": "",
           "body": [
@@ -983,18 +1053,8 @@
           "boxes": [],
           "part": null,
           "step": null,
-          "around": {
-            "file": "src/store.rs",
-            "span": {
-              "start": 17,
-              "end": 19
-            },
-            "node": "store_memorystore_get",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "store_memorystore_get",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -1455,8 +1515,8 @@
       "title": "Two minutes",
       "summary": "Only what you need to follow a conversation.",
       "stops": [
-        "start-1",
-        "answer-1"
+        "start-line",
+        "answer-parse"
       ]
     }
   ],
@@ -1464,19 +1524,19 @@
     {
       "question": "What is pebble made of?",
       "shows": "Boxes that rest on each other",
-      "stop": "start-1",
+      "stop": "start-line",
       "glyph": "layers"
     },
     {
       "question": "What happens when `main` runs?",
       "shows": "A sequence, call by call",
-      "stop": "g-request-1",
+      "stop": "g-request-main",
       "glyph": "seq"
     },
     {
       "question": "What does most of the code use?",
       "shows": "A symbol with its neighbours",
-      "stop": "g-core-1",
+      "stop": "g-core-route",
       "glyph": "near"
     }
   ],
@@ -1592,7 +1652,7 @@
   "problems": [
     {
       "file": "answer.json",
-      "place": "answer-2",
+      "place": "answer-back",
       "message": "no symbol `MemoryStore::remove` in src/store.rs"
     }
   ]

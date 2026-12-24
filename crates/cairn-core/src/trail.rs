@@ -10,8 +10,9 @@ use serde_json::Value;
 use crate::graph::{Confidence, Span};
 use crate::id::NodeId;
 
-/// A place in the code that a lesson rests on. The server has checked that it
-/// exists in the graph being served and on disk.
+/// A place in the code that a lesson rests on. The server has checked it: the
+/// file is one of [`Atlas::files`](crate::atlas::Atlas::files), it has the lines, and the graph has the
+/// node.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Anchor {
     /// The file, one of [`Atlas::files`](crate::atlas::Atlas::files).
@@ -89,7 +90,8 @@ pub enum QuestionKind {
     Line,
     /// By clicking a file on the map: any of `files`.
     File,
-    /// By clicking a part of the stack: any of `parts`.
+    /// By clicking a part of the stack: any of `parts`. Only in a chapter that
+    /// draws the stack, at a stop with no drawing of its own.
     Part,
 }
 
@@ -148,6 +150,8 @@ pub struct Trap {
 /// A short lesson on an idea of the language that the stop's code uses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LanguageNote {
+    /// The language's name, for example `Rust`.
+    pub language: String,
     /// The idea.
     pub title: String,
     /// What it means here.
@@ -162,8 +166,10 @@ pub struct LanguageNote {
 /// A drawing that a stop brings along.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Drawing {
-    /// What to draw, for example `chain` or `tables`. The set is open: a client
-    /// that does not know the kind shows the code instead.
+    /// What to draw. Known today: `ring`, `forms`, `fields`, `chain`, `sets`,
+    /// `plug`, `play`, `life`, `guard`, `bars`, `disk` and `tables`;
+    /// `docs/design/learn.md` says what is in the data of each. The set is
+    /// open: a client that does not know the kind shows the code instead.
     pub kind: String,
     /// What is in it.
     pub data: Value,
@@ -174,8 +180,10 @@ pub struct Drawing {
 /// at the entries of `parts`, counted from 1.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Stop {
-    /// The stop's id, unique in the trail: the chapter's id, `-`, and its place
-    /// in it.
+    /// The stop's id, unique in the trail. It stays the same when stops are
+    /// added or moved: a trail file gives it, and a stop from the graph is
+    /// named after its symbol or file. Progress and links to a stop hold on to
+    /// it, so nothing else is read from it.
     pub id: String,
     /// What the stop is about.
     pub title: String,
@@ -205,10 +213,10 @@ pub struct Stop {
     /// otherwise.
     pub step: Option<String>,
     /// In a chapter that draws surroundings: the symbol or the file in the
-    /// middle. `None` for the first of `parts`.
+    /// middle, when it is not the first of `parts`. `None` everywhere else.
     pub around: Option<Anchor>,
-    /// A symbol whose reach the map shows: what uses it, by distance. `None`
-    /// when the map shows `parts`.
+    /// A symbol whose reach the map shows in place of `parts`: what uses it, by
+    /// distance. `None` for a stop that is not about reach.
     pub reach_of: Option<NodeId>,
     /// What to show first. `None` leaves it to the chapter.
     pub view: Option<StageView>,
@@ -429,8 +437,9 @@ pub struct PictureBox {
     pub summary: String,
     /// Whether it is not part of the program, such as another program it calls.
     pub outside: bool,
-    /// What the paths of its files start with. The longest match decides. Empty
-    /// for something that is not in the repository.
+    /// What the names of its files start with, in a system with the
+    /// repository's name first. The longest match decides. Empty for something
+    /// that is not in the codebase.
     pub paths: Vec<String>,
     /// Words in a lesson that mean it.
     pub words: Vec<String>,
@@ -490,7 +499,8 @@ pub struct StackPart {
     pub title: String,
     /// What it is for.
     pub summary: String,
-    /// What the paths of its files start with.
+    /// What the names of its files start with, in a system with the
+    /// repository's name first.
     pub paths: Vec<String>,
     /// Words in a lesson that mean it.
     pub words: Vec<String>,
@@ -576,12 +586,11 @@ pub enum TrailDepth {
 pub struct TrailAnswer {
     /// The stop whose question it is.
     pub stop: String,
-    /// Whether it has been answered right.
+    /// Whether the last answer was right. A question whose last answer was
+    /// wrong is offered again.
     pub right: bool,
     /// Whether it was right at the first try.
     pub first_try: bool,
-    /// Whether it should be asked again.
-    pub again: bool,
     /// How many times it was answered.
     pub tries: u32,
 }

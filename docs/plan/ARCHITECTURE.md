@@ -324,10 +324,12 @@ for the tasks LN1 to LN10. The design is in
 | --- | --- |
 | `Atlas` names files, layers, groups and symbols by their position in its lists, and `AtlasLinks` is columns of numbers. Everywhere else ids stay ids. | It is the whole graph in one answer. As objects with ids Cairn's own links are about ten times larger. |
 | An end of a link in the atlas is a symbol's position, or `-1 - n` for file `n`. | One column of numbers holds both, and the sign tells them apart. |
-| `Atlas.files` lists the files git tracks beside those of the graph, marked with `in_graph`. A file whose name says that it holds a secret is not listed. | Documents and settings are part of a codebase and graphify leaves many of them out. |
+| `Atlas.files` lists the text files git tracks beside those of the graph, when they have a category, marked with `in_graph`; `getSource` serves them. Only regular files, never a symbolic link, and none whose name says that it holds a secret (`.env`, private keys). | Documents and settings are part of a codebase and graphify leaves many of them out. A tracked link could lead to a file that git does not track. |
+| Trail files are untrusted input, like plans: real files only, no links followed, limits on their size and number, and a file that cannot be read is a problem in the list and never an error of the request. | They arrive with a cloned repository. |
+| A `Stop.id` is given by the trail file, or made from the stop's symbol or file. It never holds a position. | Progress, routes and links to a stop hold on to it. With a position in it, a stop added in the middle would hand every later mark to another stop. |
 | An `Anchor` is the only way a lesson points at code, and the server checks each one: the file is served, the lines exist, the node is in the graph. | A trail file is written by hand or by an agent and goes stale. A place that is gone is left out and listed in `Trail.problems`, so a wrong line is never shown. |
 | `StopQuestion` carries its answer. A `Checkpoint` is still graded by the server. | Nothing is recorded for a team from the Learn view, and a page that grades at once can explain at once. |
-| `Drawing.kind` is an open string and `Drawing.data` is any JSON (`serde_json::Value`), the one open value in the contract. | A drawing is between the trail file and the page. A new kind needs no contract change, and a page that does not know one shows the code. The server still resolves every anchor inside. |
+| `Drawing.kind` is an open string and `Drawing.data` is any JSON (`serde_json::Value`), the one open value in the contract. A place inside it is a whole `Anchor` and never a bare line, file or id; one that is gone is `null`. | A drawing is between the trail file and the page. A new kind needs no contract change, and a page that does not know one shows the code. The server can still find and check every place in it. |
 | Text in a trail is plain text with three marks: `` `code` ``, `**strong**` and `{1}` to `{9}` for the stop's places. It is never HTML or Markdown. | It comes from files of the repository, which can be someone else's. |
 | `TrailProgress` is one document, replaced as a whole, and separate from `Progress`. | One reader on one machine writes it. `Progress` is about steps of the generated paths and is exported to a team. |
 
@@ -540,7 +542,7 @@ agent and no account.
 
 - `cairn-server` binds `127.0.0.1` only, on a free port, with a random token in the
   URL. It is read-only on the repository. Source slices are served only for files
-  named in the graph or manifest, after path normalisation.
+  named in the graph, the manifest or the atlas, after path normalisation.
 - The only outbound connection the server can open is the development proxy:
   `cairn serve --dev <vite-url>` sends what the API does not claim to a Vite
   server, which must be on this machine (`localhost`, `127.0.0.1` or `[::1]`).

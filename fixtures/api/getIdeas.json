@@ -1,5 +1,6 @@
 {
   "file": "src/router.rs",
+  "language": "Rust",
   "marks": [
     {
       "line": 5,

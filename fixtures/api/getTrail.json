@@ -16,7 +16,7 @@
       "drawing": null,
       "stops": [
         {
-          "id": "g-request-1",
+          "id": "g-request-main",
           "title": "`main`",
           "short": "",
           "body": [
@@ -30,18 +30,8 @@
           "boxes": [],
           "part": null,
           "step": "a",
-          "around": {
-            "file": "src/main.rs",
-            "span": {
-              "start": 3,
-              "end": 5
-            },
-            "node": "main_main",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "main_main",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -74,7 +64,7 @@
           "minutes": 1.0
         },
         {
-          "id": "g-request-2",
+          "id": "g-request-run",
           "title": "`main` calls `run`",
           "short": "",
           "body": [
@@ -106,18 +96,8 @@
           "boxes": [],
           "part": null,
           "step": "b",
-          "around": {
-            "file": "src/server.rs",
-            "span": {
-              "start": 8,
-              "end": 15
-            },
-            "node": "server_run",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "server_run",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -161,7 +141,7 @@
           "minutes": 1.0
         },
         {
-          "id": "g-request-3",
+          "id": "g-request-handle",
           "title": "`run` calls `handle`",
           "short": "",
           "body": [
@@ -193,18 +173,8 @@
           "boxes": [],
           "part": null,
           "step": "c",
-          "around": {
-            "file": "src/server.rs",
-            "span": {
-              "start": 18,
-              "end": 23
-            },
-            "node": "server_handle",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "server_handle",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -284,7 +254,7 @@
           "minutes": 1.0
         },
         {
-          "id": "g-request-4",
+          "id": "g-request-route",
           "title": "`handle` calls `route`",
           "short": "",
           "body": [
@@ -312,6 +282,7 @@
             }
           ],
           "idea": {
+            "language": "Rust",
             "title": "Pattern matching",
             "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
             "at": {
@@ -331,18 +302,8 @@
           "boxes": [],
           "part": null,
           "step": "d",
-          "around": {
-            "file": "src/router.rs",
-            "span": {
-              "start": 13,
-              "end": 21
-            },
-            "node": "router_router_route",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "router_router_route",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -428,7 +389,7 @@
           "minutes": 1.0
         },
         {
-          "id": "g-request-5",
+          "id": "g-request-get",
           "title": "`route` calls `get`",
           "short": "",
           "body": [
@@ -461,18 +422,8 @@
           "boxes": [],
           "part": null,
           "step": "e",
-          "around": {
-            "file": "src/store.rs",
-            "span": {
-              "start": 17,
-              "end": 19
-            },
-            "node": "store_memorystore_get",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "store_memorystore_get",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -557,7 +508,7 @@
       "drawing": null,
       "stops": [
         {
-          "id": "g-core-1",
+          "id": "g-core-route",
           "title": "`route`",
           "short": "",
           "body": [
@@ -571,18 +522,8 @@
           "boxes": [],
           "part": null,
           "step": null,
-          "around": {
-            "file": "src/router.rs",
-            "span": {
-              "start": 13,
-              "end": 21
-            },
-            "node": "router_router_route",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "router_router_route",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -615,7 +556,7 @@
           "minutes": 1.0
         },
         {
-          "id": "g-core-2",
+          "id": "g-core-get",
           "title": "`get`",
           "short": "",
           "body": [
@@ -629,18 +570,8 @@
           "boxes": [],
           "part": null,
           "step": null,
-          "around": {
-            "file": "src/store.rs",
-            "span": {
-              "start": 17,
-              "end": 19
-            },
-            "node": "store_memorystore_get",
-            "note": null,
-            "confidence": null,
-            "score": null
-          },
-          "reach_of": "store_memorystore_get",
+          "around": null,
+          "reach_of": null,
           "view": null,
           "parts": [
             {
@@ -864,13 +795,13 @@
     {
       "question": "What happens when `main` runs?",
       "shows": "A sequence, call by call",
-      "stop": "g-request-1",
+      "stop": "g-request-main",
       "glyph": "seq"
     },
     {
       "question": "What does most of the code use?",
       "shows": "A symbol with its neighbours",
-      "stop": "g-core-1",
+      "stop": "g-core-route",
       "glyph": "near"
     }
   ],

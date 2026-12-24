@@ -76,10 +76,12 @@ export interface paths {
         };
         /**
          * Source slice
-         * @description Lines of one source file. Only files named in the graph or in graphify's
-         *     manifest are served, and only when the path, once normalised and with
-         *     symbolic links resolved, lies inside the repository; any other path
-         *     gets `404`, whatever the graph says. In a system the first segment of
+         * @description Lines of one source file. Only files named in the graph, in graphify's
+         *     manifest or in `getAtlas` are served, and only when the path, once
+         *     normalised and with symbolic links resolved, lies inside the
+         *     repository; any other path gets `404`, whatever the graph says. A file
+         *     that only `getAtlas` names is served only while it is a regular file
+         *     and not a symbolic link. In a system the first segment of
          *     the path names the repository and the rest must lie inside that
          *     repository: a first segment that names none, and a path that reaches
          *     from one repository into another, get `404` too. A file with no text
@@ -2537,8 +2539,8 @@ export interface components {
              */
             title: string;
             /**
-             * @description What the paths of its files start with, relative to the repository
-             *     root. Empty for the top of the repository.
+             * @description What the names of its files start with. In a system that includes the
+             *     repository's name. Empty for the top of a single repository.
              */
             path: string;
         };
@@ -2640,11 +2642,15 @@ export interface components {
              *     of.
              */
             node: components["schemas"]["NodeId"] | null;
-            /** @description Whether the graph names the file. `getSource` serves it either way. */
+            /**
+             * @description Whether the graph names the file. `getSource` serves every file listed
+             *     here.
+             */
             in_graph: boolean;
             /**
-             * @description How many days before the newest commit the file last changed. `null`
-             *     when git does not know the file.
+             * @description How many days before the newest commit the file last changed. In a
+             *     system, the newest commit of the file's own repository. `null` when
+             *     git does not know the file.
              */
             changed_days: number | null;
             /** @description The named things in it, in the order of their lines. */
@@ -2797,9 +2803,11 @@ export interface components {
             /** @description The groups, layer by layer. */
             groups: components["schemas"]["AtlasGroup"][];
             /**
-             * @description The files: those the graph names and those git tracks beside them,
-             *     sorted by path. A file whose name says that it holds a secret is not
-             *     listed.
+             * @description The files, sorted by path: those the graph names, and beside them the
+             *     text files that git tracks and that have a category. Only regular
+             *     files of the repository are listed, never a symbolic link, and none
+             *     whose name says that it holds a secret. `getSource` serves these
+             *     files.
              */
             files: components["schemas"]["AtlasFile"][];
             /** @description How the symbols and files use each other. */
@@ -2831,6 +2839,7 @@ export interface components {
          * @description `getIdeas`: the ideas of the language in one file.
          * @example {
          *       "file": "src/router.rs",
+         *       "language": "Rust",
          *       "marks": [
          *         {
          *           "line": 14,
@@ -2844,14 +2853,20 @@ export interface components {
             /** @description The file that was asked for. */
             file: string;
             /**
+             * @description The name of the file's language, for example `Rust`. `null` when Cairn
+             *     does not read it.
+             */
+            language: string | null;
+            /**
              * @description The places, in the order of their lines, at most one for a line. Empty
              *     for a language Cairn has no explanations for.
              */
             marks: components["schemas"]["IdeaMark"][];
         };
         /**
-         * @description A place in the code that a lesson rests on. The server has checked that it
-         *     exists in the graph being served and on disk.
+         * @description A place in the code that a lesson rests on. The server has checked it: the
+         *     file is one of `Atlas.files`, it has the lines, and the graph has the
+         *     node.
          * @example {
          *       "file": "src/router.rs",
          *       "span": {
@@ -2919,7 +2934,8 @@ export interface components {
          *     putting `options` in order. The list holds them in the right order; the
          *     client shows them in another. `line`: by clicking a line inside `at`: any
          *     of `lines`. `file`: by clicking a file on the map: any of `files`. `part`:
-         *     by clicking a part of the stack: any of `parts`.
+         *     by clicking a part of the stack: any of `parts`. Only in a chapter that
+         *     draws the stack, at a stop with no drawing of its own.
          * @example choose
          * @enum {string}
          */
@@ -3050,6 +3066,7 @@ export interface components {
         /**
          * @description A short lesson on an idea of the language that the stop's code uses.
          * @example {
+         *       "language": "Rust",
          *       "title": "Pattern matching",
          *       "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
          *       "at": {
@@ -3067,6 +3084,8 @@ export interface components {
          *     }
          */
         LanguageNote: {
+            /** @description The language's name, for example `Rust`. */
+            language: string;
             /** @description The idea. */
             title: string;
             /** @description What it means here. */
@@ -3081,11 +3100,26 @@ export interface components {
         };
         /**
          * @description The content of a drawing: any JSON value, whose shape follows from the
-         *     drawing's kind. Each place in the code inside it is an `Anchor`, checked
-         *     like every other.
+         *     drawing's kind.
+         *
+         *     A place in the code inside it is written as an `Anchor`, at any depth, and
+         *     only so: no line number, file name or node id stands on its own. The
+         *     server puts the anchors there, from the references in the trail file. One
+         *     that no longer resolves is `null`, with an entry in `Trail.problems`, so a
+         *     drawing never points at a wrong line.
          * @example {
          *       "nodes": [
-         *         "router_router_route"
+         *         {
+         *           "file": "src/router.rs",
+         *           "span": {
+         *             "start": 15,
+         *             "end": 15
+         *           },
+         *           "node": null,
+         *           "note": "`route` calls `get`",
+         *           "confidence": "INFERRED",
+         *           "score": 0.8
+         *         }
          *       ]
          *     }
          */
@@ -3096,15 +3130,27 @@ export interface components {
          *       "kind": "chain",
          *       "data": {
          *         "nodes": [
-         *           "router_router_route"
+         *           {
+         *             "file": "src/router.rs",
+         *             "span": {
+         *               "start": 15,
+         *               "end": 15
+         *             },
+         *             "node": null,
+         *             "note": "`route` calls `get`",
+         *             "confidence": "INFERRED",
+         *             "score": 0.8
+         *           }
          *         ]
          *       }
          *     }
          */
         Drawing: {
             /**
-             * @description What to draw, for example `chain` or `tables`. The set is open: a
-             *     client that does not know the kind shows the code instead.
+             * @description What to draw. Known today: `ring`, `forms`, `fields`, `chain`, `sets`,
+             *     `plug`, `play`, `life`, `guard`, `bars`, `disk` and `tables`;
+             *     `docs/design/learn.md` says what is in the data of each. The set is
+             *     open: a client that does not know the kind shows the code instead.
              */
             kind: string;
             /** @description What is in it. */
@@ -3115,7 +3161,7 @@ export interface components {
          *     is in backticks, `**strong**` in double asterisks, and `{1}` to `{9}`
          *     point at the entries of `parts`, counted from 1.
          * @example {
-         *       "id": "request-2",
+         *       "id": "request-route",
          *       "title": "`handle` calls `route`",
          *       "short": "The router picks the store call that answers.",
          *       "body": [
@@ -3143,6 +3189,7 @@ export interface components {
          *         }
          *       ],
          *       "idea": {
+         *         "language": "Rust",
          *         "title": "Pattern matching",
          *         "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
          *         "at": {
@@ -3176,18 +3223,8 @@ export interface components {
          *       "boxes": [],
          *       "part": "serving",
          *       "step": "b",
-         *       "around": {
-         *         "file": "src/router.rs",
-         *         "span": {
-         *           "start": 15,
-         *           "end": 15
-         *         },
-         *         "node": null,
-         *         "note": "`route` calls `get`",
-         *         "confidence": "INFERRED",
-         *         "score": 0.8
-         *       },
-         *       "reach_of": "router_router_route",
+         *       "around": null,
+         *       "reach_of": null,
          *       "view": "code",
          *       "parts": [
          *         {
@@ -3256,7 +3293,17 @@ export interface components {
          *         "kind": "chain",
          *         "data": {
          *           "nodes": [
-         *             "router_router_route"
+         *             {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 15,
+         *                 "end": 15
+         *               },
+         *               "node": null,
+         *               "note": "`route` calls `get`",
+         *               "confidence": "INFERRED",
+         *               "score": 0.8
+         *             }
          *           ]
          *         }
          *       },
@@ -3265,8 +3312,10 @@ export interface components {
          */
         Stop: {
             /**
-             * @description The stop's id, unique in the trail: the chapter's id, `-`, and its
-             *     place in it.
+             * @description The stop's id, unique in the trail. It stays the same when stops are
+             *     added or moved: a trail file gives it, and a stop from the graph is
+             *     named after its symbol or file. Progress and links to a stop hold on
+             *     to it, so nothing else is read from it.
              */
             id: string;
             /** @description What the stop is about. */
@@ -3308,12 +3357,12 @@ export interface components {
             step: string | null;
             /**
              * @description In a chapter that draws surroundings: the symbol or the file in the
-             *     middle. `null` for the first of `parts`.
+             *     middle, when it is not the first of `parts`. `null` everywhere else.
              */
             around: components["schemas"]["Anchor"] | null;
             /**
-             * @description A symbol whose reach the map shows: what uses it, by distance. `null`
-             *     when the map shows `parts`.
+             * @description A symbol whose reach the map shows in place of `parts`: what uses it,
+             *     by distance. `null` for a stop that is not about reach.
              */
             reach_of: components["schemas"]["NodeId"] | null;
             /** @description What to show first. `null` leaves it to the chapter. */
@@ -3396,13 +3445,23 @@ export interface components {
          *         "kind": "chain",
          *         "data": {
          *           "nodes": [
-         *             "router_router_route"
+         *             {
+         *               "file": "src/router.rs",
+         *               "span": {
+         *                 "start": 15,
+         *                 "end": 15
+         *               },
+         *               "node": null,
+         *               "note": "`route` calls `get`",
+         *               "confidence": "INFERRED",
+         *               "score": 0.8
+         *             }
          *           ]
          *         }
          *       },
          *       "stops": [
          *         {
-         *           "id": "request-2",
+         *           "id": "request-route",
          *           "title": "`handle` calls `route`",
          *           "short": "The router picks the store call that answers.",
          *           "body": [
@@ -3430,6 +3489,7 @@ export interface components {
          *             }
          *           ],
          *           "idea": {
+         *             "language": "Rust",
          *             "title": "Pattern matching",
          *             "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
          *             "at": {
@@ -3463,18 +3523,8 @@ export interface components {
          *           "boxes": [],
          *           "part": "serving",
          *           "step": "b",
-         *           "around": {
-         *             "file": "src/router.rs",
-         *             "span": {
-         *               "start": 15,
-         *               "end": 15
-         *             },
-         *             "node": null,
-         *             "note": "`route` calls `get`",
-         *             "confidence": "INFERRED",
-         *             "score": 0.8
-         *           },
-         *           "reach_of": "router_router_route",
+         *           "around": null,
+         *           "reach_of": null,
          *           "view": "code",
          *           "parts": [
          *             {
@@ -3543,7 +3593,17 @@ export interface components {
          *             "kind": "chain",
          *             "data": {
          *               "nodes": [
-         *                 "router_router_route"
+         *                 {
+         *                   "file": "src/router.rs",
+         *                   "span": {
+         *                     "start": 15,
+         *                     "end": 15
+         *                   },
+         *                   "node": null,
+         *                   "note": "`route` calls `get`",
+         *                   "confidence": "INFERRED",
+         *                   "score": 0.8
+         *                 }
          *               ]
          *             }
          *           },
@@ -3847,8 +3907,8 @@ export interface components {
          *       "title": "Ten minutes",
          *       "summary": "Enough to follow a conversation.",
          *       "stops": [
-         *         "request-1",
-         *         "request-2"
+         *         "request-main",
+         *         "request-route"
          *       ]
          *     }
          */
@@ -3867,7 +3927,7 @@ export interface components {
          * @example {
          *       "question": "What happens when the program runs?",
          *       "shows": "A sequence, call by call",
-         *       "stop": "request-1",
+         *       "stop": "request-main",
          *       "glyph": "seq"
          *     }
          */
@@ -3918,8 +3978,9 @@ export interface components {
             /** @description Whether it is not part of the program, such as another program it calls. */
             outside: boolean;
             /**
-             * @description What the paths of its files start with. The longest match decides.
-             *     Empty for something that is not in the repository.
+             * @description What the names of its files start with, in a system with the
+             *     repository's name first. The longest match decides. Empty for
+             *     something that is not in the codebase.
              */
             paths: string[];
             /** @description Words in a lesson that mean it. */
@@ -4045,7 +4106,10 @@ export interface components {
             title: string;
             /** @description What it is for. */
             summary: string;
-            /** @description What the paths of its files start with. */
+            /**
+             * @description What the names of its files start with, in a system with the
+             *     repository's name first.
+             */
             paths: string[];
             /** @description Words in a lesson that mean it. */
             words: string[];
@@ -4107,7 +4171,7 @@ export interface components {
          *     often a place in the code that has moved on.
          * @example {
          *       "file": "request.json",
-         *       "place": "request-2",
+         *       "place": "request-route",
          *       "message": "no symbol `Router::route` in src/router.rs"
          *     }
          */
@@ -4154,13 +4218,23 @@ export interface components {
          *             "kind": "chain",
          *             "data": {
          *               "nodes": [
-         *                 "router_router_route"
+         *                 {
+         *                   "file": "src/router.rs",
+         *                   "span": {
+         *                     "start": 15,
+         *                     "end": 15
+         *                   },
+         *                   "node": null,
+         *                   "note": "`route` calls `get`",
+         *                   "confidence": "INFERRED",
+         *                   "score": 0.8
+         *                 }
          *               ]
          *             }
          *           },
          *           "stops": [
          *             {
-         *               "id": "request-2",
+         *               "id": "request-route",
          *               "title": "`handle` calls `route`",
          *               "short": "The router picks the store call that answers.",
          *               "body": [
@@ -4188,6 +4262,7 @@ export interface components {
          *                 }
          *               ],
          *               "idea": {
+         *                 "language": "Rust",
          *                 "title": "Pattern matching",
          *                 "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
          *                 "at": {
@@ -4221,18 +4296,8 @@ export interface components {
          *               "boxes": [],
          *               "part": "serving",
          *               "step": "b",
-         *               "around": {
-         *                 "file": "src/router.rs",
-         *                 "span": {
-         *                   "start": 15,
-         *                   "end": 15
-         *                 },
-         *                 "node": null,
-         *                 "note": "`route` calls `get`",
-         *                 "confidence": "INFERRED",
-         *                 "score": 0.8
-         *               },
-         *               "reach_of": "router_router_route",
+         *               "around": null,
+         *               "reach_of": null,
          *               "view": "code",
          *               "parts": [
          *                 {
@@ -4301,7 +4366,17 @@ export interface components {
          *                 "kind": "chain",
          *                 "data": {
          *                   "nodes": [
-         *                     "router_router_route"
+         *                     {
+         *                       "file": "src/router.rs",
+         *                       "span": {
+         *                         "start": 15,
+         *                         "end": 15
+         *                       },
+         *                       "node": null,
+         *                       "note": "`route` calls `get`",
+         *                       "confidence": "INFERRED",
+         *                       "score": 0.8
+         *                     }
          *                   ]
          *                 }
          *               },
@@ -4410,8 +4485,8 @@ export interface components {
          *           "title": "Ten minutes",
          *           "summary": "Enough to follow a conversation.",
          *           "stops": [
-         *             "request-1",
-         *             "request-2"
+         *             "request-main",
+         *             "request-route"
          *           ]
          *         }
          *       ],
@@ -4419,7 +4494,7 @@ export interface components {
          *         {
          *           "question": "What happens when the program runs?",
          *           "shows": "A sequence, call by call",
-         *           "stop": "request-1",
+         *           "stop": "request-main",
          *           "glyph": "seq"
          *         }
          *       ],
@@ -4486,7 +4561,7 @@ export interface components {
          *       "problems": [
          *         {
          *           "file": "request.json",
-         *           "place": "request-2",
+         *           "place": "request-route",
          *           "message": "no symbol `Router::route` in src/router.rs"
          *         }
          *       ]
@@ -4530,22 +4605,22 @@ export interface components {
         /**
          * @description How the reader did on a question.
          * @example {
-         *       "stop": "request-2",
+         *       "stop": "request-route",
          *       "right": true,
          *       "first_try": false,
-         *       "again": true,
          *       "tries": 2
          *     }
          */
         TrailAnswer: {
             /** @description The stop whose question it is. */
             stop: string;
-            /** @description Whether it has been answered right. */
+            /**
+             * @description Whether the last answer was right. A question whose last answer was
+             *     wrong is offered again.
+             */
             right: boolean;
             /** @description Whether it was right at the first try. */
             first_try: boolean;
-            /** @description Whether it should be asked again. */
-            again: boolean;
             /** @description How many times it was answered. */
             tries: number;
         };
@@ -4573,14 +4648,13 @@ export interface components {
          *     that no longer exists is kept, since the trail can change back.
          * @example {
          *       "read": [
-         *         "request-1"
+         *         "request-main"
          *       ],
          *       "answers": [
          *         {
-         *           "stop": "request-2",
+         *           "stop": "request-route",
          *           "right": true,
          *           "first_try": false,
-         *           "again": true,
          *           "tries": 2
          *         }
          *       ],
@@ -4593,7 +4667,7 @@ export interface components {
          *           ]
          *         }
          *       ],
-         *       "last": "request-2",
+         *       "last": "request-route",
          *       "route": "quick",
          *       "depth": "learn"
          *     }

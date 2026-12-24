@@ -32,8 +32,8 @@ pub struct AtlasGroup {
     /// The group's name: what is left of its path below what the whole layer
     /// shares.
     pub title: String,
-    /// What the paths of its files start with, relative to the repository root.
-    /// Empty for the top of the repository.
+    /// What the names of its files start with. In a system that includes the
+    /// repository's name. Empty for the top of a single repository.
     pub path: String,
 }
 
@@ -84,10 +84,12 @@ pub struct AtlasFile {
     /// graph, such as a Markdown page, and for one the graph has only symbols
     /// of.
     pub node: Option<NodeId>,
-    /// Whether the graph names the file. `getSource` serves it either way.
+    /// Whether the graph names the file. `getSource` serves every file listed
+    /// here.
     pub in_graph: bool,
-    /// How many days before the newest commit the file last changed. `None`
-    /// when git does not know the file.
+    /// How many days before the newest commit the file last changed. In a
+    /// system, the newest commit of the file's own repository. `None` when git
+    /// does not know the file.
     pub changed_days: Option<u32>,
     /// The named things in it, in the order of their lines.
     pub symbols: Vec<AtlasSymbol>,
@@ -134,9 +136,10 @@ pub struct Atlas {
     pub layers: Vec<AtlasLayer>,
     /// The groups, layer by layer.
     pub groups: Vec<AtlasGroup>,
-    /// The files: those the graph names and those git tracks beside them,
-    /// sorted by path. A file whose name says that it holds a secret is not
-    /// listed.
+    /// The files, sorted by path: those the graph names, and beside them the
+    /// text files that git tracks and that have a category. Only regular files
+    /// of the repository are listed, never a symbolic link, and none whose name
+    /// says that it holds a secret. `getSource` serves these files.
     pub files: Vec<AtlasFile>,
     /// How the symbols and files use each other.
     pub links: AtlasLinks,
@@ -162,6 +165,9 @@ pub struct IdeaMark {
 pub struct LanguageIdeas {
     /// The file that was asked for.
     pub file: String,
+    /// The name of the file's language, for example `Rust`. `None` when Cairn
+    /// does not read it.
+    pub language: Option<String>,
     /// The places, in the order of their lines, at most one for a line. Empty
     /// for a language Cairn has no explanations for.
     pub marks: Vec<IdeaMark>,
