@@ -466,7 +466,7 @@
       "comparisons": [
         { "question": "Which picture do you see?", "answers": ["The new one", "The old one, still complete"] },
         { "question": "What do the tabs hear?", "answers": ["Which parts changed", "That the update failed, and why"] },
-        { "question": "What do you do?", "answers": ["Nothing", "Read the message. The next save tries again"] }
+        { "question": "What do you do?", "answers": ["Nothing", "Read the message. Cairn tries again by itself, first after a second and then less and less often"] }
       ]
     },
     {
