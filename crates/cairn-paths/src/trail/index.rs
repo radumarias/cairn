@@ -464,7 +464,7 @@ impl<'a> Index<'a> {
                         told.insert(span.start);
                     }
                 }
-                let mut comments = Comments::default();
+                let mut comments = Comments::of(&self.file(f).path);
                 numbered(&lines, None)
                     .filter(|(_, l)| !comments.has(l))
                     .any(|(n, l)| !told.contains(&n) && has_call(l, name))
@@ -474,10 +474,11 @@ impl<'a> Index<'a> {
     /// Whether a line of `s` reads like a call of another function here.
     pub fn seems_to_call(&self, s: usize) -> bool {
         let symbol = self.symbol(s);
-        let Some(lines) = self.lines(self.file_of(s)) else {
+        let own = self.file_of(s);
+        let Some(lines) = self.lines(own) else {
             return true;
         };
-        let mut comments = Comments::default();
+        let mut comments = Comments::of(&self.file(own).path);
         numbered(&lines, Some(symbol.span))
             .filter(|(_, l)| !comments.has(l))
             .flat_map(|(_, l)| calls_in(l))
@@ -552,7 +553,7 @@ impl<'a> Index<'a> {
             let Some(text) = read_text(self.roots, &self.file(f).path) else {
                 continue;
             };
-            let mut comments = Comments::default();
+            let mut comments = Comments::of(&self.file(f).path);
             for word in text.lines().filter(|l| !comments.has(l)).flat_map(words) {
                 if let Some(files) = out.get_mut(word)
                     && files.last() != Some(&f)
@@ -586,7 +587,7 @@ impl<'a> Index<'a> {
 
     /// Whether `name` stands in a file on a line that is not all comment.
     fn names_in_code(&self, f: usize, name: &str) -> bool {
-        let mut comments = Comments::default();
+        let mut comments = Comments::of(&self.file(f).path);
         self.lines(f)
             .is_some_and(|lines| lines.iter().any(|l| !comments.has(l) && has_word(l, name)))
     }
@@ -774,6 +775,36 @@ fn language(path: &str) -> &str {
     }
 }
 
+/// Whether a comment in the file can go from `/*` to a `*/` on another line. In a
+/// shell script `/*)` is a case, and in Python it can only stand in a text. A
+/// script without an ending can be in any language.
+fn has_blocks(path: &str) -> bool {
+    !matches!(
+        extension(path),
+        "" | "py"
+            | "pyi"
+            | "rb"
+            | "rake"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "ksh"
+            | "fish"
+            | "pl"
+            | "pm"
+            | "ps1"
+            | "psm1"
+            | "psd1"
+            | "ex"
+            | "exs"
+            | "jl"
+            | "r"
+            | "R"
+            | "lua"
+            | "luau"
+    )
+}
+
 /// Whether a symbol of this kind names something that is defined elsewhere.
 fn names_only(kind: NodeKind) -> bool {
     matches!(
@@ -796,30 +827,46 @@ fn numbered(lines: &[String], span: Option<Span>) -> impl Iterator<Item = (u32, 
     (from..).zip(inside)
 }
 
-/// Tells which lines are all comment, asked for one after the other.
-#[derive(Debug, Default)]
+/// Tells which lines of a file are all comment, asked for one after the other.
+#[derive(Debug)]
 struct Comments {
+    /// Whether the language has blocks from `/*` to `*/`.
+    blocks: bool,
     /// A block that a line began with goes on.
     within: bool,
 }
 
 impl Comments {
+    fn of(path: &str) -> Self {
+        Self {
+            blocks: has_blocks(path),
+            within: false,
+        }
+    }
+
     fn has(&mut self, line: &str) -> bool {
         let line = line.trim_start();
-        let begun = line.strip_prefix("/*");
+        let begun = line.strip_prefix("/*").filter(|_| self.blocks);
         if self.within || begun.is_some() {
             self.within = !begun.unwrap_or(line).contains("*/");
             return true;
         }
+        let marks = ["//", "/*", "# ", "<!--"];
+        if marks.iter().any(|mark| line.starts_with(mark)) {
+            return true;
+        }
         // Where the block began behind some code, only its stars tell. Code such as
-        // `*slot = save();` has no blank behind them.
+        // `*slot = save();` has no blank behind them. Without blocks two stars are
+        // code, such as `**{"a": save()}`, and one can begin a point of a list.
+        let Some(rest) = line.strip_prefix('*') else {
+            return false;
+        };
         let code = |c: char| in_name(Some(c)) || c == '(';
-        ["//", "# ", "<!--"]
-            .iter()
-            .any(|mark| line.starts_with(mark))
-            || line
-                .strip_prefix('*')
-                .is_some_and(|rest| !rest.trim_start_matches('*').starts_with(code))
+        if self.blocks {
+            !rest.trim_start_matches('*').starts_with(code)
+        } else {
+            !rest.starts_with(|c| code(c) || c == '*')
+        }
     }
 }
 
@@ -949,15 +996,26 @@ mod tests {
             "/** Saves it. */",
             "// Saves it.",
         ] {
-            assert!(Comments::default().has(line), "{line}");
+            assert!(Comments::of("a.c").has(line), "{line}");
         }
         for line in ["*slot = save();", "    *(at) = save();", "**both = save();"] {
-            assert!(!Comments::default().has(line), "{line}");
+            assert!(!Comments::of("a.c").has(line), "{line}");
         }
         let text = "/* Of save(). */\n*a = 1;\n/**\n *Calls save().\n save()\n */\n*b = save();";
-        let mut comments = Comments::default();
-        let code: Vec<&str> = text.lines().filter(|l| !comments.has(l)).collect();
-        assert_eq!(code, ["*a = 1;", "*b = save();"]);
+        let code = |path: &str, text: &'static str| -> Vec<&str> {
+            let mut comments = Comments::of(path);
+            text.lines().filter(|l| !comments.has(l)).collect()
+        };
+        assert_eq!(code("a.c", text), ["*a = 1;", "*b = save();"]);
+
+        // In these languages `/*` hides nothing but its own line.
+        let text = "case $1 in\n  /*) at=$1 ;;\nesac\n# Of save.\nsave";
+        let all = ["case $1 in", "esac", "save"];
+        assert_eq!(code("run.sh", text), all);
+        assert_eq!(code("bin/run", text), all);
+        let text = "/*/versions/*\n* A point.\n**{\"a\": save()},\n** save()";
+        let all = ["**{\"a\": save()},", "** save()"];
+        assert_eq!(code("a.py", text), all);
     }
 
     #[test]

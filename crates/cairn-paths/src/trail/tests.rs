@@ -656,6 +656,11 @@ fn what_the_code_calls_is_not_said_to_be_unused() {
     assert!(used);
     assert!(main.ends_with("in `cli.py` {1}. The graph has no call of it."));
     assert_eq!(save, "The graph has no other call of it.");
+
+    // In Python `/*` begins no comment that would hide the call.
+    let text = "\"\"\"Asks for {name=projects/*\n/*/versions/*}.\n\"\"\"\nmore(\n    **{\"a\": save()},\n)\n";
+    let (_, _, save, _) = bodies(text);
+    assert_eq!(save, "The graph has no other call of it.");
 }
 
 /// The same between the parts of the codebase, where a reader who clicks a part

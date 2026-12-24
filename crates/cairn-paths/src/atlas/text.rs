@@ -37,6 +37,9 @@ pub(crate) fn sentence_of_text(text: &str) -> Option<String> {
     first_sentence(text, |_| false)
 }
 
+/// What is behind `。`, `！` or `？` when it ends no sentence.
+const NAMED: &str = "`\"'」』）”’)。！？,，、";
+
 fn first_sentence(doc: &str, is_tag: impl Fn(&str) -> bool) -> Option<String> {
     let mut lines = doc.lines().map(str::trim).peekable();
     let mut title = None;
@@ -61,12 +64,12 @@ fn first_sentence(doc: &str, is_tag: impl Fn(&str) -> bool) -> Option<String> {
     let mut end = text.len();
     // A sentence is at least twenty characters long, so that `e.g. x` or a
     // one-word heading does not end it. Chinese and Japanese say as much in five,
-    // and have no blank behind it. A mark that is only named is in quotes.
+    // and have no blank behind it. A mark that is only named is in quotes or in a row.
     for (n, (i, c)) in text.char_indices().enumerate() {
         let next = text[i + c.len_utf8()..].chars().next();
         let ends = match c {
             '.' | '!' | '?' => n >= 20 && next.is_none_or(char::is_whitespace),
-            '。' | '！' | '？' => n >= 5 && !next.is_some_and(|c| "`」』）”".contains(c)),
+            '。' | '！' | '？' => n >= 5 && !next.is_some_and(|c| NAMED.contains(c)),
             _ => false,
         };
         if ends {
@@ -391,6 +394,14 @@ mod tests {
             ("# 配置说明", Some("配置说明")),
             ("读取[配置][c]的文件", Some("读取配置的文件")),
             ("解析配置文件。返回结果。", Some("解析配置文件。")),
+            (
+                "Splits a text at \"。\" and '！'.",
+                Some("Splits a text at \"。\" and '！'."),
+            ),
+            (
+                "The ends of a sentence: 。！？, and a dot.",
+                Some("The ends of a sentence: 。！？, and a dot."),
+            ),
             (
                 "Gives `？` on some systems.",
                 Some("Gives `？` on some systems."),
