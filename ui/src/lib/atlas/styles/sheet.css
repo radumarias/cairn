@@ -1,0 +1,26 @@
+/* A chapter on one page. */
+.lx {
+  /* a chapter on one page */
+  .page.sheet { max-width: 980px; display: grid; gap: 30px; }
+  .page.sheet > * { min-width: 0; }
+  .sheet .up { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--muted); font-size: 14px; }
+  .sheet .up:hover { color: var(--text); }
+  .sheet h2 { font-size: 18px; margin-bottom: 12px; }
+  .ask1 { margin-top: 8px; font-size: 19px; font-weight: 600; color: var(--accent); }
+  .sheet .lead { margin-top: 6px; max-width: 68ch; }
+  .draw { position: relative; height: 600px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); overflow: hidden; }
+  .draw.f { height: 760px; }
+  .draw.m { height: 460px; }
+  .facts1 { display: grid; }
+  .facts1 li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+  .facts1 li > i { font-style: normal; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; text-align: right; }
+  .facts1 a:hover strong { color: var(--accent); }
+  .facts1 p { max-width: 70ch; margin: 1px 0 3px; }
+  .facts1 .link span { font: 400 13px var(--mono); color: var(--faint); }
+  .peek { position: relative; height: 330px; margin-top: 10px; border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
+  .sheet .traps { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  .sheet .trap h2 { font-size: 15px; margin: 0; }
+  .nots { display: grid; gap: 6px; padding-left: 20px; list-style: disc; max-width: 70ch; }
+  .nots li::marker { color: var(--faint); }
+  .onepage { padding: 0 16px 14px 62px; font-size: 14px; }
+}

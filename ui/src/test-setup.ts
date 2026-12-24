@@ -17,3 +17,6 @@ if (typeof globalThis.DOMMatrixReadOnly === "undefined") {
     }
   } as unknown as typeof DOMMatrixReadOnly;
 }
+// Nor does it scroll.
+Element.prototype.scrollTo ??= () => {};
+Element.prototype.scrollIntoView ??= () => {};

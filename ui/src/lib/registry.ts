@@ -1,6 +1,7 @@
 import type { Component } from "svelte";
 import Ask from "../features/ask/Route.svelte";
 import Change from "../features/change/Route.svelte";
+import Learn from "../features/learn/Route.svelte";
 import MapView from "../features/map/Route.svelte";
 import NodeView from "../features/node/Route.svelte";
 import Paths from "../features/paths/Route.svelte";
@@ -11,6 +12,7 @@ import Trace from "../features/trace/Route.svelte";
 
 /** Route id to its view. Feature tasks replace the component in their own folder. */
 export const views: Record<string, Component> = {
+  learn: Learn,
   start: Start,
   map: MapView,
   paths: Paths,
