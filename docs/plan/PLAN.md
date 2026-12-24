@@ -122,6 +122,7 @@ Each milestone ends in something that runs and has a gate task that proves it.
 | [M3 Narration and Ask via local agents](https://github.com/radumarias/cairn/milestone/3) | Every generated sentence cites a file and line, through a local agent CLI and with no API key. | T28 to T40 (13) | [T40](https://github.com/radumarias/cairn/issues/40) |
 | [M4 Reach](https://github.com/radumarias/cairn/milestone/4) | More languages, several repositories, packaging, teams. | T41 to T45 (5), MR0 to MR14 (15), P1 to P7 (7), TM0 to TM9 (10) | [MR12](https://github.com/radumarias/cairn/issues/152), [TM7](https://github.com/radumarias/cairn/issues/170) (the gate of each epic) |
 | [M5 Verification](https://github.com/radumarias/cairn/milestone/6) | The live refresh, narration single-flight and the agent runner are checked by TLA+ models, the incremental rebuild by Lean proofs, and tests hold the real code to them; every bug found is filed. | FV1 to FV8 (8), epic [#245](https://github.com/radumarias/cairn/issues/245) | [FV8](https://github.com/radumarias/cairn/issues/253) |
+| [M6 Learn](https://github.com/radumarias/cairn/milestone/7) | Cairn opens on a trail of lessons with drawings from the real graph, a map of every file and the program's flows, as in the prototype the owner approved. | LN0 to LN10 (11), epic [#286](https://github.com/radumarias/cairn/issues/286) | [LN9](https://github.com/radumarias/cairn/issues/284) |
 
 ## Waves
 
@@ -148,6 +149,11 @@ A wave is a dependency level. Every task in a wave depends only on tasks in earl
 | 17 | [FV1](https://github.com/radumarias/cairn/issues/246), [FV2](https://github.com/radumarias/cairn/issues/247), [FV3](https://github.com/radumarias/cairn/issues/248), [FV4](https://github.com/radumarias/cairn/issues/249), [FV5](https://github.com/radumarias/cairn/issues/250) | 5 | Any time: no blockers |
 | 18 | [FV6](https://github.com/radumarias/cairn/issues/251), [FV7](https://github.com/radumarias/cairn/issues/252) | 2 | Its blockers are merged (FV1, FV2, FV3, FV4, FV5) |
 | 19 | [FV8](https://github.com/radumarias/cairn/issues/253) | 1 | Its blockers are merged (FV6, FV7) |
+| 20 | [LN0](https://github.com/radumarias/cairn/issues/275) | 1 | Any time: no blockers |
+| 21 | [LN1](https://github.com/radumarias/cairn/issues/276), [LN2](https://github.com/radumarias/cairn/issues/277), [LN3](https://github.com/radumarias/cairn/issues/278), [LN5](https://github.com/radumarias/cairn/issues/280) | 4 | Its blockers are merged (LN0) |
+| 22 | [LN4](https://github.com/radumarias/cairn/issues/279), [LN6](https://github.com/radumarias/cairn/issues/281), [LN7](https://github.com/radumarias/cairn/issues/282), [LN8](https://github.com/radumarias/cairn/issues/283) | 4 | Its blockers are merged (LN3, LN5) |
+| 23 | [LN9](https://github.com/radumarias/cairn/issues/284) | 1 | Its blockers are merged (LN1, LN2, LN3, LN4, LN5, LN6, LN7, LN8) |
+| 24 | [LN10](https://github.com/radumarias/cairn/issues/285) | 1 | Its blockers are merged (LN9) |
 
 The same list with checkboxes is in the tracking issue [#46](https://github.com/radumarias/cairn/issues/46).
 
@@ -161,6 +167,8 @@ Serial tasks, which run alone:
 - TM0: the contract for the teams epic; nothing else in the epic runs before it and its pull request contains nothing else.
 - TM7: it runs after every other task of the teams epic ([TM2](https://github.com/radumarias/cairn/issues/164) to [TM6](https://github.com/radumarias/cairn/issues/168), [TM9](https://github.com/radumarias/cairn/issues/169)) is merged and fixes integration gaps across their paths.
 - FV8: it runs after every other task of the verification epic ([FV1](https://github.com/radumarias/cairn/issues/246) to [FV7](https://github.com/radumarias/cairn/issues/252)) is merged and reviews the specs against the code.
+- LN0: the contract for the Learn milestone; nothing else in it runs before, and its pull request contains nothing else.
+- LN9: it runs after LN1 to LN8 are merged and fixes integration gaps across their paths.
 
 Serial steps inside otherwise parallel tasks: T24 and T36 each begin with a small pull request labelled `contract` that promotes their endpoints in `api/openapi.yaml`. That pull request merges before the rest of the task and before UI work that needs the final shapes. T24's contract pull request does not wait for T21: it can open once T12, T20, T22 and T23 are merged.
 
@@ -452,6 +460,36 @@ Design note: [docs/design/formal-verification.md](../design/formal-verification.
 | FV6 Test the real concurrent code under every interleaving (loom, shuttle) | [FV6](https://github.com/radumarias/cairn/issues/251) | 18 | FV1, FV2, FV3, FV5 | `claude-opus-5-5` | high | parallel-ok | crates/cairn-narrate/src/narration/sync.rs (new: the `cfg(cairn_loom)`/`cfg(shuttle)` shim for `Mutex` and `Arc`), the `use` lines that switch `narration/mod.rs` to it, and the `in_flight` join and leave logic of `narration/mod.rs` moved into a function that needs no tokio runtime (public only under those two cfgs), the seam in `watch/mod.rs` through which a test feeds the loop its events and a scripted refresh, `crates/cairn-narrate/tests/single_flight_interleavings.rs`, crates/cairn-server/src/watch/interleavings.rs (new) and its one `#[cfg(test)] mod interleavings;` line in `watch/mod.rs`, `crates/cairn-agent/tests/runner_interleavings.rs`, dev-dependencies in the `Cargo.toml` of those three crates, a `[target.'cfg(cairn_loom)'.dependencies]` entry for loom and a `[target.'cfg(shuttle)'.dependencies]` entry for shuttle in `crates/cairn-narrate/Cargo.toml`, `cfg(cairn_loom)` and `cfg(shuttle)` added to the check-cfg line that FV5 adds to the root `Cargo.toml`, and `Cargo.lock` |
 | FV7 Run the specs, proofs and interleaving tests in CI | [FV7](https://github.com/radumarias/cairn/issues/252) | 18 | FV1, FV2, FV3, FV4, FV5 | `claude-sonnet-5-5` | low | parallel-ok | `.github/workflows/verify.yml`, `verification/README.md`, `scripts/verify.sh` |
 | FV8 Gate: review the specs against the code and close the epic | [FV8](https://github.com/radumarias/cairn/issues/253) | 19 | FV6, FV7 | `claude-fable-5-2` | high | serial, gate | `verification/`, docs/plan/PLAN.md (the gate result only), the fix for any gap found, in its own pull request |
+
+### M6 Learn
+
+Design note: [docs/design/learn.md](../design/learn.md). The pull requests of this
+milestone collect on the branch `claude/project-thread-u672nc`, so `main` keeps the
+views it has until the whole of LN0 to LN9 is ready; one pull request then brings
+it to `main` for the owner to merge.
+
+```mermaid
+flowchart LR
+  LN0[LN0 contract] --> LN1[LN1 atlas] & LN2[LN2 chapters from the graph] & LN3[LN3 trail files] & LN5[LN5 Learn view]
+  LN3 --> LN4[LN4 Cairn's own chapters]
+  LN5 --> LN6[LN6 drawings] & LN7[LN7 Explore] & LN8[LN8 Flows, search]
+  LN1 & LN2 & LN4 & LN6 & LN7 & LN8 --> LN9[LN9 gate]
+  LN9 --> LN10[LN10 your agent writes chapters]
+```
+
+| Task | Issue | Wave | Blocked by | Model | Effort | Mode | Owns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| LN0 Contract: the atlas, the trail and the reader's place in it | [LN0](https://github.com/radumarias/cairn/issues/275) | 20 | none | `claude-fable-5-2` | high | contract, serial | `crates/cairn-core/`; `api/openapi.yaml`; `fixtures/api/`; `ui/src/api/schema.d.ts`; `docs/plan/ARCHITECTURE.md` |
+| LN1 Server: the whole codebase in one answer (atlas) | [LN1](https://github.com/radumarias/cairn/issues/276) | 21 | LN0 | `claude-opus-5-6` | high | parallel-ok | `crates/cairn-paths/src/atlas/`; `crates/cairn-server/src/routes/atlas.rs`; `crates/cairn-server/src/source.rs` and `state.rs` (the list of files that may be served) |
+| LN2 Chapters from the graph, with no agent | [LN2](https://github.com/radumarias/cairn/issues/277) | 21 | LN0 | `claude-opus-5-6` | high | parallel-ok | `crates/cairn-paths/src/trail/` except `files/`; `crates/cairn-server/src/routes/trail.rs` |
+| LN3 Trail files: read, resolve and check `.cairn/trail/` | [LN3](https://github.com/radumarias/cairn/issues/278) | 21 | LN0 | `claude-opus-5-6` | medium | parallel-ok | `crates/cairn-paths/src/trail/files/`; `crates/cairn-cli/src/commands/trail.rs` and its lines in `main.rs` and `commands/mod.rs`; `.gitignore` (the trail line); `fixtures/trails/` |
+| LN4 Cairn's own eight chapters as trail files | [LN4](https://github.com/radumarias/cairn/issues/279) | 22 | LN3 | `claude-sonnet-5-6` | medium | parallel-ok | `.cairn/trail/`; `.github/workflows/ci.yml` (one step) |
+| LN5 UI: the Learn view | [LN5](https://github.com/radumarias/cairn/issues/280) | 21 | LN0 | `claude-opus-5-6` | high | parallel-ok | `ui/src/features/learn/`; `ui/src/lib/atlas/`; `ui/src/app/` |
+| LN6 UI: the drawings of single stops | [LN6](https://github.com/radumarias/cairn/issues/281) | 22 | LN5 | `claude-sonnet-5-6` | high | parallel-ok | `ui/src/features/learn/drawings/` |
+| LN7 UI: the Explore view | [LN7](https://github.com/radumarias/cairn/issues/282) | 22 | LN5 | `claude-opus-5-6` | high | parallel-ok | `ui/src/features/atlas/` |
+| LN8 UI: the Flows view and search | [LN8](https://github.com/radumarias/cairn/issues/283) | 22 | LN5 | `claude-sonnet-5-6` | medium | parallel-ok | `ui/src/features/flows/`; `ui/src/features/learn/search/` |
+| LN9 Gate: the app beside the prototype | [LN9](https://github.com/radumarias/cairn/issues/284) | 23 | LN1, LN2, LN3, LN4, LN5, LN6, LN7, LN8 | `claude-opus-5-6` | high | gate, serial | `tests/e2e/` (learn specs); `README.md`; `docs/plan/PLAN.md` (status and review only); fixes in the paths of LN1 to LN8 |
+| LN10 Your agent writes the chapters for any repository | [LN10](https://github.com/radumarias/cairn/issues/285) | 24 | LN9 | `claude-opus-5-6` | high | parallel-ok | `crates/cairn-narrate/src/trail/`; `crates/cairn-cli/src/commands/trail.rs` |
 
 ## What can start now
 

@@ -1,0 +1,121 @@
+# Learn: chapters, a map and flows over one codebase
+
+Status: decided by the owner on 2026-12-24 ("build this exactly like in the
+prototype"). Milestone [M6 Learn](https://github.com/radumarias/cairn/milestone/7),
+tasks LN0 to LN10 in [PLAN.md](../plan/PLAN.md#m6-learn).
+
+The prototype is a clickable page with two codebases in it, Cairn itself and
+`fixtures/repos/rust-notes`:
+<https://claude.ai/artifact/VPJLWrKD9rV3eHR2D5BTro>. It is the reference for what
+the views look like and how they behave. Where this note and the prototype
+differ, the difference is listed under [What differs](#what-differs).
+
+## What the reader gets
+
+`cairn serve` opens on three tabs.
+
+- **Learn.** A trail of chapters. A chapter is a row of stops; a stop is a short
+  lesson beside a stage that shows a drawing, the map or the code, and it ends in
+  a question that is answered on the stage or by choosing. Every place a lesson
+  names opens in the code. Three depths (Overview, Learn, Deep dive), starting
+  questions, routes for ten minutes or for a first change, one page per chapter,
+  notes in the reader's own words, and questions missed once come back.
+- **Explore.** Every file on one map, in layers and groups, with filters made
+  from what is in the codebase, the shortest chain between two files, what
+  notices a change, and the links between two layers.
+- **Flows.** What the program does, step by step between its actors, with the
+  other ways a flow can go.
+
+Everything built before stays: the card canvas, the overview graph, Paths, Trace,
+Ask, Change prep, Domains, Progress and Settings are under "More".
+
+## Two sources of chapters
+
+| | From the graph | Written |
+| --- | --- | --- |
+| Needs | nothing but the graph | a trail file in `.cairn/trail/` |
+| Chapters | the lay of the land, follow a request, core ideas, inside each area | any: the big picture, how it stacks, first change, ... |
+| Says why | no, only what is where and who uses what | yes |
+| Questions | made from links of the graph | written, with places in the code as proof |
+| Made by | `cairn-paths`, on each new graph | a person, or the developer's own agent (LN10) |
+
+With no trail file, the graph's chapters are the trail. With one, the written
+chapters are the trail and the graph's follow as "Deeper, made from the graph".
+
+### Trail files
+
+`.cairn/trail/*.json`, committed like `.cairn/plans/`. A trail file is a source:
+Cairn resolves it against the graph on each load and never rewrites it. It is
+untrusted input, since it arrives with a cloned repository, so the rules of
+`.cairn/plans/` hold: real files only, no links followed, size and count limits,
+text shown as text and never as HTML.
+
+A file names places in the code by what is there, not by line number:
+
+| Written | Means |
+| --- | --- |
+| `{"f": "src/store.rs"}` | the file |
+| `{"f": "src/store.rs", "s": "Store::open"}` | the symbol, by name or `Owner::name` |
+| `{"f": "src/store.rs", "m": "CREATE TABLE note"}` | the one line that holds this text |
+| `{"f": ..., "s": ..., "m": ...}` | the one line inside the symbol |
+
+`"n"` adds a note. A place that no longer exists, or that has become ambiguous,
+is left out of the stop, and a question whose answer is gone is not asked;
+`getTrail` lists both under `problems` and `cairn trail check` prints them, so a
+lesson that has gone out of date is seen by whoever changed the code and never
+shows a wrong line. The big picture's boxes, the stack's parts and the layers
+name path prefixes; the links between them come from the graph.
+
+### Drawings
+
+A stop's stage draws one of the shared drawings: the big picture, a flow, a stack
+of parts, the surroundings of a symbol, the map or the code. A stop can name a
+drawing of its own instead, `{"kind": ..., "data": ...}`: the fields of a type
+before and after, a chain of calls, a trait and what fills it in, bars of time,
+tables of a database, one function in several forms. The kinds are an open set.
+The server resolves every place inside `data` and passes the rest through; a
+client that does not know a kind shows the code instead. What a drawing can take
+from the graph (which calls, how sure, who uses what) it takes from the graph,
+not from the file.
+
+## The atlas
+
+`getAtlas` is the whole codebase in one answer: files with their category, layer,
+group, length, grade, one line of description and the days since they last
+changed; the symbols in each; and every link that is not containment, as columns
+of numbers. The map, the filters, the chains and the surroundings are computed
+from it in the browser, with no further request. Symbols are numbered through the
+files in order; an end of a link is a symbol's number, or `-1 - n` for the file
+`n` itself.
+
+- **Layers** come from the trail file when it names them, else from the areas. A
+  row says how high a layer stands: what uses another stands above it.
+- **Files outside the graph** (Markdown, settings) are on the map too when git
+  tracks them, marked as not in the graph. `getSource` serves the files the atlas
+  lists, through the checks it already has. Files whose names say that they hold
+  secrets (`.env`, private keys) are never listed.
+- It is built once per graph, in the background, like the paths.
+
+## Progress
+
+What the reader has read, answered and written is kept in `.cairn/cairn.db`, not
+in the browser: the port changes with every start, and a browser keeps its
+storage per port.
+
+## What differs
+
+- The codebase is the one being served. The prototype's switch between two
+  codebases is the repository's name.
+- "Ask" sends the question to the developer's own agent when one is installed;
+  the prototype could only show answers written in advance. Those stay as
+  suggestions, and with no agent they are all there is.
+- The prototype's page is Preact; the app stays Svelte (decision 7 in PLAN.md).
+- The addresses are `#/learn`, `#/learn/<stop>`, `#/atlas` and `#/flows`, beside
+  those of the older views.
+
+## Constraints
+
+R1 to R5 hold. The chapters from the graph need no agent (R4). Nothing here calls
+a model except LN10, which goes through `cairn-agent` (R3). The prototype took
+ideas, and no code, assets or data format, from Understand-Anything and Archify
+(R5); its code is this project's own.
