@@ -333,10 +333,7 @@ impl<'a> Index<'a> {
         let Some(lines) = self.lines(f) else {
             return true;
         };
-        let (from, to) = span.map_or((1, lines.len()), |s| (s.start as usize, s.end as usize));
-        let from = from.saturating_sub(1).min(lines.len());
-        let to = to.clamp(from, lines.len());
-        lines[from..to].iter().any(|l| has_word(l, name))
+        numbered(&lines, span).any(|(_, l)| has_word(l, name))
     }
 
     /// The lines that hold `text`, inside `span` when one is given. None for an
@@ -345,12 +342,8 @@ impl<'a> Index<'a> {
         let Some(lines) = self.lines(f).filter(|_| !text.trim().is_empty()) else {
             return Vec::new();
         };
-        let inside = |n: u32| span.is_none_or(|s| (s.start..=s.end).contains(&n));
-        (1..)
-            .zip(lines.iter())
-            .filter(|(n, l)| inside(*n) && l.contains(text))
-            .map(|(n, _)| n)
-            .collect()
+        let with = numbered(&lines, span).filter(|(_, l)| l.contains(text));
+        with.map(|(n, _)| n).collect()
     }
 
     /// The line where the comment and the attributes above `line` begin.
@@ -396,10 +389,7 @@ impl<'a> Index<'a> {
         let Some(lines) = self.lines(self.file_of(s)) else {
             return true;
         };
-        (1..)
-            .zip(lines.iter())
-            .take(symbol.span.end as usize)
-            .skip(symbol.span.start.saturating_sub(1) as usize)
+        numbered(&lines, Some(symbol.span))
             // A function can have the name of the one it calls. Its own line is no call.
             .filter(|(n, _)| *n != symbol.span.start || symbol.name != name)
             .any(|(n, l)| !known.contains(&n) && has_call(l, name))
@@ -515,6 +505,14 @@ fn endings(path: &str) -> impl Iterator<Item = &str> {
     cuts.chain([0]).map(|i| &path[i..])
 }
 
+/// The lines inside `span`, or all of them, each with its number.
+fn numbered(lines: &[String], span: Option<Span>) -> impl Iterator<Item = (u32, &String)> {
+    let (from, to) = span.map_or((1, u32::MAX), |s| (s.start.max(1), s.end));
+    let to = lines.len().min(to as usize);
+    let inside = lines.get(from as usize - 1..to).unwrap_or_default();
+    (from..).zip(inside)
+}
+
 /// Whether `word` stands in `line` and is not part of a longer name.
 fn has_word(line: &str, word: &str) -> bool {
     !word.is_empty()
@@ -531,15 +529,18 @@ fn in_name(c: Option<char>) -> bool {
 
 /// Whether `line` has `name` with a bracket behind it, also after `::<T>`.
 fn has_call(line: &str, name: &str) -> bool {
+    // Where the last `<T>(` ends. A stranger's line can begin a million of them.
+    let typed = line.rfind(">(");
     !name.is_empty()
         && line.match_indices(name).any(|(i, _)| {
             let rest = line[i + name.len()..].trim_start();
             let rest = rest.strip_prefix("::").unwrap_or(rest);
-            let rest = match rest.strip_prefix('<') {
-                Some(types) => types.find(">(").map_or("", |i| &types[i + 1..]),
-                None => rest,
+            let called = if rest.starts_with('<') {
+                typed.is_some_and(|end| end > line.len() - rest.len())
+            } else {
+                rest.starts_with('(')
             };
-            rest.starts_with('(') && !in_name(line[..i].chars().next_back())
+            called && !in_name(line[..i].chars().next_back())
         })
 }
 
@@ -595,6 +596,8 @@ mod tests {
             assert!(!has_call(line, "save"), "{line}");
         }
         assert!(!has_call("(a)", ""));
+        // A line with no end must not take the time of its length squared.
+        assert!(!has_call(&"save<".repeat(200_000), "save"));
     }
 
     #[test]

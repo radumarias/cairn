@@ -10,10 +10,11 @@ use std::collections::BTreeSet;
 use cairn_core::Path;
 use cairn_core::PathKind;
 use cairn_core::trail::{
-    Anchor, Chapter, LanguageNote, Stack, StageKind, Starter, Stop, TrailAuthor, TrailFlow,
+    Anchor, Chapter, LanguageNote, StageKind, Starter, Stop, TrailAuthor, TrailFlow,
 };
 use cairn_enrich::concepts::{Concept, tag_source};
 
+pub(super) use self::areas::Land;
 use super::Input;
 use super::index::{Ids, Index, extension};
 use super::words::code;
@@ -45,13 +46,13 @@ pub(super) struct Made {
 }
 
 /// The chapters of the graph. When they stand `aside` a written trail, they
-/// leave out files that only hold settings. `areas` says whether there is one
-/// about the areas, which every written trail begins with.
+/// leave out files that only hold settings. With `areas` the first one is about
+/// the areas, which every written trail begins with.
 pub(super) fn make<'a>(
     input: &'a Input<'a>,
     index: &'a Index<'a>,
     aside: bool,
-    areas: bool,
+    areas: Option<&Land>,
 ) -> Made {
     let mut m = Maker {
         input,
@@ -63,11 +64,10 @@ pub(super) fn make<'a>(
         flows: Vec::new(),
     };
     let of = |kind: PathKind| input.paths.iter().filter(move |p| p.kind == kind);
-    let land = areas::Land::of(index);
     let mut chapters = Vec::new();
     let mut starters = Vec::new();
 
-    if areas && let Some(chapter) = areas::chapter(&mut m, &land) {
+    if let Some(chapter) = areas.and_then(|land| areas::chapter(&mut m, land)) {
         starters.push(starter(
             &chapter,
             "What are the parts, and which one leans on which?",
@@ -165,11 +165,6 @@ fn chapter_id(id: &str, path: &Path) -> String {
         Some(repo) => format!("g-{}-{id}", super::words::slug(repo)),
         None => format!("g-{id}"),
     }
-}
-
-/// The areas and which one leans on which.
-pub(super) fn stack(index: &Index<'_>) -> Option<Stack> {
-    areas::Land::of(index).stack(index)
 }
 
 /// A chapter with nothing written by hand in it.

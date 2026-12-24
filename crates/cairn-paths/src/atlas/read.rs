@@ -68,8 +68,6 @@ pub fn holds_a_secret(file: &str) -> bool {
         "example" | "sample" | "template" | "dist" => return false,
         // A copy is as secret as the original.
         "bak" | "backup" | "old" | "orig" => return holds_a_secret(stem),
-        // Terraform reads and writes `main.tfvars.json` as well.
-        "json" if stem.ends_with(".tfvars") || stem.ends_with(".tfstate") => return true,
         _ => {}
     }
     let hidden = name.strip_prefix('.');
@@ -99,11 +97,13 @@ pub fn holds_a_secret(file: &str) -> bool {
             Some("npmrc" | "netrc" | "pypirc" | "pgpass" | "htpasswd" | "git-credentials" | "dockercfg")
         )
         || name == "credentials"
-        // Keys and stores of keys, and the state of Terraform, which holds
-        // every password it set.
+        // The state of Terraform holds every password it set. It has more than
+        // one ending: `main.tfvars.json`, `terraform.tfstate.1700000000.backup`.
+        || name.split('.').skip(1).any(|w| matches!(w, "tfstate" | "tfvars"))
+        // Keys and stores of keys.
         || matches!(
             ext,
-            "pem" | "key" | "p8" | "p12" | "pfx" | "ppk" | "jks" | "keystore" | "kdbx" | "tfstate" | "tfvars"
+            "pem" | "key" | "p8" | "p12" | "pfx" | "ppk" | "jks" | "keystore" | "kdbx"
         )
         // What `ssh-keygen` writes: `id_` and the kind of key. The public
         // half ends in `.pub`.

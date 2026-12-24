@@ -3,6 +3,7 @@
   import type { Codebase } from "../../lib/atlas/codebase";
   import { plural } from "../../lib/atlas/labels";
   import { progress } from "../../lib/atlas/progress.svelte";
+  import { session } from "../../lib/atlas/session.svelte";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
   import Prose from "../../lib/atlas/ui/Prose.svelte";
   import Stones from "../../lib/atlas/ui/Stones.svelte";
@@ -12,11 +13,11 @@
    * The end of a chapter, or of a route: what the reader can do now, what to
    * see again, and saying it in their own words. `Route` opens it anew for each.
    */
-  let { cb, id, route: ofRoute }: { cb: Codebase; id: string; route: boolean } = $props();
+  let { cb, id, ofRoute = false }: { cb: Codebase; id: string; ofRoute?: boolean } = $props();
 
   // The two have ids of their own, so a route can go by the id of a chapter.
   const chapter = $derived(ofRoute ? undefined : cb.chapter(id));
-  const route = $derived(ofRoute ? cb.trail.routes.find((r) => r.id === id) : undefined);
+  const route = $derived(ofRoute ? cb.route(id) : undefined);
   const title = $derived(chapter?.title ?? route?.title ?? "");
   const stops = $derived(chapter?.stops ?? route?.stops?.flatMap((x) => cb.stops.get(x)?.stop ?? []) ?? cb.main.flatMap((c) => c.stops));
   const done = $derived(stops.filter((s) => progress.read.has(s.id)).length);
@@ -32,9 +33,7 @@
   });
 
   const note = $derived(progress.notes.get(id));
-  /** What is being written. `null`: what was kept. */
-  let draft = $state<string | null>(null);
-  const text = $derived(draft ?? note?.text ?? "");
+  const text = $derived(session.draft ?? note?.text ?? "");
   const long = $derived(text.trim().length >= 20);
 
   function tick(i: number, on: boolean) {
@@ -72,7 +71,7 @@
       <section class="explain">
         <h2>Explain it back</h2>
         <p>{explain.ask} Saying it in your own words is the best way to find what is still unclear.</p>
-        <textarea rows="4" aria-label="Your explanation" placeholder="In your own words" value={text} oninput={(e) => (draft = e.currentTarget.value)}></textarea>
+        <textarea rows="4" aria-label="Your explanation" placeholder="In your own words" value={text} oninput={(e) => (session.draft = e.currentTarget.value)}></textarea>
         {#if !note?.text}
           <button
             type="button"
@@ -80,7 +79,7 @@
             disabled={!long}
             onclick={() => {
               progress.setNote(id, text);
-              draft = null;
+              session.draft = null;
             }}>Compare</button
           ><span class="small">{long ? "" : "Write a sentence first."}</span>
         {:else}
@@ -95,7 +94,7 @@
               type="button"
               class="link"
               onclick={() => {
-                draft = text;
+                session.draft = text;
                 progress.setNote(id, "");
               }}>Write it again</button
             >

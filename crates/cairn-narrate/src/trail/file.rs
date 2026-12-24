@@ -346,6 +346,11 @@ fn flow_def(id: &str, title: &str, ask: &str, f: &FlowText) -> FlowDef {
     }
 }
 
+/// The id of the stop about a step of a flow.
+pub(super) fn flow_stop_id(flow: &str, step: &str) -> String {
+    format!("{flow}-{step}")
+}
+
 /// The lesson of a flow: a stop for each step, those of the usual way first.
 fn flow_chapter(id: &str, title: &str, f: &FlowText) -> ChapterDef {
     let mut told: Vec<&str> = Vec::new();
@@ -360,7 +365,7 @@ fn flow_chapter(id: &str, title: &str, f: &FlowText) -> ChapterDef {
     let stops = steps.map(|step| StopDef {
         step: Some(step.id.clone()),
         question: step.question.first().map(question),
-        id: format!("{id}-{}", step.id),
+        id: flow_stop_id(id, &step.id),
         ..StopDef::default()
     });
     ChapterDef {

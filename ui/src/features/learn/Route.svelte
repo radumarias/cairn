@@ -10,9 +10,8 @@
   const HOME: Page = { page: "home" };
   const here = (): Page => parseAddress(location.hash) ?? HOME;
   const idOf = (p: Page) => ("id" in p ? (p.id ?? "") : "");
-  const isRoute = (p: Page) => p.page === "end" && !!p.route;
   /** A stop goes by its id, which its question goes by too. */
-  const nameOf = (p: Page) => (p.page === "stop" ? p.id : `${p.page}${isRoute(p) ? " route" : ""} ${idOf(p)}`);
+  const nameOf = (p: Page) => (p.page === "stop" ? p.id : `${p.page} ${idOf(p)}`);
 
   const first = here();
   let page = $state.raw<Page>(first);
@@ -46,8 +45,9 @@
       {#if page.page === "stop"}
         {#if cb.stops.has(id)}<Lesson {cb} {id} />{:else}{@render missing("stop")}{/if}
       {:else if page.page === "end"}
-        {@const route = isRoute(page)}
-        {#if route ? cb.trail.routes.some((r) => r.id === id) : cb.chapter(id)}{#key nameOf(page)}<End {cb} {id} {route} />{/key}{:else}{@render missing(route ? "route" : "chapter")}{/if}
+        {#if cb.chapter(id)}{#key id}<End {cb} {id} />{/key}{:else}{@render missing("chapter")}{/if}
+      {:else if page.page === "route"}
+        {#if cb.route(id)}{#key id}<End {cb} {id} ofRoute />{/key}{:else}{@render missing("route")}{/if}
       {:else if page.page === "sheet"}
         {#if cb.chapter(id)}{#key id}<Sheet {cb} {id} />{/key}{:else}{@render missing("chapter")}{/if}
       {:else}

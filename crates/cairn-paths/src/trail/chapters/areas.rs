@@ -14,7 +14,7 @@ use crate::trail::words::{capital, code, count, kind, list, number, slug};
 const MOST_HUBS: usize = 3;
 
 /// The links between the layers.
-pub(super) struct Land {
+pub(in crate::trail) struct Land {
     /// The layers that are areas.
     areas: Vec<usize>,
     /// How many links go from one layer to another.

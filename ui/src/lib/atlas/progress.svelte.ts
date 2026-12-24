@@ -52,9 +52,8 @@ export class Progress {
   /** How many times something was changed here, and how many saves are on their way. */
   #changes = 0;
   #sending = 0;
-  /** The save that was begun last, which never fails, and whether it still waits for the one before. */
-  #before: Promise<void> = Promise.resolve();
-  #queued = false;
+  /** Whether something was changed since the last save began. */
+  #dirty = false;
   #loading: Promise<void> | null = null;
 
   constructor(private readonly api: ProgressApi = http) {}
@@ -110,7 +109,7 @@ export class Progress {
    */
   async refresh(): Promise<void> {
     // What is not saved yet, or could not be, is only here.
-    const waiting = () => this.#timer !== undefined || this.#sending > 0 || this.error !== null;
+    const waiting = () => this.#dirty || this.#sending > 0 || this.error !== null;
     if (!this.loaded || waiting()) return;
     const before = this.#changes;
     const p = await this.api.load().catch(() => null);
@@ -131,6 +130,7 @@ export class Progress {
   #changed(): void {
     this.#changes++;
     if (!this.loaded) return;
+    this.#dirty = true;
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => void this.flush(), SAVE_AFTER_MS);
   }
@@ -141,28 +141,20 @@ export class Progress {
    * their way at once could end with the older one. Only `last` cannot wait.
    */
   async flush(last = false): Promise<void> {
-    if (this.#timer === undefined && !(last && this.#queued)) return;
     clearTimeout(this.#timer);
-    this.#timer = undefined;
-    // The one that waits takes along what has changed since.
-    if (this.#queued && !last) return this.#before;
-    this.#sending++;
-    return (this.#before = this.#send(this.#before, last));
-  }
-
-  async #send(before: Promise<void>, last: boolean): Promise<void> {
-    if (!last) {
-      this.#queued = true;
-      await before;
-      this.#queued = false;
-    }
-    try {
-      await this.api.save(this.snapshot(), last);
-      this.error = null;
-    } catch (e) {
-      this.error = `Your progress could not all be saved: ${message(e)}`;
-    } finally {
-      this.#sending--;
+    // The save on its way goes on with what has changed since.
+    if (this.#sending && !last) return;
+    while (this.#dirty) {
+      this.#dirty = false;
+      this.#sending++;
+      try {
+        await this.api.save(this.snapshot(), last);
+        this.error = null;
+      } catch (e) {
+        this.error = `Your progress could not all be saved: ${message(e)}`;
+      } finally {
+        this.#sending--;
+      }
     }
   }
 

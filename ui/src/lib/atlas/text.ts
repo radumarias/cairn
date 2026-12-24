@@ -76,12 +76,18 @@ export function linkWords(texts: string[], says: Record<string, string[]>): Link
       .filter((m) => m[3] === undefined)
       .map((m) => ({ from: m.index, to: m.index + m[0].length, strong: m[2] !== undefined }));
     const words: Linked["words"] = [];
+    // Both go from left to right, so the marks that end before one match are done with.
+    let next = 0;
     for (const m of text.matchAll(find)) {
       let from = m.index;
       let to = from + m[0].length;
       const key = keyOf.get(m[0].toLowerCase());
       if (key === undefined || seen.has(key)) continue;
-      const inside = marks.find((x) => (from > x.from && from < x.to) || (to > x.from && to < x.to));
+      while (next < marks.length && marks[next]!.to <= from) next++;
+      let k = next;
+      const cuts = (x: (typeof marks)[number]) => (from > x.from && from < x.to) || (to > x.from && to < x.to);
+      while (k < marks.length && marks[k]!.from < to && !cuts(marks[k]!)) k++;
+      const inside = k < marks.length && marks[k]!.from < to ? marks[k] : undefined;
       if (inside) {
         // The marks go along with the words, or they would be cut in two.
         if (!inside.strong || from !== inside.from + 2 || to !== inside.to - 2) continue;
@@ -95,6 +101,6 @@ export function linkWords(texts: string[], says: Record<string, string[]>): Link
 }
 
 /** Without the numbers of places. In `code` they are none. */
-export const unpinned = (text: string): string => text.replace(/`[^`]*`|(?<!\s)\s*\{[1-9]\}/g, (m) => (m.startsWith("`") ? m : ""));
+export const unpinned = (text: string): string => text.replace(MARK, (all, _code, _strong, pin) => (pin === undefined ? all : ""));
 /** Without the marks: for a title attribute, a label, a comparison. */
 export const bare = (text: string): string => unpinned(text).replace(/`|\*\*/g, "");

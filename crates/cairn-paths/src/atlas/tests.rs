@@ -404,6 +404,7 @@ fn names_that_say_a_file_holds_a_secret() {
         ".envrc",
         "infra/main.tfvars",
         "infra/prod.auto.tfvars.json",
+        "infra/terraform.tfstate.1700000000.backup",
         "infra/terraform.tfstate.backup",
         "app/secrets.properties",
         "credentials.csv",

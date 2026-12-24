@@ -39,6 +39,8 @@ class Session {
   /** The list of chapters is open, in a narrow window. */
   rail = $state(false);
   quiz = $state<Quiz | null>(null);
+  /** What is being written at the end of a chapter. `null`: what was kept. */
+  draft = $state<string | null>(null);
   /** The next stop opens at its question. */
   toQuestion = $state(false);
   /** The stop to go back to from the map. */
@@ -57,6 +59,7 @@ class Session {
     this.resetStage();
     this.wayStep = 0;
     this.rail = false;
+    this.draft = null;
     if (this.quiz?.id !== page) this.quiz = null;
   }
 

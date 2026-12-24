@@ -78,7 +78,7 @@
     session.resetStage();
   }
   const nextName = $derived(row[at + 1]?.title ?? (onRoute ? "The end of this route" : "End of the chapter"));
-  const crumb = $derived(other ? "What if" : onRoute ? cb.trail.routes.find((r) => r.id === progress.route)?.title : chapter.title);
+  const crumb = $derived(other ? "What if" : onRoute ? cb.route(progress.route)?.title : chapter.title);
 
   function onkeydown(e: KeyboardEvent) {
     if (viewKeyBlocked(e)) return;

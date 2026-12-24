@@ -15,7 +15,7 @@
   import { calm } from "../keys";
   import { ageName, kindName, levelName, plural } from "../labels";
   import { fileKey, lamp, paintLamp } from "../lamp.svelte";
-  import { layoutKey, layoutOf } from "../layout";
+  import { layoutOf } from "../layout";
   import { ageOf } from "../links";
   import { drawMap, type Scene } from "../scene";
   import Cat from "./Cat.svelte";
@@ -44,12 +44,7 @@
   let tip = $state<{ hit: Hit; x: number; y: number } | null>(null);
 
   const size = $derived({ w, h });
-  const shape = $derived(w ? layoutKey(scene.symbols, size) : "");
-  const layout = $derived.by(() => {
-    // A new graph brings another codebase, whose files have places of their own.
-    void cb;
-    return shape ? untrack(() => layoutOf(cb, scene.symbols, size)) : null;
-  });
+  const layout = $derived(w ? layoutOf(cb, scene.symbols, size) : null);
 
   // The view is no state: it changes with each frame of a drag, and only the canvas needs it.
   let camera: Camera | null = null;
@@ -100,15 +95,12 @@
 
   // The view follows the lesson. In another size, or on another map, it is there at once.
   const target = $derived(JSON.stringify([aim, inset]));
-  let last = "";
-  let drawn: typeof layout = null;
+  let drawn: { layout: typeof layout; size: typeof size } | null = null;
   $effect(() => {
     void target;
     if (!layout || !w || !h) return;
-    const stage = `${shape} ${w} ${h}`;
-    const jump = last !== stage || drawn !== layout;
-    last = stage;
-    drawn = layout;
+    const jump = drawn?.layout !== layout || drawn.size !== size;
+    drawn = { layout, size };
     const to = aimAt(layout, size, untrack(() => aim), untrack(() => inset));
     untrack(() => move(to, jump ? 0 : 520));
   });

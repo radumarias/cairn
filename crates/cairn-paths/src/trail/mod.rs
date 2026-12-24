@@ -41,6 +41,7 @@ use crate::areas::Areas;
 use crate::atlas::Crates;
 use crate::entry::EntryKind;
 
+use self::chapters::Land;
 use self::files::TrailFiles;
 use self::index::Index;
 
@@ -73,13 +74,14 @@ pub fn build(input: &Input<'_>) -> Trail {
     let index = Index::new(input.atlas, input.graph, input.roots);
     let files = input.atlas.files.iter().map(|f| f.path.as_str());
     let crates = Crates::read(files, input.roots);
-    let stack = chapters::stack(&index);
+    let land = Land::of(&index);
+    let stack = land.stack(&index);
     let mut trail = files::compose(&index, &crates, input.files, stack.clone());
 
     let written = !trail.chapters.is_empty();
     // A trail file can name the parts and tell no chapter yet. The one about the
     // areas would point at parts that its drawing does not have.
-    let areas = !written && trail.stack == stack;
+    let areas = (!written && trail.stack == stack).then_some(&land);
     let made = chapters::make(input, &index, written, areas);
     if !written {
         trail.author = TrailAuthor::Graph;

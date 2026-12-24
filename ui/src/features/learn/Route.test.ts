@@ -329,6 +329,10 @@ describe("the end of a chapter, and the chapter on one page", () => {
     const field = screen.getByRole("textbox");
     expect(screen.getByRole("button", { name: "Compare" })).toBeDisabled();
     await fireEvent.input(field, { target: { value: "It reads and answers." } });
+    // A new graph makes the view load again. What is half written stays, until another page is opened.
+    cleanup();
+    await open("#/learn/start/end");
+    expect(screen.getByRole("textbox")).toHaveValue("It reads and answers.");
     await fireEvent.click(screen.getByRole("button", { name: "Compare" }));
     expect(screen.getByText(/It reads a line, decides what is asked/)).toBeInTheDocument();
     expect(progress.notes.get("start")?.text).toBe("It reads and answers.");

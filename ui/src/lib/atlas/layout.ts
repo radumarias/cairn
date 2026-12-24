@@ -152,7 +152,8 @@ class Planner {
     return out;
   }
 
-  plan(columns: number, head: number, least: number): Layout {
+  /** `place`: say where everything is. To compare sizes, `w` and `h` are enough, and much quicker. */
+  plan(columns: number, head: number, least: number, place = true): Layout {
     const w = columns * UNIT + 2 * LAYER_PAD;
     const out: Layout = { layer: [], group: [], file: [], symbol: [], w, h: 0, head };
     let y = 0;
@@ -169,7 +170,7 @@ class Planner {
       }
       const h = Math.max(...row.map((l, i) => this.#fit(l, cols[i]!).h)) + head + LAYER_PAD;
       let x = 0;
-      row.forEach((l, i) => {
+      if (place) row.forEach((l, i) => {
         const lw = cols[i]! * unit + 2 * LAYER_PAD;
         out.layer[l.i] = { x, y, w: lw, h };
         this.#place(out, this.#fit(l, cols[i]!), x + LAYER_PAD, y + head, unit);
@@ -232,7 +233,7 @@ export function layoutOf(cb: Codebase, symbols: boolean, stage: Size): Layout {
   let best = from;
   let score = Infinity;
   for (let c = from; c <= to; c++) {
-    const l = planner.plan(c, HEAD, least);
+    const l = planner.plan(c, HEAD, least, false);
     const d = Math.abs(Math.log(l.w / l.h / aspect));
     if (d < score - 0.02) {
       score = d;

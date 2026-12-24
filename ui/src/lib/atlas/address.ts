@@ -13,7 +13,8 @@
 export type Page =
   | { page: "home" }
   | { page: "stop"; id: string }
-  | { page: "end"; id: string; route?: true }
+  | { page: "end"; id: string }
+  | { page: "route"; id: string }
   | { page: "sheet"; id: string }
   | { page: "atlas" }
   | { page: "flows"; id: string | null; step: number };
@@ -41,7 +42,7 @@ export function parseAddress(hash: string): Page | null {
   if (head !== LEARN) return null;
   if (!a) return { page: "home" };
   if (b === "end") return { page: "end", id: a };
-  if (b === "route") return { page: "end", id: a, route: true };
+  if (b === "route") return { page: "route", id: a };
   if (b === "page") return { page: "sheet", id: a };
   return { page: "stop", id: a };
 }

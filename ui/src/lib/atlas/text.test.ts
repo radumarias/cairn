@@ -40,6 +40,12 @@ describe("pieces", () => {
 describe("linkWords", () => {
   const says = { store: ["the store", "store"], server: ["the server"] };
 
+  it("is quick on a text of nothing but code and names", () => {
+    const from = performance.now();
+    linkWords(["` x a` ".repeat(150_000)], { a: ["a"] });
+    expect(performance.now() - from).toBeLessThan(2000);
+  });
+
   it("marks the first time a part is named, the longest words first", () => {
     const [a, b] = linkWords(["The store and the server.", "The store again."], says);
     expect(a!.words.map((w) => [a!.text.slice(w.from, w.to), w.key])).toEqual([["The store", "store"], ["the server", "server"]]);

@@ -607,13 +607,9 @@ fn without(task: Task, outline: &Outline, answer: Answer, id: &str) -> Option<An
         // The question is all that a stop adds to its step.
         Answer::Flow(mut f) => {
             let Task::Flow(i) = task else { return None };
-            // `file::flow_chapter` puts the two together.
-            let step = id.strip_prefix(&outline.flows.get(i)?.id)?;
-            let step = step.strip_prefix('-')?;
-            let step = f
-                .steps
-                .iter_mut()
-                .find(|s| !s.question.is_empty() && s.id == step)?;
+            let flow = &outline.flows.get(i)?.id;
+            let mut asking = f.steps.iter_mut().filter(|s| !s.question.is_empty());
+            let step = asking.find(|s| file::flow_stop_id(flow, &s.id) == id)?;
             step.question.clear();
             Some(Answer::Flow(f))
         }

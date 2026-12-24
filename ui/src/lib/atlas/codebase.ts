@@ -290,9 +290,13 @@ export class Codebase {
     return this.trail.chapters.find((c) => c.id === id);
   }
 
+  route(id: string | null): Schemas["TrailRoute"] | undefined {
+    return this.trail.routes.find((r) => r.id === id);
+  }
+
   /** The ids of a route's stops. `null` for the whole trail, and for a route that is no longer there. */
   routeStops(id: string | null): string[] | null {
-    return this.trail.routes.find((r) => r.id === id)?.stops ?? null;
+    return this.route(id)?.stops ?? null;
   }
 
   /** The name of a place in few words: the symbol, else the file. */
