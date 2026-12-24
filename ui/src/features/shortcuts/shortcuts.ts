@@ -28,7 +28,17 @@ export const SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
-    title: "Map",
+    title: "Learn",
+    items: [
+      { keys: ["Right", "n"], description: "Next stop" },
+      { keys: ["Left", "p"], description: "Back" },
+      { keys: ["d", "m", "c"], description: "Diagram, map or code" },
+      { keys: ["1-9"], description: "Choose an answer" },
+      { keys: ["Enter"], description: "Check the answer" },
+    ],
+  },
+  {
+    title: "Overview graph",
     items: [
       { keys: ["Arrows"], description: "Move between items" },
       { keys: ["Enter", "+"], description: "Open the selected item" },

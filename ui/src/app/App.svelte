@@ -25,7 +25,7 @@
   import FilterBar from "../features/filters/categories/FilterBar.svelte";
   import SidePanel from "./SidePanel.svelte";
   import Toolbar from "./Toolbar.svelte";
-  import { DEFAULT_VIEW, canvasViews, viewById } from "./views";
+  import { DEFAULT_VIEW, NODE_VIEW, canvasViews, viewById } from "./views";
   import Welcome, { welcomeSeen } from "./Welcome.svelte";
 
   interface Props {
@@ -64,6 +64,7 @@
     }
     const loc = parseLocation(location.hash);
     if (loc.view !== undefined && !viewById(loc.view)) loc.view = DEFAULT_VIEW;
+    if (loc.view === undefined && loc.node && viewById(ws.view)?.wide) loc.view = NODE_VIEW;
     ws.applyLocation(loc);
   }
 
@@ -76,7 +77,7 @@
     const last = viewById(session("get") ?? "");
     if (!last) return;
     const node = parseLocation(location.hash).node ?? null;
-    if (last.href) history.replaceState(null, "", last.href(node));
+    if (last.href) history.replaceState(null, "", last.href(node, true));
     ws.setView(last.id);
   }
 
@@ -108,7 +109,7 @@
 
   /** Where a breadcrumb step leads: the view's own place for it, its node, or no selection. */
   function hrefFor(crumb: Crumb | undefined): string {
-    if (!crumb) return view.href?.(null) ?? NO_SELECTION;
+    if (!crumb) return view.href?.(null, true) ?? NO_SELECTION;
     return view.crumbHref?.(crumb) ?? (crumb.node ? nodeHash(crumb.node) : NO_SELECTION);
   }
 
@@ -125,6 +126,7 @@
   }
 
   function up() {
+    if (view.wide) return;
     // A view about the whole repository shows no breadcrumb below it: there is no level to go up.
     if (view.wholeRepo) return;
     if (ws.trail.length > 1) return jump(ws.trail.length - 2);
@@ -198,7 +200,8 @@
 
   onMount(() => {
     applyHash();
-    if (welcome && !welcomeSeen()) welcomeOpen = true;
+    // Learn starts with its own first page, so nothing covers it.
+    if (welcome && !view.wide && !welcomeSeen()) welcomeOpen = true;
   });
 </script>
 
@@ -214,15 +217,17 @@
     onhelp={() => (helpOpen = true)}
     onwelcome={() => (welcomeOpen = true)}
   />
-  <FilterBar {data}>
-    {#snippet controls()}
-      <DomainSwitch />
-      <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
-    {/snippet}
-  </FilterBar>
-  <Breadcrumb trail={view.wholeRepo ? ws.trail.slice(0, 1) : ws.trail} onjump={jump} />
-  <div class="body">
-    <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id} data-persona={ws.persona}>
+  {#if !view.wide}
+    <FilterBar {data}>
+      {#snippet controls()}
+        <DomainSwitch />
+        <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
+      {/snippet}
+    </FilterBar>
+    <Breadcrumb trail={view.wholeRepo ? ws.trail.slice(0, 1) : ws.trail} onjump={jump} />
+  {/if}
+  <div class="body" class:wide={view.wide}>
+    <main class="ws-canvas" aria-label={view.wide ? view.label : `${view.label} canvas`} data-view={view.id} data-persona={ws.persona}>
       {#key live.version}
         <!-- Sigma reads its colours once: draw the map again when the theme changes. -->
         {#key view.id === "map" ? theme.resolved : ""}
@@ -233,7 +238,7 @@
         <PathPanel workspace={ws} />
       {/if}
     </main>
-    <SidePanel {data} />
+    {#if !view.wide}<SidePanel {data} />{/if}
   </div>
 </div>
 
@@ -247,15 +252,18 @@
 <style>
   .shell {
     height: 100vh;
-    display: grid;
-    grid-template-rows: auto auto auto minmax(0, 1fr);
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
   }
   .body {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--panel-w);
+    flex: 1;
     min-height: 0;
   }
+  .body.wide { grid-template-columns: minmax(0, 1fr); }
   .ws-canvas {
     position: relative;
     min-width: 0;

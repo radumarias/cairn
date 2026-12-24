@@ -1,0 +1,164 @@
+/** Where the parts of a stack stand and how the arrows run: users above what they use, arrows between the boxes. */
+import type { Schemas } from "../../../api/client";
+
+export interface Point {
+  x: number;
+  y: number;
+}
+export interface StackPlan {
+  rows: string[][];
+  /** The arrows drawn. One that follows from others is left out. */
+  edges: [string, string][];
+  /** What each part uses, and what uses it, directly. */
+  uses: Map<string, string[]>;
+  users: Map<string, string[]>;
+}
+
+const all = <K, V>(m: Map<K, V[]>, k: K): V[] => m.get(k) ?? [];
+
+export function planStack(stack: Pick<Schemas["Stack"], "parts" | "uses">): StackPlan {
+  const ids = stack.parts.map((p) => p.id);
+  const uses = new Map<string, string[]>(ids.map((i) => [i, []]));
+  const users = new Map<string, string[]>(ids.map((i) => [i, []]));
+  for (const { from, to } of stack.uses) {
+    if (!uses.has(from) || !uses.has(to)) continue;
+    all(uses, from).push(to);
+    all(users, to).push(from);
+  }
+  // A part stands one row under the lowest of its users.
+  const depth = new Map<string, number>();
+  const depthOf = (i: string, seen: readonly string[] = []): number => {
+    const had = depth.get(i);
+    if (had !== undefined) return had;
+    const d = seen.includes(i) ? 0 : Math.max(-1, ...all(users, i).map((u) => depthOf(u, [...seen, i]))) + 1;
+    depth.set(i, d);
+    return d;
+  };
+  const sparse: string[][] = [];
+  for (const i of ids) (sparse[depthOf(i)] ??= []).push(i);
+  const rows = sparse.filter(Boolean);
+  // Neighbours in a row are ordered by where their users stand.
+  const place = (u: string) => {
+    for (const r of rows) {
+      const j = r.indexOf(u);
+      if (j >= 0) return (j + 0.5) / r.length;
+    }
+    return 0.5;
+  };
+  for (let k = 0; k < 4; k++) {
+    for (const r of rows.slice(1)) {
+      const at = new Map(r.map((x) => [x, all(users, x).length ? all(users, x).reduce((n, u) => n + place(u), 0) / all(users, x).length : 0.5]));
+      r.sort((a, b) => at.get(a)! - at.get(b)! || ids.indexOf(a) - ids.indexOf(b));
+    }
+  }
+  const reach = (a: string) => {
+    const found = new Set<string>();
+    const queue = [...all(uses, a)];
+    for (let x = queue.pop(); x !== undefined; x = queue.pop()) {
+      if (found.has(x)) continue;
+      found.add(x);
+      queue.push(...all(uses, x));
+    }
+    return found;
+  };
+  const beyond = new Map(ids.map((i) => [i, reach(i)]));
+  const edges = ids.flatMap((a) =>
+    all(uses, a)
+      .filter((b) => !all(uses, a).some((c) => c !== b && beyond.get(c)!.has(b)))
+      .map((b): [string, string] => [a, b]),
+  );
+  return { rows, edges, uses, users };
+}
+
+export interface StackLayout {
+  at: Map<string, Point>;
+  w: number;
+  h: number;
+  /** The height of the whole drawing. */
+  height: number;
+}
+
+export function placeStack(plan: StackPlan, w: number, h: number): StackLayout {
+  const most = Math.max(1, ...plan.rows.map((r) => r.length));
+  const box = Math.min(200, (w - 20 - (most - 1) * 12) / most);
+  const high = 72;
+  const n = plan.rows.length;
+  const gap = Math.max(26, Math.min(74, (h - 40 - n * high) / Math.max(1, n - 1)));
+  const top = Math.max(20, (h - n * high - (n - 1) * gap) / 2);
+  const at = new Map<string, Point>();
+  plan.rows.forEach((r, i) =>
+    r.forEach((id, j) => {
+      const span = Math.min(w - 20, r.length * (box + 44) - 44 + (r.length > 1 ? 40 : 0));
+      const x = r.length === 1 ? w / 2 - box / 2 : (w - span) / 2 + (j * (span - box)) / (r.length - 1);
+      at.set(id, { x, y: top + i * (high + gap) });
+    }),
+  );
+  return { at, w: box, h: high, height: Math.max(h, top + n * (high + gap)) };
+}
+
+export interface Wire extends Point {
+  from: string;
+  to: string;
+  d: string;
+}
+
+/** The arrows. One that passes a row goes through a gap between its boxes; those that share a box get a place each. */
+export function wireStack(plan: StackPlan, { at, w, h }: StackLayout): Wire[] {
+  const rowOf = new Map(plan.rows.flatMap((r, i) => r.map((id) => [id, i] as const)));
+  const lines = plan.edges.map(([a, b]) => {
+    const A = at.get(a)!;
+    const B = at.get(b)!;
+    const x0 = A.x + w / 2;
+    const x1 = B.x + w / 2;
+    const via: [x: number, top: number, bottom: number][] = [];
+    const first = rowOf.get(a)!;
+    const last = rowOf.get(b)!;
+    let before = x0;
+    for (let r = first + 1; r < last; r++) {
+      const want = x0 + ((x1 - x0) * (r - first)) / (last - first);
+      const boxes = plan.rows[r]!.map((id) => at.get(id)!.x).sort((p, q) => p - q);
+      const gaps = [boxes[0]! - 14];
+      boxes.forEach((x, i) => {
+        const next = boxes[i + 1];
+        if (next === undefined) gaps.push(x + w + 14);
+        else if (next - x - w > 16) gaps.push((x + w + next) / 2);
+      });
+      const cost = (x: number) => Math.abs(x - want) + Math.abs(x - before) * 0.5;
+      const blocked = boxes.some((x) => want > x - 10 && want < x + w + 10);
+      const x = blocked ? gaps.sort((p, q) => cost(p) - cost(q))[0]! : want;
+      const y = at.get(plan.rows[r]![0]!)!.y;
+      via.push([x, y - 4, y + h + 4]);
+      before = x;
+    }
+    return { from: a, to: b, x0, x1, via, near: via[0]?.[0] ?? x1, far: via.at(-1)?.[0] ?? x0 };
+  });
+  const spread = (end: "from" | "to", toward: "near" | "far", x: "x0" | "x1") => {
+    const by = new Map<string, typeof lines>();
+    for (const l of lines) by.set(l[end], [...(by.get(l[end]) ?? []), l]);
+    for (const list of by.values()) {
+      list.sort((p, q) => p[toward] - q[toward]);
+      list.forEach((l, k) => (l[x] += (k - (list.length - 1) / 2) * Math.min(24, (w - 40) / list.length)));
+    }
+  };
+  spread("from", "near", "x0");
+  spread("to", "far", "x1");
+  return lines.map((l) => {
+    let x = l.x0;
+    let y = at.get(l.from)!.y + h;
+    let d = `M${x} ${y}`;
+    const to = (nx: number, ny: number) => {
+      const m = Math.max(12, (ny - y) * 0.5);
+      d += `C${x} ${y + m} ${nx} ${ny - m} ${nx} ${ny}`;
+      x = nx;
+      y = ny;
+    };
+    for (const [vx, y0, y1] of l.via) {
+      to(vx, y0);
+      d += `L${vx} ${y1}`;
+      y = y1;
+    }
+    const end = at.get(l.to)!.y - 3;
+    to(l.x1, end);
+    return { from: l.from, to: l.to, d, x: l.x1, y: end };
+  });
+}

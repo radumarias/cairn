@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { bare, linkWords, pieces, unpinned } from "./text";
+
+describe("pieces", () => {
+  it("cuts code, strong and the numbers of places out of a text", () => {
+    expect(pieces("Run `x` **now** {1}, then stop.")).toEqual([
+      { t: "text", text: "Run " },
+      { t: "code", text: "x" },
+      { t: "text", text: " " },
+      { t: "strong", text: "now" },
+      // The comma stays on the line of its number.
+      { t: "pin", n: 1, tail: "," },
+      { t: "text", text: " then stop." },
+    ]);
+  });
+
+  it("keeps two numbers with a comma between them apart", () => {
+    expect(pieces("a {1}, {2}.").filter((p) => p.t === "pin")).toEqual([{ t: "pin", n: 1, tail: "," }, { t: "pin", n: 2, tail: "." }]);
+  });
+
+  it("never makes markup of what a file says", () => {
+    const text = "<img src=x onerror=alert(1)> [a](javascript:alert(1)) {12} ` **";
+    expect(pieces(text)).toEqual([{ t: "text", text }]);
+  });
+});
+
+describe("linkWords", () => {
+  const says = { store: ["the store", "store"], server: ["the server"] };
+
+  it("marks the first time a part is named, the longest words first", () => {
+    const [a, b] = linkWords(["The store and the server.", "The store again."], says);
+    expect(a!.words.map((w) => [a!.text.slice(w.from, w.to), w.key])).toEqual([["The store", "store"], ["the server", "server"]]);
+    expect(b!.words).toEqual([]);
+  });
+
+  it("marks whole words, and code only when it is the name itself", () => {
+    const marked = (text: string) => linkWords([text], { core: ["core", "`cairn-core`"] })[0]!.words.map((w) => text.slice(w.from, w.to));
+    expect(marked("scores of cores")).toEqual([]);
+    expect(marked("core-like")).toEqual([]);
+    expect(marked("`cairn-core` holds the types")).toEqual(["`cairn-core`"]);
+    expect(marked("`use core::fmt`")).toEqual([]);
+  });
+
+  it("treats the words of a file as words, not as a pattern", () => {
+    expect(linkWords(["a (b) c"], { x: [".*", "(b)"] })[0]!.words).toEqual([{ from: 2, to: 5, key: "x" }]);
+    expect(linkWords(["abc"], { x: [""] })[0]!.words).toEqual([]);
+  });
+
+  it("becomes a piece that holds pieces", () => {
+    expect(pieces(linkWords(["Ask `cairn-core` {1}."], { core: ["`cairn-core`"] })[0]!)).toEqual([
+      { t: "text", text: "Ask " },
+      { t: "word", key: "core", pieces: [{ t: "code", text: "cairn-core" }] },
+      { t: "pin", n: 1, tail: "." },
+    ]);
+  });
+});
+
+it("bare and unpinned", () => {
+  expect(bare("Run `x` **now** {1}.")).toBe("Run x now.");
+  expect(unpinned("Run `x` {1}.")).toBe("Run `x`.");
+});

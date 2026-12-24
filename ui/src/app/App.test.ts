@@ -1,5 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import atlas from "../../../fixtures/api/getAtlas.json?raw";
+import trail from "../../../fixtures/api/getTrail.json?raw";
+import trailProgress from "../../../fixtures/api/getTrailProgress.json?raw";
 import repo from "../../../fixtures/api/getRepo.json?raw";
 import hierarchy from "../../../fixtures/api/getHierarchy.json?raw";
 import moduleView from "../../../fixtures/api/getHierarchy.module.json?raw";
@@ -22,6 +25,12 @@ function serve(u: URL): [number, string] {
   switch (u.pathname.split("/").pop()) {
     case "repo":
       return [200, repo];
+    case "atlas":
+      return [200, atlas];
+    case "trail":
+      return [200, trail];
+    case "progress":
+      return u.pathname.endsWith("/trail/progress") ? [200, trailProgress] : [404, JSON.stringify({ code: "not_found", message: "no such endpoint" })];
     case "node": {
       // The fixture's node, or one of its ancestors when asked for by id.
       const d = JSON.parse(node) as { node: { id: string; label: string }; ancestors: { node: string | null; label: string }[] };
@@ -55,7 +64,12 @@ const go = async (hash: string) => {
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 };
 const crumbs = () => within(screen.getByRole("navigation", { name: "Breadcrumb" })).getAllByRole("listitem").map((li) => li.textContent?.trim().replace(/^(Repository|Area|Module|File|Symbol)/, ""));
-const viewTab = (name: string) => within(screen.getByRole("navigation", { name: "Views" })).getByRole("link", { name });
+const nav = () => within(screen.getByRole("navigation", { name: "Views" }));
+/** The link of an older view, in the menu "More" (which carries the name of the view that is open). */
+async function older(name: string) {
+  if (!nav().queryByRole("link", { name })) await fireEvent.click(nav().getByRole("button"));
+  return nav().getByRole("link", { name });
+}
 
 beforeEach(() => {
   localStorage.clear();
@@ -65,18 +79,20 @@ beforeEach(() => {
     const [status, body] = serve(new URL(String(u)));
     return new Response(body, { status });
   }));
-  at("");
+  // The older views and the shell around them.
+  at("#/explore");
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("shell", () => {
   it("renders the toolbar, the canvas and the side panel on one route", async () => {
     render(App);
-    for (const label of ["Explore", "Start here", "Overview graph", "Trace"]) expect(viewTab(label)).toBeInTheDocument();
-    // The card canvas is the default view.
-    expect(viewTab("Explore")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: /Search symbols and files/ })).toBeInTheDocument();
-    expect(screen.getByRole("main", { name: "Explore canvas" })).toBeInTheDocument();
+    expect(nav().getByRole("link", { name: "Learn" })).not.toHaveAttribute("aria-current");
+    // The menu of the older views says which one is open.
+    expect(nav().getByRole("button")).toHaveTextContent("Cards");
+    expect(await older("Cards")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Cards canvas" })).toBeInTheDocument();
     expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Tour", "Info", "Files"]);
     expect(await screen.findByTestId("canvas-level")).toHaveTextContent("pebble");
     await fireEvent.click(screen.getByRole("tab", { name: "Info" }));
@@ -84,23 +100,40 @@ describe("shell", () => {
     await waitFor(() => expect(crumbs()).toEqual(["pebble"]));
   });
 
-  it("keeps the placeholder views under More", async () => {
+  it("keeps every older view under More", async () => {
     render(App);
-    const nav = screen.getByRole("navigation", { name: "Views" });
-    for (const label of ["Ask", "Change prep", "Progress", "Settings"]) {
-      expect(within(nav).getByRole("link", { name: label, hidden: true })).toHaveAttribute("href", expect.stringMatching(/^#\//));
+    for (const label of ["Start here", "Overview graph", "Trace", "Paths", "Ask", "Change prep", "Progress", "Settings", "Domains"]) {
+      expect(await older(label)).toHaveAttribute("href", expect.stringMatching(/^#\//));
     }
-    // Paths is a primary tab (#132), not under More.
-    expect(within(nav).getByRole("link", { name: "Paths" })).toBeInTheDocument();
+    await fireEvent.click(await older("Paths"));
+    expect(nav().queryByRole("link", { name: "Paths" })).not.toBeInTheDocument();
     await go("#/paths");
     expect(await screen.findByRole("main", { name: "Paths canvas" })).toBeInTheDocument();
-    expect(within(nav).getByRole("link", { name: "Paths" })).toHaveAttribute("aria-current", "page");
+    expect(nav().getByRole("button")).toHaveTextContent("Paths");
+    expect(await older("Paths")).toHaveAttribute("aria-current", "page");
   });
 
-  it("falls back to the card canvas for an unknown view", async () => {
-    at("#/nowhere");
+  it.each(["", "#/nowhere", "#/learn"])("opens Learn over the whole width for %j", async (hash) => {
+    localStorage.removeItem(WELCOME_KEY);
+    at(hash);
     render(App);
-    expect(await screen.findByRole("main", { name: "Explore canvas" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: /^Learn / })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Learn" })).toBeInTheDocument();
+    expect(nav().getByRole("link", { name: "Learn" })).toHaveAttribute("aria-current", "page");
+    // The panel, the breadcrumb and the canvas tools belong to the older views, and no welcome covers the first page.
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Canvas tools" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("a link to a node opens the cards when Learn is on screen", async () => {
+    at("#/learn");
+    render(App);
+    await screen.findByRole("heading", { level: 1, name: /^Learn / });
+    await go("#/node?id=router_router_route");
+    expect(await screen.findByRole("main", { name: "Cards canvas" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ })).toBeInTheDocument();
   });
 });
 
@@ -114,7 +147,7 @@ describe("deep links", () => {
         expect(crumbs()).toEqual(["pebble", "server and router", "src", "router.rs", "Router<S>", ".route()"]),
       );
       // The canvas keeps its view.
-      expect(screen.getByRole("main", { name: "Explore canvas" })).toBeInTheDocument();
+      expect(screen.getByRole("main", { name: "Cards canvas" })).toBeInTheDocument();
     });
   }
 
@@ -122,7 +155,7 @@ describe("deep links", () => {
     at("#/map?node=router_router_route");
     render(App);
     expect(await screen.findByRole("main", { name: "Overview graph canvas" })).toBeInTheDocument();
-    expect(viewTab("Overview graph")).toHaveAttribute("aria-current", "page");
+    expect(await older("Overview graph")).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ })).toBeInTheDocument();
   });
 
@@ -193,11 +226,11 @@ describe("deep links", () => {
     expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("the Map tab opens the map at the selection", async () => {
+  it("the Overview graph entry opens the map at the selection", async () => {
     at("#/node?id=router_router_route");
     render(App);
     await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ });
-    expect(viewTab("Overview graph")).toHaveAttribute("href", "#/map?node=router_router_route");
+    expect(await older("Overview graph")).toHaveAttribute("href", "#/map?node=router_router_route");
   });
 });
 
@@ -270,7 +303,7 @@ describe("keyboard", () => {
     await waitFor(() => expect(screen.getByLabelText("Search by name or path")).toHaveFocus());
     await fireEvent.keyDown(screen.getByLabelText("Search by name or path"), { key: "Escape" });
     expect(screen.queryByLabelText("Search by name or path")).not.toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: /Search symbols and files/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(screen.getByLabelText("Search by name or path")).toHaveFocus());
   });
 
@@ -313,13 +346,18 @@ describe("theme and welcome", () => {
     initTheme();
     render(App);
     expect(document.documentElement).toHaveAttribute("data-theme", "dark");
-    expect(screen.getByRole("button", { name: "Dark theme" })).toHaveAttribute("aria-pressed", "true");
-    await fireEvent.click(screen.getByRole("button", { name: "Light theme" }));
+    const themes = async () => {
+      await fireEvent.click(screen.getByRole("button", { name: "Theme" }));
+      return within(screen.getByRole("dialog", { name: "Theme" }));
+    };
+    const menu = await themes();
+    expect(menu.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
+    await fireEvent.click(menu.getByRole("button", { name: "Light" }));
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
     expect(localStorage.getItem(THEME_KEY)).toBe("light");
-    await fireEvent.click(screen.getByRole("button", { name: "Follow the system theme" }));
+    await fireEvent.click((await themes()).getByRole("button", { name: "Like the system" }));
     expect(localStorage.getItem(THEME_KEY)).toBe("system");
-    await fireEvent.click(screen.getByRole("button", { name: "Dark theme" }));
+    await fireEvent.click((await themes()).getByRole("button", { name: "Dark" }));
   });
 
   it("welcomes on the first run with at most four cards, then never again", async () => {
@@ -369,7 +407,7 @@ describe("modes", () => {
     expect(tabs()).toEqual(["Tour", "Info", "Files"]);
     expect(screen.getByRole("tab", { name: "Tour" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "Your tour will appear here" })).toBeInTheDocument();
-    expect(screen.getByRole("main", { name: "Explore canvas" })).toHaveAttribute("data-persona", "learn");
+    expect(screen.getByRole("main", { name: "Cards canvas" })).toHaveAttribute("data-persona", "learn");
     await screen.findByTestId("canvas-level");
   });
 
@@ -379,11 +417,11 @@ describe("modes", () => {
     await fireEvent.click(mode("Overview"));
     expect(tabs()).toEqual(["Info", "Files", "Tour"]);
     expect(screen.getByRole("tab", { name: "Info" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("main", { name: "Explore canvas" })).toHaveAttribute("data-persona", "overview");
+    expect(screen.getByRole("main", { name: "Cards canvas" })).toHaveAttribute("data-persona", "overview");
     await waitFor(() => expect(localStorage.getItem("cairn.persona.pebble")).toBe("overview"));
 
     await fireEvent.click(mode("Deep dive"));
-    expect(screen.getByRole("main", { name: "Explore canvas" })).toHaveAttribute("data-persona", "deep");
+    expect(screen.getByRole("main", { name: "Cards canvas" })).toHaveAttribute("data-persona", "deep");
     expect(localStorage.getItem("cairn.persona.pebble")).toBe("deep");
   });
 

@@ -1,0 +1,111 @@
+/* The drawings that chapters share. */
+.lx {
+  /* drawings */
+  .dia { position: absolute; inset: 0; overflow: auto; scrollbar-width: thin; }
+  .canvas { position: relative; }
+  .wires { position: absolute; inset: 0; pointer-events: none; }
+  .wires path { fill: none; stroke: var(--border-strong); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: stroke .25s; }
+  .wires .on path { stroke: var(--accent); stroke-width: 2.25; }
+  .zone { position: absolute; border: 1px dashed var(--border-strong); border-radius: 14px; background: var(--panel); }
+  .zonelabel { position: absolute; font-size: 13px; line-height: 1.35; color: var(--faint); }
+  .box { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 6px 34px 6px 14px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); text-align: left; line-height: 1.3; color: var(--muted); transition: background .25s, border-color .25s, color .25s; overflow: hidden; }
+  .box strong { font-size: 15px; }
+  .box span { font-size: 13px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .box em { position: absolute; top: 8px; right: 8px; min-width: 20px; height: 20px; border-radius: 10px; font-size: 13px; line-height: 20px; text-align: center; color: var(--faint); background: var(--surface-3); }
+  .box em.done { background: var(--accent-soft); color: var(--accent); }
+  .box.ext { border-style: dashed; background: var(--surface-2); }
+  .box:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+  .box.tight { padding: 5px 28px 5px 11px; }
+  .box.tight strong { font-size: 13.5px; white-space: nowrap; }
+  .box.tight em { top: 6px; right: 5px; }
+  .slim .box { padding: 2px 24px 2px 9px; }
+  .slim .box strong { font-size: 13.5px; line-height: 1.2; }
+  .slim .box em { top: 50%; right: 4px; margin-top: -10px; }
+  .box.lit { border-color: var(--accent-line); color: var(--text); }
+  .box.lit span { color: var(--muted); }
+  .box.main { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--surface)); box-shadow: 0 0 0 1px var(--accent); }
+  .box.main em { background: var(--accent); color: var(--accent-text); }
+
+  .scroll { position: absolute; inset: 0; overflow: auto; scrollbar-width: thin; }
+  .scroll:focus-visible { outline-offset: -2px; }
+  .actors { position: sticky; top: 0; z-index: 3; background: var(--bg); box-shadow: 0 1px 0 var(--border); }
+  .actor { position: absolute; top: 8px; bottom: 8px; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 500; line-height: 1.2; padding: 0 5px; transition: all .25s; }
+  .actor.on { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 13%, var(--surface)); }
+  .flow .wires .life { stroke: var(--border); stroke-dasharray: 3 6; }
+  .flow .wires .life.on { stroke: var(--border-strong); }
+  .msg.past path { stroke: var(--faint); }
+  .flow .msg.now path { stroke: var(--accent); stroke-width: 2.5; }
+  .msg.ret path:first-child { stroke-dasharray: 6 5; }
+  .msg.now path:first-child { animation: lx-draw .45s ease-out; }
+  .step { position: absolute; height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0; border: 0; background: none; font-size: 13px; line-height: 1.2; color: var(--muted); }
+  .step i { flex: none; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 10px; background: var(--surface-3); color: var(--muted); font: 500 13px/20px var(--font); text-align: center; }
+  .step span { padding: 1px 4px; border-radius: 5px; background: var(--bg); white-space: nowrap; }
+  .step span:empty { display: none; }
+  .phase.on ~ .step.past span, .phase.on ~ .step.now span { background: color-mix(in srgb, var(--accent) 5%, var(--bg)); }
+  .step.next i { background: var(--bg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .step.now { color: var(--text); font-weight: 600; z-index: 2; }
+  .step.now i { background: var(--accent); color: var(--accent-text); }
+  .step.self { justify-content: flex-start; }
+  .step.edge { justify-content: flex-start; flex-direction: row-reverse; }
+  .step:hover { color: var(--text); }
+  .step:hover i { box-shadow: 0 0 0 2px var(--accent-line); }
+
+  .crate { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 6px 12px; border-radius: 10px; border: 1.5px solid var(--border-strong); background: var(--surface); text-align: left; line-height: 1.3; overflow: hidden; transition: background .25s, border-color .25s, color .25s; }
+  .crate strong { font: 500 14px/1.3 var(--mono); }
+  .crate.word strong { font-family: var(--font); font-weight: 600; }
+  .crate span { font-size: 13px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .crate:hover { border-color: var(--accent); }
+  .crate.sel { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .crate.sel span { color: inherit; opacity: .9; }
+  .crate.uses { border-color: var(--uses); background: color-mix(in srgb, var(--uses) 13%, var(--surface)); }
+  .crate.used { border-color: var(--used); background: color-mix(in srgb, var(--used) 13%, var(--surface)); }
+  .crate.off { color: var(--faint); border-color: var(--border); }
+  .crate.off span { color: var(--faint); }
+  .crate.right { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, var(--surface)); }
+  .crate.wrong { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--surface)); }
+  .wires .uses path { stroke: var(--uses); stroke-width: 2.25; }
+  .wires .used path { stroke: var(--used); stroke-width: 2.25; }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 13px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .stack .legend { position: absolute; left: 14px; bottom: 12px; gap: 4px 7px; }
+  .stack .legend i + *, .stack .legend i:not(:first-child) { margin-left: 0; }
+  .stack .legend i:not(:first-child) { margin-left: 12px; }
+  .legend.float { position: absolute; left: 12px; bottom: 12px; padding: 7px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); gap: 4px 7px; }
+  .legend.float i:not(:first-child) { margin-left: 10px; }
+  .k { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 3px; background: var(--c-quiet); }
+  .k.sel, .k.l3 { background: var(--accent); }
+  .k.uses { background: var(--uses); }
+  .k.used, .k.d1 { background: var(--used); }
+  .k.d2 { background: color-mix(in srgb, var(--used) 55%, var(--surface)); }
+  .k.d3 { background: color-mix(in srgb, var(--used) 28%, var(--surface)); }
+  .k.l2 { background: color-mix(in srgb, var(--accent) 50%, var(--surface)); }
+  .k.l1 { background: color-mix(in srgb, var(--accent) 24%, var(--surface)); }
+  .k.l0 { background: color-mix(in srgb, var(--c-quiet) 25%, var(--surface)); }
+  .k.size { width: 20px; height: 4px; }
+
+  .near { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr); gap: 34px; align-items: center; padding: 18px 20px; }
+  .near .side { display: grid; gap: 8px; position: relative; }
+  .near h4 { font-size: 13px; color: var(--muted); font-weight: 500; }
+  .near .in h4 { text-align: right; }
+  .near .side button { position: relative; display: grid; gap: 1px; padding: 7px 11px; border-radius: 9px; border: 1.5px solid; background: var(--surface); text-align: left; line-height: 1.35; }
+  .near .side button strong { font-weight: 500; font-size: 14px; }
+  .near .side button > span { font-size: 13px; color: var(--muted); }
+  .near .in button { border-color: color-mix(in srgb, var(--used) 60%, var(--surface)); }
+  .near .out button { border-color: color-mix(in srgb, var(--uses) 60%, var(--surface)); }
+  .near .side button:hover { background: var(--surface-3); }
+  .near .side button::after { content: ""; position: absolute; top: 50%; width: 32px; height: 1.5px; background: inherit; }
+  .near .in button::after { left: 100%; background: color-mix(in srgb, var(--used) 60%, var(--bg)); }
+  .near .out button::after { right: 100%; background: color-mix(in srgb, var(--uses) 60%, var(--bg)); }
+  .core { padding: 16px 18px; border-radius: 12px; border: 1.5px solid var(--accent); background: var(--surface); display: grid; gap: 6px; align-self: center; min-width: 0; }
+  .core .kind { font-size: 13px; color: var(--muted); }
+  .core h3 { font-size: 17px; overflow-wrap: anywhere; }
+  .core .doc { font-size: 14px; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+  .core ul { display: grid; margin-top: 4px; border-top: 1px solid var(--border); padding-top: 6px; }
+  .core li button { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 4px 6px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 14px; }
+  .core li button:hover { background: var(--surface-3); }
+  .core li code { background: none; padding: 0; }
+  .core li span { font-size: 13px; color: var(--faint); white-space: nowrap; }
+  .more { font-size: 13px; color: var(--faint); }
+}
+
+@keyframes lx-draw { from { opacity: .1; } }
