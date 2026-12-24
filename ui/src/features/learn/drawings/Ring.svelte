@@ -133,7 +133,7 @@
         {#each v.first as at (at.file)}<button type="button" class="link" onclick={() => onshow(at)}><code>{cb.spot(at)}</code></button>{SPACE}{/each}
       </p>
     {:else}
-      <p class="way2">{current.why ? `Real, but not a link between two names in the code: ${current.why}.` : "They sit on top of each other in the drawing, and nothing in one names anything in the other."}</p>
+      <p class="way2">{current.why ? `Real, but not a link between two names in the code: ${current.why}.` : "They sit on top of each other in the drawing, and the graph has no link between them."}</p>
     {/each}
   </div>
 {/if}

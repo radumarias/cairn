@@ -53,8 +53,8 @@
 {#if touched}<p class="warn">{reachText(touched)}</p>{/if}
 <InTrail {cb} file={f.i} />
 {#if f.inGraph}
-  <FileLinks {cb} links={shown.used[f.i]!} title="Used by" none="No other file uses it" mark="used" />
-  <FileLinks {cb} links={shown.uses[f.i]!} title="Uses" none="It uses no other file" mark="uses" />
+  <FileLinks {cb} links={shown.used[f.i]!} title="Used by" none="No link from another file" mark="used" />
+  <FileLinks {cb} links={shown.uses[f.i]!} title="Uses" none="No link to another file" mark="uses" />
 {/if}
 {#if symbols.length}
   <section>

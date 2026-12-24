@@ -33,9 +33,15 @@
   });
 
   const note = $derived(progress.notes.get(id));
-  const text = $derived(session.draft ?? note?.text ?? "");
+  const text = $derived(session.drafts[id] ?? note?.text ?? "");
   const long = $derived(text.trim().length >= 20);
 
+  /** What was compared is kept as it is changed: there is nothing more to press. */
+  function write(to: string) {
+    const kept = !!note?.text && !!to.trim();
+    session.drafts[id] = kept ? undefined : to;
+    if (kept) progress.setNote(id, to);
+  }
   function tick(i: number, on: boolean) {
     const now = note?.points ?? [];
     progress.setPoints(id, on ? [...now, i] : now.filter((x) => x !== i));
@@ -71,7 +77,7 @@
       <section class="explain">
         <h2>Explain it back</h2>
         <p>{explain.ask} Saying it in your own words is the best way to find what is still unclear.</p>
-        <textarea rows="4" aria-label="Your explanation" placeholder="In your own words" value={text} oninput={(e) => (session.draft = e.currentTarget.value)}></textarea>
+        <textarea rows="4" aria-label="Your explanation" placeholder="In your own words" value={text} oninput={(e) => write(e.currentTarget.value)}></textarea>
         {#if !note?.text}
           <button
             type="button"
@@ -79,7 +85,7 @@
             disabled={!long}
             onclick={() => {
               progress.setNote(id, text);
-              session.draft = null;
+              session.drafts[id] = undefined;
             }}>Compare</button
           ><span class="small">{long ? "" : "Write a sentence first."}</span>
         {:else}
@@ -94,7 +100,7 @@
               type="button"
               class="link"
               onclick={() => {
-                session.draft = text;
+                session.drafts[id] = text;
                 progress.setNote(id, "");
               }}>Write it again</button
             >

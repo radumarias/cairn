@@ -272,6 +272,26 @@ fn when_no_chapter_holds_the_next_run_begins_anew() {
     assert_eq!(fx.trail()["chapters"].as_array().unwrap().len(), 6);
 }
 
+/// What was kept because somebody changed the file is put in its place without
+/// one more request, so no agent has to be there.
+#[test]
+fn what_is_only_left_to_save_needs_no_agent() {
+    let fx = Fx::new();
+    fx.agent(json!({"limit_after": 5}));
+    let (code, out) = fx.run(&["write"]);
+    assert_eq!(code, Some(1), "{out}");
+    let notes = fx.repo.path().join(".cairn/cache/trail.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
+    kept["draft"]["given_up"] = json!(["stack", "ideas", "find", "change"]);
+    std::fs::write(&notes, kept.to_string()).unwrap();
+    std::fs::write(fx.trail_file(), "{}").unwrap();
+    std::fs::remove_file(claude(fx.tools.path())).unwrap();
+
+    let (code, out) = fx.run(&["write", "--replace"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(fx.trail()["chapters"].as_array().unwrap().len(), 2, "{out}");
+}
+
 #[test]
 fn a_file_that_somebody_changed_stays_until_told_otherwise() {
     let fx = Fx::new();

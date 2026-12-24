@@ -236,13 +236,27 @@ describe("the map page", () => {
     await open();
     await click(tab("Path"));
     await pressMap("src/store.rs");
-    expect(screen.getByText("It uses no other file, so nothing can be reached from here.")).toBeInTheDocument();
+    expect(screen.getByText("No link leads from it to another file.")).toBeInTheDocument();
     await pressMap("src/main.rs");
     expect(screen.getByText(/^Nothing leads that way. The other way round, there is a path/)).toBeInTheDocument();
     // The next press starts anew.
     await pressMap("README.md");
     await pressMap("src/main.rs");
     expect(screen.getByText("No chain of uses joins them.")).toBeInTheDocument();
+  });
+
+  it("begins a path at the file of the symbol that is selected, and takes its code along when it is left", async () => {
+    await open();
+    await pressMap("src/server.rs");
+    await click(button(/^handle\W*function$/));
+    await click(tab("Path"));
+    expect(explore.from).toBe(loader.codebase!.file("src/server.rs")!.i);
+    await choose("To", "store");
+    await click(button("Walk it, step by step"));
+    expect(explore.code).toMatchObject({ file: "src/server.rs" });
+    await click(tab("Info"));
+    expect(explore.code).toBeNull();
+    expect(title()).toBe("handle");
   });
 
   it("takes the file of a symbol that is pressed on the way between two files", async () => {
@@ -253,7 +267,7 @@ describe("the map page", () => {
     const store = cb.file("src/store.rs")!;
     await pressMap(store.path, store.symbols[0]!.i);
     expect(explore.from).toBe(store.i);
-    expect(screen.getByText("It uses no other file, so nothing can be reached from here.")).toBeInTheDocument();
+    expect(screen.getByText("No link leads from it to another file.")).toBeInTheDocument();
   });
 
   it("shows only the links between two layers", async () => {
@@ -263,7 +277,7 @@ describe("the map page", () => {
     expect(title()).toBe("server and router");
     await click(screen.getByRole("button", { name: /^\d+ links$/ }));
     expect(title()).toBe("server and router and store and tests");
-    expect(screen.getByText(/^So you can read, test and change store and tests without knowing server and router/)).toBeInTheDocument();
+    expect(screen.getByText(/you can read, test and change store and tests without knowing server and router/)).toBeInTheDocument();
     await press("Escape");
     expect(title()).toBe("server and router");
     await click(layers.getByRole("button", { name: "Hide server and router" }));

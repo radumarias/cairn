@@ -69,6 +69,13 @@ impl Land {
             .collect()
     }
 
+    /// The layers that `l` uses less than they use it.
+    fn uses_a_little(&self, l: usize) -> Vec<usize> {
+        (0..self.links.len())
+            .filter(|&b| self.links[l][b] > 0 && self.links[l][b] < self.links[b][l])
+            .collect()
+    }
+
     /// Whether anything in another layer uses something in `l`.
     fn is_used(&self, l: usize) -> bool {
         self.links.iter().any(|row| row[l] > 0)
@@ -147,6 +154,11 @@ pub(super) fn chapter(m: &mut Maker<'_>, land: &Land) -> Option<Chapter> {
             order.push(l);
         }
     }
+    // The graph misses a link now and then. What the code names is not said to
+    // be unused, and neither is the layer that names it called a wrong answer.
+    let naming = index.layers_naming();
+    let names = |a: usize, b: usize| a != b && naming[a][b];
+    let is_named = |l: usize| (0..layers.len()).any(|a| names(a, l));
     let title = |l: usize| format!("**{}**", layers[l].title);
     let titles = |of: &[usize]| list(&of.iter().map(|&l| title(l)).collect::<Vec<_>>());
 
@@ -175,7 +187,11 @@ pub(super) fn chapter(m: &mut Maker<'_>, land: &Land) -> Option<Chapter> {
             let them = if files.len() == 1 { "it" } else { "them" };
             let mut text = format!("{} {{1}}.", capital(&count(files.len(), "file")));
             if !land.is_used(l) {
-                text.push_str(&format!(" Nothing else uses what is in {them}."));
+                text.push_str(&if is_named(l) {
+                    format!(" The graph has no link to {them} from another part.")
+                } else {
+                    format!(" Nothing else uses what is in {them}.")
+                });
             }
             body.push(text);
             files
@@ -198,16 +214,30 @@ pub(super) fn chapter(m: &mut Maker<'_>, land: &Land) -> Option<Chapter> {
         };
         let each = if par.len() == 1 { "" } else { "each of " };
         let both = format!("It and {each}{} use each other", titles(&par));
-        let mut leans = match (uses.is_empty(), par.is_empty()) {
-            (false, _) => format!("It uses {}", titles(&uses)),
-            (true, false) => both.clone(),
-            (true, true) => "It uses nothing else here".to_owned(),
+        let little = land.uses_a_little(l);
+        let mut leans = if !uses.is_empty() {
+            format!("It uses {}", titles(&uses))
+        } else if !par.is_empty() {
+            both.clone()
+        } else if !little.is_empty() {
+            format!(
+                "It uses {}, but less than the other way round",
+                titles(&little)
+            )
+        } else if (0..layers.len()).any(|b| names(l, b)) {
+            "The graph has no link from it to another part".to_owned()
+        } else {
+            "It uses nothing else here".to_owned()
         };
         if !used_by.is_empty() {
             let verb = if used_by.len() == 1 { "uses" } else { "use" };
             leans.push_str(&format!(", and {} {verb} it.", titles(&used_by)));
         } else if !land.is_used(l) && !uses.is_empty() {
-            leans.push_str(". Nothing uses it, so it can change freely.");
+            leans.push_str(if is_named(l) {
+                ". The graph has no link to it from another part."
+            } else {
+                ". Nothing uses it, so it can change freely."
+            });
         } else {
             leans.push('.');
         }
@@ -218,7 +248,8 @@ pub(super) fn chapter(m: &mut Maker<'_>, land: &Land) -> Option<Chapter> {
 
         // An area with a second, lesser user has a right answer that the
         // drawing does not show, so it is not asked about.
-        let all_drawn = (0..layers.len()).all(|a| land.links[a][l] == 0 || used_by.contains(&a));
+        let all_drawn = (0..layers.len())
+            .all(|a| used_by.contains(&a) || (land.links[a][l] == 0 && !names(a, l)));
         let mut question = None;
         if stops.len() % 2 == 0 && !used_by.is_empty() && all_drawn {
             let (verb, reach) = match used_by.len() {
@@ -251,7 +282,7 @@ pub(super) fn chapter(m: &mut Maker<'_>, land: &Land) -> Option<Chapter> {
             .areas
             .iter()
             .copied()
-            .filter(|&a| !land.is_used(a))
+            .filter(|&a| !land.is_used(a) && !is_named(a))
             .collect();
         let question = question
             .or_else(|| index.ask_where(*hubs.first()?, None))

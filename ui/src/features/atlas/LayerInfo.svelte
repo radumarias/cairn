@@ -47,8 +47,8 @@
 <h1>{layer.title}</h1>
 {#if layer.summary}<p>{layer.summary}</p>{/if}
 <p class="small">{plural(layer.files.length, "file")}. Click a number to see only those links on the map.</p>
-{@render rows(others.uses, "It uses", "It uses no other layer", "uses")}
-{@render rows(others.used, "Used by", "No other layer uses it", "used")}
+{@render rows(others.uses, "It uses", "No link to another layer", "uses")}
+{@render rows(others.used, "Used by", "No link from another layer", "used")}
 {#if top.length}
   <section>
     <h2>Main files</h2>

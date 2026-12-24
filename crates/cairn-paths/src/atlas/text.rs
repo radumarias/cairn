@@ -26,13 +26,23 @@ pub(crate) fn bare_name(label: &str) -> &str {
 }
 
 /// The first sentence of a comment, on one line. `code` stays in backticks, a
-/// link keeps only its text. `None` when there is no text.
+/// link keeps only its text, and a tag such as `@param` ends it. A heading
+/// counts when there is no text below it. `None` when there is no text.
 pub(crate) fn sentence(doc: &str) -> Option<String> {
-    let paragraph = doc
-        .lines()
-        .map(str::trim)
-        .skip_while(|l| l.is_empty())
-        .take_while(|l| !l.is_empty())
+    let mut lines = doc.lines().map(str::trim).peekable();
+    let mut title = None;
+    while let Some(line) = lines.next_if(|l| l.is_empty() || is_markup(l) || heading(l).is_some()) {
+        // One of a single word, such as `# Panics`, says nothing.
+        title = title.or(heading(line).filter(|t| t.contains(' ')));
+    }
+    let next = lines.peek().copied().unwrap_or("```");
+    if is_code(next) || (title.is_some() && is_no_text(next)) {
+        return title.map(|t| cut(&without_links(t), MAX_SENTENCE));
+    }
+    let first = lines.next().unwrap_or_default();
+    let paragraph = std::iter::once(first.strip_prefix("> ").unwrap_or(first))
+        .chain(lines)
+        .take_while(|l| !l.is_empty() && !l.starts_with('@'))
         .collect::<Vec<_>>()
         .join(" ");
     let text = without_links(start_of(
@@ -68,11 +78,47 @@ pub(super) fn cut(text: &str, max: usize) -> String {
     format!("{}…", head.trim_end())
 }
 
-/// `[text](url)` and `` [`Name`] `` as `text` and `` `Name` ``.
+/// The text of a Markdown heading.
+fn heading(line: &str) -> Option<&str> {
+    let text = line.trim_start_matches('#');
+    let marks = line.len() - text.len();
+    ((1..=6).contains(&marks) && text.starts_with(' ')).then(|| text.trim())
+}
+
+/// Whether a line begins a block of code.
+fn is_code(line: &str) -> bool {
+    line.starts_with("```") || line.starts_with("~~~")
+}
+
+/// Whether a line begins a list or a table, or stands out (`*See also ...*`): the
+/// heading above it says more.
+fn is_no_text(line: &str) -> bool {
+    let numbered = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    line.starts_with(['-', '*', '+', '|', '!'])
+        || (numbered.len() < line.len() && numbered.starts_with(['.', ')']))
+}
+
+/// Whether a line is nothing but a tag of HTML, such as `<div class="warning">`.
+fn is_markup(line: &str) -> bool {
+    line.strip_prefix('<')
+        .and_then(|l| l.strip_suffix('>'))
+        .is_some_and(|l| !l.contains(['<', '>']) && !l.contains("://"))
+}
+
+/// `[text](url)`, `[text][name]` and `` [`Name`] `` as `text` and `` `Name` ``.
+/// What is in backticks is code, and `` `grid[y][x]` `` has no link in it.
 fn without_links(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(open) = rest.find('[') {
+    while let Some(open) = rest.find(['[', '`']) {
+        if rest[open..].starts_with('`') {
+            let code = rest[open + 1..]
+                .find('`')
+                .map_or(rest.len(), |n| open + n + 2);
+            out.push_str(&rest[..code]);
+            rest = &rest[code..];
+            continue;
+        }
         out.push_str(&rest[..open]);
         let tail = &rest[open + 1..];
         let Some(close) = tail.find(']') else {
@@ -80,10 +126,11 @@ fn without_links(text: &str) -> String {
             break;
         };
         let (inner, after) = (&tail[..close], &tail[close + 1..]);
-        let url = after
-            .strip_prefix('(')
-            .and_then(|a| a.split_once(')').map(|(_, r)| r));
-        match url {
+        let target = |open: char, close: char| {
+            let (_, rest) = after.strip_prefix(open)?.split_once(close)?;
+            Some(rest)
+        };
+        match target('(', ')').or_else(|| target('[', ']')) {
             Some(r) if !inner.is_empty() => {
                 out.push_str(inner);
                 rest = r;
@@ -109,8 +156,12 @@ pub(super) fn signature(text: &str) -> String {
     cut(&one.replace("( ", "(").replace(", )", ")"), MAX_SIGNATURE)
 }
 
+/// How many comments that do not say what a file is are passed over.
+const MOST_NOTICES: usize = 3;
+
 /// One sentence that says what a file is, from the comment it opens with, or
-/// from the first paragraph of a Markdown page.
+/// from the first paragraph of a Markdown page. A notice about the licence is
+/// passed over, and the comment behind it counts.
 pub(super) fn opening(path: &str, text: &str) -> Option<String> {
     let ext = path
         .rsplit('/')
@@ -132,23 +183,81 @@ pub(super) fn opening(path: &str, text: &str) -> Option<String> {
     if body.starts_with("#!") && hash {
         body = body.split_once('\n')?.1;
     }
+    for _ in 0..=MOST_NOTICES {
+        let (lines, rest) = comment(body, &ext, hash)?;
+        let mut said = lines.iter().map(String::as_str).peekable();
+        while said.next_if(|l| l.is_empty() || is_for_a_tool(l)).is_some() {}
+        if said.peek().is_some_and(|l| !is_notice(l)) {
+            let said = said.collect::<Vec<_>>().join("\n");
+            // One word is a heading for what comes next: `// Std`.
+            if said.contains(char::is_whitespace) {
+                return sentence(without_file_tag(&said));
+            }
+        }
+        body = rest.trim_start();
+    }
+    None
+}
+
+/// Whether a comment that begins with `line` says nothing about the file: it is
+/// about the licence, or a tag such as `@import` or `@typedef`.
+fn is_notice(line: &str) -> bool {
+    const NOTICES: [&str; 11] = [
+        "@",
+        "copyright",
+        "(c) ",
+        "\u{a9}",
+        "spdx-",
+        "licensed ",
+        "license:",
+        "all rights reserved",
+        "this file is part of",
+        "this source code is licensed",
+        "use of this source code",
+    ];
+    let line = without_file_tag(line).to_lowercase();
+    NOTICES.iter().any(|n| line.starts_with(n))
+}
+
+/// `text` without the tag that says that it is about the whole file.
+fn without_file_tag(text: &str) -> &str {
+    let tags = ["@fileoverview ", "@overview ", "@file "];
+    let rest = tags.iter().find_map(|t| text.strip_prefix(t));
+    rest.unwrap_or(text)
+}
+
+/// Whether a line of a comment is for a tool and not for a person: `@ts-check`,
+/// `-*- coding: utf-8 -*-`.
+fn is_for_a_tool(line: &str) -> bool {
+    let marks = ["@ts-", "-*-", "eslint-", "<reference "];
+    marks.iter().any(|m| line.starts_with(m))
+}
+
+/// The lines of the comment that `body` begins with, and what is behind it.
+fn comment<'a>(body: &'a str, ext: &str, hash: bool) -> Option<(Vec<String>, &'a str)> {
     let block = |open: &str, close: &str| {
-        let inner = body.strip_prefix(open)?.split_once(close)?.0;
+        let (inner, rest) = body.strip_prefix(open)?.split_once(close)?;
         let lines = inner
             .lines()
-            .map(|l| l.trim().trim_start_matches(['*', '!']));
-        sentence(&lines.collect::<Vec<_>>().join("\n"))
+            .map(|l| l.trim().trim_start_matches(['*', '!']).trim().to_owned());
+        Some((lines.collect(), rest))
     };
     let lines = |mark: &str, not: &[char]| {
-        let lines: Vec<&str> = body
+        let (mut said, mut rest) = (Vec::new(), body);
+        // `//!` below `// Copyright` is a comment of its own.
+        let docs = |text: &str| text.starts_with(['/', '!']);
+        let first = docs(body.strip_prefix(mark)?);
+        while let Some(text) = rest
             .lines()
-            .map(str::trim)
-            .map_while(|l| {
-                let rest = l.strip_prefix(mark)?;
-                (!rest.starts_with(not)).then(|| rest.trim_start_matches(['/', '!']).trim())
-            })
-            .collect();
-        sentence(&lines.join("\n"))
+            .next()
+            .and_then(|l| l.trim().strip_prefix(mark))
+            && !text.starts_with(not)
+            && docs(text) == first
+        {
+            said.push(text.trim_start_matches(['/', '!']).trim().to_owned());
+            rest = rest.split_once('\n').map_or("", |(_, r)| r);
+        }
+        (!said.is_empty()).then_some((said, rest))
     };
     match body {
         b if b.starts_with("/*") => block("/*", "*/"),
@@ -157,9 +266,7 @@ pub(super) fn opening(path: &str, text: &str) -> Option<String> {
         b if b.starts_with("(*") => block("(*", "*)"),
         b if b.starts_with("/-") => block("/-", "-/"),
         b if b.starts_with("\"\"\"") => block("\"\"\"", "\"\"\""),
-        b if b.starts_with("--") && matches!(ext.as_str(), "sql" | "lua" | "hs") => {
-            lines("--", &[])
-        }
+        b if b.starts_with("--") && matches!(ext, "sql" | "lua" | "hs") => lines("--", &[]),
         b if b.starts_with('#') && hash => lines("#", &['[', '!']),
         _ => None,
     }
@@ -210,6 +317,35 @@ mod tests {
             Some("Cairn. It teaches a codebase.")
         );
         assert_eq!(sentence("\n \n"), None);
+        assert_eq!(
+            sentence("An [`Arg`][crate::Arg] of a [group][g] in `grid[y][x]`").as_deref(),
+            Some("An `Arg` of a group in `grid[y][x]`")
+        );
+        for (doc, said) in [
+            ("# Panics\nWhen it is empty.", Some("When it is empty.")),
+            ("# The store\n\nKeeps notes.", Some("Keeps notes.")),
+            ("## One more way\n\n```\nrun()\n```", Some("One more way")),
+            (
+                "# The most asked\n\n1. How?\n2. Why?",
+                Some("The most asked"),
+            ),
+            ("# Examples", None),
+            ("# Example\n\n```\nrun()\n```", None),
+            ("A version\n> 3 is new.", Some("A version > 3 is new.")),
+            ("#256: it waits.", Some("#256: it waits.")),
+            (
+                "<div class=\"warning\">\n\nNot for paths.\n\n</div>",
+                Some("Not for paths."),
+            ),
+            ("> A tool for notes.", Some("A tool for notes.")),
+        ] {
+            assert_eq!(sentence(doc).as_deref(), said, "{doc}");
+        }
+        assert_eq!(
+            sentence("Moves the map\n@param to the place").as_deref(),
+            Some("Moves the map")
+        );
+        assert_eq!(sentence("@param to the place\n@returns the map"), None);
         assert_eq!(
             sentence("An array [1, 2] stays.").as_deref(),
             Some("An array [1, 2] stays.")
@@ -269,6 +405,52 @@ mod tests {
         assert_eq!(opening("a.json", "{}"), None);
         assert_eq!(opening("empty.py", ""), None);
         assert_eq!(opening("bang.sh", "#!/bin/sh"), None);
+    }
+
+    #[test]
+    fn a_notice_about_the_licence_does_not_say_what_a_file_is() {
+        for (path, text, want) in [
+            (
+                "a.go",
+                "// Copyright 2024 The Authors.\n//\n// Licensed under the Apache License.\n\n\
+                 // Package a reads the graph of a repository.\npackage a\n",
+                Some("Package a reads the graph of a repository."),
+            ),
+            ("a.rs", "// Std\nuse std::fmt;\n", None),
+            (
+                "a.rs",
+                "// SPDX-License-Identifier: MIT\n//! Reads the graph of a repository.\n",
+                Some("Reads the graph of a repository."),
+            ),
+            (
+                "a.java",
+                "/*\n * Copyright (c) 2024.\n *\n * All rights reserved.\n */\npackage a;\n",
+                None,
+            ),
+            (
+                "a.py",
+                "# -*- coding: utf-8 -*-\n# Loads the plans of a team.\nimport os\n",
+                Some("Loads the plans of a team."),
+            ),
+            (
+                "a.js",
+                "/** @import { A } from './b' */\n/* Draws the map of a codebase. */\n",
+                Some("Draws the map of a codebase."),
+            ),
+            ("b.js", "// @ts-check\n", None),
+            (
+                "b.ts",
+                "/** @fileoverview Draws the map of a codebase. */\n",
+                Some("Draws the map of a codebase."),
+            ),
+            (
+                "c.js",
+                "// @ts-check\n// Draws the map of a codebase\n// @param a the map\n",
+                Some("Draws the map of a codebase"),
+            ),
+        ] {
+            assert_eq!(opening(path, text).as_deref(), want, "{path}");
+        }
     }
 
     #[test]

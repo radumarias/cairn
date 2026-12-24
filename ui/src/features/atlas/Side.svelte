@@ -34,8 +34,14 @@
     { id: "path", title: "Path" },
   ];
   function open(tab: Tab) {
-    if (tab === "path") explore.openPath(selected?.type === "file" ? selected.i : null);
-    else explore.tab = tab;
+    if (tab === "path") {
+      const file = selected?.type === "symbol" ? cb.symbols[selected.i]!.file : selected?.type === "file" ? selected.i : null;
+      explore.openPath(file);
+      return;
+    }
+    // The code of a step goes with the way it is a step of.
+    if (explore.path) explore.closePath();
+    explore.tab = tab;
   }
 
   let body = $state<HTMLElement>();

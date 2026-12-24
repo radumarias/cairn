@@ -184,6 +184,14 @@ fn a_question_whose_answer_is_gone_is_not_asked() {
             json!({"kind": "order", "options": ["a"]}),
             "nothing to put in order",
         ),
+        (
+            json!({"kind": "order", "options": ["a", "b", "a"]}),
+            "are the same",
+        ),
+        (
+            json!({"kind": "choose", "options": ["a", "b", "a"], "answers": [0]}),
+            "are the same",
+        ),
         (json!({"kind": "part", "parts": ["gone"]}), "no part `gone`"),
         (
             json!({"kind": "part", "parts": ["store"]}),
@@ -212,6 +220,38 @@ fn the_parts_of_a_stack_answer_from_the_code() {
     assert_eq!(ask(json!({"kind": "part", "parts": ["store"]})), ["store"]);
     let (q, said) = question("stack", json!({"kind": "part", "using": "router"}));
     assert_eq!((q, said), (None, vec!["s: no part is right".to_owned()]));
+}
+
+/// The router calls the handlers and the service the store, so the two halves use
+/// each other. The first has more links, and the drawing has no arrow back.
+#[test]
+fn a_part_that_uses_another_a_little_is_no_wrong_answer() {
+    let ask = |q: Value| {
+        let mut q = q;
+        q["kind"] = json!("part");
+        q["text"] = json!("Which?");
+        q["why"] = json!("Because.");
+        let trail = trail(&json!({
+            "stack": {"noun": "part", "parts": [
+                {"id": "ends", "title": "Ends", "paths": ["src/store.rs", "src/router.rs"]},
+                {"id": "middle", "title": "Middle", "paths": ["src/service.rs", "src/handler.rs"]},
+                {"id": "start", "title": "Start", "paths": ["src/main.rs", "src/app.rs"]},
+            ]},
+            "chapters": [chapter("stack", json!([{"id": "s", "title": "A stop", "question": q}]))],
+        }));
+        let stack = trail.stack.as_ref().expect("a stack");
+        let uses: Vec<_> = stack.uses.iter().map(|u| (&*u.from, &*u.to)).collect();
+        assert_eq!(
+            uses,
+            [("ends", "middle"), ("start", "ends"), ("start", "middle")]
+        );
+        assert_eq!(said_of(&trail), [""; 0]);
+        let stop = &trail.chapters[0].stops[0];
+        stop.question.clone().expect("a question").parts
+    };
+    assert_eq!(ask(json!({"using": "ends"})), ["middle", "start"]);
+    assert_eq!(ask(json!({"using": "middle"})), ["ends", "start"]);
+    assert_eq!(ask(json!({"unused": true})), ["start"]);
 }
 
 #[test]
@@ -310,6 +350,30 @@ fn a_stop_takes_from_its_step_what_it_does_not_say() {
             "s-4: on this stage a stop needs a `step`",
         ]
     );
+}
+
+/// `{1}` in the text of a step is where the step happens. A stop with places of
+/// its own must not have it point at the first of those.
+#[test]
+fn a_number_in_the_text_of_a_step_points_at_no_other_place() {
+    let store = json!({"f": "src/store.rs", "s": "Store"});
+    let here = json!({"f": "src/main.rs", "m": "Request::build"});
+    let stops = json!([
+        {"id": "s-1", "step": "a", "parts": [store]},
+        {"id": "s-2", "step": "a", "parts": [here, store], "deep": ["And {2}."]},
+    ]);
+    let mut c = chapter("flow", stops);
+    c["flow"] = json!("f");
+    let trail = trail(&json!({"flows": [a_flow()], "chapters": [c]}));
+    let [first, second] = trail.chapters[0].stops.as_slice() else {
+        panic!("two stops");
+    };
+    assert_eq!(first.body, ["`main` builds a request. Then it waits."]);
+    assert_eq!(first.deep, ["It is one line."]);
+    assert_eq!(second.body, ["`main` builds a request {1}. Then it waits."]);
+    assert_eq!(second.deep, ["And {2}."]);
+    let said = said_of(&trail);
+    assert!(said.iter().all(|s| !s.starts_with("s-")), "{said:?}");
 }
 
 #[test]

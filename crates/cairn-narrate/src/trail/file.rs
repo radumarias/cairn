@@ -346,9 +346,10 @@ fn flow_def(id: &str, title: &str, ask: &str, f: &FlowText) -> FlowDef {
     }
 }
 
-/// The id of the stop about a step of a flow.
+/// The id of the stop about a step of a flow. No [`slug`] has a dot in it, so
+/// no other chapter and no stop of one can have the same.
 pub(super) fn flow_stop_id(flow: &str, step: &str) -> String {
-    format!("{flow}-{step}")
+    format!("{flow}.{step}")
 }
 
 /// The lesson of a flow: a stop for each step, those of the usual way first.
@@ -441,9 +442,9 @@ pub(super) fn stop_ids(chapter: &str, l: &Lesson) -> Vec<String> {
     for (i, stop) in l.stops.iter().enumerate() {
         let words = slug(&stop.title);
         let first = if words.is_empty() {
-            format!("{chapter}-{}", i + 1)
+            format!("{chapter}.{}", i + 1)
         } else {
-            format!("{chapter}-{words}")
+            format!("{chapter}.{words}")
         };
         let mut id = first.clone();
         let mut n = i + 1;

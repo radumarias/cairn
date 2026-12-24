@@ -82,6 +82,13 @@ fn choices(
     (all.into_iter().map(show).collect(), answers)
 }
 
+/// What a lesson adds when `n` files use something and the graph has no link
+/// for them.
+pub(super) fn more_by_the_code(n: usize) -> String {
+    let more = count(n, "more file");
+    format!(" The graph has no link for {more}, but the code says so.")
+}
+
 /// ` Choose all that do.` when more than one is right.
 fn all_of(right: &[usize], words: &str) -> String {
     if right.len() > 1 {
@@ -242,14 +249,13 @@ impl Index<'_> {
 
     /// Click the file you expect to hold `t`.
     pub(super) fn ask_where(&self, t: usize, text: Option<String>) -> Option<StopQuestion> {
-        let symbol = self.symbol(t);
-        let name = self.name(t);
-        if self.named(&name, symbol.kind) > 1 {
+        if !self.alone(t) {
             return None;
         }
+        let symbol = self.symbol(t);
         let file = self.file(self.file_of(t));
         let layer = &self.atlas.layers[file.layer as usize].title;
-        let name = code(&name);
+        let name = code(&self.name(t));
         let text = text.unwrap_or_else(|| format!("Click the file that defines {name}."));
         let what = match kind(symbol.kind, &file.path) {
             // Such as a package in a manifest.
@@ -288,6 +294,9 @@ impl Index<'_> {
             return None;
         }
         let known: HashSet<usize> = self.into(s).iter().filter_map(Link::from).collect();
+        // A third caller is not among the options, and neither is its name: a
+        // reader who knows of it would be told that they are wrong.
+        let named: HashSet<String> = known.iter().map(|&t| self.name(t)).collect();
         let files: HashSet<usize> = right.iter().map(|&r| self.file_of(r)).collect();
         let layers: HashSet<u32> = files.iter().map(|&f| self.layer_of(f)).collect();
         let mut near: [Vec<usize>; 3] = Default::default();
@@ -309,7 +318,8 @@ impl Index<'_> {
             .into_iter()
             .flat_map(|l| mixed(l, &format!("{seed}w"), key));
         let wrong = self.different(&right, order, |t| {
-            !self.mentions(self.file_of(t), Some(self.symbol(t).span), name)
+            !named.contains(&self.name(t))
+                && !self.mentions(self.file_of(t), Some(self.symbol(t).span), name)
         });
         if wrong.len() < 2 {
             return None;
@@ -402,12 +412,22 @@ impl Index<'_> {
         })
     }
 
-    /// Click any file that uses `what`. Tests are right too, but one file of
-    /// the program must be among them.
-    pub(super) fn ask_any_user(&self, using: &[Neighbour], what: &str) -> Option<StopQuestion> {
+    /// Click any file that uses `what`, which is `symbols` or the file they are
+    /// in. Tests are right too, but one file of the program must be among them,
+    /// and so is a file that names one of `symbols` without a link in the graph.
+    pub(super) fn ask_any_user(
+        &self,
+        using: &[Neighbour],
+        symbols: &[usize],
+        what: &str,
+    ) -> Option<StopQuestion> {
         let (tests, mut files): (Vec<Neighbour>, Vec<Neighbour>) =
             using.iter().partition(|n| self.file_is_test(n.file));
         if files.is_empty() || using.len() > MOST_FILES {
+            return None;
+        }
+        let others = self.missed(using, symbols);
+        if using.len() + others.len() > MOST_FILES {
             return None;
         }
         let mut layers: Vec<String> = Vec::new();
@@ -419,8 +439,9 @@ impl Index<'_> {
         }
         files.extend(tests);
         let names: Vec<String> = files.iter().map(|n| self.file_code(n.file)).collect();
-        let (which, why) = match names.as_slice() {
-            [only] => ("the", format!("Only {only} does.")),
+        let (which, mut why) = match names.as_slice() {
+            [only] if others.is_empty() => ("the", format!("Only {only} does.")),
+            [one] => ("a", format!("{one} does.")),
             _ if names.len() <= 3 => (
                 "a",
                 format!(
@@ -438,6 +459,9 @@ impl Index<'_> {
                 ),
             ),
         };
+        if !others.is_empty() {
+            why.push_str(&more_by_the_code(others.len()));
+        }
         Some(StopQuestion {
             hint: Some(format!("Look in the {} layer.", layers.join(" or the "))),
             proof: files
@@ -448,7 +472,12 @@ impl Index<'_> {
                     self.at_link(&n.first, None, note)
                 })
                 .collect(),
-            files: files.iter().map(|n| self.file_key(n.file)).collect(),
+            files: files
+                .iter()
+                .map(|n| n.file)
+                .chain(others)
+                .map(|f| self.file_key(f))
+                .collect(),
             ..blank(
                 QuestionKind::File,
                 format!("Click {which} file that uses {what}."),
@@ -477,7 +506,7 @@ impl Index<'_> {
         let key = |x| self.file_key(x);
         let wrong: Vec<usize> = mixed(pool, seed, key)
             .into_iter()
-            .filter(|&x| !self.mentions(f, None, self.stem(x)))
+            .filter(|&x| !self.may_use(f, x))
             .take(OPTIONS - right.len())
             .collect();
         if right.is_empty() || wrong.len() < 2 {
@@ -528,7 +557,7 @@ impl Index<'_> {
         let key = |x| self.file_key(x);
         let wrong: Vec<usize> = mixed(pool, seed, key)
             .into_iter()
-            .filter(|&x| !self.mentions(x, None, self.stem(f)))
+            .filter(|&x| !self.may_use(x, f))
             .take(OPTIONS - 1)
             .collect();
         if wrong.len() < 2 || user.first.line == 0 {

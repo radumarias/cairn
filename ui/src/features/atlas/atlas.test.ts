@@ -41,11 +41,11 @@ describe("filters", () => {
 describe("what is said about links", () => {
   it("counts what a change would touch", () => {
     expect(reachText(reach(cb, all, { file: file("src/store.rs") }))).toBe("2 files use it directly, 2 more within two further steps.");
-    expect(reachText(new Map([[0, 0]]))).toBe("No other file uses it, so a change stays here.");
+    expect(reachText(new Map([[0, 0]]))).toBe("No link leads to it from another file.");
   });
 
   it("counts what can be reached", () => {
-    expect(aheadText(new Map([[0, 0]]))).toBe("It uses no other file, so nothing can be reached from here.");
+    expect(aheadText(new Map([[0, 0]]))).toBe("No link leads from it to another file.");
     expect(
       aheadText(
         new Map([

@@ -396,29 +396,169 @@ fn a_graph_with_nothing_to_tell_gives_an_empty_trail() {
     assert_eq!((trail.stack, trail.blurb.as_str()), (None, ""));
 }
 
-/// Functions that each call the next on line 2: the path, the name and the text
-/// of a file for each.
-fn chain(files: &[(&str, &str, &str)]) -> (Atlas, Trail) {
-    let dir = tempfile::tempdir().expect("a directory");
+/// A codebase in `dir`: the path, the name on line 1 and the text of each file,
+/// and which of them calls which on line 2.
+fn small(dir: &std::path::Path, files: &[(&str, &str, &str)], calls: &[(usize, usize)]) -> Made {
     let mut json = crate::hierarchy::testing::GraphJson::new();
-    let mut before: Option<String> = None;
+    let mut ids = Vec::new();
     for &(path, name, text) in files {
-        let at = dir.path().join(path);
+        let at = dir.join(path);
         std::fs::create_dir_all(at.parent().expect("a folder")).expect("the folder");
         std::fs::write(at, text).expect("the file");
         let id = path.replace(['/', '.', '-'], "_") + name;
         json.file(path, Some(1));
-        json.sym(&id, &format!("{name}()"), path, 1, Some(1));
-        if let Some(before) = before.replace(id.clone()) {
-            json.edge(&before, &id, "calls", "EXTRACTED");
-        }
+        ids.push(json.sym(&id, name, path, 1, Some(1)));
+    }
+    for &(by, of) in calls {
+        json.edge(&ids[by], &ids[of], "calls", "EXTRACTED");
     }
     let mut json = json.to_json();
     for link in json["links"].as_array_mut().expect("the links") {
         link["source_location"] = "L2".into();
     }
     let graph = cairn_graph::load::parse_graph(json.to_string().as_bytes()).expect("a graph");
-    trail_of(&Made::new(graph, dir.path()), &none())
+    Made::new(graph, dir)
+}
+
+/// Functions that each call the next on line 2: the path, the name and the text
+/// of a file for each.
+fn chain(files: &[(&str, &str, &str)]) -> (Atlas, Trail) {
+    let dir = tempfile::tempdir().expect("a directory");
+    let calls: Vec<(usize, usize)> = (1..files.len()).map(|i| (i - 1, i)).collect();
+    trail_of(&small(dir.path(), files, &calls), &none())
+}
+
+/// The number of a symbol in the atlas.
+fn symbol(index: &Index, path: &str, name: &str) -> usize {
+    (0..index.symbol_count())
+        .find(|&s| index.file(index.file_of(s)).path == path && index.symbol(s).name == name)
+        .unwrap_or_else(|| panic!("no {name} in {path}"))
+}
+
+/// Two callers are right answers. The name of a third must not be offered as a
+/// wrong one because another function has it too.
+#[test]
+fn no_name_of_a_caller_is_a_wrong_choice() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let made = small(
+        dir.path(),
+        &[
+            ("src/save.rs", "save()", "pub fn save() {}\n"),
+            ("src/a.rs", "open()", "fn open() {\n    save();\n}\n"),
+            ("src/b.rs", "load()", "fn load() {\n    save();\n}\n"),
+            ("src/c.rs", "run()", "fn run() {\n    save();\n}\n"),
+            ("src/d.rs", "run()", "fn run() {}\n"),
+            ("src/e.rs", "stop()", "fn stop() {}\n"),
+            ("src/f.rs", "wait()", "fn wait() {}\n"),
+        ],
+        &[(1, 0), (2, 0), (3, 0)],
+    );
+    let atlas = made.atlas();
+    let index = Index::new(&atlas, &made.graph, &made.roots);
+    let save = symbol(&index, "src/save.rs", "save");
+    for seed in 0..20 {
+        let q = index.ask_callers(save, &seed.to_string());
+        let q = q.expect("a question");
+        for (option, i) in q.options.iter().zip(0..) {
+            let calls = ["`open`", "`load`", "`run`"].contains(&option.as_str());
+            assert_eq!(calls, q.answers.contains(&i), "{option}");
+        }
+    }
+}
+
+/// The graph misses a use now and then. A reader who clicks a file that has the
+/// name in its code is right, and one who clicks a comment about it is not.
+#[test]
+fn a_file_that_names_it_is_right_without_a_link() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let made = small(
+        dir.path(),
+        &[
+            ("src/note.rs", "Note", "pub struct Note;\n"),
+            ("src/a.rs", "open()", "fn open() {\n    Note;\n}\n"),
+            ("src/b.rs", "load()", "fn load(n: Note) {}\n"),
+            ("src/c.rs", "wait()", "// No Note here.\nfn wait() {}\n"),
+            ("src/d.rs", "Note", "struct Note;\n"),
+            ("web/e.ts", "stop()", "function stop(n: Note) {}\n"),
+        ],
+        &[(1, 0)],
+    );
+    let atlas = made.atlas();
+    let index = Index::new(&atlas, &made.graph, &made.roots);
+    let note = symbol(&index, "src/note.rs", "Note");
+    let using = index.files_using(note);
+    let q = index.ask_any_user(&using, &[note], "`Note`");
+    let q = q.expect("a question");
+    assert_eq!(q.files, ["src/a.rs", "src/b.rs"]);
+    assert_eq!(q.text, "Click a file that uses `Note`.");
+    assert_eq!(
+        q.why,
+        "`a.rs` does. The graph has no link for one more file, but the code says so."
+    );
+}
+
+/// `use notes_store::…` names `crates/notes-store/src/lib.rs`, whose own name
+/// nobody writes.
+#[test]
+fn the_root_of_a_crate_goes_by_the_name_of_the_crate() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let made = small(
+        dir.path(),
+        &[
+            (
+                "app/main.rs",
+                "main()",
+                "use notes_store::open;\nfn main() {}\n",
+            ),
+            ("app/view.rs", "view()", "pub fn view(u: &User) {}\n"),
+            (
+                "crates/notes-store/src/lib.rs",
+                "open()",
+                "pub fn open() {}\n",
+            ),
+            ("crates/notes-text/src/lib.rs", "Text", "pub struct Text;\n"),
+            ("crates/notes-user/src/lib.rs", "User", "pub struct User;\n"),
+            (
+                "web/notes/src/index.ts",
+                "draw()",
+                "export function draw() {}\n",
+            ),
+        ],
+        &[],
+    );
+    let atlas = made.atlas();
+    let index = Index::new(&atlas, &made.graph, &made.roots);
+    let file = |path: &str| index.find_file(path).expect("the file");
+    let uses = |by: &str, of: &str| index.may_use(file(by), file(of));
+    assert!(uses("app/main.rs", "crates/notes-store/src/lib.rs"));
+    assert!(!uses("app/main.rs", "crates/notes-text/src/lib.rs"));
+    assert!(
+        uses("app/view.rs", "crates/notes-user/src/lib.rs"),
+        "its type"
+    );
+    assert!(!uses("app/view.rs", "web/notes/src/index.ts"));
+}
+
+/// A name that two files define has two right files, whatever its kinds are.
+#[test]
+fn nobody_is_asked_for_the_file_of_a_name_that_two_files_define() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let made = small(
+        dir.path(),
+        &[
+            ("src/a.rs", "User", "pub struct User;\n"),
+            ("src/b.rs", "User", "pub trait User {}\n"),
+            ("src/c.rs", "Note", "pub struct Note;\n"),
+        ],
+        &[],
+    );
+    let atlas = made.atlas();
+    let index = Index::new(&atlas, &made.graph, &made.roots);
+    let asked = |path, name| index.ask_where(symbol(&index, path, name), None);
+    assert_eq!(asked("src/a.rs", "User"), None);
+    assert_eq!(asked("src/b.rs", "User"), None);
+    let note = asked("src/c.rs", "Note").expect("a question");
+    assert_eq!(note.files, ["src/c.rs"]);
 }
 
 /// `src/note-store.rs` and `src/note/store.rs` give one name when what is not a
@@ -426,13 +566,13 @@ fn chain(files: &[(&str, &str, &str)]) -> (Atlas, Trail) {
 #[test]
 fn two_files_with_like_names_are_two_actors() {
     let (atlas, trail) = chain(&[
-        ("src/main.rs", "main", "fn main() {\n    save();\n}\n"),
+        ("src/main.rs", "main()", "fn main() {\n    save();\n}\n"),
         (
             "src/note-store.rs",
-            "save",
+            "save()",
             "pub fn save() {\n    write();\n}\n",
         ),
-        ("src/note/store.rs", "write", "pub fn write() {}\n"),
+        ("src/note/store.rs", "write()", "pub fn write() {}\n"),
     ]);
     assert_whole(&atlas, &trail, "like names");
     let [flow] = trail.flows.as_slice() else {
@@ -461,9 +601,13 @@ fn two_files_with_like_names_are_two_actors() {
 fn nobody_is_asked_for_a_call_that_stands_there_twice() {
     let first = |main: &str| {
         let (_, trail) = chain(&[
-            ("src/main.rs", "main", main),
-            ("src/save.rs", "save", "pub fn save() {\n    write();\n}\n"),
-            ("src/write.rs", "write", "pub fn write() {}\n"),
+            ("src/main.rs", "main()", main),
+            (
+                "src/save.rs",
+                "save()",
+                "pub fn save() {\n    write();\n}\n",
+            ),
+            ("src/write.rs", "write()", "pub fn write() {}\n"),
         ]);
         let flow = trail.chapters.iter().find(|c| c.stage == StageKind::Flow);
         flow.expect("a flow").stops[0].question.clone()
@@ -472,4 +616,118 @@ fn nobody_is_asked_for_a_call_that_stands_there_twice() {
     assert_eq!((asked.kind, asked.lines), (QuestionKind::Line, vec![2]));
     let twice = first("fn main() {\n    save();\n    save();\n}\n");
     assert_ne!(twice.map(|q| q.kind), Some(QuestionKind::Line));
+}
+
+/// The graph misses a call now and then, and graphify sees none outside of a
+/// function. A lesson says that nothing else calls or uses something only when
+/// the code does not say otherwise.
+#[test]
+fn what_the_code_calls_is_not_said_to_be_unused() {
+    let bodies = |more: &str| {
+        let dir = tempfile::tempdir().expect("a directory");
+        let made = small(
+            dir.path(),
+            &[
+                ("app/cli.py", "main()", "def main():\n    save()\n"),
+                ("app/save.py", "save()", "def save():\n    write()\n"),
+                ("app/write.py", "write()", "def write():\n    pass\n"),
+                ("app/more.py", "more()", more),
+            ],
+            &[(0, 1), (1, 2)],
+        );
+        let atlas = made.atlas();
+        let index = Index::new(&atlas, &made.graph, &made.roots);
+        let used = index.seems_used(index.find_file("app/cli.py").expect("the file"));
+        let (_, trail) = trail_of(&made, &none());
+        let flow = trail.chapters.iter().find(|c| c.stage == StageKind::Flow);
+        let stops = &flow.expect("a flow").stops;
+        let last = |i: usize| stops[i].body.last().expect("a text").clone();
+        (used, last(0), last(1), last(2))
+    };
+
+    let (used, main, save, write) = bodies("# main() and save() are elsewhere.\n");
+    assert!(!used);
+    assert!(main.ends_with("and nothing else in this codebase calls it."));
+    assert_eq!(save, "Nothing else calls it.");
+    assert!(write.starts_with("It calls nothing else in this codebase"));
+
+    let more = "def more():\n    save()\n\nfrom .cli import main\nmain()\n";
+    let (used, main, save, _) = bodies(more);
+    assert!(used);
+    assert!(main.ends_with("in `cli.py` {1}. The graph has no call of it."));
+    assert_eq!(save, "The graph has no other call of it.");
+}
+
+/// The same between the parts of the codebase, where a reader who clicks a part
+/// that does use another must not be told that they are wrong.
+#[test]
+fn a_part_that_names_a_type_uses_the_other_part() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let made = small(
+        dir.path(),
+        &[
+            ("notes/note.rs", "Note", "pub struct Note;\n"),
+            ("shell/open.rs", "open()", "fn open(n: Note) {}\n"),
+            ("web/note.ts", "draw()", "function draw(n: Note) {}\n"),
+        ],
+        &[],
+    );
+    let layers = [("notes", 0), ("shell", 1), ("web", 2)];
+    let mut atlas = made.atlas();
+    let layer = atlas.layers[0].clone();
+    atlas.layers = layers
+        .map(|(id, _)| cairn_core::atlas::AtlasLayer {
+            id: id.to_owned(),
+            ..layer.clone()
+        })
+        .to_vec();
+    for file in &mut atlas.files {
+        let (_, at) = layers
+            .iter()
+            .find(|(id, _)| file.path.starts_with(id))
+            .expect("a layer");
+        file.layer = *at;
+    }
+    let index = Index::new(&atlas, &made.graph, &made.roots);
+    let mut naming = index.layers_naming();
+    assert!(std::mem::take(&mut naming[1][0]));
+    naming[0][0] = false;
+    assert_eq!(naming, vec![vec![false; 3]; 3]);
+}
+
+/// The methods of `impl<T> Shelf<T>` hang on the block in the graph. Without
+/// them the lesson would say that the type has one method.
+#[test]
+fn a_type_has_the_methods_of_all_its_blocks() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let text = "pub struct Shelf<T>(Vec<T>);\n\
+                impl Shelf<u8> {\n    pub fn new() {}\n}\n\
+                impl<T> Shelf<T> {\n    pub fn put(&self) {}\n    pub fn take(&self) {}\n}\n\
+                impl<T> Debug for Shelf<T> {\n    fn take(&self) {}\n}\n";
+    std::fs::create_dir_all(dir.path().join("src")).expect("the folder");
+    std::fs::write(dir.path().join("src/shelf.rs"), text).expect("the file");
+    std::fs::write(dir.path().join("src/a.rs"), "fn a(s: Shelf<u8>) {}\n").expect("the file");
+    let mut json = crate::hierarchy::testing::GraphJson::new();
+    json.file("src/shelf.rs", Some(1));
+    json.file("src/a.rs", Some(1));
+    let mut sym = |id: &str, name: &str, line| json.sym(id, name, "src/shelf.rs", line, Some(1));
+    let (shelf, block) = (sym("shelf", "Shelf", 1), sym("shelf_t", "Shelf<T>", 5));
+    let (new, put) = (sym("new", ".new()", 3), sym("put", ".put()", 6));
+    let (take, again) = (sym("take", ".take()", 7), sym("take_2", ".take()", 10));
+    let a = json.sym("a", "a()", "src/a.rs", 1, Some(1));
+    json.edge(&shelf, &new, "method", "EXTRACTED");
+    for method in [&put, &take, &again] {
+        json.edge(&block, method, "method", "EXTRACTED");
+    }
+    json.edge(&a, &shelf, "references", "EXTRACTED");
+    let graph = json.to_json().to_string();
+    let graph = cairn_graph::load::parse_graph(graph.as_bytes()).expect("a graph");
+    let (_, trail) = trail_of(&Made::new(graph, dir.path()), &none());
+    let core = trail.chapters.iter().find(|c| c.id == "g-core");
+    let stop = core.and_then(|c| c.stops.iter().find(|s| s.title == "`Shelf`"));
+    let body = &stop.expect("a stop").body[0];
+    assert!(
+        body.ends_with("It has three methods: `new`, `put` and `take`."),
+        "{body}"
+    );
 }

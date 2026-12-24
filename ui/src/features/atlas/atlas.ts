@@ -17,13 +17,13 @@ export const coloursOf = (cb: Codebase): { value: Colouring; title: string }[] =
 export function reachText(distance: ReadonlyMap<number, number>): string {
   const n = [0, 0, 0, 0];
   for (const d of distance.values()) n[d]!++;
-  return n[1] ? `${plural(n[1], "file uses", "files use")} it directly, ${n[2]! + n[3]!} more within two further steps.` : "No other file uses it, so a change stays here.";
+  return n[1] ? `${plural(n[1], "file uses", "files use")} it directly, ${n[2]! + n[3]!} more within two further steps.` : "No link leads to it from another file.";
 }
 
 /** What the paths from a file lead to, in a sentence. */
 export function aheadText(distance: ReadonlyMap<number, number>): string {
   const all = distance.size - 1;
-  if (!all) return "It uses no other file, so nothing can be reached from here.";
+  if (!all) return "No link leads from it to another file.";
   const steps = [...distance.values()];
   const one = steps.filter((d) => d === 1).length;
   const two = steps.filter((d) => d === 2).length;

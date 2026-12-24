@@ -42,7 +42,7 @@
 {/snippet}
 
 <div class="dia near" bind:clientHeight={h}>
-  {@render side(users, "in", "Used by", "No other file uses it")}
+  {@render side(users, "in", "Used by", "No link from another file")}
   <div class="core">
     <p class="kind">{symbol ? kindName(symbol.kind) : "file"} in <FileName f={file} /></p>
     <h3 class="mono">{symbol ? symbol.full : file.name}</h3>
@@ -56,5 +56,5 @@
       {#if inside.length > symbols}<p class="more">and {inside.length - symbols} more inside</p>{/if}
     {/if}
   </div>
-  {@render side(uses, "out", "Uses", "It uses no other file")}
+  {@render side(uses, "out", "Uses", "No link to another file")}
 </div>

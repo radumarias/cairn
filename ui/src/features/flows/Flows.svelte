@@ -50,6 +50,12 @@
     session.flowWay[flow.id] = id;
     choose(parting);
   }
+  /** The steps of a job are counted in the usual way of their flow, whatever way was chosen here. */
+  function usual(id: string) {
+    play.stop();
+    asked = null;
+    session.flowWay[id] = undefined;
+  }
   /** The code of a step, or of something further down the page. On a phone the stage can be out of sight. */
   function open(place: Place, i = at) {
     choose(i);
@@ -123,5 +129,5 @@
     </section>
   {/if}
   <Steps {cb} {flow} {steps} {at} onopen={(i, place) => open(place, i)} />
-  {#if cb.trail.purposes.length}<Purposes {cb} now={step.purpose} onopen={(place) => open(place)} />{/if}
+  {#if cb.trail.purposes.length}<Purposes {cb} now={step.purpose} onopen={(place) => open(place)} onusual={usual} />{/if}
 </div>

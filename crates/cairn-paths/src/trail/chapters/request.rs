@@ -261,7 +261,9 @@ fn tell(index: &Index<'_>, entry: Option<EntryKind>, chain: &[usize], i: usize) 
         .filter(|by| Some(*by) != before)
         .collect();
     let tests = others.iter().filter(|&&by| index.is_test(by)).count();
-    let also = also_called(others.len() - tests, tests, before.is_some());
+    let known: Vec<usize> = others.iter().copied().chain(before).collect();
+    let sure = !index.seems_called(s, &known);
+    let also = also_called(others.len() - tests, tests, before.is_some(), sure);
 
     let mut body = Vec::new();
     let (title, short);
@@ -278,7 +280,14 @@ fn tell(index: &Index<'_>, entry: Option<EntryKind>, chain: &[usize], i: usize) 
             None => text.push_str(&format!(" in {file}.")),
         }
         body.push(text);
-        body.push(also.unwrap_or_else(|| "Nothing else calls it.".to_owned()));
+        body.push(also.unwrap_or_else(|| {
+            let none = if sure {
+                "Nothing else calls it."
+            } else {
+                "The graph has no other call of it."
+            };
+            none.to_owned()
+        }));
     } else {
         let name = code(&index.name(s));
         title = format!("It starts in {name}");
@@ -299,13 +308,19 @@ fn tell(index: &Index<'_>, entry: Option<EntryKind>, chain: &[usize], i: usize) 
             body.push(format!("{text}."));
             body.push(also);
         } else {
-            text.push_str(", and nothing else in this codebase calls it.");
+            text.push_str(if sure {
+                ", and nothing else in this codebase calls it."
+            } else {
+                ". The graph has no call of it."
+            });
             body.push(text);
         }
     }
     if i + 1 == chain.len() {
         body.push(if index.calls(s).next().is_some() {
             "The trail ends here. What it calls after this is a detail.".to_owned()
+        } else if index.seems_to_call(s) {
+            "The graph has no call from here, so this is as deep as the trail goes.".to_owned()
         } else {
             "It calls nothing else in this codebase, so this is as deep as the trail goes."
                 .to_owned()
@@ -315,11 +330,16 @@ fn tell(index: &Index<'_>, entry: Option<EntryKind>, chain: &[usize], i: usize) 
     Told { title, short, body }
 }
 
-/// Who calls it beside the step before.
-fn also_called(places: usize, tests: usize, on_trail: bool) -> Option<String> {
+/// Who calls it beside the step before. `sure` says whether the code has no more
+/// calls than the graph.
+fn also_called(places: usize, tests: usize, on_trail: bool, sure: bool) -> Option<String> {
     let does = |n: usize| if n == 1 { "does" } else { "do" };
     Some(match (places, tests) {
         (0, 0) => return None,
+        (0, n) if !sure => {
+            let call = if n == 1 { "calls" } else { "call" };
+            format!("{} {call} it too.", capital(&count(n, "test")))
+        }
         (0, n) if on_trail => {
             format!(
                 "Outside this trail, it is called only by {}.",

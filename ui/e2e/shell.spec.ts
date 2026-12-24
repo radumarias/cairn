@@ -57,6 +57,17 @@ test("? lists the shortcuts and / opens search", async ({ page }) => {
   await expect(page.getByLabel("Search by name or path")).toBeFocused();
 });
 
+test("the canvas tools and their menus are there in a narrow window too", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/explore");
+  const tools = page.getByRole("group", { name: "Canvas tools" });
+  for (const name of [/^Filter/, /^Export/, /^Path/, /^Progress/, /^Diff/]) await expect(tools.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+  await tools.getByRole("button", { name: /^Filter/ }).click();
+  const box = (await page.getByRole("dialog", { name: "Filter" }).boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+});
+
 test("the welcome shows once, on the first run", async ({ browser, baseURL }) => {
   const context = await browser.newContext({ baseURL });
   const page = await context.newPage();

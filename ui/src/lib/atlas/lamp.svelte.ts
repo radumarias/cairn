@@ -41,6 +41,12 @@ export function hold(key: string): void {
   if (held) reveal();
 }
 
+/** Lets go of the part that is held: another one was chosen in the drawing. */
+export function release(): void {
+  held = lamp.held = null;
+  paintLamp();
+}
+
 /** Scrolls the drawing to the part that is lit, if it is out of view. */
 function reveal(): void {
   const part = document.querySelector(".dia .box[data-lit], .dia .crate[data-lit], .dia .actor[data-lit]");

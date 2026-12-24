@@ -5,8 +5,17 @@
   import Prose from "../../lib/atlas/ui/Prose.svelte";
   import { stepsFor } from "./flows";
 
-  /** The jobs the program does, each with the rule that holds in it, its code and its steps. */
-  let { cb, now, onopen }: { cb: Codebase; now: string | null; onopen: (place: Place) => void } = $props();
+  /**
+   * The jobs the program does, each with the rule that holds in it, its code and its steps.
+   * `onusual`: a step is about to be shown, which is one of the usual way of this flow.
+   */
+  interface Props {
+    cb: Codebase;
+    now: string | null;
+    onopen: (place: Place) => void;
+    onusual: (flow: string) => void;
+  }
+  let { cb, now, onopen, onusual }: Props = $props();
   const FIRST = 5;
 </script>
 
@@ -26,7 +35,7 @@
         {#if steps.length}
           <ul class="plain">
             {#each steps.slice(0, FIRST) as s (`${s.flow.id} ${s.at}`)}
-              <li><a href={flowHref(s.flow.id, s.at)}><strong><Prose text={s.step.title} /></strong><span>{s.flow.title}</span></a></li>
+              <li><a href={flowHref(s.flow.id, s.at)} onclick={() => onusual(s.flow.id)}><strong><Prose text={s.step.title} /></strong><span>{s.flow.title}</span></a></li>
             {/each}
           </ul>
           {#if steps.length > FIRST}<p class="small">and {plural(steps.length - FIRST, "more step")}</p>{/if}

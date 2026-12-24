@@ -229,6 +229,27 @@ describe("questions", () => {
     expect(question().getByText(/Nothing in the store uses the server/)).toBeInTheDocument();
   });
 
+  it("part: another one can be chosen after a word of the lesson", async () => {
+    await open("#/learn/parts-storage");
+    const chosen = () => document.querySelector(".dia.stack button[aria-pressed=true] strong")?.textContent;
+    expect(chosen()).toBe("store and tests");
+    await fireEvent.click(screen.getByRole("button", { name: "the server" }));
+    expect(chosen()).toBe("server and router");
+    await fireEvent.click(screen.getByRole("button", { name: /^store and tests/ }));
+    expect(chosen()).toBe("store and tests");
+  });
+
+  it("part: the drawing can be looked at again once it is answered", async () => {
+    await open("#/learn/parts-storage");
+    await fireEvent.click(question().getByRole("button", { name: /Answer in the drawing/ }));
+    const box = (name: string) => [...document.querySelectorAll<HTMLElement>(".dia.stack button")].find((b) => b.textContent!.includes(name))!;
+    await fireEvent.click(box("server and router"));
+    expect(box("server and router").classList).toContain("right");
+    await fireEvent.click(box("store and tests"));
+    expect(box("store and tests").classList).toContain("sel");
+    expect(document.querySelector(".dia.stack .legend")).toHaveTextContent("store and tests");
+  });
+
   it("line: answered in the code", async () => {
     await open("#/learn/g-request-handle");
     await fireEvent.click(question().getByRole("button", { name: /Answer in the code/ }));
@@ -329,13 +350,30 @@ describe("the end of a chapter, and the chapter on one page", () => {
     const field = screen.getByRole("textbox");
     expect(screen.getByRole("button", { name: "Compare" })).toBeDisabled();
     await fireEvent.input(field, { target: { value: "It reads and answers." } });
-    // A new graph makes the view load again. What is half written stays, until another page is opened.
+    // A new graph makes the view load again. What is half written stays.
     cleanup();
     await open("#/learn/start/end");
     expect(screen.getByRole("textbox")).toHaveValue("It reads and answers.");
     await fireEvent.click(screen.getByRole("button", { name: "Compare" }));
     expect(screen.getByText(/It reads a line, decides what is asked/)).toBeInTheDocument();
     expect(progress.notes.get("start")?.text).toBe("It reads and answers.");
+    // What is changed now has no button to keep it, so it is kept as it is written.
+    await fireEvent.click(screen.getByRole("checkbox", { name: "One line at a time" }));
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "It reads one line and answers." } });
+    expect(progress.notes.get("start")).toEqual({ text: "It reads one line and answers.", points: [0] });
+    cleanup();
+    session.arrive("start/page");
+    await open("#/learn/start/end");
+    expect(screen.getByRole("textbox")).toHaveValue("It reads one line and answers.");
+  });
+
+  it("keeps what is half written while the reader looks something up", async () => {
+    await open("#/learn/start/end");
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "It reads and" } });
+    await go("#/learn/start/page");
+    await go("#/learn/start/end");
+    expect(screen.getByRole("textbox")).toHaveValue("It reads and");
+    expect(progress.notes.get("start")).toBeUndefined();
   });
 
   it("puts the answer, the proof and what is left out on one page", async () => {
@@ -372,6 +410,22 @@ describe("the end of a chapter, and the chapter on one page", () => {
     await open("#/learn/start/page");
     expect(screen.getByRole("link", { name: "Find the file first" })).toHaveAttribute("href", "#/learn/start-store");
   });
+});
+
+it("a drawing of a stop's own begins anew, also in a chapter that shares one", async () => {
+  const drawn = structuredClone(trail);
+  const chapter = drawn.chapters[0]!;
+  const [run, get] = chapter.stops.map((s) => s.parts[0]!);
+  const chain = (title: string) => ({ kind: "chain", data: { chains: [title, `Second ${title}`].map((label) => ({ label, title: label, nodes: [run, get], links: [] })) } });
+  Object.assign(chapter, { stage: "own", drawing: { kind: "ring", data: {} } });
+  chapter.stops.forEach((s, i) => Object.assign(s, { drawing: chain(`chain ${i}`), question: null, view: null }));
+  const good = answer;
+  answer = (p, u) => (p.endsWith("/trail") ? drawn : good(p, u));
+  await open(`#/learn/${chapter.stops[0]!.id}`);
+  await fireEvent.click(screen.getByRole("button", { name: "Second chain 0" }));
+  expect(screen.getByRole("button", { name: "Second chain 0" })).toHaveAttribute("aria-pressed", "true");
+  await go(`#/learn/${chapter.stops[1]!.id}`);
+  expect(screen.getByRole("button", { name: "chain 1" })).toHaveAttribute("aria-pressed", "true");
 });
 
 it("another way of a flow stands in for the stops until its last step", async () => {

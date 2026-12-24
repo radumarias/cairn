@@ -19,7 +19,7 @@
 
 {#snippet way(w: Between, from: string, to: string, mark: "uses" | "used")}
   <section class="links between">
-    <h2><i class="k {mark}"></i>{w.n ? `${from} uses ${to}, ${plural(w.n, "link")}` : `${from} uses nothing in ${to}`}</h2>
+    <h2><i class="k {mark}"></i>{w.n ? `${from} uses ${to}, ${plural(w.n, "link")}` : `No link from ${from} to ${to}`}</h2>
     {#if w.n}
       <p class="small">{mostOf(w.relations).map(([r, n]) => `${relationVerb(r)} ${n.toLocaleString("en")}`).join(", ")}</p>
       <More list={w.pairs.slice(0, MOST)} first={6} all="Show {Math.min(MOST, w.pairs.length)} of {plural(w.pairs.length, 'pair of files', 'pairs of files')}">
@@ -33,7 +33,7 @@
         {/snippet}
       </More>
     {:else}
-      <p class="small">So you can read, test and change {from} without knowing {to}.</p>
+      <p class="small">Unless the graph has missed one, you can read, test and change {from} without knowing {to}.</p>
     {/if}
   </section>
 {/snippet}

@@ -442,6 +442,28 @@ fn flow() -> Value {
     })
 }
 
+/// Cairn does not read a stop whose id is too long, and a flow without one stop
+/// is given up as a whole.
+#[test]
+fn a_flow_with_long_ids_is_kept() {
+    let long = |name: &str| format!("{name}-{}", "x".repeat(44));
+    let named = |v: Value, id: &str| {
+        let text = v
+            .to_string()
+            .replace(&format!("\"{id}\""), &json!(long(id)).to_string());
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let mut writer = Writer::new(material(None), None);
+    let plan = named(outline(), "create");
+    ask(&mut writer, Task::Outline, vec![Ok(plan)]).0.unwrap();
+    let (wrote, _, back) = ask(&mut writer, Task::Flow(0), vec![Ok(named(flow(), "check"))]);
+    wrote.unwrap();
+    assert_eq!(back, Vec::<String>::new());
+    let trail = writer.trail();
+    assert!(trail.problems.is_empty(), "{:?}", trail.problems);
+    assert_eq!(trail.chapters[0].stops.len(), 4);
+}
+
 #[test]
 fn a_stop_that_goes_takes_no_question_of_another_step() {
     let mut writer = started();
@@ -454,7 +476,7 @@ fn a_stop_that_goes_takes_no_question_of_another_step() {
     told.steps[0].id = "read".to_owned();
     told.steps[1].id = "cache-read".to_owned();
     told.steps[1].question = question;
-    let id = format!("{}-cache-read", plan.flows[0].id);
+    let id = format!("{}.cache-read", plan.flows[0].id);
     let left = without(Task::Flow(0), &plan, Answer::Flow(told), &id);
     let Some(Answer::Flow(left)) = left else {
         panic!("a flow")
@@ -508,7 +530,7 @@ fn the_file_reads_without_a_problem() {
         .iter()
         .map(|s| s.id.as_str())
         .collect();
-    assert_eq!(stops, ["picture-one", "picture-two", "picture-two-3"]);
+    assert_eq!(stops, ["picture.one", "picture.two", "picture.two-3"]);
     let question = trail.chapters[0].stops[0].question.as_ref().unwrap();
     assert_eq!(question.options.len(), 3);
     let right = question
@@ -585,7 +607,7 @@ fn no_two_stops_have_the_same_id() {
         ..Lesson::default()
     };
     let ids = file::stop_ids("find", &lesson);
-    assert_eq!(ids, ["find-save-3", "find-save", "find-save-4", "find-4"]);
+    assert_eq!(ids, ["find.save-3", "find.save", "find.save-4", "find.4"]);
 }
 
 #[test]
@@ -593,7 +615,10 @@ fn an_id_is_plain() {
     assert_eq!(slug(" The `big` Picture!"), "the-big-picture");
     assert_eq!(slug("g-1"), "a-1", "`g-` is what Cairn's own begin with");
     assert_eq!(slug("…"), "");
-    assert!(slug(&"long ".repeat(30)).len() <= 40);
+    // The id of a stop is made of two, and Cairn reads none above 80 characters.
+    let long = slug(&"x".repeat(90));
+    assert_eq!(long.len(), 39);
+    assert!(file::flow_stop_id(&long, &long).len() <= 80);
 }
 
 mod desk {

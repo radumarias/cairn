@@ -13,9 +13,11 @@
 //! | Inside an area | its files | the Area deep dive paths |
 //!
 //! Every stop ends in a question whose answer is a link of the graph
-//! (`questions`). An id is made from what a stop is about, never from its
-//! place in the row, and begins with `g-`, so that it cannot meet one that a
-//! trail file gives.
+//! (`questions`). The graph misses a link now and then, so nothing is called a
+//! wrong answer, or said to be unused, that the text of the files speaks
+//! against. An id is made from what a stop is about, never from its place in
+//! the row, and begins with `g-`, so that it cannot meet one that a trail file
+//! gives.
 //!
 //! In a system of repositories the first chapter goes through the areas of all
 //! of them, one repository after the other, and the others are made for each

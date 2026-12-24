@@ -639,12 +639,17 @@ fn read<A: DeserializeOwned>(raw: &Value, check: impl FnOnce(A) -> Checked<A>) -
     }
 }
 
+/// The longest id. That of a stop holds two of them and has room for 80
+/// characters.
+const MAX_SLUG: usize = 39;
+
 /// `text` as an id: lower-case letters, digits and hyphens. `g-` begins the ids
 /// that Cairn gives.
 fn slug(text: &str) -> String {
     let id = crate::domain::slug(text);
+    let id = id[..id.len().min(MAX_SLUG)].trim_end_matches('-');
     match id.strip_prefix("g-") {
         Some(rest) => format!("a-{rest}"),
-        None => id,
+        None => id.to_owned(),
     }
 }

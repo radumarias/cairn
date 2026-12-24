@@ -408,6 +408,11 @@ fn names_that_say_a_file_holds_a_secret() {
         "infra/terraform.tfstate.backup",
         "app/secrets.properties",
         "credentials.csv",
+        "config/secrets",
+        ".secrets",
+        "deploy/credentials",
+        ".env-prod",
+        "web/.env_staging",
     ] {
         assert!(holds_a_secret(file), "{file}");
     }
@@ -428,6 +433,10 @@ fn names_that_say_a_file_holds_a_secret() {
         "docs/tfvars.json",
         "secretary.json",
         "src/secret_store.rs",
+        ".env-example",
+        ".environment",
+        "bin/rotate-secrets",
+        ".secrets.baseline",
     ] {
         assert!(!holds_a_secret(file), "{file}");
     }

@@ -73,7 +73,11 @@ pub(super) struct Index<'a> {
     /// How many files a path ends the same way as.
     ends: HashMap<&'a str, usize>,
     text: RefCell<HashMap<usize, Option<Lines>>>,
-    names: OnceCell<HashMap<(String, NodeKind), usize>>,
+    names: OnceCell<HashMap<String, Vec<usize>>>,
+    functions: OnceCell<HashSet<String>>,
+    /// For each word in a name of a symbol or a file, the files of code that have
+    /// it outside a comment.
+    words: OnceCell<HashMap<String, Vec<usize>>>,
     /// The share of the calls that were worked out and not seen, in per cent.
     pub inferred_calls: u32,
 }
@@ -116,6 +120,8 @@ impl<'a> Index<'a> {
             ends,
             text: RefCell::default(),
             names: OnceCell::new(),
+            functions: OnceCell::new(),
+            words: OnceCell::new(),
             inferred_calls: 0,
         };
         index.link();
@@ -197,8 +203,26 @@ impl<'a> Index<'a> {
     }
 
     /// What a symbol holds: the methods of a type, the variants of an enum.
-    pub fn children(&self, s: usize) -> &[usize] {
-        &self.children[s]
+    /// graphify hangs the methods of `impl<T> Store<T>` on that block and not on
+    /// the type.
+    pub fn children(&self, s: usize) -> Vec<usize> {
+        let mut children = self.children[s].clone();
+        let name = &self.symbol(s).name;
+        let beside = || self.symbols_of(self.file_of(s));
+        // Two types can have one name, each in a module of its own.
+        let one = !beside().any(|t| {
+            let other = self.symbol(t);
+            t != s && other.name == *name && other.owner.is_none() && !names_only(other.kind)
+        });
+        if one {
+            let of_blocks = beside().filter(|&t| self.symbol(t).owner.as_ref() == Some(name));
+            for t in of_blocks {
+                if !children.contains(&t) {
+                    children.push(t);
+                }
+            }
+        }
+        children
     }
 
     pub fn is_test(&self, s: usize) -> bool {
@@ -304,16 +328,221 @@ impl<'a> Index<'a> {
     }
 
     /// What a file is called in code that imports it: the folder for
-    /// `mod.rs` and its like.
-    pub fn stem(&self, f: usize) -> &'a str {
+    /// `mod.rs` and its like, and the crate or the package for its root.
+    fn stem(&self, f: usize) -> String {
         let path = self.file(f).path.as_str();
         let (dirs, name) = path.rsplit_once('/').unwrap_or(("", path));
         let stem = name.split_once('.').map_or(name, |(s, _)| s);
-        if matches!(stem, "mod" | "__init__" | "index") && !dirs.is_empty() {
-            dirs.rsplit('/').next().unwrap_or(dirs)
-        } else {
-            stem
+        let root = name == "lib.rs";
+        if !root && (!matches!(stem, "mod" | "__init__" | "index") || dirs.is_empty()) {
+            return stem.to_owned();
         }
+        let mut above = dirs.rsplit('/').skip_while(|d| *d == "src");
+        let folder = above.next().filter(|d| !d.is_empty());
+        let folder = folder.unwrap_or(&self.atlas.name);
+        if root {
+            folder.replace('-', "_")
+        } else {
+            folder.to_owned()
+        }
+    }
+
+    /// The types of a file that no other file has a namesake of.
+    fn types_of(&self, f: usize) -> impl Iterator<Item = usize> {
+        self.symbols_of(f).filter(|&s| {
+            let kind = self.symbol(s).kind;
+            matches!(
+                kind,
+                NodeKind::Struct | NodeKind::Enum | NodeKind::Trait | NodeKind::Type
+            ) && self.is_named(s)
+                && self.alone(s)
+        })
+    }
+
+    /// The types of a file that other files use.
+    pub fn shared_types(&self, f: usize) -> Vec<usize> {
+        self.types_of(f)
+            .filter(|&s| self.is_used_outside(s))
+            .collect()
+    }
+
+    /// Whether the text of `f` names the file `other` or a type of it. The graph
+    /// misses a link now and then.
+    pub fn may_use(&self, f: usize, other: usize) -> bool {
+        self.mentions(f, None, &self.stem(other))
+            || self
+                .types_of(other)
+                .any(|s| self.mentions(f, None, &self.symbol(s).name))
+    }
+
+    /// The files outside its own that name `s` in their code, whether the graph
+    /// has a link or not. A file with a namesake of its own means that one.
+    fn files_naming(&self, s: usize) -> impl Iterator<Item = usize> {
+        let (own, name) = (self.file_of(s), &self.symbol(s).name);
+        self.naming(name).into_iter().filter(move |&f| {
+            self.file(f).in_graph
+                && self.can_import(f, own)
+                && !self.symbols_of(f).any(|t| {
+                    let kind = self.symbol(t).kind;
+                    self.symbol(t).name == *name && !names_only(kind)
+                })
+        })
+    }
+
+    /// The files that name one of `symbols` in their code and that the graph has
+    /// no link for: they are not in `using`.
+    pub fn missed(&self, using: &[Neighbour], symbols: &[usize]) -> BTreeSet<usize> {
+        let naming = symbols.iter().flat_map(|&s| self.files_naming(s));
+        naming
+            .filter(|f| using.iter().all(|n| n.file != *f))
+            .collect()
+    }
+
+    /// Whether `f` is another file of code, in a language that can use `other`.
+    fn can_import(&self, f: usize, other: usize) -> bool {
+        self.is_code(f)
+            && f != other
+            && language(&self.file(f).path) == language(&self.file(other).path)
+    }
+
+    fn is_code(&self, f: usize) -> bool {
+        matches!(
+            self.file(f).category,
+            NodeCategory::Code | NodeCategory::Test
+        )
+    }
+
+    /// Whether the code of another file reads as if it used `f`: it names a type
+    /// of it, or the file.
+    pub fn seems_used(&self, f: usize) -> bool {
+        let types: Vec<usize> = self.types_of(f).collect();
+        if !self.missed(&[], &types).is_empty() {
+            return true;
+        }
+        if self.is_code(f) {
+            let by = self.naming(&self.stem(f));
+            by.into_iter().any(|by| self.can_import(by, f))
+        } else {
+            !self.naming(name_of(&self.file(f).path)).is_empty()
+        }
+    }
+
+    /// Whether a line outside `s` and `known` reads like a call of `s`.
+    pub fn seems_called(&self, s: usize, known: &[usize]) -> bool {
+        let (own, name) = (self.file_of(s), &self.symbol(s).name);
+        self.naming(name)
+            .into_iter()
+            .filter(|&f| f == own || self.can_import(f, own))
+            .any(|f| {
+                let Some(lines) = self.lines(f) else {
+                    return false;
+                };
+                let mut calls = (1_u32..)
+                    .zip(lines.iter())
+                    .filter(|(_, l)| has_call(l, name) && !is_comment(l));
+                calls.any(|(n, _)| {
+                    !self.symbols_of(f).any(|t| {
+                        let span = self.symbol(t).span;
+                        let whole = t == s || known.contains(&t);
+                        (whole && (span.start..=span.end).contains(&n))
+                            || (span.start == n && self.symbol(t).name == *name)
+                    })
+                })
+            })
+    }
+
+    /// Whether a line of `s` reads like a call of another function here.
+    pub fn seems_to_call(&self, s: usize) -> bool {
+        let symbol = self.symbol(s);
+        let Some(lines) = self.lines(self.file_of(s)) else {
+            return true;
+        };
+        numbered(&lines, Some(symbol.span))
+            .filter(|(_, l)| !is_comment(l))
+            .any(|(_, l)| {
+                words(l).any(|word| {
+                    word != symbol.name && self.functions().contains(word) && has_call(l, word)
+                })
+            })
+    }
+
+    /// The names of the functions here.
+    fn functions(&self) -> &HashSet<String> {
+        self.functions.get_or_init(|| {
+            let all = (0..self.symbols.len()).filter(|&s| self.is_function(s));
+            all.map(|s| self.symbol(s).name.clone()).collect()
+        })
+    }
+
+    /// `[a][b]`: whether the code of layer `a` names a type of layer `b`.
+    pub fn layers_naming(&self) -> Vec<Vec<bool>> {
+        let layer = self.atlas.files.iter().map(|f| Some(f.layer as usize));
+        self.parts_naming(&layer.collect::<Vec<_>>(), self.atlas.layers.len())
+    }
+
+    /// The same for any division of the files into `parts`: `part` says of each
+    /// file which one it is in.
+    pub fn parts_naming(&self, part: &[Option<usize>], parts: usize) -> Vec<Vec<bool>> {
+        let mut out = vec![vec![false; parts]; parts];
+        for f in (0..self.atlas.files.len()).filter(|&f| self.is_code(f)) {
+            let Some(b) = part[f] else { continue };
+            for s in self.types_of(f) {
+                let by = self.naming(&self.symbol(s).name).into_iter();
+                for a in by.filter(|&by| self.can_import(by, f)) {
+                    if let Some(a) = part[a] {
+                        out[a][b] = true;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The files of code that have `name`, a symbol's or a file's, outside a
+    /// comment.
+    fn naming(&self, name: &str) -> Vec<usize> {
+        let all = self.words.get_or_init(|| self.read_words());
+        let mut of_words = words(name).map(|w| all.get(w).map_or(&[][..], Vec::as_slice));
+        let mut files = of_words.next().unwrap_or_default().to_vec();
+        for of_word in of_words {
+            files.retain(|f| of_word.binary_search(f).is_ok());
+        }
+        if !name.chars().all(|c| in_name(Some(c))) {
+            files.retain(|&f| self.names_in_code(f, name));
+        }
+        files
+    }
+
+    /// Every file is read once here. Looking for one name after the other took
+    /// minutes on a large codebase.
+    fn read_words(&self) -> HashMap<String, Vec<usize>> {
+        let files = || 0..self.atlas.files.len();
+        let mut out: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut look_for = |name: &str| {
+            for word in words(name) {
+                if !out.contains_key(word) {
+                    out.insert(word.to_owned(), Vec::new());
+                }
+            }
+        };
+        self.symbols.iter().for_each(|(_, s)| look_for(&s.name));
+        for f in files() {
+            look_for(&self.stem(f));
+            look_for(name_of(&self.file(f).path));
+        }
+        for f in files().filter(|&f| self.is_code(f)) {
+            let Some(text) = read_text(self.roots, &self.file(f).path) else {
+                continue;
+            };
+            for word in text.lines().filter(|l| !is_comment(l)).flat_map(words) {
+                if let Some(files) = out.get_mut(word)
+                    && files.last() != Some(&f)
+                {
+                    files.push(f);
+                }
+            }
+        }
+        out
     }
 
     // ---- the text
@@ -334,6 +563,12 @@ impl<'a> Index<'a> {
             return true;
         };
         numbered(&lines, span).any(|(_, l)| has_word(l, name))
+    }
+
+    /// Whether `name` stands in a file on a line that is not all comment.
+    fn names_in_code(&self, f: usize, name: &str) -> bool {
+        self.lines(f)
+            .is_some_and(|lines| lines.iter().any(|l| has_word(l, name) && !is_comment(l)))
     }
 
     /// The lines that hold `text`, inside `span` when one is given. None for an
@@ -467,18 +702,21 @@ impl<'a> Index<'a> {
         list
     }
 
-    /// How many symbols of the codebase have this name.
-    pub fn named(&self, name: &str, kind: NodeKind) -> usize {
+    /// Whether nothing else that a reader could look for has the name of `s`:
+    /// a second one of its kind, or one of any kind that another file defines.
+    pub fn alone(&self, s: usize) -> bool {
         let names = self.names.get_or_init(|| {
-            let mut names = HashMap::new();
+            let mut names: HashMap<String, Vec<usize>> = HashMap::new();
             for s in 0..self.symbols.len() {
-                *names
-                    .entry((self.name(s), self.symbol(s).kind))
-                    .or_insert(0) += 1;
+                names.entry(self.name(s)).or_default().push(s);
             }
             names
         });
-        names.get(&(name.to_owned(), kind)).copied().unwrap_or(0)
+        let (kind, file) = (self.symbol(s).kind, self.file_of(s));
+        names[&self.name(s)].iter().all(|&other| {
+            let its = self.symbol(other).kind;
+            other == s || (its != kind && (names_only(its) || self.file_of(other) == file))
+        })
     }
 }
 
@@ -494,9 +732,34 @@ fn add(list: &mut Vec<Neighbour>, at: &mut HashMap<usize, usize>, file: usize, l
     list[i].count += 1;
 }
 
+/// What a file is called, without its folders.
+fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 pub(super) fn extension(path: &str) -> &str {
-    let name = path.rsplit('/').next().unwrap_or(path);
+    let name = name_of(path);
     name.rsplit_once('.').map_or("", |(_, e)| e)
+}
+
+/// What a file is written in, as far as an import can tell: a TypeScript file
+/// can use a JavaScript one, and no Rust one.
+fn language(path: &str) -> &str {
+    match extension(path) {
+        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "svelte" | "vue" => "js",
+        "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" => "c",
+        "kt" | "java" | "scala" => "java",
+        "pyi" => "py",
+        other => other,
+    }
+}
+
+/// Whether a symbol of this kind names something that is defined elsewhere.
+fn names_only(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Impl | NodeKind::External | NodeKind::Unknown
+    )
 }
 
 /// The ends of a path, shortest first: `c.rs`, `b/c.rs`, `a/b/c.rs`.
@@ -511,6 +774,20 @@ fn numbered(lines: &[String], span: Option<Span>) -> impl Iterator<Item = (u32, 
     let to = lines.len().min(to as usize);
     let inside = lines.get(from as usize - 1..to).unwrap_or_default();
     (from..).zip(inside)
+}
+
+/// Whether a line is all comment.
+fn is_comment(line: &str) -> bool {
+    let line = line.trim_start();
+    ["//", "/*", "*", "# ", "<!--"]
+        .iter()
+        .any(|mark| line.starts_with(mark))
+}
+
+/// The names in a line, and whatever else has letters in it.
+fn words(line: &str) -> impl Iterator<Item = &str> {
+    let words = line.split(|c| !in_name(Some(c)));
+    words.filter(|w| !w.is_empty())
 }
 
 /// Whether `word` stands in `line` and is not part of a longer name.

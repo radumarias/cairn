@@ -30,6 +30,8 @@
     if (id === selected) return "sel";
     return uses.has(id) ? "uses" : used.has(id) ? "used" : selected ? "off" : "";
   }
+  /** Crates say what they use. Of other parts the graph can miss a link, or leave out the lesser of two. */
+  const told = $derived(stack.noun === "crate");
   $effect(() => {
     void layout;
     paintLamp();
@@ -61,7 +63,7 @@
       {/each}
       {#if !picking && now}
         <p class="legend">
-          <i class="k sel"></i>{now.title}<i class="k uses"></i>{uses.size ? `uses ${uses.size}` : "uses nothing here"}<i class="k used"></i>{used.size ? `used by ${used.size}` : `no ${stack.noun} uses it`}
+          <i class="k sel"></i>{now.title}<i class="k uses"></i>{uses.size ? `uses ${uses.size}` : told ? "uses nothing here" : "no arrow from it"}<i class="k used"></i>{used.size ? `used by ${used.size}` : told ? "no crate uses it" : "no arrow to it"}
         </p>
       {/if}
     </div>

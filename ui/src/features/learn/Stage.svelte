@@ -154,7 +154,7 @@
     {#if view === "diagram"}
       {#if diagram === "own" && stop.drawing}
         <!-- What the stops of a chapter share stays, and only changes its state. -->
-        {#key chapter.drawing ? chapter.id : stop.id}
+        {#key chapter.drawing?.kind === stop.drawing.kind ? chapter.id : stop.id}
           <Drawing {cb} {chapter} drawing={stop.drawing} {onshow} />
         {/key}
       {:else if diagram === "picture" && cb.trail.picture}

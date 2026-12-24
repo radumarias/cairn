@@ -85,18 +85,28 @@ pub fn holds_a_secret(file: &str) -> bool {
             | "cfg"
             | "csv"
     );
+    let secret = |w: &str| matches!(w, "secret" | "secrets" | "credential" | "credentials");
+    let between = ['-', '_', '.', ' '];
     // `client_secret_12.apps.json` as much as `secrets.json`
-    let mut words = stem.split(['-', '_', '.', ' ']);
-    let says_so = words.any(|w| matches!(w, "secret" | "secrets" | "credential" | "credentials"));
-    // `.env`, `.env.local`, `.envrc`, `prod.env`
-    hidden.is_some_and(|n| n == "env" || n == "envrc" || n.starts_with("env."))
-        || ext == "env"
+    let says_so = stem.split(between).any(secret);
+    // `.env`, `.env.local`, `.env-prod`, but not `.env-example`
+    let env = hidden
+        .and_then(|n| n.strip_prefix("env"))
+        .is_some_and(|rest| {
+            let last = rest.rsplit(between).next().unwrap_or(rest);
+            rest == "rc"
+                || rest.is_empty()
+                || (rest.starts_with(['.', '-', '_'])
+                    && !matches!(last, "example" | "sample" | "template" | "dist"))
+        });
+    env || ext == "env"
         // What package managers, database clients and git keep logins in.
         || matches!(
             hidden,
             Some("npmrc" | "netrc" | "pypirc" | "pgpass" | "htpasswd" | "git-credentials" | "dockercfg")
         )
-        || name == "credentials"
+        // `secrets` and `.secrets`, with nothing that says what is in it.
+        || secret(hidden.unwrap_or(&name))
         // The state of Terraform holds every password it set. It has more than
         // one ending: `main.tfvars.json`, `terraform.tfstate.1700000000.backup`.
         || name.split('.').skip(1).any(|w| matches!(w, "tfstate" | "tfvars"))

@@ -1,12 +1,14 @@
 //! The drawings of the whole codebase: the layers of the map, the stack and the
 //! big picture.
 
+use std::collections::BTreeSet;
+
 use cairn_core::trail::{Picture, PictureBox, Stack, StackPart, StackUse, longest_match};
 
 use super::super::parse::{BoxDef, PartDef, PictureDef, StackDef};
 use super::super::{MAX_STACK_PARTS, REST, TrailFiles};
 use super::{Composer, What};
-use crate::atlas::covers;
+use crate::atlas::{Crate, covers};
 
 /// How wide the big picture is, in columns.
 const COLUMNS: f64 = 6.0;
@@ -71,32 +73,13 @@ impl Composer<'_> {
     }
 
     /// Which part uses which: what the manifests say when each part is a crate,
-    /// and else what the links between the files say.
+    /// and else what the links between the files say. Of two that use each other,
+    /// the one that uses more is the user.
     fn uses(&self, parts: &[StackPart]) -> Vec<StackUse> {
-        let crate_of = |p: &StackPart| match p.paths.as_slice() {
-            [one] => {
-                let dir = one.trim_end_matches('/');
-                self.crates.iter().find(|(d, _)| *d == dir).map(|(_, c)| c)
-            }
-            _ => None,
-        };
-        let crates: Option<Vec<_>> = parts.iter().map(crate_of).collect();
-        let used: Box<dyn Fn(usize, usize) -> bool> = if let Some(crates) = crates {
+        let used: Box<dyn Fn(usize, usize) -> bool> = if let Some(crates) = self.all_crates(parts) {
             Box::new(move |a, b| crates[a].uses.contains(&crates[b].name))
         } else {
-            let index = self.find.index;
-            let files = &index.atlas.files;
-            let paths = || parts.iter().map(|p| p.paths.as_slice());
-            let part = files.iter().map(|f| longest_match(paths(), &f.path));
-            let part: Vec<Option<usize>> = part.collect();
-            let mut count = vec![vec![0; parts.len()]; parts.len()];
-            for (f, a) in part.iter().enumerate() {
-                for n in index.uses(f) {
-                    if let (Some(a), Some(b)) = (a, part[n.file]) {
-                        count[*a][b] += n.count;
-                    }
-                }
-            }
+            let count = self.links(parts, &self.parts_of_files(parts));
             Box::new(move |a, b| count[a][b] > count[b][a])
         };
         let all = 0..parts.len();
@@ -108,6 +91,70 @@ impl Composer<'_> {
                 to: parts[b].id.clone(),
             })
             .collect()
+    }
+
+    /// The crate that each part is, when all of them are one.
+    fn all_crates(&self, parts: &[StackPart]) -> Option<Vec<&Crate>> {
+        let crate_of = |p: &StackPart| match p.paths.as_slice() {
+            [one] => {
+                let dir = one.trim_end_matches('/');
+                self.crates.iter().find(|(d, _)| *d == dir).map(|(_, c)| c)
+            }
+            _ => None,
+        };
+        parts.iter().map(crate_of).collect()
+    }
+
+    /// The part that each file is in.
+    fn parts_of_files(&self, parts: &[StackPart]) -> Vec<Option<usize>> {
+        let files = &self.find.index.atlas.files;
+        let paths = || parts.iter().map(|p| p.paths.as_slice());
+        let part = files.iter().map(|f| longest_match(paths(), &f.path));
+        part.collect()
+    }
+
+    /// `[a][b]`: how many links go from part `a` to part `b`.
+    fn links(&self, parts: &[StackPart], part: &[Option<usize>]) -> Vec<Vec<usize>> {
+        let mut count = vec![vec![0; parts.len()]; parts.len()];
+        for (f, a) in part.iter().enumerate() {
+            for n in self.find.index.uses(f) {
+                if let (Some(a), Some(b)) = (a, part[n.file]) {
+                    count[*a][b] += n.count;
+                }
+            }
+        }
+        count
+    }
+
+    /// The parts that use the part `id`, also those that it uses more and that
+    /// have no arrow to it. The graph misses a link now and then, so a part whose
+    /// code names a type of it is one of them.
+    pub(super) fn users(&self, stack: &Stack, id: &str) -> BTreeSet<usize> {
+        let parts = &stack.parts;
+        let drawn = stack.uses.iter().filter(|u| u.to == id);
+        let drawn = drawn.filter_map(|u| parts.iter().position(|p| p.id == u.from));
+        let mut users: BTreeSet<usize> = drawn.collect();
+        let to = parts.iter().position(|p| p.id == id);
+        if let (Some(to), None) = (to, self.all_crates(parts)) {
+            let part = self.parts_of_files(parts);
+            let links = self.links(parts, &part);
+            let naming = self.find.index.parts_naming(&part, parts.len());
+            let others = (0..parts.len()).filter(|&a| a != to);
+            users.extend(others.filter(|&a| links[a][to] > 0 || naming[a][to]));
+        }
+        users
+    }
+
+    /// The parts that no link from another part leads to.
+    pub(super) fn unused(&self, stack: &Stack) -> BTreeSet<usize> {
+        let parts = &stack.parts;
+        let mut unused: BTreeSet<usize> = (0..parts.len()).collect();
+        unused.retain(|&b| stack.uses.iter().all(|u| u.to != parts[b].id));
+        if self.all_crates(parts).is_none() {
+            let links = self.links(parts, &self.parts_of_files(parts));
+            unused.retain(|&b| (0..parts.len()).all(|a| a == b || links[a][b] == 0));
+        }
+        unused
     }
 
     pub(super) fn picture(&mut self, file: &str, def: &PictureDef) -> Option<Picture> {

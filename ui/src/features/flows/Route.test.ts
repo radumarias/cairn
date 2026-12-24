@@ -111,6 +111,21 @@ describe("Flows", () => {
     expect(button("Play")).toBeInTheDocument();
   });
 
+  it("plays from the start again when the last step is shown", async () => {
+    await open("#/flows/answer/3");
+    vi.useFakeTimers();
+    await fireEvent.click(button("Play"));
+    await follow();
+    expect(crumb()).toMatch(/^Step 1/);
+    expect(button("Pause")).toBeInTheDocument();
+    for (const n of [2, 3]) {
+      await vi.advanceTimersByTimeAsync(1700);
+      await follow();
+      expect(crumb()).toMatch(new RegExp(`^Step ${n}`));
+    }
+    expect(button("Play")).toBeInTheDocument();
+  });
+
   it("starts another way where it parts from this one, and compares them", async () => {
     await open();
     const ways = screen.getByRole("heading", { name: "The ways it can go, side by side" }).parentElement!;
@@ -151,6 +166,18 @@ describe("Flows", () => {
     await waitFor(() => expect(code()).toHaveTextContent("line 13"));
     await click(button("Back to the drawing"));
     expect(code()).toBeNull();
+  });
+
+  it("shows the step of a job in the usual way of its flow, whatever way was chosen", async () => {
+    await open();
+    await click(within(screen.getByRole("group", { name: "How it goes" })).getByRole("button", { name: "The name is not there" }));
+    expect([crumb(), step()]).toEqual(["Step 3 of 3: Finding it", "There is no value"]);
+    // The address is the one that is shown already.
+    const job = screen.getByRole("heading", { name: "Keeping" }).parentElement!;
+    const link = within(job).getByRole("link", { name: /The value goes back/ });
+    expect(link).toHaveAttribute("href", location.hash);
+    await click(link);
+    expect(step()).toBe("The value goes back");
   });
 
   it("opens the step that the address names, and the first flow for a name it does not know", async () => {

@@ -112,8 +112,16 @@ impl Composer<'_> {
             (None, Some(step)) if def.parts.is_empty() => step.at.clone().into_iter().collect(),
             (None, _) => parts.clone(),
         };
+        // `{1}` in the texts of a step is where the step happens, which need not
+        // be the first place of the stop.
+        let at = told.as_ref().and_then(|s| s.at.as_ref());
+        let first = at.filter(|at| {
+            let first = parts.first();
+            first.is_some_and(|p| (&p.file, p.span) == (&at.file, at.span))
+        });
+        let mut of_step = Pins::of(&[first]);
         let mut or_told = |own: &[String], told: Option<&Vec<String>>| match told {
-            Some(told) if own.is_empty() => pins.texts(told),
+            Some(told) if own.is_empty() => of_step.texts(told),
             _ => pins.texts(own),
         };
         let body = or_told(&def.body, told.as_ref().map(|s| &s.body));

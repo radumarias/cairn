@@ -7,6 +7,7 @@ use cairn_core::{NodeCategory, NodeKind, Path};
 
 use super::{Maker, chapter as blank_chapter, chapter_id, minutes, repo_of, stop};
 use crate::trail::index::Index;
+use crate::trail::questions::more_by_the_code;
 use crate::trail::words::{capital, code, count, kind, list, slug};
 
 /// How many of a file's symbols a stop names.
@@ -89,6 +90,7 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(String, Chapter
         let users = Index::by_count(index.used_by(f));
         let others = capital(&count(users.len(), "other file"));
         let mut second = match users.as_slice() {
+            [] if index.seems_used(f) => "The graph has no link to it from another file".to_owned(),
             [] => "No other file uses it".to_owned(),
             [only] => format!("{others} uses it, namely {}", index.file_code(only.file)),
             [most, ..] => {
@@ -101,6 +103,10 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(String, Chapter
         match index.uses(f).len() {
             0 => second.push('.'),
             n => second.push_str(&format!(". It leans on {} itself.", count(n, "file"))),
+        }
+        let missed = index.missed(index.used_by(f), &index.shared_types(f)).len();
+        if missed > 0 {
+            second.push_str(&more_by_the_code(missed));
         }
 
         let parts: Vec<Anchor> = if named.is_empty() {
@@ -157,7 +163,11 @@ fn question(
 ) -> Option<StopQuestion> {
     let ask = |kind: usize| match kind {
         0 => index.ask_who_uses(f, seed),
-        1 => index.ask_any_user(index.used_by(f), &index.file_code(f)),
+        1 => index.ask_any_user(
+            index.used_by(f),
+            &index.shared_types(f),
+            &index.file_code(f),
+        ),
         2 => index.ask_leans_on(f, seed),
         _ => {
             let called = |s: &&usize| {

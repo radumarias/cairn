@@ -2,6 +2,8 @@
 export class Play {
   on = $state(false);
   #timer: ReturnType<typeof setTimeout> | undefined;
+  /** It begins anew, and the first step may not be there yet: an address changes later. */
+  #anew = false;
 
   /**
    * To call while a component is being set up. `at`: the step that is shown,
@@ -17,20 +19,23 @@ export class Play {
       if (!this.on) return;
       const next = this.at() + 1;
       if (next >= this.count()) {
-        this.on = false;
+        if (!this.#anew) this.on = false;
         return;
       }
+      this.#anew = false;
       this.#timer = setTimeout(() => this.go(next), ms);
       return () => clearTimeout(this.#timer);
     });
   }
 
   stop(): void {
+    this.#anew = false;
     this.on = false;
   }
 
   toggle(): void {
-    if (!this.on && this.at() >= this.count() - 1) this.go(0);
+    this.#anew = !this.on && this.count() > 1 && this.at() >= this.count() - 1;
+    if (this.#anew) this.go(0);
     this.on = !this.on;
   }
 }

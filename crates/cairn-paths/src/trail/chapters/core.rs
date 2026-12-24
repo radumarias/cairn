@@ -1,10 +1,13 @@
 //! Core ideas: the names that the rest of the code is built from.
 
+use std::collections::HashSet;
+
 use cairn_core::trail::{Chapter, StageKind};
 use cairn_core::{NodeKind, Path};
 
 use super::{Maker, chapter as blank_chapter, chapter_id, minutes, stop, titled};
 use crate::trail::index::Index;
+use crate::trail::questions::more_by_the_code;
 use crate::trail::words::{a, capital, code, count, kind, list, slug};
 
 /// The most methods or variants that are all named.
@@ -32,15 +35,18 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<Chapter> {
         let file = index.file(index.file_of(s));
         let what = kind(symbol.kind, &file.path);
         let is_enum = symbol.kind == NodeKind::Enum;
+        let mut said = HashSet::new();
         let held: Vec<String> = index
             .children(s)
-            .iter()
-            .filter(|&&c| match index.symbol(c).kind {
+            .into_iter()
+            .filter(|&c| match index.symbol(c).kind {
                 NodeKind::Variant => is_enum,
                 NodeKind::Method | NodeKind::Function => !is_enum,
                 _ => false,
             })
-            .map(|&c| code(&index.symbol(c).name))
+            .map(|c| code(&index.symbol(c).name))
+            // Such as the `fmt` of two traits.
+            .filter(|name| said.insert(name.clone()))
             .collect();
         let held_word = if is_enum { "variant" } else { "method" };
 
@@ -65,14 +71,18 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<Chapter> {
             .map(|n| index.file_code(n.file))
             .collect();
         let others = count(using.len(), "other file");
-        let second = match most.as_slice() {
+        let mut second = match most.as_slice() {
             [only] => format!("{} uses it: {only}.", capital(&others)),
             most => format!("{} use it, most of all {}.", capital(&others), list(most)),
         };
+        let missed = index.missed(&using, &[s]).len();
+        if missed > 0 {
+            second.push_str(&more_by_the_code(missed));
+        }
 
         let id = m.ids.take(format!("{id}-{}", slug(&name)));
         let ask_files = || index.ask_files_using(s, &id);
-        let ask_map = || index.ask_any_user(&using, &code(&name));
+        let ask_map = || index.ask_any_user(&using, &[s], &code(&name));
         let question = if stops.len() % 2 == 0 {
             ask_files().or_else(ask_map)
         } else {

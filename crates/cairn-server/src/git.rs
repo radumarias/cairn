@@ -144,6 +144,7 @@ impl History {
 struct Read {
     root: PathBuf,
     head: String,
+    cut: HashSet<String>,
     history: Arc<History>,
 }
 
@@ -152,23 +153,28 @@ static READ: Mutex<Vec<Read>> = Mutex::new(Vec::new());
 /// The history of the repository at `root`, whose newest commit is `head`. After
 /// a commit only what came since is read.
 fn history(root: &Path, head: &str, files: &[String]) -> Arc<History> {
+    let cut = cut_at(root);
     // Not held while git runs: the other repositories need it.
     let lock = || READ.lock().unwrap_or_else(PoisonError::into_inner);
+    // Once more of the history is there, all of it is worth reading.
     let known = lock()
         .iter()
-        .find(|r| r.root == root)
+        .find(|r| r.root == root && r.cut == cut)
         .map(|r| (r.head.clone(), Arc::clone(&r.history)));
     let history = match known {
         Some((at, history)) if at == head => return history,
         Some((at, before)) if run(root, &["merge-base", "--is-ancestor", &at, head]).is_some() => {
-            let mut history = read_history(root, &format!("{at}..{head}"), files, HISTORY_LIMIT);
+            let new = format!("{at}..{head}");
+            let mut history = read_history(root, &new, &cut, files, HISTORY_LIMIT);
             history.newest = history.newest.max(before.newest);
             for (file, time) in &before.changed {
-                history.changed.entry(file.clone()).or_insert(*time);
+                // A merge can bring commits older than what is known.
+                let changed = history.changed.entry(file.clone()).or_insert(*time);
+                *changed = (*changed).max(*time);
             }
             history
         }
-        _ => read_history(root, head, files, HISTORY_LIMIT),
+        _ => read_history(root, head, &cut, files, HISTORY_LIMIT),
     };
     let history = Arc::new(history);
     let mut seen = lock();
@@ -176,14 +182,31 @@ fn history(root: &Path, head: &str, files: &[String]) -> Arc<History> {
     seen.push(Read {
         root: root.to_owned(),
         head: head.to_owned(),
+        cut,
         history: Arc::clone(&history),
     });
     history
 }
 
+/// The commits at which the history of a shallow clone ends. Those before them
+/// were not fetched.
+fn cut_at(root: &Path) -> HashSet<String> {
+    text(root, &["rev-parse", "--git-path", "shallow"])
+        .and_then(|path| std::fs::read_to_string(root.join(path)).ok())
+        .map(|ids| ids.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
 /// When each of `files` last changed in `commits`. Reads from the newest one
-/// back and stops as soon as every file was met.
-fn read_history(root: &Path, commits: &str, files: &[String], limit: Duration) -> History {
+/// back and stops as soon as every file was met. A commit in `cut` has every
+/// file as a new one, so a file that is first met there has no time.
+fn read_history(
+    root: &Path,
+    commits: &str,
+    cut: &HashSet<String>,
+    files: &[String],
+    limit: Duration,
+) -> History {
     let mut out = History::default();
     let mut left: HashSet<&str> = files.iter().map(String::as_str).collect();
     // A line that starts with a tab is a commit; git writes no file name so.
@@ -191,7 +214,7 @@ fn read_history(root: &Path, commits: &str, files: &[String], limit: Duration) -
         root,
         &[
             "log",
-            "--format=%x09%ct",
+            "--format=%x09%ct %H",
             "--name-only",
             "--no-renames",
             "--relative",
@@ -205,17 +228,18 @@ fn read_history(root: &Path, commits: &str, files: &[String], limit: Duration) -
         return out;
     };
     let until = Instant::now() + limit;
-    let mut at = 0;
+    let (mut at, mut known) = (0, true);
     if let Some(stdout) = child.stdout.take() {
         for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
             let line = String::from_utf8_lossy(&line);
-            if let Some(time) = line.strip_prefix('\t') {
-                at = time.trim().parse().unwrap_or(at);
+            if let Some((time, id)) = line.strip_prefix('\t').and_then(|l| l.split_once(' ')) {
+                at = time.parse().unwrap_or(at);
+                known = !cut.contains(id);
                 out.newest = out.newest.max(at);
                 if left.is_empty() || Instant::now() > until {
                     break;
                 }
-            } else if left.remove(line.as_ref()) {
+            } else if left.remove(line.as_ref()) && known {
                 out.changed.insert(line.into_owned(), at);
             }
         }
@@ -236,6 +260,7 @@ mod tests {
             .env("GIT_AUTHOR_DATE", format!("{time} +0000"))
             .env("GIT_COMMITTER_DATE", format!("{time} +0000"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_ALLOW_PROTOCOL", "file")
             .envs([
                 ("GIT_AUTHOR_NAME", "a"),
                 ("GIT_AUTHOR_EMAIL", "a@example.com"),
@@ -300,5 +325,45 @@ mod tests {
         // A commit that does not follow is read from the start.
         git(root, &["checkout", "-q", "HEAD~2"], 0);
         assert_eq!(days_of(root), [day("a", 0), day("b", 0)]);
+    }
+
+    #[test]
+    fn a_merge_does_not_make_a_file_older() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main"], 0);
+        commit(root, &["a", "b"], 0);
+        git(root, &["checkout", "-q", "-b", "side"], 0);
+        commit(root, &["b"], 3);
+        git(root, &["checkout", "-q", "main"], 0);
+        commit(root, &["b"], 5);
+        assert_eq!(days_of(root), [day("a", 5), day("b", 0)]);
+
+        // Main keeps its own `b`, so day 5 is still its last change.
+        git(root, &["merge", "-q", "-s", "ours", "-m", "m", "side"], 10);
+        let after = [day("a", 10), day("b", 5)];
+        assert_eq!(days_of(root), after);
+        READ.lock().unwrap().retain(|r| r.root != root);
+        assert_eq!(days_of(root), after);
+    }
+
+    #[test]
+    fn a_shallow_clone_does_not_know_what_changed_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (full, part) = (dir.path().join("full"), dir.path().join("part"));
+        std::fs::create_dir(&full).unwrap();
+        git(&full, &["init", "-q", "-b", "main"], 0);
+        commit(&full, &["a"], 0);
+        commit(&full, &["b"], 100);
+        commit(&full, &["c"], 101);
+        let from = format!("file://{}", full.display());
+        let to = part.display().to_string();
+        git(dir.path(), &["clone", "-q", "--depth", "2", &from, &to], 0);
+        assert_eq!(days_of(&part), [day("c", 0)]);
+
+        // The rest of the history can come later.
+        git(&part, &["fetch", "-q", "--unshallow"], 0);
+        let all = [day("a", 101), day("b", 1), day("c", 0)];
+        assert_eq!(days_of(&part), all);
     }
 }

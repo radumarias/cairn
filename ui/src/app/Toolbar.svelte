@@ -39,7 +39,7 @@
   const close = () => (open = null);
 </script>
 
-<header class="toolbar">
+<header class="toolbar" class:tooled={now && !now.wide}>
   <!-- What the bar has in every view looks like the Learn, Explore and Flows views. The tools of the older ones keep their own look. -->
   <div class="lx">
     <a class="brand" href="#/learn" aria-label="Cairn home"><Logo /><span>Cairn</span></a>
@@ -197,7 +197,7 @@
     .searchbtn { width: 36px; padding: 0; justify-content: center; }
     .searchbtn span, .searchbtn kbd { display: none; }
   }
-  /* The views go to a row of their own. */
+  /* The views go to a row of their own, and so do the canvas tools. */
   @media (max-width: 860px) {
     .toolbar { flex-wrap: wrap; align-content: flex-start; padding: 8px 12px 0; gap: 0 8px; }
     .brand { min-height: 36px; }
@@ -206,7 +206,11 @@
     .views > * { flex: 1; }
     .views > a, .tab { justify-content: center; width: 100%; }
     .toolbar .views :global(.menu) { left: auto; right: 8px; }
-    .tools { display: none; }
+    .tooled { height: auto; }
+    .tools { order: 8; position: relative; width: 100%; padding-top: 8px; }
+    /* Their menus open below the row, where there is room for them. */
+    .tools :global(.pop) { position: static; }
+    .tools :global(.pop > .panel) { left: 0; right: auto; max-width: 100%; }
     .keysbtn { display: none; }
   }
 </style>

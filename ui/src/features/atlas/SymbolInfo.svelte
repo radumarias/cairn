@@ -34,6 +34,6 @@
   <Touch />
 </div>
 {#if touched}<p class="warn">{reachText(touched)}</p>{/if}
-<SymbolLinks {cb} links={cb.into[s.i]!.filter(counts)} end="from" title="Used by" none="Nothing uses it" mark="used" />
-<SymbolLinks {cb} links={cb.from[s.i]!.filter(counts)} end="to" title="Uses" none="It uses nothing here" mark="uses" />
+<SymbolLinks {cb} links={cb.into[s.i]!.filter(counts)} end="from" title="Used by" none="No link to it" mark="used" />
+<SymbolLinks {cb} links={cb.from[s.i]!.filter(counts)} end="to" title="Uses" none="No link from it" mark="uses" />
 <InTrail {cb} file={s.file} />

@@ -66,10 +66,12 @@
   let note = $state<number | null>(null);
   let cursor = $state<number | null>(null);
 
-  // The lines that are meant come into view, with some air above them.
+  // The lines that are meant come into view, with some air above them. Another
+  // height, as when a banner grows, does not take the reader back there.
+  const sized = $derived(h > 0);
   $effect(() => {
-    void [lines, place.file, pick];
-    if (!lines || !box || !h) return;
+    void [lines, place, pick];
+    if (!lines || !box || !sized) return;
     const need = (end - start + 1) * LINE;
     const room = untrack(() => box!.clientHeight);
     const y = whole ? 0 : need < room - 6 * LINE ? (start - 1) * LINE - Math.min((room - need) / 2, 8 * LINE) : (start - 3) * LINE;

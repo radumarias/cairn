@@ -82,7 +82,8 @@ changes under it:
 - **A question for a line** has the code to look in as `at`, how many lines above
   it to show as `before`, and a piece of the right line as `line`. **A question
   for a part** can say `"using": "<part>"` or `"unused": true` in place of
-  `parts`, and Cairn works the answer out.
+  `parts`, and Cairn works the answer out. Of two parts that use each other only
+  one has an arrow in the drawing, and here both count as users.
 - **A stop that tells a step** of its chapter's flow (`step`) needs nothing else:
   title, text and places come from the step unless the stop has its own.
 - What Cairn can work out is not written: who made a chapter, how long a stop

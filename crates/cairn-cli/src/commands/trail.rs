@@ -125,6 +125,10 @@ pub fn write(engine: &Engine, repo: &Path, replace: bool) -> Result<()> {
     let mut writer = Writer::new(material, desk.draft().cloned());
 
     let work = async {
+        // All of it can be there already, and wait only for its place.
+        if writer.todo().is_empty() {
+            return finish(&writer, &mut desk);
+        }
         let provider = cairn_agent::first_ready(cairn_agent::providers::all()).await;
         let provider = provider.context(
             "no agent is ready to write the chapters. Cairn asks the agent CLI on this machine, \
@@ -141,7 +145,8 @@ pub fn write(engine: &Engine, repo: &Path, replace: bool) -> Result<()> {
             timeout: served.config.domain_timeout(),
             repos,
         };
-        ask_all(&mut writer, &mut desk, provider.as_ref(), &options).await
+        ask_all(&mut writer, &mut desk, provider.as_ref(), &options).await?;
+        finish(&writer, &mut desk)
     };
     super::agent::run(work, || {
         println!("\ntrail: stopped. `cairn trail write` goes on with what is not finished");
@@ -174,7 +179,7 @@ fn may_write(repo: &Path, desk: &Desk, replace: bool) -> Result<()> {
     Ok(())
 }
 
-/// Makes the requests that are left, and saves what comes of them.
+/// Makes the requests that are left, and keeps what comes of them.
 async fn ask_all(
     writer: &mut Writer<'_>,
     desk: &mut Desk,
@@ -182,26 +187,24 @@ async fn ask_all(
     options: &BuildOptions,
 ) -> Result<()> {
     let left = writer.todo();
-    if !left.is_empty() {
-        let how_many = if left == [Task::Outline] {
-            format!(
-                "one request for an outline, then at most {} for the chapters",
-                MAX_TASKS - 1
-            )
-        } else {
-            format!(
-                "going on with what is not finished: {}",
-                count(left.len(), "request")
-            )
-        };
-        println!(
-            "trail: asking {}, one request after the other: {how_many}. An answer with something in \
-             it that is not in the code is sent back once, so there can be twice as many. Each can \
-             take up to {} s ([agent] domain_timeout_secs). Ctrl-C keeps what is finished",
-            provider.id(),
-            options.timeout.as_secs()
-        );
-    }
+    let how_many = if left == [Task::Outline] {
+        format!(
+            "one request for an outline, then at most {} for the chapters",
+            MAX_TASKS - 1
+        )
+    } else {
+        format!(
+            "going on with what is not finished: {}",
+            count(left.len(), "request")
+        )
+    };
+    println!(
+        "trail: asking {}, one request after the other: {how_many}. An answer with something in it \
+         that is not in the code is sent back once, so there can be twice as many. Each can take up \
+         to {} s ([agent] domain_timeout_secs). Ctrl-C keeps what is finished",
+        provider.id(),
+        options.timeout.as_secs()
+    );
     let mut failed = 0;
     let mut tried: Vec<Task> = Vec::new();
     let mut stop = None;
@@ -253,6 +256,11 @@ async fn ask_all(
             count(left, "request")
         );
     }
+    Ok(())
+}
+
+/// Saves the trail once nothing is left to ask for.
+fn finish(writer: &Writer<'_>, desk: &mut Desk) -> Result<()> {
     if !writer.draft().has_chapters() {
         // Kept, it would leave nothing to ask for, and end every later run here.
         desk.forget()?;

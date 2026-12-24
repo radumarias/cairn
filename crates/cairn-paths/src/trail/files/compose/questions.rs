@@ -1,5 +1,7 @@
 //! Questions, asked only while their answers hold.
 
+use std::collections::HashSet;
+
 use cairn_core::Span;
 use cairn_core::trail::{Anchor, QuestionKind, StopQuestion};
 
@@ -72,6 +74,10 @@ impl Composer<'_> {
                 }
             }
         };
+        // The reader sees no difference between them, and one is marked wrong.
+        let mut seen = HashSet::new();
+        let twice = !q.options.iter().all(|o| seen.insert(o.trim()));
+        let said = said.or(twice.then_some("two of the `options` are the same"));
         if let Some(said) = said {
             self.problem(said);
             return None;
@@ -86,20 +92,15 @@ impl Composer<'_> {
             }
         }
         let stack = self.trail.stack.as_ref()?;
-        let uses = |id: &str| {
-            stack
-                .uses
-                .iter()
-                .any(|u| u.from == id && Some(&u.to) == def.using.as_ref())
-        };
-        let is_used = |id: &str| stack.uses.iter().any(|u| u.to == id);
-        let ids = stack.parts.iter().map(|p| &p.id);
-        Some(if def.using.is_some() {
-            ids.filter(|id| uses(id)).cloned().collect()
+        let right = if let Some(id) = &def.using {
+            self.users(stack, id)
         } else if def.unused {
-            ids.filter(|id| !is_used(id)).cloned().collect()
+            self.unused(stack)
         } else {
-            def.parts.clone()
-        })
+            return Some(def.parts.clone());
+        };
+        let parts = stack.parts.iter().enumerate();
+        let parts = parts.filter(|(i, _)| right.contains(i));
+        Some(parts.map(|(_, p)| p.id.clone()).collect())
     }
 }

@@ -296,7 +296,7 @@ read src/handler.rs:17-17 used in `handler.rs`
 
 ## `NoteService` [g-core-NoteService] 1.5 min
 Generic over the storage backend.
-`NoteService` is a struct in `service.rs` {1}.
+`NoteService` is a struct in `service.rs` {1}. It has three methods: `with_store`, `create` and `fetch`.
 Three other files use it, most of all `handler.rs` and `router.rs`.
 {1} src/service.rs:6-8 struct
 read src/service.rs:6-8 the definition
