@@ -31,6 +31,7 @@
         "kind": "bars",
         "data": {
           "unit": "ms",
+          "done": "The address is printed after {t}",
           "who": { "other": "graphify", "own": "Cairn", "later": "Cairn, while you are already reading" },
           "bars": [
             {
@@ -243,8 +244,7 @@
               "text": "Click a bar, then choose how much faster it gets.",
               "own": "All of Cairn's own steps",
               "first": "infer",
-              "start": "same",
-              "done": "The address is printed after {t}"
+              "start": "same"
             }
           }
         },

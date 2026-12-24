@@ -13,6 +13,9 @@
   .ln2.on path:first-child { opacity: 1; }
   .ln2.off path:first-child { opacity: .2; }
   .hit2 { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+  /* The lines of the ring cannot be reached with the keyboard, so this list comes up when it is reached. */
+  .pairpick { position: absolute; left: 50%; bottom: 8px; z-index: 3; max-width: 92%; min-height: 34px; padding: 0 10px; transform: translateX(-50%); border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); opacity: 0; pointer-events: none; }
+  .pairpick:focus-visible { opacity: 1; pointer-events: auto; }
   .k.both { background: var(--accent); }
   .k.code2 { background: var(--used); }
   .k.why2 { height: 0; width: 18px; border-top: 2px dashed var(--c-quiet); background: none; border-radius: 0; }
@@ -41,7 +44,6 @@
     .tour { grid-auto-flow: row; grid-template-rows: none; }
     .br { grid-template-columns: minmax(0, 1fr) 62px; gap: 2px 12px; min-height: 44px; }
     .br .track { grid-column: 1 / -1; grid-row: 2; }
-    .strip { grid-template-columns: repeat(8, minmax(0, 1fr)); }
     .strip span { display: none; }
     .strip .now { grid-column: span 1; }
     .strip .now span { display: block; position: absolute; top: 32px; left: 50%; transform: translateX(-50%); white-space: nowrap; }

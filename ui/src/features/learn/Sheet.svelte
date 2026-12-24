@@ -13,6 +13,7 @@
   import MapView from "../../lib/atlas/ui/MapView.svelte";
   import Prose from "../../lib/atlas/ui/Prose.svelte";
   import { drawingOf } from "./drawings";
+  import Drawing from "./drawings/Drawing.svelte";
   import Peek from "./Peek.svelte";
   import StackStop from "./StackStop.svelte";
   import Trap from "./Trap.svelte";
@@ -39,7 +40,6 @@
   const look = (where: string, place: Place) => (peek = peek?.where === where ? null : { where, place });
   const close = () => (peek = null);
 
-  const Drawing = $derived(drawingOf(chapter.drawing?.kind));
   const places = $derived(chapter.stage === "map" ? byFile(stops.flatMap((s) => (locked(s) ? [] : (sourceOf(s) ?? [])))) : []);
   const files = $derived(places.flatMap(({ anchor }) => cb.file(anchor.file)?.i ?? []));
   const scene = $derived({ shown: allOf(cb), symbols: false, colour: "category" as const, focus: files });
@@ -73,7 +73,7 @@
     <section class="draw f"><Flow flow={walk.flow} steps={walk.steps} at={-1} all onstep={toStop} /></section>
   {:else if chapter.stage === "stack" && cb.trail.stack}
     <section class="draw s"><StackStop stack={cb.trail.stack} stop={focused} /></section>
-  {:else if chapter.drawing && Drawing}
+  {:else if chapter.drawing && drawingOf(chapter.drawing.kind)}
     <section class="draw i"><Drawing {cb} {chapter} drawing={chapter.drawing} sheet onshow={(p) => look("drawing", p)} /></section>
     {@render code("drawing")}
   {:else if files.length > 1}
