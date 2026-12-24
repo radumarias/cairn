@@ -1,0 +1,18 @@
+{
+  "read": [
+    "g-request-main",
+    "g-request-run"
+  ],
+  "answers": [
+    {
+      "stop": "g-request-handle",
+      "right": false,
+      "first_try": false,
+      "tries": 1
+    }
+  ],
+  "notes": [],
+  "last": "g-request-handle",
+  "route": null,
+  "depth": "learn"
+}

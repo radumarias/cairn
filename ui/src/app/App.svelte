@@ -5,6 +5,7 @@
   import DomainSwitch from "../features/domain/DomainSwitch.svelte";
   import "../features/persona/density.css";
   import PathPanel from "../features/trace/PathPanel.svelte";
+  import Search from "../features/learn/search/Search.svelte";
   import Palette from "../features/search/Palette.svelte";
   import Overlay from "../features/shortcuts/Overlay.svelte";
   import { commandFor } from "../features/shortcuts/shortcuts";
@@ -17,6 +18,7 @@
     nodeHash,
     parseLocation,
     provideWorkspace,
+    viewHash,
     type Crumb,
     type Persona,
     type WorkspaceApi,
@@ -25,7 +27,7 @@
   import FilterBar from "../features/filters/categories/FilterBar.svelte";
   import SidePanel from "./SidePanel.svelte";
   import Toolbar from "./Toolbar.svelte";
-  import { DEFAULT_VIEW, canvasViews, viewById } from "./views";
+  import { DEFAULT_VIEW, NODE_VIEW, canvasViews, viewById } from "./views";
   import Welcome, { welcomeSeen } from "./Welcome.svelte";
 
   interface Props {
@@ -64,19 +66,24 @@
     }
     const loc = parseLocation(location.hash);
     if (loc.view !== undefined && !viewById(loc.view)) loc.view = DEFAULT_VIEW;
+    if (loc.view === undefined && loc.node && viewById(ws.view)?.wide) loc.view = NODE_VIEW;
     ws.applyLocation(loc);
   }
 
   /**
    * On load, a fragment that names no view (`#/node?id=`) reopens the view of the last visit
    * in this tab; a view that keeps its place in the fragment (the map) gets it written first.
+   * An empty fragment becomes the address of the view that opens, so that the browser's Back leads to it again.
    */
   function restoreView() {
-    if (parseLocation(location.hash).view !== undefined) return;
-    const last = viewById(session("get") ?? "");
-    if (!last) return;
-    const node = parseLocation(location.hash).node ?? null;
-    if (last.href) history.replaceState(null, "", last.href(node));
+    const { view: named, node } = parseLocation(location.hash);
+    if (named !== undefined) return;
+    const last = viewById(session("get") ?? "") ?? viewById(DEFAULT_VIEW)!;
+    // A view that fills the page shows no node: `applyHash` opens the link in one that does.
+    if (node && last.wide) return;
+    // The rest of the fragment (`?persona=`) is for `applyHash`.
+    const href = node === undefined ? viewHash(last.id) + (/\?.*$/.exec(location.hash)?.[0] ?? "") : last.href?.(node, true);
+    if (href) history.replaceState(null, "", href);
     ws.setView(last.id);
   }
 
@@ -108,7 +115,7 @@
 
   /** Where a breadcrumb step leads: the view's own place for it, its node, or no selection. */
   function hrefFor(crumb: Crumb | undefined): string {
-    if (!crumb) return view.href?.(null) ?? NO_SELECTION;
+    if (!crumb) return view.href?.(null, true) ?? NO_SELECTION;
     return view.crumbHref?.(crumb) ?? (crumb.node ? nodeHash(crumb.node) : NO_SELECTION);
   }
 
@@ -153,6 +160,8 @@
         helpOpen = !helpOpen;
         break;
       case "up":
+        // A view that fills the page takes back its own last step.
+        if (view.wide) return;
         e.preventDefault();
         up();
         break;
@@ -198,7 +207,8 @@
 
   onMount(() => {
     applyHash();
-    if (welcome && !welcomeSeen()) welcomeOpen = true;
+    // Learn starts with its own first page, so nothing covers it.
+    if (welcome && !view.wide && !welcomeSeen()) welcomeOpen = true;
   });
 </script>
 
@@ -214,15 +224,17 @@
     onhelp={() => (helpOpen = true)}
     onwelcome={() => (welcomeOpen = true)}
   />
-  <FilterBar {data}>
-    {#snippet controls()}
-      <DomainSwitch />
-      <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
-    {/snippet}
-  </FilterBar>
-  <Breadcrumb trail={view.wholeRepo ? ws.trail.slice(0, 1) : ws.trail} onjump={jump} />
-  <div class="body">
-    <main class="ws-canvas" aria-label="{view.label} canvas" data-view={view.id} data-persona={ws.persona}>
+  {#if !view.wide}
+    <FilterBar {data}>
+      {#snippet controls()}
+        <DomainSwitch />
+        <PersonaSwitch persona={ws.persona} onchange={choosePersona} />
+      {/snippet}
+    </FilterBar>
+    <Breadcrumb trail={view.wholeRepo ? ws.trail.slice(0, 1) : ws.trail} onjump={jump} />
+  {/if}
+  <div class="body" class:wide={view.wide}>
+    <main class="ws-canvas" aria-label={view.wide ? view.label : `${view.label} canvas`} data-view={view.id} data-persona={ws.persona}>
       {#key live.version}
         <!-- Sigma reads its colours once: draw the map again when the theme changes. -->
         {#key view.id === "map" ? theme.resolved : ""}
@@ -233,13 +245,16 @@
         <PathPanel workspace={ws} />
       {/if}
     </main>
-    <SidePanel {data} />
+    {#if !view.wide}<SidePanel {data} />{/if}
   </div>
 </div>
 
-{#key live.version}
-  <Palette bind:this={palette} />
-{/key}
+<!-- The views that fill the page have their own search. In the others a result is a node to open. -->
+{#if view.wide}
+  <Search bind:this={palette} />
+{:else}
+  {#key live.version}<Palette bind:this={palette} />{/key}
+{/if}
 <LiveNotice />
 <Overlay bind:open={helpOpen} />
 <Welcome bind:open={welcomeOpen} />
@@ -247,15 +262,18 @@
 <style>
   .shell {
     height: 100vh;
-    display: grid;
-    grid-template-rows: auto auto auto minmax(0, 1fr);
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
   }
   .body {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--panel-w);
+    flex: 1;
     min-height: 0;
   }
+  .body.wide { grid-template-columns: minmax(0, 1fr); }
   .ws-canvas {
     position: relative;
     min-width: 0;

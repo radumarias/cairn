@@ -1,0 +1,390 @@
+{
+  "blurb": "A Rust program and a Svelte app that teach a developer an unfamiliar codebase.",
+  "layers": [
+    { "id": "web", "title": "Web app", "summary": "What you see: the map, the lessons and every panel.", "row": 0, "paths": ["ui/src/"] },
+    {
+      "id": "cli",
+      "title": "Command line",
+      "summary": "The cairn command: serve, build, doctor, bake and plan.",
+      "row": 1,
+      "paths": ["crates/cairn-cli/"]
+    },
+    {
+      "id": "server",
+      "title": "Web server",
+      "summary": "Checks each request, answers it and follows your edits.",
+      "row": 1,
+      "paths": ["crates/cairn-server/"]
+    },
+    { "id": "paths", "title": "Learning paths", "summary": "Areas, reading order, paths and questions.", "row": 2, "paths": ["crates/cairn-paths/"] },
+    {
+      "id": "explain",
+      "title": "Explanations",
+      "summary": "Prompts, citations and the agents that write.",
+      "row": 2,
+      "paths": ["crates/cairn-narrate/", "crates/cairn-agent/"]
+    },
+    {
+      "id": "graph",
+      "title": "Code graph",
+      "summary": "Runs graphify, loads the graph and adds the details.",
+      "row": 3,
+      "paths": ["crates/cairn-graph/", "crates/cairn-enrich/"]
+    },
+    {
+      "id": "core",
+      "title": "Types and storage",
+      "summary": "The types everyone shares, the HTTP contract and the database.",
+      "row": 3,
+      "paths": ["crates/cairn-core/", "crates/cairn-store/", "api/"]
+    },
+    {
+      "id": "proofs",
+      "title": "Proofs",
+      "summary": "Models that try every order of events, and checked proofs.",
+      "row": 4,
+      "paths": ["verification/"]
+    },
+    {
+      "id": "tests",
+      "title": "Tests and samples",
+      "summary": "Browser tests, mock servers and tiny projects to test on.",
+      "row": 4,
+      "paths": ["tests/", "fixtures/", "ui/e2e/", "ui/mock/"]
+    },
+    {
+      "id": "docs",
+      "title": "Plans and docs",
+      "summary": "Why things are the way they are.",
+      "row": 4,
+      "paths": ["docs/", "README.md", "RELEASING.md", "AGENTS.md", "CLAUDE.md", "LICENSE", ".cairn/trail/"]
+    },
+    { "id": "build", "title": "Build and release", "summary": "Settings, scripts and the checks that run on every change.", "row": 4, "paths": [""] }
+  ],
+  "leave_out": ["fixtures/api/", "fixtures/graphs/", "fixtures/plans/", "fixtures/team/", "fixtures/trails/"],
+  "picture": {
+    "zone": { "from_row": 1, "to_row": 5, "label": "cairn, one program on your machine" },
+    "boxes": [
+      {
+        "id": "you",
+        "row": 0,
+        "column": 2,
+        "width": 2,
+        "title": "Your browser",
+        "summary": "This app",
+        "outside": true,
+        "paths": ["ui/"],
+        "words": ["your browser", "this app", "open tabs", "the open tabs"]
+      },
+      {
+        "id": "door",
+        "row": 1,
+        "column": 0,
+        "width": 6,
+        "title": "Front door",
+        "summary": "Checks host and token on every request",
+        "paths": ["crates/cairn-server/src/app.rs", "crates/cairn-server/src/serve.rs"],
+        "words": ["the front door", "each request is checked"]
+      },
+      {
+        "id": "srv",
+        "row": 2,
+        "column": 0,
+        "width": 4,
+        "title": "Server",
+        "summary": "Routes and the loaded snapshot",
+        "paths": ["crates/cairn-server/", "crates/cairn-cli/"],
+        "words": ["the server", "the next snapshot", "`Snapshot`"]
+      },
+      {
+        "id": "watch",
+        "row": 2,
+        "column": 4,
+        "width": 2,
+        "title": "Live refresh",
+        "summary": "Follows your edits",
+        "paths": ["crates/cairn-server/src/watch/"],
+        "words": ["a watcher"]
+      },
+      {
+        "id": "paths",
+        "row": 3,
+        "column": 0,
+        "width": 3,
+        "title": "Learning paths",
+        "summary": "Areas, order, paths, questions",
+        "paths": ["crates/cairn-paths/"],
+        "words": ["`cairn-paths`"]
+      },
+      {
+        "id": "narr",
+        "row": 3,
+        "column": 3,
+        "width": 3,
+        "title": "Explanations",
+        "summary": "Sentences that cite lines",
+        "paths": ["crates/cairn-narrate/"],
+        "words": ["an explanation", "every citation is checked", "written explanations"]
+      },
+      {
+        "id": "enrich",
+        "row": 4,
+        "column": 0,
+        "width": 3,
+        "title": "Enrichment",
+        "summary": "Kind, range, signature, doc",
+        "paths": ["crates/cairn-enrich/"],
+        "words": ["`cairn-enrich`", "enrichment"]
+      },
+      {
+        "id": "store",
+        "row": 4,
+        "column": 3,
+        "width": 1.5,
+        "title": "Store",
+        "summary": "SQLite",
+        "paths": ["crates/cairn-store/"],
+        "words": ["a SQLite file"]
+      },
+      {
+        "id": "agent",
+        "row": 4,
+        "column": 4.5,
+        "width": 1.5,
+        "title": "Agent runner",
+        "summary": "Starts the CLI",
+        "paths": ["crates/cairn-agent/"],
+        "words": ["every agent fits the same small trait"]
+      },
+      {
+        "id": "graph",
+        "row": 5,
+        "column": 0,
+        "width": 3,
+        "title": "Graph",
+        "summary": "Runs graphify, loads the result",
+        "paths": ["crates/cairn-graph/"],
+        "words": ["`cairn-graph`", "writes a graph", "a graph has no beginning"]
+      },
+      {
+        "id": "gfy",
+        "row": 6,
+        "column": 0,
+        "width": 3,
+        "title": "graphify CLI",
+        "summary": "Required, parses the code",
+        "outside": true,
+        "words": ["the local `graphify` command", "`graphify update`", "graphify gives each symbol", "graphify's version"]
+      },
+      {
+        "id": "cli",
+        "row": 6,
+        "column": 3,
+        "width": 3,
+        "title": "Your agent CLI",
+        "summary": "Optional, such as Claude Code",
+        "outside": true,
+        "words": ["the agent command", "claude code", "the agent"]
+      },
+      {
+        "id": "repo",
+        "row": 7,
+        "column": 0,
+        "width": 6,
+        "title": "Your repository",
+        "summary": "Source files stay on this machine",
+        "outside": true,
+        "words": ["your repository", "source files"]
+      }
+    ],
+    "arrows": [{ "from": "you", "to": "door" }, { "from": "graph", "to": "gfy" }, { "from": "agent", "to": "cli" }, { "from": "gfy", "to": "repo" }],
+    "unseen": [
+      { "from": "you", "to": "door", "why": "HTTP requests to an address" },
+      { "from": "graph", "to": "gfy", "why": "starts another program" },
+      { "from": "agent", "to": "cli", "why": "starts another program" },
+      { "from": "gfy", "to": "repo", "why": "reads files from disk" }
+    ]
+  },
+  "stack": {
+    "noun": "crate",
+    "parts": [
+      {
+        "id": "cli",
+        "title": "cairn-cli",
+        "summary": "The cairn command. It wires the others together.",
+        "paths": ["crates/cairn-cli/"],
+        "words": ["`cairn-cli`"]
+      },
+      {
+        "id": "server",
+        "title": "cairn-server",
+        "summary": "Web routes, live events and this app.",
+        "paths": ["crates/cairn-server/"],
+        "words": ["`cairn-server`"]
+      },
+      {
+        "id": "narrate",
+        "title": "cairn-narrate",
+        "summary": "Builds prompts, checks citations, answers questions.",
+        "paths": ["crates/cairn-narrate/"],
+        "words": ["`cairn-narrate`"]
+      },
+      {
+        "id": "paths",
+        "title": "cairn-paths",
+        "summary": "Hierarchy, areas, reading order, paths and questions.",
+        "paths": ["crates/cairn-paths/"],
+        "words": ["`cairn-paths`"]
+      },
+      {
+        "id": "agent",
+        "title": "cairn-agent",
+        "summary": "Starts your agent. One adapter for each.",
+        "paths": ["crates/cairn-agent/"],
+        "words": ["`cairn-agent`"]
+      },
+      {
+        "id": "store",
+        "title": "cairn-store",
+        "summary": "SQLite: lessons, progress, notes and settings.",
+        "paths": ["crates/cairn-store/"],
+        "words": ["`cairn-store`"]
+      },
+      {
+        "id": "enrich",
+        "title": "cairn-enrich",
+        "summary": "Reads the source, one module per language.",
+        "paths": ["crates/cairn-enrich/"],
+        "words": ["`cairn-enrich`"]
+      },
+      {
+        "id": "graph",
+        "title": "cairn-graph",
+        "summary": "Finds and runs graphify, loads and searches the graph.",
+        "paths": ["crates/cairn-graph/"],
+        "words": ["`cairn-graph`"]
+      },
+      {
+        "id": "core",
+        "title": "cairn-core",
+        "summary": "The shared types and errors every other part agrees on.",
+        "paths": ["crates/cairn-core/"],
+        "words": ["`cairn-core`"]
+      }
+    ]
+  },
+  "purposes": [
+    {
+      "id": "opening",
+      "title": "Opening a repository",
+      "summary": "Turns a folder of source code into a graph that the rest can ask.",
+      "rule": "Without a supported graphify, nothing starts.",
+      "code": [
+        { "f": "crates/cairn-core/src/graph.rs", "s": "Node" },
+        { "f": "crates/cairn-core/src/graph.rs", "s": "Edge" },
+        { "f": "crates/cairn-graph/src/load/graph.rs", "s": "Graph" },
+        { "f": "crates/cairn-graph/src/engine/mod.rs", "s": "Engine" }
+      ]
+    },
+    {
+      "id": "learning",
+      "title": "Learning paths",
+      "summary": "Decides what to read first and asks questions the graph can answer.",
+      "rule": "A question is dropped when the graph cannot back it.",
+      "code": [
+        { "f": "crates/cairn-core/src/learning.rs", "s": "Path" },
+        { "f": "crates/cairn-core/src/learning.rs", "s": "Step" },
+        { "f": "crates/cairn-core/src/learning.rs", "s": "Checkpoint" },
+        { "f": "crates/cairn-paths/src/areas/mod.rs", "s": "Areas" }
+      ]
+    },
+    {
+      "id": "explaining",
+      "title": "Explaining code",
+      "summary": "Has your own agent write about the code, and keeps it honest.",
+      "rule": "Every sentence cites a line it was shown.",
+      "code": [
+        { "f": "crates/cairn-core/src/learning.rs", "s": "Narration" },
+        { "f": "crates/cairn-core/src/learning.rs", "s": "Citation" },
+        { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider" },
+        { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "Narrator" }
+      ]
+    },
+    {
+      "id": "serving",
+      "title": "Serving the app",
+      "summary": "Answers the browser from one finished picture of the code.",
+      "rule": "No request passes without this run's token.",
+      "code": [
+        { "f": "crates/cairn-server/src/state.rs", "s": "Snapshot" },
+        { "f": "crates/cairn-server/src/state.rs", "s": "AppState" },
+        { "f": "crates/cairn-server/src/app.rs", "s": "Front" }
+      ]
+    },
+    {
+      "id": "remembering",
+      "title": "Remembering",
+      "summary": "Keeps lessons, progress and settings beside your code.",
+      "rule": "A lesson is reused only for the code it was written for.",
+      "code": [
+        { "f": "crates/cairn-store/src/lib.rs", "s": "Store" },
+        { "f": "crates/cairn-store/src/lib.rs", "s": "NarrationKey" },
+        { "f": "crates/cairn-core/src/learning.rs", "s": "Progress" }
+      ]
+    },
+    {
+      "id": "current",
+      "title": "Staying current",
+      "summary": "Follows your edits, so the picture is never old.",
+      "rule": "A failed update never replaces a good picture.",
+      "code": [
+        { "f": "crates/cairn-server/src/watch/mod.rs", "s": "WatchHandle" },
+        { "f": "crates/cairn-server/src/watch/mod.rs", "s": "WatchConfig" },
+        { "f": "crates/cairn-core/src/api.rs", "s": "Event" }
+      ]
+    }
+  ],
+  "routes": [
+    { "id": "all", "title": "The whole trail", "summary": "All eight chapters, at your own pace." },
+    {
+      "id": "quick",
+      "title": "Ten minutes",
+      "summary": "Enough to follow a conversation about Cairn.",
+      "stops": ["picture-1", "picture-2", "picture-5", "picture-8", "picture-9", "stack-2"]
+    },
+    {
+      "id": "change",
+      "title": "I am here to change something",
+      "summary": "The parts you need before your first pull request.",
+      "stops": [
+        "picture-1",
+        "picture-3",
+        "picture-4",
+        "stack-2",
+        "stack-5",
+        "ideas-4",
+        "find-1",
+        "find-2",
+        "find-3",
+        "find-4",
+        "find-5",
+        "change-1",
+        "change-2",
+        "change-3",
+        "change-4",
+        "change-5"
+      ]
+    }
+  ],
+  "starters": [
+    { "question": "What are the parts, and what is each one for?", "shows": "A picture in layers", "stop": "picture-1", "glyph": "layers" },
+    { "question": "What happens between a click and an explanation?", "shows": "A sequence, step by step", "stop": "request-1", "glyph": "seq" },
+    { "question": "What does my agent get to see?", "shows": "One function in eight forms", "stop": "forms-5", "glyph": "forms" },
+    { "question": "Why should I believe what it writes?", "shows": "You play the checker", "stop": "forms-6", "glyph": "check" },
+    { "question": "What notices when I change something?", "shows": "The map, lit by distance", "stop": "change-4", "glyph": "rings" },
+    { "question": "Why does it take nine seconds to start?", "shows": "Bars of measured time", "stop": "cost-1", "glyph": "bars" },
+    { "question": "What does it leave on my disk?", "shows": "Files you can delete", "stop": "cost-4", "glyph": "tree" },
+    { "question": "Something is broken. Where do I look?", "shows": "Problems to solve on the map", "stop": "find-1", "glyph": "map" },
+    { "question": "Is the big picture even true?", "shows": "The drawing against the code", "stop": "picture-12", "glyph": "ring" }
+  ]
+}

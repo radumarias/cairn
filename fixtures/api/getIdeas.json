@@ -1,0 +1,16 @@
+{
+  "file": "src/router.rs",
+  "language": "Rust",
+  "marks": [
+    {
+      "line": 5,
+      "title": "Generics with a bound",
+      "text": "`<S: Store>` stands for any type that implements `Store`. The compiler writes a version for each type that is used."
+    },
+    {
+      "line": 14,
+      "title": "Pattern matching",
+      "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits."
+    }
+  ]
+}

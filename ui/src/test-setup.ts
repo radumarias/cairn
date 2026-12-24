@@ -17,3 +17,15 @@ if (typeof globalThis.DOMMatrixReadOnly === "undefined") {
     }
   } as unknown as typeof DOMMatrixReadOnly;
 }
+// Nor does it scroll.
+Element.prototype.scrollTo ??= () => {};
+Element.prototype.scrollIntoView ??= () => {};
+// Nor does it know how a dialog opens and closes.
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+  this.open = true;
+};
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+  if (!this.open) return;
+  this.open = false;
+  this.dispatchEvent(new Event("close"));
+};

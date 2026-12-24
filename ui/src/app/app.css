@@ -48,7 +48,7 @@ kbd {
 
 ::selection { background: var(--accent-soft); }
 
-/* Controls */
+/* Controls. The views under `.lx` (Learn, Explore, Flows) bring their own: see lib/atlas/styles. */
 button, input, select, textarea { font: inherit; color: inherit; }
 button {
   display: inline-flex;
@@ -63,12 +63,12 @@ button {
   cursor: pointer;
   transition: background-color 120ms var(--ease), border-color 120ms var(--ease), color 120ms var(--ease);
 }
-button:hover:not(:disabled) { background: var(--surface-3); border-color: var(--faint); }
+button:hover:not(:disabled, .lx *) { background: var(--surface-3); border-color: var(--faint); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
-button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+button.primary:hover:not(:disabled, .lx *) { background: var(--accent-hover); border-color: var(--accent-hover); }
 button.ghost { background: transparent; border-color: transparent; }
-button.ghost:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border); }
+button.ghost:hover:not(:disabled, .lx *) { background: var(--surface-2); border-color: var(--border); }
 button.icon {
   width: 2rem;
   height: 2rem;
@@ -78,7 +78,7 @@ button.icon {
   border-color: transparent;
   color: var(--muted);
 }
-button.icon:hover:not(:disabled) { background: var(--surface-2); color: var(--text); border-color: var(--border); }
+button.icon:hover:not(:disabled, .lx *) { background: var(--surface-2); color: var(--text); border-color: var(--border); }
 button.icon svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 input[type="text"], input[type="search"], input:not([type]), select, textarea {

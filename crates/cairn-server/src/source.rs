@@ -5,7 +5,9 @@
 //!
 //! 1. The path must be relative, with no `..` segment, no `\` and no NUL.
 //! 2. Once normalised (`.` and empty segments dropped) it must be a file the
-//!    graph or the manifest names.
+//!    graph or the manifest names, or one the atlas lists: a text file that
+//!    git tracks, reached through no symbolic link, whose name does not say
+//!    that it holds a secret (`crate::routes::atlas::lists`).
 //! 3. With symbolic links resolved it must lie inside the canonical root of
 //!    the file's repository, and be a regular file. In a system a file is
 //!    `<name>/<path>`: the first segment must name a member, and the rest is

@@ -1,11 +1,11 @@
 //! The M1 explorer endpoints: `getRepo`, `getHierarchy`, `getNode`,
 //! `getSource`, `searchNodes`, `getNeighbours`, `getTrace` and `streamEvents`.
 
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::time::Duration;
 
-use axum::extract::{FromRequestParts, State};
-use axum::http::request::Parts;
+use axum::extract::State;
 use axum::response::sse::{Event as Sse, KeepAlive, Sse as SseResponse};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -16,11 +16,12 @@ use cairn_core::{Error, HierarchyId, NodeId, NodeKind, Relation};
 use cairn_graph::query;
 use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
-use crate::error::{ApiError, ApiResult};
+use crate::error::ApiResult;
+use crate::routes::atlas;
+use crate::routes::paths::Q;
 use crate::source;
 use crate::state::AppState;
 
@@ -39,20 +40,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/neighbours", get(get_neighbours))
         .route("/api/trace", get(get_trace))
         .route("/api/events", get(stream_events))
-}
-
-/// `Query` whose failure is an `invalid_request` `ErrorBody`.
-struct Q<T>(T);
-
-impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Q<T> {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        axum::extract::Query::<T>::from_request_parts(parts, state)
-            .await
-            .map(|q| Self(q.0))
-            .map_err(|e| Error::InvalidRequest(e.body_text()).into())
-    }
 }
 
 async fn get_repo(State(state): State<AppState>) -> Json<RepoSummary> {
@@ -108,7 +95,12 @@ async fn get_source(State(state): State<AppState>, Q(q): Q<SourceQuery>) -> ApiR
     let snap = state.snapshot();
     // File reads block; keep them off the async workers.
     let slice = tokio::task::spawn_blocking(move || {
-        source::read_slice(snap.roots(), snap.files(), &q.file, q.start, q.end)
+        // A file that only the atlas lists is served like those of the graph.
+        let listed = source::normalise(&q.file)
+            .filter(|file| !snap.files().contains(file) && atlas::lists(&state, &snap, file))
+            .map(|file| HashSet::from([file]));
+        let allowed = listed.as_ref().unwrap_or_else(|| snap.files());
+        source::read_slice(snap.roots(), allowed, &q.file, q.start, q.end)
     })
     .await
     .map_err(|e| Error::Internal(e.to_string()))??;

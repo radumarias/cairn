@@ -58,7 +58,8 @@ const progress = async (page: Page) => (await api<{ progress: Progress[] }>(page
 /** Open a view from the toolbar's "More" menu, as a reader would. */
 async function openFromMore(page: Page, label: string) {
   const views = page.getByRole("navigation", { name: "Views" });
-  await views.locator("details.more > summary").click();
+  // It carries the name of the view that is open when that is one of its own.
+  await views.getByRole("button").click();
   await views.getByRole("link", { name: label, exact: true }).click();
 }
 
@@ -249,7 +250,7 @@ test.describe("M2 gate on rust-notes", () => {
     for (const s of stale) expect(read.has(s), `${s} stale`).toBe(true);
 
     // The Overview graph's progress overlay reads the same report, and stays on.
-    await page.getByRole("navigation", { name: "Views" }).getByRole("link", { name: "Overview graph" }).click();
+    await openFromMore(page, "Overview graph");
     await page.getByRole("checkbox", { name: "Learning progress" }).check();
     await expect(page.getByLabel("Learning progress legend")).toContainText("Stale");
     await expect(page.getByRole("alert")).toHaveCount(0);

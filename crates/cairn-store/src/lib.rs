@@ -204,7 +204,10 @@ fn name_looks_secret(name: &str) -> bool {
             .is_some_and(|w| DENY_LAST_WORDS.contains(&w.as_str()))
 }
 
-fn value_looks_secret(value: &str) -> bool {
+/// Whether `value` reads like a credential, which [`Store::set_setting`]
+/// refuses. A caller that saves several things as one value can look at each of
+/// them first, so that one refused thing does not stop the rest.
+pub fn value_looks_secret(value: &str) -> bool {
     let v = value.trim();
     let lower = v.to_ascii_lowercase();
     // Prefixed tokens need a plausible length so `sk-SK` (a locale) passes.

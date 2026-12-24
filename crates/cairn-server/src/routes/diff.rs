@@ -9,7 +9,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
@@ -20,6 +19,7 @@ use cairn_core::{Error, HierarchyId, Node, NodeId, NodeKind};
 use serde::Deserialize;
 
 use crate::error::{ApiError, ApiResult};
+use crate::git::{run as git, text as git_text};
 use crate::source;
 use crate::state::{AppState, Snapshot};
 
@@ -220,40 +220,6 @@ fn build(snap: &Snapshot, base: String, changes: &Changes) -> DiffOverlay {
         affected_items,
         nodes,
     }
-}
-
-/// Runs git in `root` with a fixed argument list. `None` when git cannot run
-/// or exits non-zero.
-fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        // It overrides `-U0` and would add context lines to every hunk.
-        .env_remove("GIT_DIFF_OPTS")
-        .args([
-            "-c",
-            "core.quotePath=false",
-            "-c",
-            "diff.external=",
-            "-c",
-            "core.fsmonitor=false",
-        ])
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status.success().then_some(out.stdout)
-}
-
-fn git_text(root: &Path, args: &[&str]) -> Option<String> {
-    let out = git(root, args)?;
-    Some(String::from_utf8_lossy(&out).trim().to_owned())
 }
 
 /// The commit `rev` names, as its full hash.

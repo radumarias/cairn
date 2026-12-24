@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use cairn_core::api::{
     DiffStatus, Direction, DomainStatus, EXPORT_SCHEMA_VERSION, Event, GraphFilter,
 };
+use cairn_core::trail::{QuestionKind, StageKind, StageView, TrailAuthor, TrailDepth};
 use cairn_core::{
     Area, Complexity, Confidence, Error, ErrorBody, ErrorCode, GRAPHIFY_INSTALL_COMMAND,
     GRAPHIFY_UPGRADE_COMMAND, HierarchyItem, HierarchyLevel, Node, NodeCategory, NodeId, NodeKind,
@@ -246,6 +247,41 @@ fn enums_match_spec() {
             Passed,
             Failed,
             Stale,
+        }
+    );
+    assert_enum_matches_spec!(spec, "TrailAuthor", TrailAuthor { Graph, Written });
+    assert_enum_matches_spec!(
+        spec,
+        "StageKind",
+        StageKind {
+            Picture,
+            Flow,
+            Stack,
+            Near,
+            Map,
+            Code,
+            Own,
+        }
+    );
+    assert_enum_matches_spec!(spec, "StageView", StageView { Diagram, Map, Code });
+    assert_enum_matches_spec!(
+        spec,
+        "QuestionKind",
+        QuestionKind {
+            Choose,
+            Order,
+            Line,
+            File,
+            Part,
+        }
+    );
+    assert_enum_matches_spec!(
+        spec,
+        "TrailDepth",
+        TrailDepth {
+            Overview,
+            Learn,
+            Deep
         }
     );
 

@@ -84,7 +84,8 @@ async function api<T>(page: Page, path: string): Promise<T> {
 /** Open a view from the toolbar's "More" menu, as a reader would. */
 async function openFromMore(page: Page, label: string) {
   const views = page.getByRole("navigation", { name: "Views" });
-  await views.locator("details.more > summary").click();
+  // It carries the name of the view that is open when that is one of its own.
+  await views.getByRole("button").click();
   await views.getByRole("link", { name: label, exact: true }).click();
 }
 
@@ -292,7 +293,7 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
   test("narration in the path player: every lesson of the first path, each sentence cited", async ({ page }) => {
     test.setTimeout(3 * 60_000);
     await page.goto(base + "#/explore");
-    await page.getByRole("navigation", { name: "Views" }).getByRole("link", { name: "Paths", exact: true }).click();
+    await openFromMore(page, "Paths");
     await page.getByRole("link", { name: new RegExp(`^${escape(first.title)}`) }).click();
     await expect(page.getByTestId("player")).toBeVisible();
     for (const [i, step] of first.steps.entries()) {

@@ -31,10 +31,8 @@
 //! them as HTML.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use cairn_agent::{AgentError, DEFAULT_TIMEOUT, Effort, Provider, Request};
@@ -47,8 +45,10 @@ use cairn_graph::load::Graph;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::kept;
 use crate::narration::cite::clean_text;
 use crate::narration::input::EnrichedNodes;
+use crate::narration::input::word;
 
 /// Version of the prompt and schema. A view built with another version is
 /// built again by [`ensure`].
@@ -341,7 +341,7 @@ fn node_line(n: &Node) -> String {
     clean_text(&format!(
         "{} | {} | {} | {} | {}",
         n.id,
-        kind_word(n.kind),
+        word(&n.kind),
         n.label,
         n.file.as_deref().unwrap_or(""),
         summary
@@ -360,13 +360,6 @@ fn is_citeable(node: &Node) -> bool {
 /// Categories listed in the prompt: what the product is made of, not its
 /// docs, build or deployment files.
 const PROMPT_CATEGORIES: [NodeCategory; 2] = [NodeCategory::Code, NodeCategory::Data];
-
-fn kind_word(kind: NodeKind) -> String {
-    serde_json::to_value(kind)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_else(|| "unknown".to_owned())
-}
 
 /// A hash of `graph`: its nodes (id, kind, label, file, span) and its edges
 /// (source, target, relation), in a fixed order. A kept view is `ready` only
@@ -970,7 +963,7 @@ impl Minter {
 }
 
 /// Lowercase ASCII letters and digits, other runs as one `-`, at most 40.
-fn slug(name: &str) -> String {
+pub(crate) fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -1054,14 +1047,7 @@ impl Kept {
         let path = Self::cache_path(repo);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
-            // Best effort, and never overwrites an existing file.
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(dir.join(".gitignore"))
-            {
-                let _ = f.write_all(b"*\n");
-            }
+            kept::ignore(dir);
         }
         self.write_to(&path)
     }
@@ -1078,14 +1064,7 @@ impl Kept {
     /// reader never sees half a file.
     pub fn write_to(&self, path: &Path) -> Result<(), DomainError> {
         let json = serde_json::to_vec_pretty(self).map_err(|e| DomainError::Io(e.to_string()))?;
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_extension(format!("json.{}.{n}.tmp", std::process::id()));
-        std::fs::write(&tmp, json).map_err(io)?;
-        std::fs::rename(&tmp, path).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            io(e)
-        })
+        kept::write(path, &json).map_err(io)
     }
 }
 
@@ -1280,7 +1259,12 @@ pub struct Built {
 }
 
 /// A request for `prompt` and `schema` with `system`, asked as `options` say.
-fn request(prompt: String, schema: Value, system: String, options: &BuildOptions) -> Request {
+pub(crate) fn request(
+    prompt: String,
+    schema: Value,
+    system: String,
+    options: &BuildOptions,
+) -> Request {
     let mut req = Request::new(prompt, schema)
         .system(system)
         .timeout(options.timeout)

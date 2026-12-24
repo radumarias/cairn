@@ -96,6 +96,7 @@ pub async fn bind(config: ServeConfig, state: AppState) -> Result<Running, Serve
     let router = app(state.clone(), &token, port, config.dev_proxy)?;
     // The tour's paths take seconds to build on a large graph: start now.
     crate::routes::paths::warm_in_background(&state);
+    crate::routes::trail::warm_in_background(&state);
     Ok(Running {
         url: format!("http://127.0.0.1:{port}/{token}/"),
         port,
