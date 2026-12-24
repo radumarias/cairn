@@ -165,7 +165,21 @@ storage per port.
 - "Ask" sends the question to the developer's own agent when one is installed;
   the prototype could only show answers written in advance. Those stay as
   suggestions, and with no agent they are all there is.
-- The prototype's page is Preact; the app stays Svelte (decision 7 in PLAN.md).
+- The prototype's page is Preact; the app stays Svelte (decision 7 in PLAN.md). It
+  loads no fonts: Inter and JetBrains Mono are used when they are installed, else
+  the system's own.
+- The older views stay, under "More" in the header. The prototype's "About this
+  prototype" is the app's welcome.
+- Whatever the prototype took from one state of Cairn comes from the code as it is:
+  the number of files on the map, the lines a lesson shows, the minutes of a route.
+  Lessons that spoke of the older app were put right (`.cairn/trail/` is one of the
+  things on disk, the Filter panel is the one of Explore).
+- When a trail file names a place that is gone from the code, the start page lists
+  it under "To mend in the trail files".
+- In "the drawing against the code" the links between two parts are in a list as well:
+  in the prototype only the pointer reached them.
+- A question that asks for a file on the map needs a pointer, as in the prototype. With
+  the keyboard alone the reader can only ask for the answer.
 - On the map, a press on a numbered label of a path goes to that step of the walk;
   in the prototype it began a new path. "Show me an example" is worked out from the
   codebase: from where the program starts, through code alone, to a file three
