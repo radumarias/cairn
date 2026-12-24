@@ -14,7 +14,7 @@
   import MapView from "../../lib/atlas/ui/MapView.svelte";
   import Seg from "../../lib/atlas/ui/Seg.svelte";
   import Banner from "./Banner.svelte";
-  import { drawingOf } from "./drawings";
+  import Drawing from "./drawings/Drawing.svelte";
   import { onStageResult, pickOnStage, quizOf } from "./quiz";
   import StackStop from "./StackStop.svelte";
   import { byFile } from "./trail";
@@ -139,10 +139,9 @@
   <div class="stagebody">
     {#if view === "diagram"}
       {#if diagram === "own" && stop.drawing}
-        {@const Drawing = drawingOf(stop.drawing.kind)}
         <!-- What the stops of a chapter share stays, and only changes its state. -->
         {#key chapter.drawing ? chapter.id : stop.id}
-          {#if Drawing}<Drawing {cb} {chapter} drawing={stop.drawing} {onshow} />{/if}
+          <Drawing {cb} {chapter} drawing={stop.drawing} {onshow} />
         {/key}
       {:else if diagram === "picture" && cb.trail.picture}
         <Picture picture={cb.trail.picture} stops={chapter.stops} {at} read={progress.read} onstop={goStep} />

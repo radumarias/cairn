@@ -1,0 +1,14 @@
+<script lang="ts">
+  import { drawingOf, type DrawingProps } from ".";
+
+  /** A drawing of a chapter or a stop. Its data comes from a trail file, so it can turn out that it cannot be drawn. */
+  let props: DrawingProps = $props();
+  const Kind = $derived(drawingOf(props.drawing.kind));
+</script>
+
+<div class="dia idea">
+  <svelte:boundary>
+    {#if Kind}<Kind {...props} />{/if}
+    {#snippet failed()}<p class="muted">This drawing cannot be shown, because something is missing in the chapter's file. The code is one click away.</p>{/snippet}
+  </svelte:boundary>
+</div>
