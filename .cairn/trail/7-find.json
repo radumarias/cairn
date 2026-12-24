@@ -1,0 +1,108 @@
+{
+  "chapters": [
+    {
+      "id": "find",
+      "title": "Find your way",
+      "goal": "Given a problem, open the right file first.",
+      "can": ["Go from a symptom to a file without searching", "Use the layers on the map as a compass"],
+      "stage": "map",
+      "explain": {
+        "ask": "Pick one of the five problems. How did you know which layer to look in?",
+        "model": "Start from what the problem is about: a refused request is the server, a version is the code graph, wording is explanations, a button is the web app. The layer narrows it to a few folders, and the folder names do the rest.",
+        "points": ["Start from what the problem is about", "The layer narrows it down", "Folder names do the rest"]
+      },
+      "sheet": {
+        "question": "Where do I look first?",
+        "answer": "Start from what the problem is about, choose the layer, then read the folder names. A refused request is the server, a version is the code graph, wording is explanations, a button is the web app.",
+        "left_out": ["This tells you where a thing is decided. The mistake can still sit in whoever calls it."]
+      },
+      "stops": [
+        {
+          "id": "find-1",
+          "title": "A stranger gets in",
+          "short": "A request with the wrong token is let through.",
+          "body": [
+            "No lesson this time. A problem lands on your desk: **a request with a wrong token is answered as if it were right.**",
+            "Which file do you open first? Click it on the map."
+          ],
+          "question": {
+            "kind": "file",
+            "text": "Click the file that checks the token of a request.",
+            "hint": "Requests come in at the Web server layer. The file sits at the top of its source folder.",
+            "why": "`app.rs` is the front door. Its `route` function checks the host and the token before any route runs.",
+            "proof": [{ "f": "crates/cairn-server/src/app.rs", "s": "route", "n": "both checks are here" }],
+            "files": ["crates/cairn-server/src/app.rs"]
+          }
+        },
+        {
+          "id": "find-2",
+          "title": "graphify moves on",
+          "short": "A new graphify is out and Cairn refuses to start.",
+          "body": [
+            "**graphify 1.0 is out, and Cairn refuses to start with it.** Someone has checked that it works.",
+            "Where is the range of supported versions set?"
+          ],
+          "question": {
+            "kind": "file",
+            "text": "Click the file that decides which graphify versions are supported.",
+            "hint": "The crate that runs graphify is in the Code graph layer. Its folder is called `engine`.",
+            "why": "`engine/mod.rs` holds the oldest version Cairn takes and the range it prints.",
+            "proof": [
+              { "f": "crates/cairn-graph/src/engine/mod.rs", "s": "MIN_VERSION", "n": "the oldest one" },
+              { "f": "crates/cairn-graph/src/engine/mod.rs", "s": "check_version", "n": "the test itself" }
+            ],
+            "files": ["crates/cairn-graph/src/engine/mod.rs"]
+          }
+        },
+        {
+          "id": "find-3",
+          "title": "Beginners want more",
+          "short": "Explanations for beginners stop too early.",
+          "body": ["**Beginners say the explanations stop too early.** Experts are happy.", "Where is the number of sentences for each reader set?"],
+          "question": {
+            "kind": "file",
+            "text": "Click the file that says how many sentences each kind of reader gets.",
+            "hint": "Wording belongs to the Explanations layer. The file is named after how much the reader knows.",
+            "why": "`level.rs` has one entry per reader: six sentences for beginners, five in the middle, four for experts.",
+            "proof": [{ "f": "crates/cairn-narrate/src/narration/level.rs", "s": "max_sentences", "n": "three numbers" }],
+            "files": ["crates/cairn-narrate/src/narration/level.rs"]
+          }
+        },
+        {
+          "id": "find-4",
+          "title": "It refreshes too soon",
+          "short": "The map updates while you are still typing.",
+          "body": ["**The map updates while people are still typing.** Half a second of quiet is not enough for them.", "Where is that half second?"],
+          "question": {
+            "kind": "file",
+            "text": "Click the file that decides how long Cairn waits after a change.",
+            "hint": "The part that follows your edits is in the Web server layer, in a folder of its own.",
+            "why": "The wait is called `debounce`, and its default is 500 milliseconds.",
+            "proof": [{ "f": "crates/cairn-server/src/watch/mod.rs", "m": "debounce: Duration::from_millis(500)", "n": "the half second" }],
+            "files": ["crates/cairn-server/src/watch/mod.rs"]
+          }
+        },
+        {
+          "id": "find-5",
+          "title": "One more filter",
+          "short": "The Filter panel should offer one more group.",
+          "body": ["**The Filter panel should offer one more group.** This one is not Rust.", "Which file draws the panel?"],
+          "question": {
+            "kind": "file",
+            "text": "Click the file that draws the Filter panel.",
+            "hint": "Each view of the web app has a folder under `features`.",
+            "why": "Features sit in folders of their own. `FilterMenu.svelte` lists the groups you see in the panel.",
+            "proof": [
+              {
+                "f": "ui/src/features/filters/panel/FilterMenu.svelte",
+                "m": "What there is to choose from: the whole graph",
+                "n": "the choices come from the graph"
+              }
+            ],
+            "files": ["ui/src/features/filters/panel/FilterMenu.svelte"]
+          }
+        }
+      ]
+    }
+  ]
+}

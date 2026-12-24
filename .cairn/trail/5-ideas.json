@@ -1,0 +1,869 @@
+{
+  "chapters": [
+    {
+      "id": "ideas",
+      "title": "Core ideas",
+      "goal": "Know the seven ideas in Rust that everything else is built from.",
+      "can": [
+        "Read a `Node` and know who fills in which field",
+        "Say how a question is graded without a model",
+        "Use two Rust tricks this codebase relies on"
+      ],
+      "stage": "code",
+      "explain": {
+        "ask": "What does “inferred” mean next to a link, and why does Cairn show it?",
+        "model": "The link was worked out, not read straight from the syntax, so it may be wrong. Cairn shows it so that you know how far to trust a path or an answer that rests on it.",
+        "points": ["Worked out, not read from the syntax", "It may be wrong", "You can judge how far to trust it"]
+      },
+      "sheet": {
+        "question": "What is everything built from?",
+        "answer": "A node is one thing in the code, a link says how sure it is, and a question carries the links that prove its answer. Plug-ins are traits, two askers share one call, a lesson is fresh, stale or missing, and the compiler asks about every new field.",
+        "left_out": ["Seven pieces are a start. The deeper chapters go through each crate."]
+      },
+      "stops": [
+        {
+          "id": "ideas-1",
+          "title": "A node is one thing in the code",
+          "short": "Files, structs and functions are all the same type: a `Node`.",
+          "body": [
+            "A file, a struct, a function: each one is a `Node` {1}. graphify fills in the first few fields. The others stay `None` until enrichment has read the source.",
+            "Read the comments. Each field says when it is empty, so nobody has to guess what `None` means."
+          ],
+          "deep": ["Ids are graphify's own, word for word. That is what lets your coding agent and Cairn talk about the same function."],
+          "comparison": "One cairn on the trail. Same shape, whatever it marks.",
+          "idea": {
+            "language": "Rust",
+            "title": "Two texts, two types",
+            "text": "A node id and a step id are both text, but they are different types. Pass one where the other belongs and the program does not compile."
+          },
+          "trap": {
+            "said": "`None` in a node means something went wrong.",
+            "right": "It means not known, or not there. A function without a doc comment has no `doc`, and a name from another library has no `file`.",
+            "at": { "f": "crates/cairn-core/src/graph.rs", "m": "The leading doc comment, without comment markers. `None` when there is none." }
+          },
+          "parts": [{ "f": "crates/cairn-core/src/graph.rs", "s": "Node", "n": "one thing in the code" }],
+          "code": [{ "f": "crates/cairn-core/src/graph.rs", "s": "Node", "n": "every field, with its meaning" }],
+          "question": {
+            "kind": "line",
+            "text": "Click the field that is empty for a name defined in another library.",
+            "hint": "Its comment ends with the words “for an external name”.",
+            "why": "A name from another library has no file in this repository, so there is nothing to point at.",
+            "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node" },
+            "line": "pub file: Option<String>,"
+          },
+          "drawing": {
+            "kind": "fields",
+            "data": {
+              "of": { "f": "crates/cairn-core/src/graph.rs", "s": "Node" },
+              "first": { "when": "After graphify", "from": "from graphify", "says": "This is all graphify says." },
+              "second": { "when": "After Cairn", "from": "added by Cairn", "says": "Cairn has read the source and filled in {n}." },
+              "fields": [
+                {
+                  "name": "id",
+                  "text": "graphify's id for the node, verbatim.",
+                  "from": "first",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub id:" }
+                },
+                {
+                  "name": "label",
+                  "text": "The name graphify shows for the node, for example `Router<S>`.",
+                  "from": "first",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub label:" }
+                },
+                {
+                  "name": "kind",
+                  "text": "What the node is. `NodeKind::Unknown` until enrichment has matched it.",
+                  "from": "second",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub kind:" }
+                },
+                {
+                  "name": "file",
+                  "text": "The file that defines the node, relative to the repository root with `/` between segments.",
+                  "from": "first",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub file:" }
+                },
+                {
+                  "name": "span",
+                  "text": "The lines the node covers in `file`.",
+                  "from": "both",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub span:" }
+                },
+                {
+                  "name": "signature",
+                  "text": "The declaration without its body.",
+                  "from": "second",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub signature:" }
+                },
+                {
+                  "name": "doc",
+                  "text": "The leading doc comment, without comment markers.",
+                  "from": "second",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub doc:" }
+                },
+                {
+                  "name": "community",
+                  "text": "graphify's community number for the node.",
+                  "from": "first",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub community:" }
+                },
+                {
+                  "name": "content_hash",
+                  "text": "A hash of the text inside `span`, with each CRLF read as LF.",
+                  "from": "second",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub content_hash:" }
+                },
+                {
+                  "name": "category",
+                  "text": "What the node's file is for.",
+                  "from": "second",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub category:" }
+                },
+                {
+                  "name": "complexity",
+                  "text": "How much there is to hold in mind to read the node.",
+                  "from": "second",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub complexity:" }
+                },
+                {
+                  "name": "summary",
+                  "text": "One line that says what the node is.",
+                  "from": "second",
+                  "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub summary:" }
+                }
+              ],
+              "samples": [
+                {
+                  "title": "A function",
+                  "name": "load_graph",
+                  "values": [
+                    ["crates_cairn_graph_src_load_mod_load_graph", "crates_cairn_graph_src_load_mod_load_graph"],
+                    ["load_graph()", "load_graph()"],
+                    ["Unknown", "Function"],
+                    ["crates/cairn-graph/src/load/mod.rs", "crates/cairn-graph/src/load/mod.rs"],
+                    ["line 38", "lines 38 to 52"],
+                    [null, "pub fn load_graph(out_dir: &Path) -> Result<Graph>"],
+                    [null, "Loads `<out_dir>/graph.json`, and `<out_dir>/manifest.json` when it exists. `out_dir` is…"],
+                    [59, 59],
+                    [null, "805d94f0aa58d098b5a44d3e1dae2446"],
+                    ["Code", "Code"],
+                    [null, "Moderate"],
+                    [null, "Loads <out_dir>/graph.json, and <out_dir>/manifest.json when it exists."]
+                  ]
+                },
+                {
+                  "title": "A struct",
+                  "name": "Snapshot",
+                  "values": [
+                    ["crates_cairn_server_src_state_snapshot", "crates_cairn_server_src_state_snapshot"],
+                    ["Snapshot", "Snapshot"],
+                    ["Unknown", "Struct"],
+                    ["crates/cairn-server/src/state.rs", "crates/cairn-server/src/state.rs"],
+                    ["line 47", "lines 47 to 59"],
+                    [null, "pub struct Snapshot"],
+                    [null, "Everything the M1 endpoints answer from: the graph, the enriched nodes, the hierarchy…"],
+                    [19, 19],
+                    [null, "b2f806a4e3ae97e9baef6f42db760575"],
+                    ["Code", "Code"],
+                    [null, "Moderate"],
+                    [null, "Everything the M1 endpoints answer from: the graph, the enriched nodes, the hierarchy…"]
+                  ]
+                },
+                {
+                  "title": "A file",
+                  "name": "load/mod.rs",
+                  "values": [
+                    ["crates_cairn_graph_src_load_mod", "crates_cairn_graph_src_load_mod"],
+                    ["load/mod.rs", "load/mod.rs"],
+                    ["Unknown", "File"],
+                    ["crates/cairn-graph/src/load/mod.rs", "crates/cairn-graph/src/load/mod.rs"],
+                    ["line 1", "lines 1 to 80"],
+                    [null, null],
+                    [null, "Loads graphify's `graph.json` and `manifest.json` into the core graph model. ```no_run…"],
+                    [52, 52],
+                    [null, "f870ddce039b92fa1d7c440ec5c79ec2"],
+                    ["Code", "Code"],
+                    [null, "Simple"],
+                    [null, "Loads graphify's graph.json and manifest.json into the core graph model."]
+                  ]
+                },
+                {
+                  "title": "A name from another library",
+                  "name": "pathbuf",
+                  "values": [
+                    ["pathbuf", "pathbuf"],
+                    ["pathbuf", "pathbuf"],
+                    ["External", "External"],
+                    [null, null],
+                    [null, null],
+                    [null, null],
+                    [null, null],
+                    [220, 220],
+                    [null, null],
+                    ["Code", "Code"],
+                    [null, null],
+                    [null, null]
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "ideas-2",
+          "title": "How sure is a link?",
+          "short": "Every link says whether it was read from the code or worked out.",
+          "body": [
+            "Some links are read straight from the syntax. Others are worked out, and a few cannot be settled at all. `Confidence` {1} says which, and the app shows it next to every answer.",
+            "The three are listed from weakest to strongest on purpose. The smallest of a set is then its weakest link {2}, which is what you want to know about a chain."
+          ],
+          "deep": [
+            "About half of the Rust calls in this codebase are inferred. A rule that trusted only extracted links would miss them, so questions accept inferred calls above a score, and show you the score."
+          ],
+          "comparison": "Solid step, loose step, no step. You want to know before you put your weight on it.",
+          "asks": [
+            {
+              "question": "Can a question rest on a guess?",
+              "answer": "Only on a good one. An inferred call needs a score of 0.8 or more to back a question, and an inferred link with no score never counts.",
+              "proof": [{ "f": "crates/cairn-paths/src/checkpoints/mod.rs", "m": "question. An `INFERRED` edge with no score never qualifies. Default 0.8." }]
+            }
+          ],
+          "idea": {
+            "language": "Rust",
+            "title": "The order you write is the order you get",
+            "text": "`#[derive(Ord)]` on an enum ranks the variants from first to last. Swap two lines and every comparison changes, so the comment above says that the order is meant."
+          },
+          "trap": {
+            "said": "Inferred means probably wrong.",
+            "right": "It means worked out and not read straight from the syntax. About half of the Rust calls here are inferred, and only those with a score of 0.8 or more may back a question.",
+            "at": { "f": "crates/cairn-paths/src/checkpoints/mod.rs", "m": "question. An `INFERRED` edge with no score never qualifies. Default 0.8." }
+          },
+          "parts": [
+            { "f": "crates/cairn-core/src/graph.rs", "s": "Confidence", "n": "weakest first" },
+            { "f": "crates/cairn-paths/src/checkpoints/grade.rs", "s": "weakest_confidence", "n": "uses the order" }
+          ],
+          "code": [
+            { "f": "crates/cairn-core/src/graph.rs", "s": "Confidence", "n": "the order is the meaning" },
+            { "f": "crates/cairn-paths/src/checkpoints/grade.rs", "s": "weakest_confidence", "n": "one call to `min`" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "A chain has one extracted link and one inferred link. What does `.min()` over the two give?",
+            "why": "`Inferred` is written before `Extracted`, so it is the smaller of the two. A chain is as sure as its weakest link.",
+            "proof": [{ "f": "crates/cairn-core/src/graph.rs", "m": "The variants are ordered from weakest to strongest", "n": "the comment on the enum" }],
+            "options": ["`Extracted`", "`Inferred`", "It does not compile"],
+            "answers": [1]
+          },
+          "drawing": {
+            "kind": "chain",
+            "data": {
+              "title": "A chain is as sure as its weakest link",
+              "text": "Both chains are real calls in Cairn. Click a link to change how sure it is.",
+              "chains": [
+                {
+                  "label": "An edit",
+                  "title": "From an edit to the version check",
+                  "nodes": [
+                    { "f": "crates/cairn-server/src/watch/mod.rs", "s": "refresh" },
+                    { "f": "crates/cairn-graph/src/load/mod.rs", "s": "load_graph" },
+                    { "f": "crates/cairn-graph/src/load/mod.rs", "s": "parse" },
+                    { "f": "crates/cairn-graph/src/load/graph.rs", "s": "check_schema_version" }
+                  ]
+                },
+                {
+                  "label": "A request",
+                  "title": "From a request to the cache",
+                  "nodes": [
+                    { "f": "crates/cairn-server/src/routes/narration.rs", "s": "generate_narration" },
+                    { "f": "crates/cairn-server/src/routes/narration.rs", "s": "lookup" },
+                    { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "Narrator::lookup" },
+                    { "f": "crates/cairn-narrate/src/narration/cache.rs", "s": "NarrationCache::latest_hash" }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "ideas-3",
+          "title": "A question carries its proof",
+          "short": "A question holds its answer and the links that prove it.",
+          "body": [
+            "A `Checkpoint` {1} holds the choices, the right answer and the links in the graph that justify it. Grading {2} compares two sets. No model is asked, so the verdict is the same every time.",
+            "That is also why the app can show its evidence. The file and line under a verdict are the links that came with the question."
+          ],
+          "deep": [
+            "Wrong choices are picked from things the graph has no such link for, close to the right answer when possible. A question is dropped when the graph cannot back it."
+          ],
+          "comparison": "The answer is written on the back of the marker.",
+          "idea": {
+            "language": "Rust",
+            "title": "Sets do the work",
+            "text": "`want.difference(&given)` is what you missed, and `given.difference(&want)` is what you got wrong. Both empty means correct. No loop, no counter."
+          },
+          "parts": [
+            { "f": "crates/cairn-core/src/learning.rs", "s": "Checkpoint", "n": "choices, answer, proof" },
+            { "f": "crates/cairn-paths/src/checkpoints/grade.rs", "s": "grade", "n": "compares two sets" }
+          ],
+          "code": [
+            { "f": "crates/cairn-paths/src/checkpoints/grade.rs", "s": "grade", "n": "the whole grader" },
+            { "f": "crates/cairn-core/src/learning.rs", "s": "Checkpoint", "n": "what a question holds" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "There are two right answers. You choose both, and one wrong one as well. Does it pass?",
+            "why": "Nothing may be missed and nothing may be extra.",
+            "proof": [
+              {
+                "f": "crates/cairn-paths/src/checkpoints/grade.rs",
+                "m": "correct: missed.is_empty() && wrong.is_empty(),",
+                "n": "the rule in one line"
+              }
+            ],
+            "options": ["No, the answer has to match exactly", "Yes, both right answers are there"],
+            "answers": [0]
+          },
+          "drawing": {
+            "kind": "sets",
+            "data": {
+              "of": { "f": "crates/cairn-graph/src/load/mod.rs", "s": "load_graph" },
+              "others": [
+                { "f": "crates/cairn-enrich/src/lib.rs", "s": "enrich" },
+                { "f": "crates/cairn-server/src/serve.rs", "s": "bind" },
+                { "f": "crates/cairn-narrate/src/narration/cite.rs", "s": "validate" }
+              ]
+            }
+          }
+        },
+        {
+          "id": "ideas-4",
+          "title": "One trait per kind of plug-in",
+          "short": "Languages and agents are added by filling in a small trait.",
+          "body": [
+            "Two things in Cairn are meant to grow: the languages it reads and the agents it can ask. Each has a trait that says what a newcomer must do. For a language it is three methods {1}, for an agent four {2}.",
+            "The rest of the code never asks which language it has. It asks the trait."
+          ],
+          "deep": ["`outline` must not panic on any input, broken files included. People save half-written code, and the watcher picks it up."],
+          "comparison": "Any boot fits, as long as it takes the crampon.",
+          "idea": {
+            "language": "Rust",
+            "title": "One list, many types",
+            "text": "`&[&dyn Language]` holds different types in one list. The call goes through a small table of pointers, which costs next to nothing beside parsing a file."
+          },
+          "parts": [
+            { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "Language", "n": "three methods" },
+            { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider", "n": "the same idea, for agents" }
+          ],
+          "code": [
+            { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "Language", "n": "for languages" },
+            { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider", "n": "for agents" }
+          ],
+          "question": {
+            "kind": "line",
+            "text": "Click the method of `Language` that does the real work of reading a file.",
+            "hint": "It is the only one that takes the source text.",
+            "why": "`name` and `extensions` only introduce the language. `outline` takes the text and returns every definition in it.",
+            "at": { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "Language" },
+            "line": "fn outline(&self, source: &str)"
+          },
+          "drawing": {
+            "kind": "plug",
+            "data": {
+              "traits": [
+                {
+                  "of": { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "Language" },
+                  "text": "a language Cairn can read",
+                  "methods": [
+                    {
+                      "name": "name",
+                      "text": "A short lowercase name, for example `rust`.",
+                      "at": { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "Language", "m": "fn name(" }
+                    },
+                    {
+                      "name": "extensions",
+                      "text": "File extensions, without the dot.",
+                      "at": { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "Language", "m": "fn extensions(" }
+                    },
+                    {
+                      "name": "outline",
+                      "text": "Every definition in `source` that a graph node can name.",
+                      "at": { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "Language", "m": "fn outline(" }
+                    }
+                  ],
+                  "impls": [
+                    {
+                      "title": "Rust",
+                      "at": { "f": "crates/cairn-enrich/src/lang/rust.rs", "m": "impl Language for Rust {" },
+                      "fills": [
+                        { "f": "crates/cairn-enrich/src/lang/rust.rs", "s": "Rust::name" },
+                        { "f": "crates/cairn-enrich/src/lang/rust.rs", "s": "Rust::extensions" },
+                        { "f": "crates/cairn-enrich/src/lang/rust.rs", "s": "Rust::outline" }
+                      ]
+                    },
+                    {
+                      "title": "Python",
+                      "at": { "f": "crates/cairn-enrich/src/lang/python.rs", "m": "impl Language for Python {" },
+                      "fills": [
+                        { "f": "crates/cairn-enrich/src/lang/python.rs", "s": "Python::name" },
+                        { "f": "crates/cairn-enrich/src/lang/python.rs", "s": "Python::extensions" },
+                        { "f": "crates/cairn-enrich/src/lang/python.rs", "s": "Python::outline" }
+                      ]
+                    },
+                    {
+                      "title": "TypeScript",
+                      "at": { "f": "crates/cairn-enrich/src/lang/typescript.rs", "m": "impl Language for TypeScript {" },
+                      "fills": [
+                        { "f": "crates/cairn-enrich/src/lang/typescript.rs", "s": "TypeScript::name" },
+                        { "f": "crates/cairn-enrich/src/lang/typescript.rs", "s": "TypeScript::extensions" },
+                        { "f": "crates/cairn-enrich/src/lang/typescript.rs", "s": "TypeScript::outline" }
+                      ]
+                    }
+                  ],
+                  "also": ["NotImplemented"],
+                  "next": { "title": "Go", "text": "your first change", "stop": "change-1" }
+                },
+                {
+                  "of": { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider" },
+                  "text": "an agent Cairn can ask",
+                  "methods": [
+                    {
+                      "name": "id",
+                      "text": "Stable id: `\"claude-code\"`, `\"codex\"`, `\"gemini\"` or `\"ollama\"`.",
+                      "at": { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider", "m": "fn id(" }
+                    },
+                    {
+                      "name": "name",
+                      "text": "Name to show a person, such as `\"Claude Code\"`.",
+                      "at": { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider", "m": "fn name(" }
+                    },
+                    {
+                      "name": "detect",
+                      "text": "Whether the CLI is installed, which version, and whether it is signed in.",
+                      "at": { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider", "m": "fn detect(" }
+                    },
+                    {
+                      "name": "complete",
+                      "text": "Runs one request. Calls to one provider run one at a time.",
+                      "at": { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider", "m": "fn complete(" }
+                    }
+                  ],
+                  "impls": [
+                    {
+                      "title": "Claude Code",
+                      "at": { "f": "crates/cairn-agent/src/providers/claude_code.rs", "m": "impl Provider for ClaudeCode {" },
+                      "fills": [
+                        { "f": "crates/cairn-agent/src/providers/claude_code.rs", "s": "ClaudeCode::id" },
+                        { "f": "crates/cairn-agent/src/providers/claude_code.rs", "s": "ClaudeCode::name" },
+                        { "f": "crates/cairn-agent/src/providers/claude_code.rs", "s": "ClaudeCode::detect" },
+                        { "f": "crates/cairn-agent/src/providers/claude_code.rs", "s": "ClaudeCode::complete" }
+                      ]
+                    },
+                    {
+                      "title": "Codex",
+                      "at": { "f": "crates/cairn-agent/src/providers/codex.rs", "m": "impl Provider for Codex {" },
+                      "fills": [
+                        { "f": "crates/cairn-agent/src/providers/codex.rs", "s": "Codex::id" },
+                        { "f": "crates/cairn-agent/src/providers/codex.rs", "s": "Codex::name" },
+                        { "f": "crates/cairn-agent/src/providers/codex.rs", "s": "Codex::detect" },
+                        { "f": "crates/cairn-agent/src/providers/codex.rs", "s": "Codex::complete" }
+                      ]
+                    },
+                    {
+                      "title": "Antigravity",
+                      "at": { "f": "crates/cairn-agent/src/providers/gemini.rs", "m": "impl Provider for Gemini {" },
+                      "fills": [
+                        { "f": "crates/cairn-agent/src/providers/gemini.rs", "s": "Gemini::id" },
+                        { "f": "crates/cairn-agent/src/providers/gemini.rs", "s": "Gemini::name" },
+                        { "f": "crates/cairn-agent/src/providers/gemini.rs", "s": "Gemini::detect" },
+                        { "f": "crates/cairn-agent/src/providers/gemini.rs", "s": "Gemini::complete" }
+                      ]
+                    },
+                    {
+                      "title": "Ollama",
+                      "at": { "f": "crates/cairn-agent/src/providers/ollama.rs", "m": "impl Provider for Ollama {" },
+                      "fills": [
+                        { "f": "crates/cairn-agent/src/providers/ollama.rs", "s": "Ollama::id" },
+                        { "f": "crates/cairn-agent/src/providers/ollama.rs", "s": "Ollama::name" },
+                        { "f": "crates/cairn-agent/src/providers/ollama.rs", "s": "Ollama::detect" },
+                        { "f": "crates/cairn-agent/src/providers/ollama.rs", "s": "Ollama::complete" }
+                      ]
+                    }
+                  ],
+                  "also": ["NotImplemented", "ScriptedProvider"],
+                  "next": { "title": "Another agent", "text": "the same four methods" }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "ideas-5",
+          "title": "Two askers, one call",
+          "short": "When two tabs ask for the same lesson, the agent runs once.",
+          "body": [
+            "Writing a lesson is slow, and two tabs can ask for the same one at the same moment. The narrator keeps a table of calls in flight {1}. The second asker joins the first and waits for the same answer.",
+            "The table is keyed by the same seven parts as the saved lesson, so “the same” means the same code, the same agent and the same reader level."
+          ],
+          "deep": ["This is the kind of code where a mistake shows once a month. So there is a model of it in TLA+ that tries every order of events {2}."],
+          "comparison": "One of you asks for directions. The others listen.",
+          "idea": {
+            "language": "Rust",
+            "title": "A cell that is filled once",
+            "text": "`OnceCell::get_or_init` runs the closure for the first caller only. Everyone else waits on the same cell and gets a clone of the answer."
+          },
+          "parts": [
+            { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "outcome", "n": "join, or start the call" },
+            { "f": "verification/tla/narration/README.md", "n": "every order of events, checked" }
+          ],
+          "code": [
+            { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "outcome", "n": "cache, then join, then wait" },
+            { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "join", "n": "find or make the cell" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "Three tabs ask for the same lesson at the same moment, and nothing is saved yet. How often does the agent run?",
+            "why": "All three share one cell. The first fills it, the others wait for it.",
+            "proof": [
+              {
+                "f": "crates/cairn-narrate/src/narration/mod.rs",
+                "m": "Concurrent calls with the same key",
+                "n": "from the doc comment of `narrate`"
+              }
+            ],
+            "options": ["Once, and the other two get an error", "Once", "Three times"],
+            "answers": [1]
+          },
+          "drawing": {
+            "kind": "play",
+            "data": {
+              "choice": "What the second tab asks for",
+              "count": "Agent calls",
+              "actors": [
+                { "id": "a", "title": "Tab one" },
+                { "id": "b", "title": "Tab two" },
+                { "id": "n", "title": "Narrator" },
+                { "id": "g", "title": "Agent" }
+              ],
+              "steps": [
+                {
+                  "id": "a",
+                  "from": "a",
+                  "to": "n",
+                  "message": "a lesson, please",
+                  "text": "The first tab asks. Nothing is saved, so the narrator looks for a call in flight.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "outcome" }
+                },
+                {
+                  "id": "b",
+                  "from": "n",
+                  "to": "n",
+                  "message": "make a cell",
+                  "text": "There is none. It puts an empty cell in the table, under the key of this lesson.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "join" }
+                },
+                {
+                  "id": "c",
+                  "from": "n",
+                  "to": "g",
+                  "message": "call one",
+                  "text": "The first caller fills the cell, so the agent is started.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "generate" }
+                },
+                {
+                  "id": "d",
+                  "from": "b",
+                  "to": "n",
+                  "message": "the same lesson, please",
+                  "text": "The second tab asks while the agent is still writing.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "outcome" }
+                },
+                {
+                  "id": "e",
+                  "from": "n",
+                  "to": "n",
+                  "message": "join the cell",
+                  "text": "The key is the same, so the same cell is found. No second call.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "join" }
+                },
+                {
+                  "id": "f",
+                  "from": "g",
+                  "to": "n",
+                  "returns": true,
+                  "message": "sentences",
+                  "text": "The answer is checked and saved, and the cell is full.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "generate" }
+                },
+                {
+                  "id": "g",
+                  "from": "n",
+                  "to": "a",
+                  "returns": true,
+                  "message": "the lesson",
+                  "text": "The first tab gets a copy.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "outcome" }
+                },
+                {
+                  "id": "h",
+                  "from": "n",
+                  "to": "b",
+                  "returns": true,
+                  "message": "the same lesson",
+                  "text": "The second tab gets a copy of the same answer.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "outcome" }
+                },
+                {
+                  "id": "D",
+                  "from": "b",
+                  "to": "n",
+                  "message": "the same, for an expert",
+                  "text": "The second tab asks for another reader level. That is part of the key, so this is a different lesson.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/cache.rs", "s": "CacheKey" }
+                },
+                {
+                  "id": "E",
+                  "from": "n",
+                  "to": "n",
+                  "message": "make another cell",
+                  "text": "No cell has this key, so a second one is made.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "join" }
+                },
+                {
+                  "id": "F",
+                  "from": "n",
+                  "to": "g",
+                  "message": "call two, waits its turn",
+                  "text": "A second call it is. Calls to one agent run one at a time, so it waits for the first.",
+                  "at": { "f": "crates/cairn-agent/src/provider.rs", "m": "Runs one request. Calls to one provider run one at a time." }
+                },
+                {
+                  "id": "G",
+                  "from": "g",
+                  "to": "n",
+                  "returns": true,
+                  "message": "sentences for the first",
+                  "text": "The first answer is in. Now the second call may start.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "generate" }
+                },
+                {
+                  "id": "H",
+                  "from": "g",
+                  "to": "n",
+                  "returns": true,
+                  "message": "sentences for the second",
+                  "text": "The second answer follows.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "generate" }
+                },
+                {
+                  "id": "I",
+                  "from": "n",
+                  "to": "b",
+                  "returns": true,
+                  "message": "the expert's lesson",
+                  "text": "Each tab has its own lesson, and each was paid for once.",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "outcome" }
+                }
+              ],
+              "ways": [
+                {
+                  "id": "same",
+                  "title": "The same lesson",
+                  "heading": "Two tabs want the same lesson",
+                  "steps": ["a", "b", "c", "d", "e", "f", "g", "h"],
+                  "counts": { "a": 0, "c": 1 }
+                },
+                {
+                  "id": "other",
+                  "title": "Another reader level",
+                  "heading": "Two tabs want different lessons",
+                  "steps": ["a", "b", "c", "D", "E", "F", "G", "g", "H", "I"],
+                  "counts": { "a": 0, "c": 1, "F": 2 }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "ideas-6",
+          "title": "A lesson has a life",
+          "short": "A saved lesson is fresh, stale or missing, and each has its own way forward.",
+          "body": [
+            "When a page needs a lesson, the cache gives one of three answers {1}. Fresh: it was written for the code as it is now. Stale: the code has changed since. Missing: nobody has written one yet.",
+            "Press the buttons under the drawing and watch where the lesson goes. If the agent fails, a stale lesson stays on the page, because an old lesson beats none {2}."
+          ],
+          "deep": [
+            "Finding a stale lesson takes a second look. Beside each lesson the store keeps a small row with the hash that was written last, so the old lesson can be found although its key no longer fits."
+          ],
+          "comparison": "A marker is freshly painted, weathered, or not there yet.",
+          "idea": {
+            "language": "Rust",
+            "title": "An enum that carries its data",
+            "text": "`Fresh` and `Stale` each hold the lesson, `Missing` holds nothing. You cannot read a lesson that is not there, because the compiler makes you look at the variant first."
+          },
+          "parts": [
+            { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "Lookup", "n": "three answers" },
+            {
+              "f": "crates/cairn-server/src/routes/narration.rs",
+              "m": "The agent could not write a new one: an old lesson beats none.",
+              "n": "when the agent fails"
+            }
+          ],
+          "code": [
+            { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "Narrator::lookup", "n": "how the answer is found" },
+            { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "Lookup", "n": "three answers" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "A lesson is fresh. You edit the function, then undo the edit. What is the lesson now?",
+            "why": "The key holds a hash of the code. After the undo the hash is the old one again, and the lesson saved under it is found.",
+            "proof": [{ "f": "crates/cairn-narrate/src/narration/mod.rs", "m": "if let Ok(Some(n)) = cache.get(&key) {", "n": "the exact key is tried first" }],
+            "options": ["Missing", "Fresh", "Stale"],
+            "answers": [1]
+          },
+          "drawing": {
+            "kind": "life",
+            "data": {
+              "title": "Where does the lesson stand?",
+              "text": "Nobody has asked yet. Press the button and follow the lesson.",
+              "start": "missing",
+              "states": [
+                { "id": "missing", "title": "Missing", "text": "The doc comment is shown", "column": 0, "row": 1 },
+                { "id": "writing", "title": "Being written", "text": "The agent runs", "column": 1, "row": 0 },
+                { "id": "fresh", "title": "Fresh", "text": "The lesson is shown", "column": 2, "row": 1 },
+                { "id": "stale", "title": "Stale", "text": "The old lesson is shown, and marked", "column": 1, "row": 2 }
+              ],
+              "moves": [
+                {
+                  "from": "missing",
+                  "to": "writing",
+                  "label": "Ask for it",
+                  "said": "You asked",
+                  "at": { "f": "crates/cairn-server/src/routes/narration.rs", "m": ".narrate(&input, level)" }
+                },
+                {
+                  "from": "writing",
+                  "to": "fresh",
+                  "label": "The answer cites real lines",
+                  "said": "Checked and saved",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "m": "let _ = tokio::task::spawn_blocking(move || cache.put(&k, &n)).await;" }
+                },
+                {
+                  "from": "writing",
+                  "to": "missing",
+                  "label": "The agent fails",
+                  "said": "The agent failed",
+                  "fails": true,
+                  "before": "fresh",
+                  "at": { "f": "crates/cairn-server/src/routes/narration.rs", "m": "The agent could not write a new one: an old lesson beats none." }
+                },
+                {
+                  "from": "writing",
+                  "to": "stale",
+                  "label": "The agent fails",
+                  "said": "The agent failed",
+                  "fails": true,
+                  "after": "fresh",
+                  "at": { "f": "crates/cairn-server/src/routes/narration.rs", "m": "The agent could not write a new one: an old lesson beats none." }
+                },
+                {
+                  "from": "fresh",
+                  "to": "stale",
+                  "label": "Edit the code",
+                  "said": "The code changed",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "m": "Ok(Some(n)) => Lookup::Stale(n)," }
+                },
+                {
+                  "from": "stale",
+                  "to": "fresh",
+                  "label": "Undo the edit",
+                  "said": "The old code is back",
+                  "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "m": "if let Ok(Some(n)) = cache.get(&key) {" }
+                },
+                {
+                  "from": "stale",
+                  "to": "writing",
+                  "label": "Write it again",
+                  "said": "You asked again",
+                  "at": { "f": "crates/cairn-server/src/routes/narration.rs", "m": ".narrate(&input, level)" }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "ideas-7",
+          "title": "Let the compiler review it",
+          "short": "One function is written so that forgetting it is a compile error.",
+          "body": [
+            "After an update, Cairn asks which nodes really changed. `same_content` {1} compares two versions of a node, and leaves out one field on purpose.",
+            "It could have compared fields with `a.id == b.id` and so on. Instead it takes the whole struct apart first. Add a field to `Node` and this function stops compiling until you say whether it counts."
+          ],
+          "deep": [
+            "The field left out is `community`. graphify renumbers the groups of a whole repository on every update, so the number says nothing about the node itself."
+          ],
+          "comparison": "A gate that will not open until you have read the sign.",
+          "idea": {
+            "language": "Rust",
+            "title": "Destructure to be reminded",
+            "text": "`let Node { id, label, … } = a;` with no `..` at the end must name every field. It is a cheap way to make the compiler ask a question that a reviewer might forget."
+          },
+          "parts": [{ "f": "crates/cairn-server/src/watch/mod.rs", "s": "same_content", "n": "takes the struct apart" }],
+          "code": [{ "f": "crates/cairn-server/src/watch/mod.rs", "s": "same_content", "n": "every field, by name" }],
+          "question": {
+            "kind": "choose",
+            "text": "You add a field `owner` to `Node` and build. What tells you to look at `same_content`?",
+            "why": "The pattern names every field, so a new one is a compile error right here.",
+            "proof": [
+              {
+                "f": "crates/cairn-server/src/watch/mod.rs",
+                "m": "Destructured, so a field added to `Node` fails to compile here",
+                "n": "the comment says so"
+              }
+            ],
+            "options": ["A failing test", "Nothing, you have to remember", "The compiler"],
+            "answers": [2]
+          },
+          "drawing": {
+            "kind": "guard",
+            "data": {
+              "of": { "f": "crates/cairn-core/src/graph.rs", "s": "Node" },
+              "by": { "f": "crates/cairn-server/src/watch/mod.rs", "s": "same_content" },
+              "fields": [
+                { "name": "id", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub id:" } },
+                { "name": "label", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub label:" } },
+                { "name": "kind", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub kind:" } },
+                { "name": "file", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub file:" } },
+                { "name": "span", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub span:" } },
+                { "name": "signature", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub signature:" } },
+                { "name": "doc", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub doc:" } },
+                { "name": "community", "skip": true, "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub community:" } },
+                { "name": "content_hash", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub content_hash:" } },
+                { "name": "category", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub category:" } },
+                { "name": "complexity", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub complexity:" } },
+                { "name": "summary", "at": { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "m": "pub summary:" } }
+              ],
+              "added": "owner",
+              "title": "Add a field to Node and see who notices",
+              "says": {
+                "whole": "The function takes the struct apart and names all of them.",
+                "broken": "It does not compile until you decide.",
+                "quiet": "It compiles, and nobody has looked at this function.",
+                "counts": "Compiles. A new owner counts as a change.",
+                "ignored": "Compiles. You said that the owner does not matter here."
+              },
+              "forms": { "whole": "let Node { … } = a;", "each": "a.id == b.id && a.label == b.label && …" },
+              "hush": "No error and no warning. When only the owner of a node changes, open tabs are not told about it.",
+              "ask": "Does a new owner count as a change?",
+              "yes": "It counts",
+              "no": "It does not count",
+              "error": [
+                "error[E0027]: pattern does not mention field `owner`",
+                "  let Node { id, label, … } = a;",
+                "      ^^^^^^^^^^^^^^^^^^^^^ missing field `owner`"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

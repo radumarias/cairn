@@ -65,6 +65,11 @@ jobs:
       # #[ignore = "needs graphify"]. This job runs the whole suite including
       # ignored tests; the rust job above skips them.
       - run: cargo test --workspace --no-fail-fast -- --include-ignored
+      # The lessons about Cairn in .cairn/trail point at functions and lines. When
+      # a change moves or removes one, this says which lesson has to follow.
+      - name: Every place in Cairn's own chapters exists
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo run -p cairn-cli --bin cairn -- trail check
 
   e2e:
     # The gates: the real cairn binary with the embedded UI, the real

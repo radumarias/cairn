@@ -1,0 +1,108 @@
+{
+  "chapters": [
+    {
+      "id": "request",
+      "title": "Follow a request",
+      "goal": "Trace one click through every layer and back.",
+      "can": [
+        "Follow a request from the browser to the agent and back",
+        "Say where a lesson is looked up, checked and saved",
+        "Predict what happens when there is no agent"
+      ],
+      "stage": "flow",
+      "flow": "explain",
+      "explain": {
+        "ask": "Explain to a teammate why the second person to open a lesson gets it at once.",
+        "model": "The first request finds no lesson for that exact code, so the agent writes one. It is checked and saved under a key that includes a hash of the code. The second request finds that key and returns the lesson without calling the agent.",
+        "points": ["The lookup comes before the agent", "The lesson is saved after it is checked", "The key includes a hash of the code"]
+      },
+      "sheet": {
+        "question": "What happens between a click and an explanation?",
+        "answer": "The request passes the front door, and the route looks for a lesson written for exactly this code. Only when there is none does your agent run. Its answer is checked line by line, saved, and shown.",
+        "left_out": [
+          "Small steps are left out, such as reading which agent you chose in Settings.",
+          "It shows the order of events, not how long each takes. The agent takes most of the time."
+        ]
+      },
+      "stops": [
+        {
+          "id": "request-1",
+          "step": "a",
+          "trap": {
+            "said": "Opening a page spends my agent's plan.",
+            "right": "Looking never starts an agent. A lesson in a path is written when you open it and none is saved. On a single symbol nothing happens until you press Explain.",
+            "at": { "f": "ui/src/features/node/Route.svelte", "m": "Selecting a node never starts the agent: the reader asks with Explain." }
+          }
+        },
+        {
+          "id": "request-2",
+          "step": "b",
+          "question": {
+            "kind": "choose",
+            "text": "What do you think is checked first?",
+            "why": "`host_ok` is the first line of `route`. A request for the wrong host is refused before its path is even read.",
+            "proof": [{ "f": "crates/cairn-server/src/app.rs", "m": "if !host_ok(&req, front.port)", "n": "the first line" }],
+            "options": ["The token", "The host", "Whether the symbol exists"],
+            "answers": [1]
+          }
+        },
+        { "id": "request-3", "step": "c" },
+        { "id": "request-4", "step": "d" },
+        {
+          "id": "request-5",
+          "step": "e",
+          "question": {
+            "kind": "choose",
+            "text": "A lesson was written yesterday and the code has not changed since. What happens next?",
+            "why": "Same code, same hash, so the key fits and the agent is not called. Switch to “Already explained” above the drawing to see that path.",
+            "proof": [
+              {
+                "f": "crates/cairn-server/src/routes/narration.rs",
+                "m": "A narration of the code as it is needs no agent, not even to find one.",
+                "n": "the early return"
+              }
+            ],
+            "options": ["It is shown as stale", "The saved lesson comes back at once", "The agent writes it again"],
+            "answers": [1]
+          }
+        },
+        {
+          "id": "request-6",
+          "step": "f",
+          "trap": {
+            "said": "Once a lesson is saved, I always get that one.",
+            "right": "Only while all seven parts of the key are the same: the place, the code, the prompt version, the agent, the model, the reader level and the language.",
+            "at": { "f": "crates/cairn-narrate/src/narration/cache.rs", "m": "must match for a hit." }
+          }
+        },
+        { "id": "request-7", "step": "g" },
+        {
+          "id": "request-8",
+          "step": "h",
+          "question": {
+            "kind": "choose",
+            "text": "Whose login does the agent use?",
+            "why": "Cairn starts the command you installed and signed in to. A provider never reads, asks for or stores a credential.",
+            "proof": [{ "f": "crates/cairn-agent/src/provider.rs", "m": "A provider never reads, asks for or stores", "n": "the promise on the trait" }],
+            "options": ["Yours, the one already set up in the agent", "None, it runs offline", "Cairn's"],
+            "answers": [0]
+          }
+        },
+        { "id": "request-9", "step": "i" },
+        { "id": "request-10", "step": "j" },
+        { "id": "request-11", "step": "k" },
+        {
+          "id": "request-12",
+          "step": "l",
+          "question": {
+            "kind": "order",
+            "text": "Put the four key moments in order.",
+            "why": "Look before you ask, check before you save. A bad sentence never reaches the database.",
+            "proof": [{ "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "generate", "n": "ask, validate, put" }],
+            "options": ["Look for a saved lesson", "Start the agent", "Check the citations", "Save the lesson"]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -107,13 +107,31 @@ with the name of its repository.
 
 A stop's stage draws one of the shared drawings: the big picture, a flow, a stack
 of parts, the surroundings of a symbol, the map or the code. A stop can name a
-drawing of its own instead, `{"kind": ..., "data": ...}`: the fields of a type
-before and after, a chain of calls, a trait and what fills it in, bars of time,
-tables of a database, one function in several forms. The kinds are an open set.
-The server resolves every place inside `data` and passes the rest through; a
+drawing of its own instead, `{"kind": ..., "data": ...}`. The kinds are an open
+set. The server resolves every place inside `data` and passes the rest through; a
 client that does not know a kind shows the code instead. What a drawing can take
 from the graph (which calls, how sure, who uses what) it takes from the graph,
-not from the file.
+not from the file. Times, sizes and sample values are records of a real run, and
+the file says so.
+
+A chapter can have a drawing too. Its stops then hold only what differs, and the
+stage lays one over the other: the eight forms of one function are one drawing,
+and each stop of that chapter shows another side of it.
+
+| Kind | Draws | Holds |
+| --- | --- | --- |
+| `ring` | who uses whom, two at a time: what the picture says against what the code does | `order` (ids of the picture's boxes), `first` (the two to begin with) |
+| `chain` | calls, one after the other, with how sure the whole chain is | `nodes` (places), or `chains` of `label`, `title`, `nodes`; `title`, `text` |
+| `sets` | which of these does a function call? | `of` (a place), `others` (places it does not call) |
+| `plug` | a trait, and what fills each of its methods in | `traits`: `of`, `text`, `methods` (`name`, `text`, `at`), `impls` (`title`, `at`, `fills` with one place or `null` for each method), `also`, `next` |
+| `fields` | the fields of a type before and after | `of`, `first` and `second` (`when`, `from`, `says`), `fields` (`name`, `text`, `from`, `at`), `samples` (`title`, `name`, `values`) |
+| `guard` | what happens to a function when a type gets a new field | `of`, `by`, `fields` (`name`, `skip`, `at`), `added`, `forms`, `says`, `error`, ... |
+| `life` | the states of one thing, and what moves it | `start`, `states` (`id`, `title`, `text`, `column`, `row`), `moves` (`from`, `to`, `label`, `said`, `at`, and `fails` with the state it came `before` or `after`) |
+| `play` | one flow played in two ways, with a count | `choice`, `count`, `actors`, `steps`, `ways` (as in a flow, and `heading`, `counts`) |
+| `bars` | bars of time | for the chapter `unit`, `who`, `bars` (`id`, `title`, `text`, `who`, `at`), `starts` (`title`, `text`, `runs`, `times` as middle, lowest, highest); for a stop `show`: `where`, `whatif` or `twice` |
+| `disk` | files, whose they are, and what is lost without them | `root`, `safe`, `files` (`name`, `who`, `git`: `yes`, `no` or `maybe`, `text`, `lose`, `optional`, `holds`, `at`) |
+| `tables` | the tables of a database, and which one an action writes to | `tables` (`name`, `text`, `at`, `columns`, `rows`), `acts` (`title`, `text`, `table`), `note` |
+| `forms` | one function on its way through the program | for the chapter `of`, `names`, `who` and one key for each form; for a stop `show`, the form |
 
 ## The atlas
 
