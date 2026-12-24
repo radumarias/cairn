@@ -126,7 +126,6 @@
   }
 
   function up() {
-    if (view.wide) return;
     // A view about the whole repository shows no breadcrumb below it: there is no level to go up.
     if (view.wholeRepo) return;
     if (ws.trail.length > 1) return jump(ws.trail.length - 2);
@@ -155,6 +154,8 @@
         helpOpen = !helpOpen;
         break;
       case "up":
+        // A view that fills the page takes back its own last step.
+        if (view.wide) return;
         e.preventDefault();
         up();
         break;

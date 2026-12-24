@@ -1,11 +1,9 @@
 /**
- * Where the reader is within the page: what the stage shows, the question being
- * answered, what is selected on the map. It lasts as long as the page, and stays
- * when a new graph makes the views load again.
+ * Where the reader is within the lessons: what the stage shows, and the question
+ * being answered. It lasts as long as the page, and stays when a new graph makes
+ * the views load again. The same for the map is in `explore.svelte.ts`.
  */
 import type { Place } from "./codebase";
-import type { FacetId, FacetValue } from "./links";
-import { SvelteSet } from "svelte/reactivity";
 
 export type StageView = "diagram" | "map" | "code";
 
@@ -74,17 +72,3 @@ class Session {
 }
 
 export const session = new Session();
-
-/** What is selected in Explore. */
-export type Selection = { type: "file" | "symbol" | "layer"; i: number };
-export type Colour = "category" | "level" | "age" | "read";
-
-class Explore {
-  selected = $state<Selection | null>(null);
-  symbols = $state(false);
-  colour = $state<Colour>("category");
-  readonly hidden: Partial<Record<FacetId, SvelteSet<FacetValue>>> = $state({});
-  code = $state.raw<Place | null>(null);
-}
-
-export const explore = new Explore();

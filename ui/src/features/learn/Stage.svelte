@@ -5,10 +5,11 @@
   import Flow from "../../lib/atlas/diagrams/Flow.svelte";
   import Near from "../../lib/atlas/diagrams/Near.svelte";
   import Picture from "../../lib/atlas/diagrams/Picture.svelte";
+  import { explore } from "../../lib/atlas/explore.svelte";
   import { allOf, reach } from "../../lib/atlas/links";
   import { progress } from "../../lib/atlas/progress.svelte";
   import type { Scene } from "../../lib/atlas/scene";
-  import { explore, session, type StageView } from "../../lib/atlas/session.svelte";
+  import { session, type StageView } from "../../lib/atlas/session.svelte";
   import CodeView from "../../lib/atlas/ui/CodeView.svelte";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
   import MapView from "../../lib/atlas/ui/MapView.svelte";
@@ -91,7 +92,10 @@
     else onshow(stop.parts.find((p) => p.file === file.path) ?? { file: file.path, span: null });
   }
   function toExplore(file: number | undefined) {
-    explore.selected = file === undefined ? null : { type: "file", i: file };
+    const f = file === undefined ? undefined : cb.files[file];
+    explore.clear();
+    // The whole map, with this file selected.
+    if (f) explore.file(f, false);
     session.back = stop.id;
     go(atlasHref);
   }

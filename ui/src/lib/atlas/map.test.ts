@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { aimAt, between, hitAt, wholeMap, zoomed } from "./camera";
 import { layoutKey, layoutOf, type Rect } from "./layout";
 import { allOf, apply } from "./links";
+import { blocksOf } from "./scene";
 import { sample } from "./testing";
 
 const cb = sample();
@@ -30,6 +31,25 @@ it("a layout is kept for as long as the window has about the same shape", () => 
   expect(layoutOf(cb, false, stage)).toBe(layoutOf(cb, false, { w: 910, h: 605 }));
   expect(layoutKey(false, stage)).not.toBe(layoutKey(false, { w: 390, h: 400 }));
   expect(layoutKey(false, stage)).not.toBe(layoutKey(true, stage));
+});
+
+describe("symbols from far away", () => {
+  const cell = (n: number): Rect => ({ x: 10 + (n % 4) * 20, y: 100 + Math.floor(n / 4) * 19, w: 18, h: 17 });
+
+  it("become one block and its last row", () => {
+    expect(blocksOf(Array.from({ length: 10 }, (_, n) => cell(n)))).toEqual([
+      { x: 10, y: 100, w: 78, h: 38 },
+      { x: 10, y: 138, w: 38, h: 19 },
+    ]);
+  });
+
+  it("leave a gap where one is hidden", () => {
+    expect(blocksOf([cell(0), cell(1), cell(3)])).toEqual([
+      { x: 10, y: 100, w: 38, h: 19 },
+      { x: 70, y: 100, w: 18, h: 19 },
+    ]);
+    expect(blocksOf([])).toEqual([]);
+  });
 });
 
 describe("the camera", () => {
