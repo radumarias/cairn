@@ -85,21 +85,21 @@
         {
           "id": "find-5",
           "title": "One more filter",
-          "short": "The Filter panel should offer one more group.",
-          "body": ["**The Filter panel should offer one more group.** This one is not Rust.", "Which file draws the panel?"],
+          "short": "The Filter panel of Explore should offer one more group.",
+          "body": ["**The Filter panel of Explore should offer one more group.** This one is not Rust.", "Which file draws the panel?"],
           "question": {
             "kind": "file",
-            "text": "Click the file that draws the Filter panel.",
-            "hint": "Each view of the web app has a folder under `features`.",
-            "why": "Features sit in folders of their own. `FilterMenu.svelte` lists the groups you see in the panel.",
+            "text": "Click the file that draws the Filter panel of Explore.",
+            "hint": "Each view of the web app has a folder under `features`. The one of Explore is called `atlas`.",
+            "why": "Features sit in folders of their own. `Filters.svelte` lists the groups you see in the panel.",
             "proof": [
               {
-                "f": "ui/src/features/filters/panel/FilterMenu.svelte",
-                "m": "What there is to choose from: the whole graph",
-                "n": "the choices come from the graph"
+                "f": "ui/src/features/atlas/Filters.svelte",
+                "m": "{#each facets as g (g.id)}",
+                "n": "the groups come from the codebase"
               }
             ],
-            "files": ["ui/src/features/filters/panel/FilterMenu.svelte"]
+            "files": ["ui/src/features/atlas/Filters.svelte"]
           }
         }
       ]

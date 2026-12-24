@@ -1,6 +1,6 @@
 # End-to-end tests
 
-The milestone 1, UX, milestone 2, milestone 3, teams and system gates: the real `cairn` binary with the embedded UI, graphify, a
+The milestone 1, UX, milestone 2, milestone 3, teams, system and Learn gates: the real `cairn` binary with the embedded UI, graphify, a
 browser and no agent (the M3 gate adds `fake-agent` in place of Claude Code). `global-setup.ts` copies `fixtures/repos/rust-notes` to a
 temporary directory, starts `cairn serve <copy> --no-open --port 0`, and passes
 the printed URL to the tests. `m1.spec.ts` walks Start here, search, the node
@@ -167,3 +167,21 @@ The server's output is in `test-results/server.log`.
 
 `graph-summary.mjs <graph.json>` prints counts by relation, confidence and file
 type; CI adds it, with `cairn build`'s counts, to the job summary.
+
+## Learn gate
+
+`learn-gate.spec.ts` proves "the app shows what the prototype shows, from the real
+graph and with no agent" (#284, `docs/design/learn.md`) on two scratch copies.
+
+- `git archive HEAD` of this checkout, whose chapters are in `.cairn/trail/`: no
+  place they name is gone from the code; one chapter from start to end with every
+  question answered; a question in the drawing, missed, waiting on the start page and
+  put right; steps put in order; the filters against `GET /api/atlas`; a path between
+  two files, walked; a flow and the other way it can go; the search; and the views at
+  a phone's width. Skipped with the stand-in graphify.
+- rust-notes, which has no trail file: every chapter that Cairn makes from the graph,
+  from start to end, with questions answered on the map; its flow; and a file saved
+  while the app is open.
+
+What is right is read from `GET /api/trail`, so a changed lesson needs no changed
+test. No request may leave `127.0.0.1`, and no page may throw.

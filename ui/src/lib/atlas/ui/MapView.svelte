@@ -229,14 +229,6 @@
     else if (e.key === "0") whole();
   }
 
-  /** Where a file is on the page. Browser tests press there. */
-  export function spotOf(path: string): { x: number; y: number } | null {
-    const r = layout?.file[cb.file(path)?.i ?? -1];
-    if (!r || !camera || !wrap) return null;
-    const o = wrap.getBoundingClientRect();
-    return { x: o.x + (r.x + r.w / 2 - camera.x) * camera.s, y: o.y + (r.y + 15 - camera.y) * camera.s };
-  }
-
   const tipSymbol = $derived(tip?.hit.type === "symbol" ? cb.symbols[tip.hit.i] : undefined);
   const tipFile = $derived(tip ? cb.files[tipSymbol?.file ?? tip.hit.i] : undefined);
 </script>
