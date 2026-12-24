@@ -154,9 +154,10 @@ Ids from graphify are kept verbatim so a coding agent using graphify's own tools
 and Cairn talk about the same nodes.
 
 Each type has one path: the model is at the crate root (`cairn_core::Node`) and
-the bodies of the M1 and workspace operations are in `cairn_core::api`. The crate
-depends on `serde` and `thiserror` and on nothing else, and it holds data only:
-no I/O, no graph algorithms, no petgraph. The indexed graph that queries run on
+the bodies of the M1 and workspace operations are in `cairn_core::api`, those of
+the Learn view in `cairn_core::atlas` and `cairn_core::trail`. The crate depends
+on `serde`, `serde_json` and `thiserror` and on nothing else, and it holds data
+only: no I/O, no graph algorithms, no petgraph. The indexed graph that queries run on
 belongs to `cairn-graph`.
 
 ### Decisions
@@ -249,7 +250,7 @@ contract:
 | `ProgressExport` is a `cairn-core` type at the crate root, with `PROGRESS_EXPORT_SCHEMA_VERSION`. The other bodies of the team operations (`ProgressExportOptions`, `ProgressImportResult`, `TeamView`, `TeamMember`, `UnreadableFile`) are schemas in the spec and types in the server, like `ProgressReport`. | The server writes an export and reads it back, in two routes. The split of the M2 progress bodies is kept until those are promoted. |
 | Reading a `ProgressExport` refuses a `schema_version` other than the one this build writes, in the type itself. | Import and the team view both read exports; neither can forget the check, and the error names the version before any other complaint about the file. |
 | An export that lacks a property is refused, also when a record in it lacks one: `Progress.content_hash` must be written, as `null` when there is none. A property this build does not know is passed over, and the spec says so beside the schema, which describes what is written. | A file cut short is not an export, and a record read without its hash would count as one that never goes stale. A team runs builds of different ages, and a field added later must not lock an older build out of the rest. |
-| `exported_on` is text of the form `YYYY-MM-DD` and no type checks it. A reader shows it as text. | `cairn-core` depends on `serde` and `thiserror` alone, and the value is shown, not computed with. A file from someone else can hold anything there. |
+| `exported_on` is text of the form `YYYY-MM-DD` and no type checks it. A reader shows it as text. | `cairn-core` has no dependency that knows dates, and the value is shown, not computed with. A file from someone else can hold anything there. |
 | `Progress.learner` is `local` in the store and in the records of an export. In a `TeamMember`'s report it is the name typed into that file. | One record type serves the store, the file and the team view, and a report says whose it is. |
 | `getTeam` lists members and unreadable files in the order of their file names, and reads the first 200 by name. The four counts of `importProgress` add up to the number of records in the file. | A view read on each request must not reorder its rows, and a count a client can check against the file shows that nothing was dropped unseen. |
 | The team operations, the kind `plan`, `Step.note`, `Path.problems` and every schema added for them carry `x-unstable: true`. The M2 path and progress operations were not promoted here. | They extend `Path`, `Step`, `Progress` and `ProgressReport`, which still carry the marker although T24 is closed, and the contract test refuses a settled operation that uses a sketched schema. Promoting the M2 operations, and deciding whether their bodies move into `cairn-core`, is one step with promoting these; it waits for the owner to say who takes it. |
@@ -313,6 +314,23 @@ contract:
 | The system level, `repos`, `RepoEntry` and the `repo` parameter are settled, not `x-unstable`, although nothing serves a system before MR7. Until then the server serves one repository and writes `repos` as `[]`. | They extend settled M1 and workspace shapes, and MR10 and MR11 build against the Rust types and the mocks. |
 | A system has mock variants, not a changed main mock: `getRepo.system.json` and `getHierarchy.system.json` describe `fixtures/repos/system-notes` staged as `cli` and `core`, linked as MR6 will link them (three imports, two calls and one package dependency, all `INFERRED`). Ids, files, spans, signatures and doc comments are those of the fixture; the areas, the summaries, the hashes and the README of `core` are written for the mock (the fixture crates have no README). The main `getRepo.json` gains only `"repos": []`. The system mocks show no `same_type_as` link. | The UI tests of M1 to M3 read the main mocks as they are. A mock shows each state a client must draw, here a repository with a README and one without; it is not the expected output of a server test. graphify writes no `same_type_as` for these two crates, and a mock that invented one would misstate what graphify does for Rust; a UI test that needs one adds it. |
 
+### Decisions for the Learn view
+
+Taken in LN0 on 2026-12-24 ([#275](https://github.com/radumarias/cairn/issues/275))
+for the tasks LN1 to LN10. The design is in
+[docs/design/learn.md](../design/learn.md).
+
+| Decision | Reason |
+| --- | --- |
+| `Atlas` names files, layers, groups and symbols by their position in its lists, and `AtlasLinks` is columns of numbers. Everywhere else ids stay ids. | It is the whole graph in one answer. As objects with ids Cairn's own links are about ten times larger. |
+| An end of a link in the atlas is a symbol's position, or `-1 - n` for file `n`. | One column of numbers holds both, and the sign tells them apart. |
+| `Atlas.files` lists the files git tracks beside those of the graph, marked with `in_graph`. A file whose name says that it holds a secret is not listed. | Documents and settings are part of a codebase and graphify leaves many of them out. |
+| An `Anchor` is the only way a lesson points at code, and the server checks each one: the file is served, the lines exist, the node is in the graph. | A trail file is written by hand or by an agent and goes stale. A place that is gone is left out and listed in `Trail.problems`, so a wrong line is never shown. |
+| `StopQuestion` carries its answer. A `Checkpoint` is still graded by the server. | Nothing is recorded for a team from the Learn view, and a page that grades at once can explain at once. |
+| `Drawing.kind` is an open string and `Drawing.data` is any JSON (`serde_json::Value`), the one open value in the contract. | A drawing is between the trail file and the page. A new kind needs no contract change, and a page that does not know one shows the code. The server still resolves every anchor inside. |
+| Text in a trail is plain text with three marks: `` `code` ``, `**strong**` and `{1}` to `{9}` for the stop's places. It is never HTML or Markdown. | It comes from files of the repository, which can be someone else's. |
+| `TrailProgress` is one document, replaced as a whole, and separate from `Progress`. | One reader on one machine writes it. `Progress` is about steps of the generated paths and is exported to a team. |
+
 ### HTTP contract (`api/openapi.yaml`)
 
 The spec is OpenAPI 3.1, so its schemas are JSON Schema and the test validates
@@ -348,7 +366,9 @@ with them directly. Its opening description is the reference; in short:
 
 The M1 operations are `getRepo`, `getHierarchy`, `getNode`, `getSource`,
 `searchNodes`, `getNeighbours`, `getTrace` and `streamEvents`. The workspace
-operations are `getDomains`, `getDiff` and `exportGraph`.
+operations are `getDomains`, `getDiff` and `exportGraph`. The operations of the
+Learn view are `getAtlas`, `getIdeas`, `getTrail`, `getTrailProgress` and
+`saveTrailProgress`.
 
 ### Changing the contract
 

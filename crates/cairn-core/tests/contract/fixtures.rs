@@ -7,6 +7,10 @@ use cairn_core::api::{
     DiffOverlay, DiffStatus, DomainStatus, DomainView, EXPORT_SCHEMA_VERSION, Event, GraphExport,
     GraphFilter, HierarchyView, NodeDetail, RepoEntry, RepoSummary, SourceSlice, Subgraph, Trace,
 };
+use cairn_core::atlas::{Atlas, LanguageIdeas};
+use cairn_core::trail::{
+    Anchor, Chapter, Drawing, QuestionKind, StageKind, StopQuestion, Trail, TrailProgress,
+};
 use cairn_core::{
     Area, AreaId, CategoryCount, Confidence, DomainId, Edge, ErrorBody, HierarchyId, HierarchyItem,
     HierarchyLevel, LOCAL_LEARNER, Link, Narration, Node, NodeCategory, NodeId, NodeKind,
@@ -1454,4 +1458,259 @@ fn team_fixtures_keep_the_promises_of_the_spec() {
 fn the_local_learner_is_the_one_in_the_fixtures() {
     let stored: Progress = read(&fixture("markProgress.json").json());
     assert_eq!(stored.learner, LOCAL_LEARNER);
+}
+
+fn atlas_fixture() -> Atlas {
+    read(&fixture("getAtlas.json").json())
+}
+
+/// Every number in an atlas points at something, and an end of a link is a
+/// symbol or a file.
+#[test]
+fn the_atlas_fixture_is_whole() {
+    let atlas = atlas_fixture();
+    let symbols: usize = atlas.files.iter().map(|file| file.symbols.len()).sum();
+    let at = |index: u32| usize::try_from(index).expect("an index fits");
+
+    let layers: BTreeSet<&str> = atlas.layers.iter().map(|layer| layer.id.as_str()).collect();
+    assert_eq!(layers.len(), atlas.layers.len(), "two layers share an id");
+    for group in &atlas.groups {
+        assert!(at(group.layer) < atlas.layers.len(), "{}", group.title);
+    }
+    assert!(
+        atlas.files.is_sorted_by(|a, b| a.path < b.path),
+        "files are sorted by path"
+    );
+    for file in &atlas.files {
+        let group = &atlas.groups[at(file.group)];
+        assert_eq!(group.layer, file.layer, "{}: its group's layer", file.path);
+        assert!(file.path.starts_with(&group.path), "{}", file.path);
+        assert!(file.in_graph || (file.node.is_none() && file.symbols.is_empty()));
+        assert!(
+            file.symbols.is_sorted_by_key(|symbol| symbol.span.start),
+            "{}: symbols are in the order of their lines",
+            file.path
+        );
+        for symbol in &file.symbols {
+            assert!(symbol.span.end <= file.lines, "{}", symbol.id);
+            assert!(!matches!(symbol.kind, NodeKind::File | NodeKind::External));
+        }
+    }
+
+    let links = &atlas.links;
+    let count = links.source.len();
+    for (name, column) in [
+        ("target", links.target.len()),
+        ("relation", links.relation.len()),
+        ("confidence", links.confidence.len()),
+        ("score", links.score.len()),
+        ("line", links.line.len()),
+    ] {
+        assert_eq!(column, count, "`links.{name}` has an entry for each link");
+    }
+    for end in links.source.iter().chain(&links.target) {
+        let (index, len) = match usize::try_from(*end) {
+            Ok(symbol) => (symbol, symbols),
+            Err(_) => (at((-1 - end).unsigned_abs()), atlas.files.len()),
+        };
+        assert!(index < len, "a link names end {end}, which is not listed");
+    }
+    assert!(links.score.iter().all(|score| *score <= 100));
+    assert!(
+        links
+            .relation
+            .iter()
+            .all(|i| at(*i) < links.relations.len())
+    );
+    assert!(
+        links
+            .confidence
+            .iter()
+            .all(|i| at(*i) < links.confidences.len())
+    );
+    assert!(!atlas.entry_points.is_empty());
+    assert!(atlas.entry_points.iter().all(|i| at(*i) < symbols));
+
+    let ideas: LanguageIdeas = read(&fixture("getIdeas.json").json());
+    let file = atlas
+        .files
+        .iter()
+        .find(|file| file.path == ideas.file)
+        .expect("the ideas are of a file of the atlas");
+    assert!(ideas.marks.is_sorted_by(|a, b| a.line < b.line));
+    assert!(ideas.marks.iter().all(|mark| mark.line <= file.lines));
+}
+
+/// A place in the code is in the atlas: the file, the lines and the symbol.
+fn assert_anchor(atlas: &Atlas, anchor: &Anchor, what: &str) {
+    let file = atlas
+        .files
+        .iter()
+        .find(|file| file.path == anchor.file)
+        .unwrap_or_else(|| panic!("{what}: `{}` is not a file of the atlas", anchor.file));
+    if let Some(span) = anchor.span {
+        assert!(
+            1 <= span.start && span.start <= span.end && span.end <= file.lines,
+            "{what}: lines {} to {} of `{}`",
+            span.start,
+            span.end,
+            file.path
+        );
+    }
+    if let Some(id) = &anchor.node {
+        assert!(
+            file.symbols.iter().any(|symbol| symbol.id == *id),
+            "{what}: `{id}` is not a symbol of `{}`",
+            file.path
+        );
+    }
+}
+
+/// A question can be answered: what its kind needs is there, and what it does
+/// not need is empty.
+fn assert_question(atlas: &Atlas, trail: &Trail, question: &StopQuestion, what: &str) {
+    for anchor in question.proof.iter().chain(&question.at) {
+        assert_anchor(atlas, anchor, what);
+    }
+    assert!(!question.proof.is_empty(), "{what}: an answer has a proof");
+    let uses = |kinds: &[QuestionKind]| kinds.contains(&question.kind);
+    use QuestionKind::{Choose, File, Line, Order, Part};
+    for (name, filled, wanted) in [
+        (
+            "options",
+            !question.options.is_empty(),
+            uses(&[Choose, Order]),
+        ),
+        ("answers", !question.answers.is_empty(), uses(&[Choose])),
+        ("at", question.at.is_some(), uses(&[Line])),
+        ("lines", !question.lines.is_empty(), uses(&[Line])),
+        ("files", !question.files.is_empty(), uses(&[File])),
+        ("parts", !question.parts.is_empty(), uses(&[Part])),
+    ] {
+        assert_eq!(filled, wanted, "{what}: `{name}` of a {:?}", question.kind);
+    }
+    assert!(question.answers.len() < question.options.len().max(1));
+    let parts = trail.stack.iter().flat_map(|stack| &stack.parts);
+    let parts: BTreeSet<&str> = parts.map(|part| part.id.as_str()).collect();
+    assert!(question.parts.iter().all(|id| parts.contains(id.as_str())));
+}
+
+fn assert_chapter(atlas: &Atlas, trail: &Trail, chapter: &Chapter) {
+    let what = &chapter.id;
+    assert!(!chapter.stops.is_empty(), "{what}: a chapter has a stop");
+    let flow = chapter.flow.as_ref().map(|id| {
+        trail
+            .flows
+            .iter()
+            .find(|flow| flow.id == *id)
+            .unwrap_or_else(|| panic!("{what}: no flow `{id}`"))
+    });
+    assert_eq!(flow.is_some(), chapter.stage == StageKind::Flow, "{what}");
+    assert!(chapter.stage != StageKind::Picture || trail.picture.is_some());
+    assert!(chapter.stage != StageKind::Stack || trail.stack.is_some());
+    for (i, stop) in chapter.stops.iter().enumerate() {
+        let what = &stop.id;
+        assert_eq!(*what, format!("{}-{}", chapter.id, i + 1));
+        let asks = stop.asks.iter().flat_map(|ask| &ask.proof);
+        for anchor in stop.parts.iter().chain(&stop.code).chain(asks) {
+            assert_anchor(atlas, anchor, what);
+        }
+        if let Some(question) = &stop.question {
+            assert_question(atlas, trail, question, what);
+        }
+        assert_eq!(stop.step.is_some(), flow.is_some(), "{what}: its step");
+        if let (Some(step), Some(flow)) = (&stop.step, flow) {
+            assert!(flow.steps.iter().any(|s| s.id == *step), "{what}: `{step}`");
+        }
+        let boxes = trail.picture.iter().flat_map(|picture| &picture.boxes);
+        let boxes: BTreeSet<&str> = boxes.map(|item| item.id.as_str()).collect();
+        assert!(
+            stop.boxes
+                .iter()
+                .all(|id| id == "*" || boxes.contains(id.as_str())),
+            "{what}: its boxes are in the picture"
+        );
+    }
+}
+
+/// A trail names nothing that is not there.
+#[test]
+fn trail_fixtures_are_whole() {
+    let atlas = atlas_fixture();
+    for name in ["getTrail.json", "getTrail.written.json"] {
+        let trail: Trail = read(&fixture(name).json());
+        let mut stops = BTreeSet::new();
+        for chapter in &trail.chapters {
+            assert_chapter(&atlas, &trail, chapter);
+            for stop in &chapter.stops {
+                assert!(stops.insert(stop.id.as_str()), "{name}: two `{}`", stop.id);
+            }
+            assert!(
+                !chapter.aside || chapter.author != trail.author,
+                "{name}: `{}` is the trail's own",
+                chapter.id
+            );
+        }
+        for flow in &trail.flows {
+            let actors: BTreeSet<&str> = flow.actors.iter().map(|a| a.id.as_str()).collect();
+            let steps: BTreeSet<&str> = flow.steps.iter().map(|s| s.id.as_str()).collect();
+            assert_eq!(
+                steps.len(),
+                flow.steps.len(),
+                "{name}: a step's id is used twice"
+            );
+            for step in &flow.steps {
+                assert!(actors.contains(step.from.as_str()) && actors.contains(step.to.as_str()));
+                if let Some(anchor) = &step.at {
+                    assert_anchor(&atlas, anchor, &step.id);
+                }
+                let known = |id: &String| trail.purposes.iter().any(|purpose| purpose.id == *id);
+                assert!(step.purpose.iter().all(known), "{name}: `{}`", step.id);
+            }
+            assert!(
+                !flow.ways.is_empty(),
+                "{name}: a flow goes at least one way"
+            );
+            let ways = flow.ways.iter().map(|way| &way.steps);
+            for listed in ways.chain(flow.phases.iter().map(|phase| &phase.steps)) {
+                assert!(listed.iter().all(|id| steps.contains(id.as_str())));
+            }
+            for row in &flow.comparisons {
+                assert_eq!(row.answers.len(), flow.ways.len(), "{}", row.question);
+            }
+        }
+        for purpose in &trail.purposes {
+            assert!(!purpose.code.is_empty());
+            for anchor in &purpose.code {
+                assert_anchor(&atlas, anchor, &purpose.id);
+            }
+        }
+        let routes = trail.routes.iter().filter_map(|route| route.stops.as_ref());
+        let starters = trail.starters.iter().map(|starter| &starter.stop);
+        for stop in routes.flatten().chain(starters) {
+            assert!(stops.contains(stop.as_str()), "{name}: no stop `{stop}`");
+        }
+    }
+
+    let started: TrailProgress = read(&fixture("getTrailProgress.started.json").json());
+    let trail: Trail = read(&fixture("getTrail.json").json());
+    let stops: BTreeSet<&str> = trail
+        .chapters
+        .iter()
+        .flat_map(|chapter| &chapter.stops)
+        .map(|stop| stop.id.as_str())
+        .collect();
+    let answered = started.answers.iter().map(|answer| &answer.stop);
+    for stop in started.read.iter().chain(answered).chain(&started.last) {
+        assert!(stops.contains(stop.as_str()), "no stop `{stop}`");
+    }
+}
+
+/// The kinds of drawings are open and their data is whatever the kind needs,
+/// so a drawing this version does not know is kept as it is.
+#[test]
+fn a_drawing_of_an_unknown_kind_survives() {
+    let text = json!({ "kind": "hologram", "data": { "depth": [1, null, "x"] } });
+    let drawing: Drawing = read(&text);
+    assert_eq!(json!(drawing), text);
 }

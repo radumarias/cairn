@@ -1,0 +1,19 @@
+{
+  "read": [
+    "g-request-1",
+    "g-request-2"
+  ],
+  "answers": [
+    {
+      "stop": "g-request-3",
+      "right": true,
+      "first_try": false,
+      "again": true,
+      "tries": 2
+    }
+  ],
+  "notes": [],
+  "last": "g-request-3",
+  "route": null,
+  "depth": "learn"
+}
