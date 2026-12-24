@@ -1,0 +1,555 @@
+{
+  "flows": [
+    {
+      "id": "explain",
+      "title": "Explain a symbol",
+      "ask": "What happens when you ask for an explanation?",
+      "actors": [
+        { "id": "browser", "title": "Browser", "words": ["the panel", "the address"] },
+        { "id": "door", "title": "Front door", "words": ["the front door", "the host and the token"] },
+        { "id": "route", "title": "Narration route", "words": ["the route", "a route", "`generate_narration`"] },
+        { "id": "store", "title": "Store", "words": ["the database"] },
+        { "id": "narrator", "title": "Narrator", "words": ["the narrator"] },
+        { "id": "agent", "title": "Agent CLI", "words": ["your agent's command", "the agent"] }
+      ],
+      "steps": [
+        {
+          "id": "a",
+          "from": "browser",
+          "to": "door",
+          "message": "POST /api/narration",
+          "title": "You ask for an explanation",
+          "body": [
+            "You open a lesson, or press Explain on a symbol. The panel has looked for a saved explanation and found none, so it asks for one {1}.",
+            "The request carries the run's token in its address, like every other request."
+          ],
+          "deep": [
+            "Two calls, really: a `GET` that never starts an agent, and a `POST` that may. A lesson in a path sends the second by itself. On a single symbol it waits until you press Explain."
+          ],
+          "at": { "f": "ui/src/lib/narration/NarrationSlot.svelte", "m": "view = await post(\"/api/narration\", { kind: k" },
+          "purpose": "explaining"
+        },
+        {
+          "id": "b",
+          "from": "door",
+          "to": "door",
+          "message": "check host and token",
+          "title": "The front door checks it",
+          "body": ["Before anything else, the host and the token are checked {1}. A wrong one is refused here, and no route ever sees it."],
+          "deep": ["The host is checked first, then the token."],
+          "at": { "f": "crates/cairn-server/src/app.rs", "s": "route" },
+          "purpose": "serving"
+        },
+        {
+          "id": "c",
+          "from": "door",
+          "to": "route",
+          "message": "passes the request on",
+          "title": "The narration route takes over",
+          "body": [
+            "The token is cut from the path and the rest is matched to a route. This one is `generate_narration` {1}, which runs the next steps in order."
+          ],
+          "at": { "f": "crates/cairn-server/src/routes/narration.rs", "s": "generate_narration" },
+          "purpose": "serving"
+        },
+        {
+          "id": "d",
+          "from": "route",
+          "to": "route",
+          "message": "gather facts and source",
+          "title": "It gathers the facts",
+          "body": [
+            "The agent will only know what it is given. So the route collects the source lines of the symbol and what the graph knows about it {1}: who calls it, what it calls, its doc comment."
+          ],
+          "deep": ["This runs on a thread for blocking work, because reading files would hold up other requests."],
+          "at": { "f": "crates/cairn-server/src/routes/narration.rs", "s": "slot_input" },
+          "purpose": "explaining"
+        },
+        {
+          "id": "e",
+          "from": "route",
+          "to": "store",
+          "message": "a lesson for this code?",
+          "title": "Is there one already?",
+          "body": [
+            "The route looks for a lesson written for exactly this code {1}. It tries the agent you chose first, then the lessons your team shipped with the repository, then the other agents."
+          ],
+          "deep": ["Exactly this code means the same content hash. A lesson for an older version is kept in mind as a second choice."],
+          "at": { "f": "crates/cairn-server/src/routes/narration.rs", "s": "lookup" },
+          "purpose": "remembering"
+        },
+        {
+          "id": "f",
+          "from": "store",
+          "to": "route",
+          "returns": true,
+          "message": "none that is fresh",
+          "title": "Nothing fresh is found",
+          "body": ["The code is new, or it changed since the last lesson. `lookup` answers `Missing` or `Stale` {1}, and the route goes on."],
+          "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "lookup" },
+          "purpose": "remembering"
+        },
+        {
+          "id": "g",
+          "from": "route",
+          "to": "narrator",
+          "message": "narrate",
+          "title": "The narrator takes the job",
+          "body": [
+            "The narrator {1} checks the cache once more, then makes sure only one call runs for this lesson. If another tab asked a moment ago, this request joins it."
+          ],
+          "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "narrate" },
+          "purpose": "explaining"
+        },
+        {
+          "id": "h",
+          "from": "narrator",
+          "to": "agent",
+          "message": "numbered source",
+          "title": "Your agent is started",
+          "body": [
+            "The source goes out with a number on every line, together with the facts and the form the answer must have. The runner starts your agent's command and writes the prompt to its input {1}."
+          ],
+          "deep": ["No shell is involved, and the prompt never appears in the list of processes. It goes in through standard input."],
+          "at": { "f": "crates/cairn-agent/src/runner.rs", "s": "run" },
+          "purpose": "explaining"
+        },
+        {
+          "id": "i",
+          "from": "agent",
+          "to": "narrator",
+          "returns": true,
+          "message": "sentences with citations",
+          "title": "Sentences come back",
+          "body": [
+            "The agent answers in JSON: a list of sentences, each with a file and a line. The adapter {1} unpacks the answer and turns failures, such as not being signed in, into words you can act on."
+          ],
+          "at": { "f": "crates/cairn-agent/src/providers/claude_code.rs", "s": "parse_call" },
+          "purpose": "explaining"
+        },
+        {
+          "id": "j",
+          "from": "narrator",
+          "to": "narrator",
+          "message": "drop bad citations",
+          "title": "Every citation is checked",
+          "body": [
+            "Each sentence is held against the lines the agent was shown {1}. What cites something else is dropped. This is the step that lets you trust the rest."
+          ],
+          "at": { "f": "crates/cairn-narrate/src/narration/cite.rs", "s": "validate" },
+          "purpose": "explaining"
+        },
+        {
+          "id": "k",
+          "from": "narrator",
+          "to": "store",
+          "message": "save the lesson",
+          "title": "What is left is saved",
+          "body": ["The lesson goes into the database under its key {1}. A failed write does not matter much: it only means the next request asks again."],
+          "at": { "f": "crates/cairn-store/src/lib.rs", "s": "put_narration" },
+          "purpose": "remembering"
+        },
+        {
+          "id": "l",
+          "from": "route",
+          "to": "browser",
+          "returns": true,
+          "message": "the lesson",
+          "title": "You read it beside the code",
+          "body": ["The panel shows the sentences {1}. Click a citation and the code view jumps to that line."],
+          "at": { "f": "ui/src/lib/narration/NarrationSlot.svelte", "m": "        vs = { status: \"ready\", view };" },
+          "purpose": "explaining"
+        },
+        {
+          "id": "F",
+          "from": "store",
+          "to": "route",
+          "returns": true,
+          "message": "a fresh lesson",
+          "title": "It is there, and fresh",
+          "body": ["The hash of the code matches the one in the key {1}. The lesson is still true to the code, so nothing else has to run."],
+          "at": { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "lookup" },
+          "purpose": "remembering"
+        },
+        {
+          "id": "x",
+          "from": "route",
+          "to": "route",
+          "message": "no agent is ready",
+          "title": "No agent is ready",
+          "body": ["The route asks which agent is installed and signed in {1}. There is none, so nothing is started and nothing is asked."],
+          "at": { "f": "crates/cairn-server/src/routes/narration.rs", "m": "let Some(agent) = provider(&root).await else {" },
+          "purpose": "explaining"
+        },
+        {
+          "id": "y",
+          "from": "route",
+          "to": "browser",
+          "returns": true,
+          "message": "no lesson",
+          "title": "You see the doc comment",
+          "body": [
+            "The panel falls back to what the code says about itself {1}: the signature, the doc comment and a line made from the graph. Maps, paths and questions work as before."
+          ],
+          "at": { "f": "ui/src/lib/narration/NarrationSlot.svelte", "m": "What shows when no agent has written a narration" },
+          "purpose": "explaining"
+        }
+      ],
+      "ways": [
+        {
+          "id": "first",
+          "title": "First time",
+          "when": ["No lesson for this code yet", "An agent is signed in"],
+          "steps": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
+        },
+        {
+          "id": "again",
+          "title": "Already explained",
+          "when": ["A lesson is saved", "The code is the same as then"],
+          "steps": ["a", "b", "c", "d", "e", "F", "l"]
+        },
+        {
+          "id": "none",
+          "title": "No agent installed",
+          "when": ["No lesson for this code yet", "No agent installed or signed in"],
+          "steps": ["a", "b", "c", "d", "e", "f", "x", "y"]
+        }
+      ],
+      "phases": [
+        { "title": "Getting in", "steps": ["a", "b", "c"] },
+        { "title": "Is it already written?", "steps": ["d", "e", "f", "F"] },
+        { "title": "Asking your agent", "steps": ["g", "h", "i", "j", "x"] },
+        { "title": "Keeping it and showing it", "steps": ["k", "l", "y"] }
+      ],
+      "comparisons": [
+        { "question": "Does your agent run?", "answers": ["Yes, once", "No", "No"] },
+        { "question": "What is written to disk?", "answers": ["The lesson, under a key with a hash of the code", "Nothing new", "Nothing"] },
+        {
+          "question": "What do you see?",
+          "answers": ["Sentences, each with a line to click", "The same sentences, at once", "The signature and the doc comment"]
+        },
+        {
+          "question": "And the next time?",
+          "answers": ["It is there at once", "At once again, until that code changes", "The same, until you sign in to an agent"]
+        }
+      ]
+    },
+    {
+      "id": "open",
+      "title": "Open a repository",
+      "ask": "What happens when you run cairn serve?",
+      "actors": [
+        { "id": "you", "title": "You", "words": ["a tab opens"] },
+        { "id": "cli", "title": "Command line", "words": ["`main`"] },
+        { "id": "gfy", "title": "graphify", "words": ["graphify extracts", "a graphify"] },
+        { "id": "graph", "title": "Graph", "words": ["`load_graph`"] },
+        { "id": "server", "title": "Server", "words": ["the server", "a snapshot"] },
+        { "id": "watch", "title": "Watcher", "words": ["the watcher"] }
+      ],
+      "steps": [
+        {
+          "id": "a",
+          "from": "you",
+          "to": "cli",
+          "message": "cairn serve .",
+          "title": "You run one command",
+          "body": ["Everything starts in `main` {1}. It reads the arguments and hands them to `run`."],
+          "at": { "f": "crates/cairn-cli/src/main.rs", "s": "main" },
+          "purpose": "opening"
+        },
+        {
+          "id": "b",
+          "from": "cli",
+          "to": "cli",
+          "message": "is graphify there?",
+          "title": "graphify is looked for first",
+          "body": ["Nothing but `doctor` runs without a graphify that Cairn knows {1}. If it is missing you get the exact command that installs it."],
+          "at": { "f": "crates/cairn-cli/src/main.rs", "m": "let engine = commands::require_engine()?;" },
+          "purpose": "opening"
+        },
+        {
+          "id": "c",
+          "from": "cli",
+          "to": "gfy",
+          "message": "extract or update",
+          "title": "The graph is made or refreshed",
+          "body": ["The first time, graphify extracts the whole repository. Later it only updates {1}."],
+          "at": { "f": "crates/cairn-graph/src/engine/run.rs", "s": "ensure_graph" },
+          "purpose": "opening"
+        },
+        {
+          "id": "d",
+          "from": "gfy",
+          "to": "graph",
+          "returns": true,
+          "message": "graph.json",
+          "title": "The result is loaded",
+          "body": ["`load_graph` {1} reads the file, checks its version and builds the graph in memory."],
+          "at": { "f": "crates/cairn-graph/src/load/mod.rs", "s": "load_graph" },
+          "purpose": "opening"
+        },
+        {
+          "id": "e",
+          "from": "graph",
+          "to": "server",
+          "message": "build the snapshot",
+          "title": "One snapshot is built",
+          "body": [
+            "The source is parsed for kinds and signatures, missing calls are worked out, and the hierarchy and the areas are built {1}. The result is what every page will read."
+          ],
+          "at": { "f": "crates/cairn-server/src/state.rs", "s": "assemble" },
+          "purpose": "opening"
+        },
+        {
+          "id": "f",
+          "from": "server",
+          "to": "server",
+          "message": "port and token",
+          "title": "A port and a token",
+          "body": [
+            "The server binds a free port on `127.0.0.1` and makes a new random token {1}. Paths take a few seconds on a large graph, so building them starts now, in the background."
+          ],
+          "at": { "f": "crates/cairn-server/src/serve.rs", "s": "bind" },
+          "purpose": "serving"
+        },
+        {
+          "id": "g",
+          "from": "server",
+          "to": "watch",
+          "message": "start watching",
+          "title": "The watcher starts",
+          "body": ["From now on every saved file leads to a refresh {1}. If watching is not possible, the app still runs, and says that live refresh is off."],
+          "at": { "f": "crates/cairn-server/src/watch/mod.rs", "s": "spawn_with" },
+          "purpose": "current"
+        },
+        {
+          "id": "h",
+          "from": "cli",
+          "to": "you",
+          "returns": true,
+          "message": "the address, and a browser tab",
+          "title": "Your browser opens",
+          "body": [
+            "The address is printed and a tab opens {1}. The browser is handed a small local file that sends it on, so that the token does not show up in the list of running programs."
+          ],
+          "at": { "f": "crates/cairn-cli/src/commands/serve.rs", "s": "run_serve" },
+          "purpose": "serving"
+        }
+      ],
+      "ways": [
+        {
+          "id": "all",
+          "title": "Start to finish",
+          "when": ["graphify is installed", "First time or not"],
+          "steps": ["a", "b", "c", "d", "e", "f", "g", "h"]
+        }
+      ],
+      "phases": [
+        { "title": "Before anything runs", "steps": ["a", "b"] },
+        { "title": "From code to graph", "steps": ["c", "d"] },
+        { "title": "One picture of it all", "steps": ["e"] },
+        { "title": "Open for visitors", "steps": ["f", "g", "h"] }
+      ]
+    },
+    {
+      "id": "edit",
+      "title": "Save a file",
+      "ask": "What happens when you edit your code?",
+      "actors": [
+        { "id": "editor", "title": "Your editor", "words": ["the operating system"] },
+        { "id": "watch", "title": "Watcher", "words": ["the watcher"] },
+        { "id": "gfy", "title": "graphify", "words": ["graphify failed"] },
+        { "id": "server", "title": "Server", "words": ["a snapshot", "the new snapshot"] },
+        { "id": "browser", "title": "Browser", "words": ["every open tab", "the page", "the open view"] }
+      ],
+      "steps": [
+        {
+          "id": "a",
+          "from": "editor",
+          "to": "watch",
+          "message": "a file changed",
+          "title": "You save a file",
+          "body": ["The operating system tells the watcher {1}. Folders such as `.git`, `target` and `node_modules` are ignored."],
+          "at": { "f": "crates/cairn-server/src/watch/mod.rs", "s": "spawn_with" },
+          "purpose": "current"
+        },
+        {
+          "id": "b",
+          "from": "watch",
+          "to": "watch",
+          "message": "wait for quiet",
+          "title": "It waits for quiet",
+          "body": ["Each new change restarts the wait {1}. A save-all or a branch switch gives one update, not fifty."],
+          "at": { "f": "crates/cairn-server/src/watch/mod.rs", "s": "run" },
+          "purpose": "current"
+        },
+        {
+          "id": "c",
+          "from": "watch",
+          "to": "browser",
+          "message": "update started",
+          "title": "Tabs learn that work began",
+          "body": ["An event goes to every open tab {1}, which shows that an update is running."],
+          "at": { "f": "crates/cairn-server/src/watch/mod.rs", "m": "let _ = events.send(Event::UpdateStarted {" },
+          "purpose": "current"
+        },
+        {
+          "id": "d",
+          "from": "watch",
+          "to": "gfy",
+          "message": "graphify update",
+          "title": "graphify looks at the change",
+          "body": ["Only what changed is parsed again {1}."],
+          "at": { "f": "crates/cairn-graph/src/engine/run.rs", "s": "update" },
+          "purpose": "opening"
+        },
+        {
+          "id": "e",
+          "from": "gfy",
+          "to": "server",
+          "returns": true,
+          "message": "the new graph",
+          "title": "The next snapshot is built",
+          "body": ["The new graph is loaded and a snapshot is built from the previous one {1}. Files whose bytes did not change are not parsed again."],
+          "at": { "f": "crates/cairn-server/src/state.rs", "s": "rebuild" },
+          "purpose": "current"
+        },
+        {
+          "id": "f",
+          "from": "server",
+          "to": "server",
+          "message": "compare, then swap",
+          "title": "Compare, then swap",
+          "body": ["The old and the new snapshot are compared to learn which nodes changed, and the new one is swapped in {1}."],
+          "at": { "f": "crates/cairn-server/src/watch/mod.rs", "s": "refresh" },
+          "purpose": "current"
+        },
+        {
+          "id": "g",
+          "from": "server",
+          "to": "browser",
+          "returns": true,
+          "message": "graph updated",
+          "title": "Tabs load the new view",
+          "body": ["The event names what changed. If nothing did, the page stays as it is {1}. If something did, the open view is loaded again."],
+          "at": { "f": "ui/src/lib/live/live.svelte.ts", "s": "connect" },
+          "purpose": "current"
+        },
+        {
+          "id": "z",
+          "from": "server",
+          "to": "browser",
+          "returns": true,
+          "message": "update failed",
+          "title": "The old picture stays",
+          "body": [
+            "graphify failed, or the new graph could not be read. The old snapshot was never touched, so the app goes on with it and shows the message {1}."
+          ],
+          "at": { "f": "crates/cairn-server/src/watch/mod.rs", "m": "Ok(Err(failure)) => {" },
+          "purpose": "current"
+        }
+      ],
+      "ways": [
+        { "id": "ok", "title": "It works", "when": ["Live refresh is on", "The new graph can be read"], "steps": ["a", "b", "c", "d", "e", "f", "g"] },
+        {
+          "id": "fail",
+          "title": "graphify fails",
+          "when": ["Live refresh is on", "graphify stops with an error"],
+          "steps": ["a", "b", "c", "d", "z"]
+        }
+      ],
+      "phases": [
+        { "title": "Noticing the change", "steps": ["a", "b", "c"] },
+        { "title": "Working it out again", "steps": ["d", "e"] },
+        { "title": "Telling the tabs", "steps": ["f", "g", "z"] }
+      ],
+      "comparisons": [
+        { "question": "Which picture do you see?", "answers": ["The new one", "The old one, still complete"] },
+        { "question": "What do the tabs hear?", "answers": ["Which parts changed", "That the update failed, and why"] },
+        { "question": "What do you do?", "answers": ["Nothing", "Read the message. Cairn tries again by itself, first after a second and then less and less often"] }
+      ]
+    },
+    {
+      "id": "answer",
+      "title": "Answer a question",
+      "ask": "What happens when you answer a question?",
+      "actors": [
+        { "id": "browser", "title": "Browser", "words": ["the page"] },
+        { "id": "door", "title": "Front door" },
+        { "id": "route", "title": "Paths route", "words": ["`answer_checkpoint`"] },
+        { "id": "paths", "title": "Grader", "words": ["the verdict"] },
+        { "id": "store", "title": "Store", "words": ["the result is stored"] }
+      ],
+      "steps": [
+        {
+          "id": "a",
+          "from": "browser",
+          "to": "door",
+          "message": "POST /api/checkpoint",
+          "title": "You press Check answer",
+          "body": ["The page sends the step and the choices you made {1}. It does not decide by itself whether you are right."],
+          "at": { "f": "ui/src/features/paths/playerState.svelte.ts", "s": "submit" },
+          "purpose": "learning"
+        },
+        {
+          "id": "b",
+          "from": "door",
+          "to": "route",
+          "message": "passes the request on",
+          "title": "The route finds the step",
+          "body": ["`answer_checkpoint` {1} looks up the step by its id and takes the question that belongs to it."],
+          "at": { "f": "crates/cairn-server/src/routes/paths.rs", "s": "answer_checkpoint" },
+          "purpose": "learning"
+        },
+        {
+          "id": "c",
+          "from": "route",
+          "to": "paths",
+          "message": "grade",
+          "title": "Two sets are compared",
+          "body": ["Your answer is compared with the expected one {1}. No model is asked, so the verdict is always the same."],
+          "at": { "f": "crates/cairn-paths/src/checkpoints/grade.rs", "s": "grade" },
+          "purpose": "learning"
+        },
+        {
+          "id": "d",
+          "from": "paths",
+          "to": "route",
+          "returns": true,
+          "message": "verdict and links",
+          "title": "The proof comes along",
+          "body": ["The verdict carries the links that justify the answer, and the weakest confidence among them {1}."],
+          "at": { "f": "crates/cairn-paths/src/checkpoints/grade.rs", "s": "Verdict" },
+          "purpose": "learning"
+        },
+        {
+          "id": "e",
+          "from": "route",
+          "to": "store",
+          "message": "passed or failed",
+          "title": "Your progress is saved",
+          "body": ["The result is stored with a hash of the code {1}. If that code changes later, the step is marked as changed since you read it."],
+          "at": { "f": "crates/cairn-store/src/lib.rs", "s": "set_progress" },
+          "purpose": "remembering"
+        },
+        {
+          "id": "f",
+          "from": "route",
+          "to": "browser",
+          "returns": true,
+          "message": "correct, or not quite",
+          "title": "You see why",
+          "body": ["The page shows the verdict and the file and line that prove it {1}. The latest answer wins, so trying again is free."],
+          "at": { "f": "ui/src/features/paths/CheckpointCard.svelte", "m": "<strong>{result.correct ? \"Correct.\" : \"Not quite.\"}</strong>" },
+          "purpose": "learning"
+        }
+      ],
+      "ways": [{ "id": "all", "title": "Start to finish", "when": ["Any question in a path", "No agent needed"], "steps": ["a", "b", "c", "d", "e", "f"] }],
+      "phases": [
+        { "title": "Sending your answer", "steps": ["a", "b"] },
+        { "title": "Marking it", "steps": ["c", "d"] },
+        { "title": "Keeping it and showing it", "steps": ["e", "f"] }
+      ]
+    }
+  ]
+}

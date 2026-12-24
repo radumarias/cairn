@@ -1,0 +1,173 @@
+{
+  "chapters": [
+    {
+      "id": "stack",
+      "title": "How it stacks",
+      "goal": "Know which crate leans on which, and what a change can reach.",
+      "can": ["Read the dependency drawing without help", "Say what a change to one crate can break", "Explain why the path crate cannot call a model"],
+      "stage": "stack",
+      "explain": {
+        "ask": "Why is it useful that `cairn-paths` does not depend on `cairn-agent`?",
+        "model": "What a crate does not depend on, it cannot use. So paths and questions can never need a model, and the rule that everything except prose works without an agent is kept by the compiler.",
+        "points": ["A crate cannot use what it does not depend on", "Paths and questions work with no agent", "The compiler keeps the rule, not a reviewer"]
+      },
+      "sheet": {
+        "question": "Which part leans on which?",
+        "answer": "Nine crates in layers. Almost everything rests on `cairn-core`, the server pulls the rest together, and the crate that builds paths has no way to call a model.",
+        "left_out": [
+          "The arrows come from the `Cargo.toml` files. They say that a crate may use another, not where or how often.",
+          "Arrows that follow from other arrows are left out. The colours still show every direct use."
+        ]
+      },
+      "stops": [
+        {
+          "id": "stack-1",
+          "title": "An arrow means “uses”",
+          "short": "Each box is a crate. Arrows point from a crate to what it uses.",
+          "body": [
+            "Cairn is split into nine crates. An arrow points at what a crate uses, so what sits low is leaned on by what sits above.",
+            "The server is selected. Blue marks what it uses, amber what uses it. It pulls almost everything together: seven of the other eight."
+          ],
+          "deep": ["Links that another route already implies are left out of the drawing, or it would be a thicket. The colours still show every direct use."],
+          "comparison": "The signpost where the paths meet.",
+          "trap": {
+            "said": "An arrow shows where data flows.",
+            "right": "It shows who uses whom. The data often travels the other way: the server asks the graph crate, and the answer comes back against the arrow.",
+            "at": { "f": "crates/cairn-server/Cargo.toml", "m": "cairn-graph" }
+          },
+          "part": "server",
+          "parts": [{ "f": "crates/cairn-server/src/lib.rs", "n": "the crate that pulls it together" }],
+          "code": [
+            { "f": "crates/cairn-server/src/lib.rs", "n": "the crate's front page" },
+            { "f": "crates/cairn-server/Cargo.toml", "m": "cairn-agent", "n": "where the arrows come from" }
+          ],
+          "question": {
+            "kind": "part",
+            "text": "Click the one crate that uses `cairn-server`.",
+            "hint": "It sits above everything else.",
+            "why": "Only the command line starts the server. That is why the server can change its insides freely as long as `serve` still works.",
+            "proof": [{ "f": "crates/cairn-cli/Cargo.toml", "m": "cairn-server.workspace = true", "n": "`cairn-cli` lists it" }],
+            "using": "server"
+          }
+        },
+        {
+          "id": "stack-2",
+          "title": "Everything agrees on the core",
+          "short": "`cairn-core` holds the shared types and nothing else.",
+          "body": [
+            "`cairn-core` holds the types that cross from one crate to another {1}. It holds data only: no files are read here and no graph is searched.",
+            "A change here reaches almost everything above. So it gets its own pull request, marked `contract`, and never comes along as a side effect."
+          ],
+          "deep": ["The same shapes are written down a second time in `api/openapi.yaml`, for the browser. A test keeps the two equal."],
+          "comparison": "The bedrock. Nobody moves it on a whim.",
+          "part": "core",
+          "parts": [{ "f": "crates/cairn-core/src/graph.rs", "s": "Node", "n": "the most shared type" }],
+          "code": [
+            { "f": "crates/cairn-core/src/graph.rs", "s": "Node", "n": "one thing in the code" },
+            { "f": "AGENTS.md", "m": "labelled `contract`", "n": "the rule for changing it" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "You add a field to `Node` in `cairn-core`. Which of these crates depend on it directly? Choose all that do.",
+            "why": "`cairn-agent` is the odd one out. It uses no other Cairn crate at all.",
+            "proof": [
+              { "f": "crates/cairn-store/Cargo.toml", "m": "cairn-core = { workspace = true }", "n": "cairn-store lists it" },
+              { "f": "crates/cairn-graph/Cargo.toml", "m": "cairn-core.workspace = true", "n": "cairn-graph lists it" },
+              { "f": "crates/cairn-paths/Cargo.toml", "m": "cairn-core.workspace = true", "n": "cairn-paths lists it" }
+            ],
+            "options": ["`cairn-paths`", "`cairn-graph`", "`cairn-agent`", "`cairn-store`"],
+            "answers": [0, 1, 3]
+          }
+        },
+        {
+          "id": "stack-3",
+          "title": "The agent crate stands alone",
+          "short": "`cairn-agent` knows how to run a program, and nothing about graphs.",
+          "body": [
+            "`cairn-agent` uses no other Cairn crate. It can start a program, hand it a prompt and read the answer. It has never heard of a graph.",
+            "That makes it easy to test. A small fake agent stands in for the real ones {1}, so the tests need no agent and no network."
+          ],
+          "deep": ["The fake is a real program that is started like any other, so the tests go through the same process handling as Claude Code does."],
+          "comparison": "The guide you hire. They do not need to own the map.",
+          "part": "agent",
+          "parts": [
+            { "f": "crates/cairn-agent/src/bin/fake-agent.rs", "n": "stands in for a real agent" },
+            { "f": "crates/cairn-agent/src/lib.rs", "n": "the crate's front page" }
+          ],
+          "code": [
+            { "f": "crates/cairn-agent/src/bin/fake-agent.rs", "n": "the stand-in" },
+            { "f": "crates/cairn-agent/src/lib.rs", "n": "what the crate offers" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "Which crates use `cairn-agent` directly? Choose all that do.",
+            "why": "Only the parts that need prose, and the two that wire things together. The path crate is not among them, and that is the next stop.",
+            "proof": [
+              { "f": "crates/cairn-cli/Cargo.toml", "m": "cairn-agent.workspace = true", "n": "cairn-cli lists it" },
+              { "f": "crates/cairn-server/Cargo.toml", "m": "cairn-agent.workspace = true", "n": "cairn-server lists it" },
+              { "f": "crates/cairn-narrate/Cargo.toml", "m": "cairn-agent = { workspace = true }", "n": "cairn-narrate lists it" }
+            ],
+            "options": ["`cairn-cli`", "`cairn-store`", "`cairn-narrate`", "`cairn-paths`", "`cairn-server`"],
+            "answers": [0, 2, 4]
+          }
+        },
+        {
+          "id": "stack-4",
+          "title": "Paths cannot call a model",
+          "short": "The path crate does not depend on the agent crate, so it cannot need one.",
+          "body": [
+            "Look at what `cairn-paths` uses {1}: enrichment, the graph and the core. The agent is not on the list.",
+            "So paths and questions cannot depend on a model, not even by mistake. The rule that everything except prose works with no agent is kept by the shape of the crates, not by care."
+          ],
+          "deep": ["Prose has its own door. A step holds a slot, and `cairn-narrate` may fill it later. The step is complete without it."],
+          "comparison": "The markers are painted on the rock. They stay when the guide goes home.",
+          "asks": [
+            {
+              "question": "Then who writes the prose?",
+              "answer": "`cairn-narrate`, which uses `cairn-agent`. Apart from tests, neither of the two crates uses the other. They meet one level up, in the server.",
+              "proof": [{ "f": "crates/cairn-narrate/Cargo.toml", "m": "cairn-agent" }]
+            }
+          ],
+          "part": "paths",
+          "parts": [{ "f": "crates/cairn-paths/Cargo.toml", "n": "the list of what it may use" }],
+          "code": [
+            { "f": "crates/cairn-paths/Cargo.toml", "m": "cairn-enrich", "n": "no agent here" },
+            { "f": "crates/cairn-core/src/learning.rs", "s": "Step", "n": "a slot, not prose" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "Someone wants path titles written by an agent, inside `cairn-paths`. What would they have to change first?",
+            "why": "Without a line in `Cargo.toml` the code cannot even name the agent crate. A reviewer sees that one line and can ask about it.",
+            "proof": [{ "f": "crates/cairn-paths/Cargo.toml", "m": "cairn-enrich", "n": "the whole list is a few lines" }],
+            "options": ["The crate's list of dependencies", "The access token", "Nothing, it can already call one"],
+            "answers": [0]
+          }
+        },
+        {
+          "id": "stack-5",
+          "title": "What would a change touch?",
+          "short": "Click a crate to see what it leans on and what leans on it.",
+          "body": [
+            "Now it is your turn. Click any crate in the drawing. Amber marks the crates to check after you change it, blue marks what it leans on.",
+            "Try `store`, then `enrich`. The higher a crate sits, the fewer others a change can reach."
+          ],
+          "deep": [
+            "Direct use is not the whole story. If `graph` changes a type that `paths` passes on, the server feels it as well. The Code graph layer on the map shows the same thing file by file."
+          ],
+          "comparison": "Kick a stone low on the pile and listen to what moves.",
+          "part": "graph",
+          "parts": [{ "f": "crates/cairn-graph/src/lib.rs", "n": "selected to begin with" }],
+          "code": [{ "f": "crates/cairn-graph/src/lib.rs", "n": "the crate's front page" }],
+          "question": {
+            "kind": "part",
+            "text": "Click the crate you can change without any other crate noticing.",
+            "hint": "Nothing uses it. Look at the top.",
+            "why": "No crate uses `cairn-cli`, so a change there stays there.",
+            "proof": [{ "f": "crates/cairn-cli/Cargo.toml", "n": "no other crate's list names it" }],
+            "unused": true
+          }
+        }
+      ]
+    }
+  ]
+}

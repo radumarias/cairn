@@ -1,0 +1,554 @@
+{
+  "chapters": [
+    {
+      "id": "cost",
+      "title": "Time and disk",
+      "goal": "Know what Cairn makes you wait for, what it leaves on your disk, and what you lose when you delete it.",
+      "can": [
+        "Say where the time goes when Cairn starts, and what it would help to speed up",
+        "Find work that is done twice",
+        "Say which of Cairn's files belong in git, and which you can delete without a loss"
+      ],
+      "stage": "own",
+      "explain": {
+        "ask": "Cairn takes too long to start, says a teammate, let us make its parser twice as fast. What do you answer?",
+        "model": "Look at the bars first. Reading the source takes about a quarter of a second. Twice as fast saves an eighth of a second, whether the start takes nine seconds or two. On the first start graphify is almost everything, and later the biggest step of Cairn's own is working out the missing calls. Measure, find the longest bar on the way to the address, and start there.",
+        "points": [
+          "Only the steps before the address make you wait",
+          "The share of a step is the most you can save",
+          "Which bar is longest depends on the kind of start"
+        ]
+      },
+      "sheet": {
+        "question": "What does Cairn cost me?",
+        "answer": "Almost nine seconds the first time, two when nothing has changed, and four after a change. On disk it takes two folders in your project. The graph can be made again, your progress cannot.",
+        "left_out": [
+          "The times are from one machine and one codebase. Yours will differ, but the shape will not.",
+          "What your agent costs is not in here. In December 2026 an explanation took about five seconds with Sonnet at low effort, and more than thirty with Fable at its usual effort."
+        ]
+      },
+      "drawing": {
+        "kind": "bars",
+        "data": {
+          "unit": "ms",
+          "who": { "other": "graphify", "own": "Cairn", "later": "Cairn, while you are already reading" },
+          "bars": [
+            {
+              "id": "detect",
+              "title": "Find graphify",
+              "text": "Runs `graphify --version` and stops if it is missing or too old.",
+              "who": "other",
+              "at": { "f": "crates/cairn-graph/src/engine/mod.rs", "s": "detect" }
+            },
+            {
+              "id": "graphify",
+              "title": "Run graphify",
+              "text": "Reads every file the first time. Later it only looks for what changed.",
+              "who": "other",
+              "at": { "f": "crates/cairn-graph/src/engine/run.rs", "s": "ensure_graph" }
+            },
+            {
+              "id": "load",
+              "title": "Load the graph",
+              "text": "Reads `graph.json`, eight megabytes of it, into memory.",
+              "who": "own",
+              "at": { "f": "crates/cairn-graph/src/load/mod.rs", "s": "load_graph" }
+            },
+            {
+              "id": "imports",
+              "title": "Settle the imports",
+              "text": "Points an import of a crate at the very thing it names.",
+              "who": "own",
+              "at": { "f": "crates/cairn-graph/src/load/augment.rs", "s": "Graph::resolve_crate_imports" }
+            },
+            {
+              "id": "parse",
+              "title": "Read the source",
+              "text": "Parses some 400 files with tree-sitter for kinds, ends, signatures and doc comments.",
+              "who": "own",
+              "at": { "f": "crates/cairn-enrich/src/lib.rs", "s": "Enricher::enrich" }
+            },
+            {
+              "id": "infer",
+              "title": "Work out missing calls",
+              "text": "Finds the calls that graphify missed, and says how sure each one is.",
+              "who": "own",
+              "at": { "f": "crates/cairn-enrich/src/lib.rs", "s": "Enricher::infer_calls" }
+            },
+            {
+              "id": "grade",
+              "title": "Grade the difficulty",
+              "text": "Simple, moderate or complex, from the branches and the callers.",
+              "who": "own",
+              "at": { "f": "crates/cairn-enrich/src/lib.rs", "s": "Enricher::grade_nodes" }
+            },
+            {
+              "id": "summarise",
+              "title": "One-line summaries",
+              "text": "The first sentence of the doc comment, or a line about the callers.",
+              "who": "own",
+              "at": { "f": "crates/cairn-enrich/src/summary.rs", "s": "summarise_nodes" }
+            },
+            {
+              "id": "areas",
+              "title": "Areas and overview",
+              "text": "Puts folders into areas and counts what is in them.",
+              "who": "own",
+              "at": { "f": "crates/cairn-paths/src/areas/mod.rs", "s": "Areas::build" }
+            },
+            {
+              "id": "plans",
+              "title": "Check the plans",
+              "text": "Holds the learning plans of your team against the paths. Here there are none.",
+              "who": "own",
+              "at": { "f": "crates/cairn-cli/src/commands/plan.rs", "s": "compose" }
+            },
+            {
+              "id": "bg-paths",
+              "title": "Build the paths",
+              "text": "In the background, while your browser opens the page.",
+              "who": "later",
+              "at": { "f": "crates/cairn-server/src/routes/paths.rs", "s": "warm_in_background" }
+            }
+          ],
+          "starts": [
+            {
+              "id": "first",
+              "title": "The first time",
+              "text": "There is no graph yet, so graphify reads every file.",
+              "runs": 5,
+              "times": [
+                [92, 82, 112],
+                [7233, 5948, 7545],
+                [126, 100, 135],
+                [65, 52, 69],
+                [228, 184, 261],
+                [441, 338, 491],
+                [203, 174, 220],
+                [60, 53, 62],
+                [153, 136, 177],
+                [198, 179, 240],
+                [292, 233, 333]
+              ]
+            },
+            {
+              "id": "same",
+              "title": "Nothing changed",
+              "text": "graphify looks for changes and finds none.",
+              "runs": 9,
+              "times": [
+                [82, 81, 102],
+                [589, 518, 3451],
+                [128, 97, 150],
+                [41, 35, 60],
+                [247, 190, 270],
+                [438, 330, 516],
+                [179, 149, 215],
+                [51, 42, 58],
+                [139, 113, 154],
+                [188, 159, 219],
+                [262, 240, 286]
+              ]
+            },
+            {
+              "id": "edit",
+              "title": "One line changed",
+              "text": "graphify reads one file again and updates its graph.",
+              "runs": 7,
+              "times": [
+                [92, 82, 102],
+                [2200, 1949, 4982],
+                [117, 105, 143],
+                [48, 42, 59],
+                [237, 201, 301],
+                [426, 325, 563],
+                [184, 154, 211],
+                [54, 46, 62],
+                [149, 134, 177],
+                [186, 175, 225],
+                [276, 264, 309]
+              ]
+            }
+          ]
+        }
+      },
+      "stops": [
+        {
+          "id": "cost-1",
+          "title": "Where the time goes",
+          "short": "The first start takes about nine seconds. Most of that is graphify, reading everything for the first time.",
+          "body": [
+            "These bars are measured, not guessed: `cairn serve`, on Cairn's own code. Every step waits for the one above it, and at the end the terminal prints the address you open {1}.",
+            "Now switch between the three starts. The first time graphify reads every file. When nothing has changed, it only has to find that out, and then most of the wait is Cairn's own work {2}."
+          ],
+          "deep": [
+            "Cairn's part takes about the same time in all three starts, because it works over the whole graph again. While Cairn is running it is cleverer: after a save it parses only the files that changed."
+          ],
+          "comparison": "Know where the steep part is before you pack.",
+          "parts": [
+            { "f": "crates/cairn-cli/src/commands/serve.rs", "s": "run_serve", "n": "from the loaded graph to the address" },
+            { "f": "crates/cairn-server/src/state.rs", "s": "Snapshot::assemble", "n": "Cairn's own steps, one after the other" }
+          ],
+          "code": [{ "f": "crates/cairn-graph/src/engine/run.rs", "s": "ensure_graph", "n": "read everything, or only what changed" }],
+          "question": {
+            "kind": "choose",
+            "text": "Nothing has changed since yesterday, and you start Cairn again. What takes longest?",
+            "hint": "Choose “Nothing changed” above the bars.",
+            "why": "Even with nothing to do, graphify needs more than half a second to find that out. The runner-up is Cairn's own: working out the calls that graphify missed.",
+            "proof": [
+              {
+                "f": "crates/cairn-graph/src/engine/run.rs",
+                "m": "/// Refreshes an existing graph incrementally with `graphify update <repo>`.",
+                "n": "runs on every start with a graph"
+              }
+            ],
+            "options": ["Loading `graph.json`", "graphify, looking for changes", "Reading the source with tree-sitter", "Working out missing calls"],
+            "answers": [1]
+          },
+          "drawing": { "kind": "bars", "data": { "show": "where", "title": "From the command to the address", "first": "graphify" } }
+        },
+        {
+          "id": "cost-2",
+          "title": "Which bar would you shorten?",
+          "short": "Making a step faster can never save more than the step takes.",
+          "body": [
+            "You may make one step faster. Which one? Click a bar, choose how much faster, and watch the address arrive. The longest step of Cairn's own is not a bad start {1}.",
+            "Every step has a ceiling. If it takes a quarter of the time, then even making it free saves you only that quarter. This is Amdahl's law, and it is the reason to measure before you optimise."
+          ],
+          "deep": [
+            "As a formula: with a share `p` of the time and a step that gets `s` times as fast, the whole gets 1 / ((1 − p) + p / s) times as fast. Let `s` grow without end and you are left with 1 / (1 − p). For p = 0.25 that is 1.33, however good your code is."
+          ],
+          "parts": [{ "f": "crates/cairn-enrich/src/lib.rs", "s": "Enricher::infer_calls", "n": "the longest step of Cairn's own" }],
+          "code": [],
+          "question": {
+            "kind": "choose",
+            "text": "The very first start. A colleague makes all of Cairn's own steps ten times as fast. How much of the wait is gone?",
+            "hint": "How long do Cairn's own bars take together, out of nearly nine seconds?",
+            "why": "Cairn's own steps take 1.5 of 8.8 seconds. Ten times as fast saves 1.3 seconds, and more than seven are still graphify's.",
+            "proof": [
+              {
+                "f": "crates/cairn-graph/src/engine/run.rs",
+                "m": "/// Builds a graph with `graphify extract <repo> --code-only`",
+                "n": "the step that decides the first start"
+              }
+            ],
+            "options": ["About 15 percent", "About 90 percent", "About half", "Nothing"],
+            "answers": [0]
+          },
+          "drawing": {
+            "kind": "bars",
+            "data": {
+              "show": "whatif",
+              "title": "Make one step faster",
+              "text": "Click a bar, then choose how much faster it gets.",
+              "own": "All of Cairn's own steps",
+              "first": "infer",
+              "start": "same",
+              "done": "The address is printed after {t}"
+            }
+          }
+        },
+        {
+          "id": "cost-3",
+          "title": "The same work, twice",
+          "short": "One bar does not have to be there.",
+          "body": [
+            "Reading paths are expensive, so Cairn builds them in the background once the address is printed {1}. You are already looking at the page while the last bar runs. That is good design: work that nobody waits for.",
+            "But there is another bar just before the address, and it builds the same paths too. Can you find the line?"
+          ],
+          "parts": [{ "f": "crates/cairn-server/src/routes/paths.rs", "s": "warm_in_background", "n": "builds the paths while you open the page" }],
+          "code": [],
+          "question": {
+            "kind": "line",
+            "text": "Which line in `run_serve` builds all the paths before the address is printed?",
+            "hint": "It does not say paths. It checks the plans of a team, and needs something to check them against.",
+            "why": "`compose` builds every path to hold your team's plans against them, and then only the warnings are kept. In a project without plans there is nothing to check, and almost a fifth of a second has gone by all the same. This is a real one: it is in the code today.",
+            "proof": [
+              {
+                "f": "crates/cairn-cli/src/commands/plan.rs",
+                "s": "compose",
+                "m": "let generated: Vec<CorePath> = curriculum.paths()",
+                "n": "builds every path"
+              },
+              {
+                "f": "crates/cairn-cli/src/commands/plan.rs",
+                "s": "compose",
+                "m": "let inputs = read_plans(repo);",
+                "n": "only then looks whether there are plans"
+              }
+            ],
+            "at": { "f": "crates/cairn-cli/src/commands/serve.rs", "s": "run_serve" },
+            "line": "let (_, plans) = super::plan::compose(&repo, &snapshot);"
+          },
+          "drawing": {
+            "kind": "bars",
+            "data": {
+              "show": "twice",
+              "title": "Two bars that do the same work",
+              "text": "Both build every learning path. Only the result of the second one is used.",
+              "start": "same",
+              "drop": "plans",
+              "keep": "bg-paths",
+              "before": "**Check the plans** builds the paths to hold your team's plans against them. This project has no plans, so the paths are thrown away. **Build the paths** then builds them again.",
+              "after": "The paths are still built, once, while you look at the page. A project with plans would still need them earlier."
+            }
+          }
+        },
+        {
+          "id": "cost-4",
+          "title": "What it leaves behind",
+          "short": "Two folders in your project. One can be made again, the other cannot.",
+          "body": [
+            "Cairn writes nothing outside your project except short-lived scratch files. `graphify-out` belongs to graphify and can be made again at any time. `.cairn` is Cairn's own, and in it is the one file that nobody can make again for you {1}.",
+            "Click a file to see who writes it and whether it belongs in git. Then press Delete and see what you would lose."
+          ],
+          "trap": {
+            "said": "Saved lessons are in `.cairn/cache/`.",
+            "right": "The install notes say so, but the code puts them into the database, with your progress. The cache folder holds the domain view. When a document and the code disagree, the code is what runs.",
+            "at": { "f": "crates/cairn-store/src/lib.rs", "m": "/// Open `<repo>/.cairn/cairn.db`, creating it and migrating as needed." }
+          },
+          "parts": [{ "f": "crates/cairn-store/src/lib.rs", "s": "Store::open", "n": "makes the folder, keeps the database out of git" }],
+          "code": [],
+          "question": {
+            "kind": "choose",
+            "text": "Your disk is full and you delete `graphify-out` and `.cairn`. What can nobody bring back?",
+            "hint": "Which of these comes from the code, and which comes from you?",
+            "why": "The graph, the paths and the questions are worked out from the code, so the next start makes them again. What you have read and answered is only in `cairn.db`.",
+            "proof": [{ "f": "crates/cairn-store/src/lib.rs", "s": "Store::set_progress", "n": "the only place where your progress is written" }],
+            "options": ["The graph", "The questions", "The learning paths", "Your progress"],
+            "answers": [3]
+          },
+          "drawing": {
+            "kind": "disk",
+            "data": {
+              "title": "What is in your project after the first start",
+              "root": "your-project/",
+              "safe": "Your source code is never touched.",
+              "files": [
+                {
+                  "id": "gout",
+                  "name": "graphify-out/",
+                  "who": "graphify",
+                  "git": "no",
+                  "text": "The graph and what graphify needs to update it quickly.",
+                  "lose": "Nothing for good. The next start reads every file again, which takes about seven seconds longer here.",
+                  "holds": [
+                    { "name": "graph.json", "text": "Every file, symbol and link. This is what Cairn loads." },
+                    { "name": "manifest.json", "text": "What each file looked like the last time, so that only changes are read." }
+                  ],
+                  "at": { "f": "crates/cairn-graph/src/engine/run.rs", "s": "ensure_graph" }
+                },
+                {
+                  "id": "db",
+                  "name": ".cairn/cairn.db",
+                  "who": "Cairn",
+                  "git": "no",
+                  "text": "What you have read and answered, the lessons your agent wrote for you, and which agent you chose.",
+                  "lose": "Your progress, for good. The lessons too, but your agent can write them again.",
+                  "at": { "f": "crates/cairn-store/src/lib.rs", "s": "Store::open" }
+                },
+                {
+                  "id": "config",
+                  "name": ".cairn/config.toml",
+                  "who": "You",
+                  "git": "maybe",
+                  "text": "Settings, if you want other ones than the defaults: the port, the model for each agent, the time graphify may take.",
+                  "lose": "Your settings. The defaults apply again.",
+                  "optional": true,
+                  "at": { "f": "crates/cairn-cli/src/config.rs", "m": "pub const CONFIG_PATH: &str = \".cairn/config.toml\";" }
+                },
+                {
+                  "id": "plans",
+                  "name": ".cairn/plans/",
+                  "who": "A team lead",
+                  "git": "yes",
+                  "text": "Learning plans for newcomers, one file each.",
+                  "lose": "Work that somebody did by hand. It is in git, so it comes back from there.",
+                  "optional": true,
+                  "at": { "f": "crates/cairn-paths/src/plans/read.rs", "m": "pub const PLANS_DIR: &str = \".cairn/plans\";" }
+                },
+                {
+                  "id": "trail",
+                  "name": ".cairn/trail/",
+                  "who": "Whoever knows the code",
+                  "git": "yes",
+                  "text": "The chapters you are reading, as files. A project without any gets chapters made from the graph.",
+                  "lose": "Work that somebody did by hand. It is in git, so it comes back from there.",
+                  "optional": true,
+                  "at": { "f": "crates/cairn-paths/src/trail/files/mod.rs", "m": "TRAIL_DIR: &str" }
+                },
+                {
+                  "id": "bundle",
+                  "name": ".cairn/bundle/",
+                  "who": "`cairn bake`",
+                  "git": "yes",
+                  "text": "Lessons written ahead of time, so that a teammate without an agent can read them too.",
+                  "lose": "Nothing on your side. Teammates without an agent lose the lessons until the next bake.",
+                  "optional": true,
+                  "at": { "f": "crates/cairn-store/src/bundle/mod.rs", "m": "pub const NARRATIONS_FILE: &str = \"narrations.json\";" }
+                },
+                {
+                  "id": "cache",
+                  "name": ".cairn/cache/",
+                  "who": "Cairn",
+                  "git": "no",
+                  "text": "The domain view, as your agent last worked it out.",
+                  "lose": "The domain view, until your agent builds it again. That takes minutes.",
+                  "optional": true,
+                  "at": { "f": "crates/cairn-narrate/src/domain.rs", "s": "Kept::cache_path" }
+                },
+                {
+                  "id": "team",
+                  "name": ".cairn/team/",
+                  "who": "A team lead",
+                  "git": "no",
+                  "text": "Progress files that teammates sent, for the team view. Empty until somebody puts one there.",
+                  "lose": "Copies. Your teammates still have the originals.",
+                  "at": { "f": "crates/cairn-server/src/routes/team.rs", "s": "prepare" }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "cost-5",
+          "title": "Four tables",
+          "short": "Lessons, progress, notes and settings, in one SQLite file.",
+          "body": [
+            "Everything personal is in one file with four small tables {1}. None of them points at another. They point at the graph instead: a lesson, a finished stop and a note each carry an id that was made from a path and a name.",
+            "SQLite does not know that. Rename a function and it has a new id, and its old rows stay where they are, with nobody to ask for them. Press the buttons and watch which table gets a row."
+          ],
+          "deep": [
+            "The number of the version of the tables sits in SQLite's own `user_version`. A Cairn that finds a higher number than it knows does not touch the file."
+          ],
+          "parts": [{ "f": "crates/cairn-store/src/lib.rs", "m": "const MIGRATIONS: &[&str] = &[\"", "n": "the four tables" }],
+          "code": [],
+          "question": {
+            "kind": "choose",
+            "text": "One of the four tables is never written by the app as it is today. Which one?",
+            "hint": "Press every button in the drawing.",
+            "why": "The store can save a note, and its own tests do. But no route and no command calls it, so the table is there and stays empty. A search for `set_note` finds its definition and one test, and nothing else.",
+            "proof": [{ "f": "crates/cairn-store/src/lib.rs", "s": "Store::set_note", "n": "ready, and never called by the app" }],
+            "options": ["`note`", "`progress`", "`narration`", "`setting`"],
+            "answers": [0]
+          },
+          "drawing": {
+            "kind": "tables",
+            "data": {
+              "title": "Four tables in `cairn.db`",
+              "text": "Do something in the app and see which table gets a row.",
+              "tables": [
+                {
+                  "name": "narration",
+                  "text": "A lesson your agent wrote",
+                  "at": { "f": "crates/cairn-store/src/lib.rs", "s": "Store::put_narration" },
+                  "columns": [
+                    { "name": "slot_kind", "text": "What is explained: a symbol, a stop, an area or the opening of a path.", "key": true },
+                    {
+                      "name": "slot_id",
+                      "text": "The id of that thing. For a symbol it is the id from the graph.",
+                      "key": true,
+                      "from": "an id from the graph"
+                    },
+                    { "name": "content_hash", "text": "A fingerprint of the code the lesson was written for.", "key": true },
+                    { "name": "prompt_version", "text": "Which version of the message was sent.", "key": true },
+                    { "name": "provider", "text": "The agent that wrote it.", "key": true },
+                    { "name": "model", "text": "The model the agent used.", "key": true },
+                    { "name": "level", "text": "Beginner, intermediate or expert.", "key": true },
+                    { "name": "language", "text": "A language tag, such as en.", "key": true },
+                    { "name": "text", "text": "The sentences and their citations, as JSON." },
+                    { "name": "touched_at", "text": "When it was last read or written, in seconds." }
+                  ],
+                  "rows": [
+                    [
+                      "node",
+                      "crates_cairn_graph_src_load_mod_load_graph",
+                      "9f9f81f993f6cbb51380bb918f9516c7",
+                      "narrate-1",
+                      "claude-code",
+                      "sonnet",
+                      "intermediate",
+                      "en",
+                      "{\"sentences\":[{\"text\":\"load_graph reads graph.json from the fol…",
+                      "1798046020"
+                    ],
+                    [
+                      "node",
+                      "crates_cairn_graph_src_load_mod_load_graph",
+                      "@latest",
+                      "narrate-1",
+                      "claude-code",
+                      "sonnet",
+                      "intermediate",
+                      "en",
+                      "494fe14f5fbec25f8ee3338b1269a28b",
+                      "1798046020"
+                    ]
+                  ]
+                },
+                {
+                  "name": "progress",
+                  "text": "A stop you have read or answered",
+                  "at": { "f": "crates/cairn-store/src/lib.rs", "s": "Store::set_progress" },
+                  "columns": [
+                    { "name": "learner", "text": "Always `local` here. It is there for the team view.", "key": true },
+                    { "name": "step", "text": "The id of a stop in a path.", "key": true, "from": "an id of a stop" },
+                    { "name": "state", "text": "Read, passed or stale." },
+                    { "name": "content_hash", "text": "A fingerprint of the code you saw, so that a stop can ask to be seen again." }
+                  ],
+                  "rows": [["local", "area-deep-dive/file:crates/cairn-graph/src/load/mod.rs", "passed", "4c0c78026b7d5379"]]
+                },
+                {
+                  "name": "note",
+                  "text": "Something you wrote about a symbol",
+                  "at": { "f": "crates/cairn-store/src/lib.rs", "s": "Store::set_note" },
+                  "columns": [
+                    { "name": "node_id", "text": "The id of a symbol in the graph.", "key": true, "from": "an id from the graph" },
+                    { "name": "body", "text": "The text of the note." }
+                  ],
+                  "rows": []
+                },
+                {
+                  "name": "setting",
+                  "text": "Something you chose, such as your agent",
+                  "at": { "f": "crates/cairn-store/src/lib.rs", "s": "Store::set_setting" },
+                  "columns": [
+                    { "name": "name", "text": "The name of the setting. Names that look like a secret are refused.", "key": true },
+                    { "name": "value", "text": "Its value. A value that looks like a key is refused too." }
+                  ],
+                  "rows": [["agent.provider", "claude-code"]]
+                }
+              ],
+              "acts": [
+                {
+                  "title": "You ask for an explanation",
+                  "text": "The lesson, and a second row that remembers the newest fingerprint.",
+                  "table": "narration",
+                  "rows": true
+                },
+                {
+                  "title": "You answer a question",
+                  "text": "One row for the stop, with the result and a fingerprint of the code you saw.",
+                  "table": "progress",
+                  "rows": true
+                },
+                { "title": "You choose an agent", "text": "One row, `agent.provider`.", "table": "setting", "rows": true },
+                {
+                  "title": "You write a note",
+                  "text": "Nothing happens. The store could keep it, but nothing in the app asks it to.",
+                  "table": "note"
+                },
+                {
+                  "title": "You rename a function",
+                  "text": "No row changes. The old ones still carry the old id, and nobody asks for it any more.",
+                  "breaks": "an id from the graph"
+                }
+              ],
+              "note": "SQLite does not know that `slot_id`, `step` and `node_id` come from somewhere else. No rule in the database ties them to the graph."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
