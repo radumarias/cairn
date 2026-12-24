@@ -71,34 +71,43 @@ impl Pins {
     }
 
     /// `text` with its numbers changed. One that goes takes the space before it
-    /// along. Code in backticks stays as it is.
+    /// along. Code in backticks stays as it is, and a backtick with no other one
+    /// behind it, or with nothing up to the next one, begins none.
     pub fn text(&mut self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
-        for (i, piece) in text.split('`').enumerate() {
-            if i > 0 {
-                out.push('`');
+        let mut rest = text;
+        while let Some((before, behind)) = rest.split_once('`') {
+            self.prose(before, &mut out);
+            out.push('`');
+            match behind.find('`') {
+                Some(end) if end > 0 => {
+                    out.push_str(&behind[..=end]);
+                    rest = &behind[end + 1..];
+                }
+                _ => rest = behind,
             }
-            if i % 2 == 1 {
-                out.push_str(piece);
-                continue;
-            }
-            let mut rest = piece;
-            while let Some((before, n, after)) = next(rest) {
-                rest = after;
-                out.push_str(before);
-                match self.to.get(n - 1) {
-                    Some(Some(new)) => out.push_str(&format!("{{{new}}}")),
-                    gone => {
-                        out.truncate(out.trim_end().len());
-                        if gone.is_none() {
-                            self.astray.insert(n);
-                        }
+        }
+        self.prose(rest, &mut out);
+        out
+    }
+
+    /// Adds `text`, which has no code in it, to `out`.
+    fn prose(&mut self, text: &str, out: &mut String) {
+        let mut rest = text;
+        while let Some((before, n, after)) = next(rest) {
+            rest = after;
+            out.push_str(before);
+            match self.to.get(n - 1) {
+                Some(Some(new)) => out.push_str(&format!("{{{new}}}")),
+                gone => {
+                    out.truncate(out.trim_end().len());
+                    if gone.is_none() {
+                        self.astray.insert(n);
                     }
                 }
             }
-            out.push_str(rest);
         }
-        out
+        out.push_str(rest);
     }
 }
 
@@ -147,6 +156,19 @@ mod tests {
             "`{1}` is {x}, {0}, {12} or { 1 }"
         );
         assert_eq!(pins.text("é {1}"), "é");
+    }
+
+    #[test]
+    fn code_needs_two_backticks() {
+        let mut pins = Pins::of(&[None, Some(()), Some(())]);
+        assert_eq!(
+            pins.text("A lone ` before {2} and {7}."),
+            "A lone ` before {1} and."
+        );
+        assert_eq!(pins.astray(), [7]);
+        assert_eq!(pins.text("`{2}` {2} ` {3}"), "`{2}` {1} ` {2}");
+        // Nothing is no code, so the second one begins it, as on the page.
+        assert_eq!(pins.text("`` {2} `{3}"), "`` {2} `{2}");
     }
 
     #[test]
