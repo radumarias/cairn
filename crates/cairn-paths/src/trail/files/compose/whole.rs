@@ -1,9 +1,7 @@
 //! The drawings of the whole codebase: the layers of the map, the stack and the
 //! big picture.
 
-use std::cmp::Reverse;
-
-use cairn_core::trail::{Picture, PictureBox, Stack, StackPart, StackUse};
+use cairn_core::trail::{Picture, PictureBox, Stack, StackPart, StackUse, longest_match};
 
 use super::super::parse::{BoxDef, PartDef, PictureDef, StackDef};
 use super::super::{MAX_STACK_PARTS, REST, TrailFiles};
@@ -89,7 +87,7 @@ impl Composer<'_> {
             let index = self.find.index;
             let files = &index.atlas.files;
             let paths = || parts.iter().map(|p| p.paths.as_slice());
-            let part = files.iter().map(|f| nearest(paths(), &f.path));
+            let part = files.iter().map(|f| longest_match(paths(), &f.path));
             let part: Vec<Option<usize>> = part.collect();
             let mut count = vec![vec![0; parts.len()]; parts.len()];
             for (f, a) in part.iter().enumerate() {
@@ -183,19 +181,4 @@ fn part_of(def: &PartDef, paths: Vec<String>) -> StackPart {
         paths,
         words: def.words.clone(),
     }
-}
-
-/// Which of several lists of beginnings of paths names most of `file`, such as
-/// the parts of the stack or the boxes of the picture. The first one of equals.
-pub fn nearest<'a>(lists: impl Iterator<Item = &'a [String]>, file: &str) -> Option<usize> {
-    let longest = |paths: &[String]| {
-        let names = paths.iter().filter(|p| file.starts_with(p.as_str()));
-        names.map(|p| p.len() + 1).max()
-    };
-    lists
-        .map(longest)
-        .enumerate()
-        .filter_map(|(i, len)| Some((len?, Reverse(i))))
-        .max()
-        .map(|(_, Reverse(i))| i)
 }

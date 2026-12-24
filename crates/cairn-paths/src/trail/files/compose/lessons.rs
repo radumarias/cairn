@@ -2,11 +2,11 @@
 
 use cairn_core::NodeId;
 use cairn_core::trail::{
-    Anchor, Chapter, Drawing, LanguageNote, PreparedAnswer, StageKind, Stop, TrailAuthor, Trap,
+    Anchor, Chapter, Drawing, LanguageNote, Pins, PreparedAnswer, StageKind, Stop, TrailAuthor,
+    Trap,
 };
 
 use super::super::parse::{ChapterDef, DrawingDef, Place, StopDef};
-use super::super::pins::Pins;
 use super::{Composer, What};
 use crate::atlas::sentence;
 use crate::trail::chapters::minutes;
@@ -96,7 +96,7 @@ impl Composer<'_> {
         };
 
         // The places first: what is lost moves the `{n}` in the texts.
-        let (parts, pins) = match &told {
+        let (parts, mut pins) = match &told {
             Some(step) if def.parts.is_empty() => {
                 let note = Some(step.message.clone());
                 let places = [step.at.clone().map(|at| Anchor { note, ..at })];
@@ -112,7 +112,7 @@ impl Composer<'_> {
             (None, Some(step)) if def.parts.is_empty() => step.at.clone().into_iter().collect(),
             (None, _) => parts.clone(),
         };
-        let or_told = |own: &[String], told: Option<&Vec<String>>| match told {
+        let mut or_told = |own: &[String], told: Option<&Vec<String>>| match told {
             Some(told) if own.is_empty() => pins.texts(told),
             _ => pins.texts(own),
         };

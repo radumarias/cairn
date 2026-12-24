@@ -38,7 +38,6 @@
 
 mod compose;
 mod parse;
-mod pins;
 mod resolve;
 
 #[cfg(test)]
@@ -58,9 +57,7 @@ use crate::committed::{self, Folder, Refused};
 use super::index::Index;
 
 pub(super) use compose::compose;
-pub use compose::nearest;
 use parse::{File, Place};
-pub use pins::Pins;
 
 /// Where trail files live, relative to the repository root.
 pub const TRAIL_DIR: &str = ".cairn/trail";

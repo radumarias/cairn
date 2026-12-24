@@ -4,10 +4,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cairn_core::atlas::{Atlas, AtlasFile, AtlasSymbol};
-use cairn_core::trail::Anchor;
-use cairn_core::{NodeCategory, NodeId, NodeKind};
-use cairn_paths::trail::files::nearest;
-use cairn_paths::trail::is_call;
+use cairn_core::trail::{Anchor, longest_match};
+use cairn_core::{NodeCategory, NodeId, NodeKind, Relation};
 
 /// An [`Atlas`] made easy to ask. Symbols and files go by their numbers.
 pub(super) struct Ground<'a> {
@@ -50,7 +48,7 @@ impl<'a> Ground<'a> {
 
     fn link(&mut self) {
         let links = &self.atlas.links;
-        let is_call: Vec<bool> = links.relations.iter().map(is_call).collect();
+        let is_call: Vec<bool> = links.relations.iter().map(Relation::is_call).collect();
         let mut seen = HashSet::new();
         for i in 0..links.source.len() {
             let (from, to) = (links.source[i], links.target[i]);
@@ -148,7 +146,7 @@ impl<'a> Ground<'a> {
     /// files whose names begin with one of its paths, and the longest match
     /// decides.
     pub fn linked(&self, boxes: &[&[String]]) -> HashSet<(usize, usize)> {
-        let home = |f: &AtlasFile| nearest(boxes.iter().copied(), &f.path);
+        let home = |f: &AtlasFile| longest_match(boxes.iter().copied(), &f.path);
         let of: Vec<Option<usize>> = self.atlas.files.iter().map(home).collect();
         let pairs = self.uses.keys();
         pairs

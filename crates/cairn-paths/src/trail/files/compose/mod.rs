@@ -6,8 +6,6 @@ mod lessons;
 mod questions;
 mod whole;
 
-pub use whole::nearest;
-
 use std::collections::HashSet;
 
 use cairn_core::trail::{Stack, Trail, TrailAuthor, TrailRoute};

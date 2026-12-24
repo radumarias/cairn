@@ -124,7 +124,7 @@ impl<'a> Index<'a> {
 
     fn link(&mut self) {
         let l = &self.atlas.links;
-        let calls: Vec<bool> = l.relations.iter().map(is_call).collect();
+        let calls: Vec<bool> = l.relations.iter().map(Relation::is_call).collect();
         let (mut called, mut inferred) = (0_usize, 0);
         let mut uses = vec![HashMap::<usize, usize>::new(); self.atlas.files.len()];
         let mut used_by = uses.clone();
@@ -487,11 +487,6 @@ fn add(list: &mut Vec<Neighbour>, at: &mut HashMap<usize, usize>, file: usize, l
         list.len() - 1
     });
     list[i].count += 1;
-}
-
-/// Whether a link of this kind is a call.
-pub fn is_call(relation: &Relation) -> bool {
-    matches!(relation.as_str(), "calls" | "indirect_call" | "invokes")
 }
 
 pub(super) fn extension(path: &str) -> &str {

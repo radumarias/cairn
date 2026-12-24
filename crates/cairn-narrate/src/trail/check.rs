@@ -3,8 +3,7 @@
 
 use std::collections::HashSet;
 
-use cairn_core::trail::Anchor;
-use cairn_paths::trail::files::Pins;
+use cairn_core::trail::{Anchor, Pins};
 
 use super::answer::{
     ArrowText, AskText, ExplainText, FlowText, IdeaText, Kind, Lesson, Outline, Place,
@@ -429,7 +428,7 @@ impl<'a> Check<'a> {
                 .take(super::MAX_PLACES)
                 .map(|p| self.place("at", p).map(|(p, _)| p))
                 .collect();
-        let pins = Pins::of(&found);
+        let mut pins = Pins::of(&found);
         let body = pins.texts(&self.texts("body", &s.body, PARAGRAPHS, PARAGRAPH));
         let deep = pins.texts(&self.texts("deep", &s.deep, PARAGRAPHS, PARAGRAPH));
         let comparison = pins.text(&self.text("comparison", &s.comparison, 200));
@@ -707,7 +706,7 @@ impl<'a> Check<'a> {
                 return false;
             };
             s.at = at;
-            let pins = Pins::of(&[Some(())]);
+            let mut pins = Pins::of(&[Some(())]);
             s.body = pins.texts(&self.texts("body", &s.body, PARAGRAPHS, PARAGRAPH));
             s.deep = pins.texts(&self.texts("deep", &s.deep, PARAGRAPHS, PARAGRAPH));
             for n in pins.astray() {

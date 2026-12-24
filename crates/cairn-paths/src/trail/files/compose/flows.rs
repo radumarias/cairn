@@ -1,11 +1,10 @@
 //! Flows and the jobs their steps are part of.
 
 use cairn_core::trail::{
-    FlowActor, FlowPhase, FlowWay, Purpose, TrailAuthor, TrailFlow, TrailStep,
+    FlowActor, FlowPhase, FlowWay, Pins, Purpose, TrailAuthor, TrailFlow, TrailStep,
 };
 
 use super::super::parse::{FlowDef, PurposeDef, StepDef, WayDef};
-use super::super::pins::Pins;
 use super::{Composer, What};
 
 impl Composer<'_> {
@@ -112,7 +111,7 @@ impl Composer<'_> {
             }
         }
         let at = self.find.find(&def.at);
-        let pins = Pins::of(std::slice::from_ref(&at));
+        let mut pins = Pins::of(std::slice::from_ref(&at));
         let purpose = def.purpose.clone().filter(|id| {
             let known = self.trail.purposes.iter().any(|p| p.id == *id);
             self.is_there(known, What::Purpose, "", id)

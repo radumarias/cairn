@@ -15,7 +15,6 @@ blake3 = "1.8"
 cairn-agent = { workspace = true }
 cairn-core = { workspace = true }
 cairn-graph = { workspace = true }
-cairn-paths = { workspace = true }
 cairn-store = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -24,4 +23,5 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 cairn-enrich = { workspace = true }
+cairn-paths = { workspace = true }
 tempfile = "3"
