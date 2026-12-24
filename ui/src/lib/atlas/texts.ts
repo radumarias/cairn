@@ -24,8 +24,18 @@ function kept<T>(all: WeakMap<Codebase, Map<number, Promise<T>>>, cb: Codebase, 
   return p;
 }
 
-export const linesOf = (cb: Codebase, f: CodeFile): Promise<PaintedLine[]> =>
-  kept(texts, cb, f, async () => paint((await get("/api/source", { file: f.path })).text, f.path));
+/** A whole file. The server sends a long one in parts, and each is painted alone, so that a long file is not read over and over. */
+async function painted(path: string): Promise<PaintedLine[]> {
+  const parts: PaintedLine[][] = [];
+  for (let start = 1; ; ) {
+    const { text, span, total_lines } = await get("/api/source", { file: path, start });
+    parts.push(paint(text, path));
+    if (span.start !== start || span.end >= total_lines) return parts.flat();
+    start = span.end + 1;
+  }
+}
+
+export const linesOf = (cb: Codebase, f: CodeFile): Promise<PaintedLine[]> => kept(texts, cb, f, () => painted(f.path));
 
 export const ideasOf = (cb: Codebase, f: CodeFile): Promise<Idea[]> =>
   kept(ideas, cb, f, async () => (await get("/api/ideas", { file: f.path })).marks);

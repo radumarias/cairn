@@ -78,7 +78,7 @@
     <section class="starts2">
       <h2>Or start from a question</h2>
       <ul>
-        {#each cb.trail.starters as s (s.question)}
+        {#each cb.trail.starters as s, i (i)}
           <li>
             <a href={stopHref(s.stop)}><Glyph n={s.glyph} /><span><strong><Prose text={s.question} /></strong><span><Prose text={s.shows} /></span></span></a>
           </li>

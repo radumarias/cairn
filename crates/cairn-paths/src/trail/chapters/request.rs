@@ -1,8 +1,6 @@
 //! Follow a request: one stop for each call of a chain, and one for the way
 //! back.
 
-use std::collections::BTreeMap;
-
 use cairn_core::Path;
 use cairn_core::trail::{
     Anchor, Chapter, FlowActor, FlowWay, QuestionKind, StageKind, StopQuestion, TrailAuthor,
@@ -11,7 +9,7 @@ use cairn_core::trail::{
 
 use super::{Maker, chapter as blank_chapter, chapter_id, minutes, stop, titled};
 use crate::entry::EntryKind;
-use crate::trail::index::{Index, Link};
+use crate::trail::index::{Ids, Index, Link};
 use crate::trail::questions::blank;
 use crate::trail::words::{a, capital, code, count, kind, number, returned, slug};
 
@@ -28,7 +26,8 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(bool, Chapter)>
         return None;
     }
     let id = m.chapter_ids.take(chapter_id("request", path));
-    let actors = actors(m.index, &chain);
+    let (actors, of) = actors(m.index, &chain);
+    let actor = |i: usize| actors[of[i]].id.clone();
 
     let entry = m.input.entries.get(&m.index.symbol(chain[0]).id).copied();
     let program = matches!(entry, Some(EntryKind::Binary | EntryKind::Main));
@@ -52,8 +51,8 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(bool, Chapter)>
         };
         let step = TrailStep {
             id: number_of(i),
-            from: actor(index, &chain, i.saturating_sub(1)),
-            to: actor(index, &chain, i),
+            from: actor(i.saturating_sub(1)),
+            to: actor(i),
             returns: false,
             message: if i == 0 {
                 "starts here".to_owned()
@@ -102,8 +101,8 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(bool, Chapter)>
     let back = way_back(index, &chain);
     let step = TrailStep {
         id: number_of(chain.len()),
-        from: actor(index, &chain, chain.len() - 1),
-        to: actor(index, &chain, 0),
+        from: actor(chain.len() - 1),
+        to: actor(0),
         returns: true,
         message: "the results travel back".to_owned(),
         title: "And back up again".to_owned(),
@@ -198,33 +197,32 @@ fn number_of(i: usize) -> String {
     (i + 1).to_string()
 }
 
-/// The files of the chain, in the order it meets them.
-fn actors(index: &Index<'_>, chain: &[usize]) -> Vec<FlowActor> {
-    let mut words: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+/// The files of the chain, in the order it meets them, and for each of its
+/// symbols the position of its file among them.
+fn actors(index: &Index<'_>, chain: &[usize]) -> (Vec<FlowActor>, Vec<usize>) {
+    let mut actors: Vec<FlowActor> = Vec::new();
     let mut files: Vec<usize> = Vec::new();
+    let mut of = Vec::with_capacity(chain.len());
+    // `src/a-b.rs` and `src/a/b.rs` have one slug.
+    let mut ids = Ids::default();
     for &s in chain {
         let file = index.file_of(s);
-        if !files.contains(&file) {
+        let at = files.iter().position(|f| *f == file).unwrap_or_else(|| {
             files.push(file);
-        }
+            actors.push(FlowActor {
+                id: ids.take(slug(&index.file(file).path)),
+                title: without_extension(index.short(file)).to_owned(),
+                words: Vec::new(),
+            });
+            files.len() - 1
+        });
         let name = index.name(s);
-        let known = words.entry(file).or_default();
-        if !known.contains(&name) {
-            known.push(name);
+        if !actors[at].words.contains(&name) {
+            actors[at].words.push(name);
         }
+        of.push(at);
     }
-    files
-        .into_iter()
-        .map(|f| FlowActor {
-            id: slug(&index.file(f).path),
-            title: without_extension(index.short(f)).to_owned(),
-            words: words.remove(&f).unwrap_or_default(),
-        })
-        .collect()
-}
-
-fn actor(index: &Index<'_>, chain: &[usize], i: usize) -> String {
-    slug(&index.file(index.file_of(chain[i])).path)
+    (actors, of)
 }
 
 fn without_extension(name: &str) -> &str {

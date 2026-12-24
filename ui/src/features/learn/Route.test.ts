@@ -45,7 +45,7 @@ beforeEach(() => {
     if (path.endsWith("/trail")) return trail;
     if (path.endsWith("/trail/progress")) return blank;
     if (path.endsWith("/ideas")) return { file: "x", marks: [] };
-    if (path.endsWith("/source")) return { file: "x", text: SOURCE, start: 1, end: 30, content_hash: "0", language: "rust" };
+    if (path.endsWith("/source")) return { file: "x", span: { start: 1, end: 30 }, total_lines: 30, text: SOURCE };
     return null;
   };
   vi.stubGlobal(
@@ -240,6 +240,19 @@ describe("questions", () => {
     expect(question().getByRole("heading", { name: "Correct" })).toBeInTheDocument();
   });
 
+  it.each(["found", "shown"])("line: when it is %s the right line is on the stage, whatever was open before", async (how) => {
+    await open("#/learn/g-request-handle");
+    const { stop } = loader.codebase!.stops.get("g-request-handle")!;
+    session.show({ file: "src/store.rs", span: { start: 12, end: 12 } });
+    await fireEvent.click(question().getByRole("button", { name: /Answer in the code/ }));
+    const right = stop.question!.lines[0]!;
+    if (how === "found") await fireEvent.click(await line(right));
+    else await fireEvent.click(screen.getAllByRole("button", { name: "Show the answer" })[0]!);
+    expect(session.code).toBeNull();
+    expect(document.querySelector(".banner.good")).toBeInTheDocument();
+    expect((await line(right)).classList).toContain("right");
+  });
+
   it("showing the answer is not knowing it", async () => {
     await open("#/learn/start-store");
     await fireEvent.click(question().getByRole("button", { name: /Answer on the map/ }));
@@ -312,4 +325,95 @@ it("another way of a flow stands in for the stops until its last step", async ()
   await press("n");
   expect(screen.getByText(/Stop 1 of 2/)).toBeInTheDocument();
   expect(location.hash).toBe("#/learn/answer-parse");
+});
+
+it("another stop of the chapter is that stop, and not another way of its flow", async () => {
+  await open("#/learn/answer-parse");
+  const { ways } = trail.flows[0]!;
+  await fireEvent.click(screen.getByRole("button", { name: ways[1]!.title }));
+  expect(screen.getByText(/Step 3 of 3/)).toBeInTheDocument();
+  const second = trail.chapters.find((c) => c.stops.some((s) => s.id === "answer-parse"))!.stops[1]!;
+  await go(`#/learn/${second.id}`);
+  expect(title()).toBe(second.title);
+  expect(screen.getByText(/Stop 2 of 2/)).toBeInTheDocument();
+});
+
+it("a way chosen in Flows is not the one of a chapter", async () => {
+  session.flowWay[trail.flows[0]!.id] = trail.flows[0]!.ways[1]!.id;
+  await open("#/learn/answer-parse");
+  expect(screen.getByText(/Stop 1 of 2/)).toBeInTheDocument();
+});
+
+/** The steps that a drawing of a flow shows by name, and the one that is told now. */
+const drawn = () => {
+  const steps = [...document.querySelectorAll(".dia.flow .step")];
+  return { shown: steps.map((e) => e.textContent), now: steps.find((e) => e.hasAttribute("aria-current"))?.getAttribute("aria-label") };
+};
+/** The trail, with changes that last for one test. */
+function changed(change: (t: Trail) => void) {
+  const t = structuredClone(trail);
+  change(t);
+  const before = answer;
+  answer = (path, u) => (path.endsWith("/trail") ? t : before(path, u));
+}
+
+it("the drawing of a flow marks the step of the stop, also when some steps have no stop", async () => {
+  await open("#/learn/answer-back");
+  expect(drawn().now).toBe("Step 3: the value");
+  await fireEvent.click(screen.getByRole("button", { name: /^Step 1:/ }));
+  await go(location.hash);
+  expect([location.hash, drawn().now]).toEqual(["#/learn/answer-parse", "Step 1: get name"]);
+  // Nothing tells the second step: the stop after it does.
+  await fireEvent.click(screen.getByRole("button", { name: /^Step 2:/ }));
+  expect(location.hash).toBe("#/learn/answer-back");
+});
+
+it("a stop about a step of another way draws that way, and leads back to the usual one", async () => {
+  changed((t) => {
+    const { stops } = t.chapters.find((c) => c.id === "answer")!;
+    stops.push({ ...structuredClone(stops[1]!), id: "answer-none", step: "none" });
+  });
+  const { ways } = trail.flows[0]!;
+  await open("#/learn/answer-none");
+  expect(drawn()).toMatchObject({ now: "Step 3: nothing" });
+  const way = (i: number) => screen.getByRole("button", { name: ways[i]!.title });
+  expect(way(1)).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText(ways[1]!.when[0]!)).toBeInTheDocument();
+  await fireEvent.click(way(1));
+  expect(location.hash).toBe("#/learn/answer-none");
+  expect(screen.getByText(/Stop 3 of 3/)).toBeInTheDocument();
+  await fireEvent.click(way(0));
+  expect(location.hash).toBe("#/learn/answer-back");
+});
+
+it("a stop whose step is on no way has the whole flow beside it", async () => {
+  changed((t) => {
+    t.flows[0]!.ways[1]!.steps = ["parse"];
+    t.chapters.find((c) => c.id === "answer")!.stops[1]!.step = "none";
+  });
+  await open("#/learn/answer-back");
+  expect(drawn()).toEqual({ shown: ["1get name", '2get("name")', "3the value"], now: undefined });
+});
+
+it("the page of a chapter leads from a step to the stop about it", async () => {
+  await open("#/learn/answer/page");
+  await fireEvent.click(screen.getByRole("button", { name: /^Step 3:/ }));
+  expect(location.hash).toBe("#/learn/answer-back");
+});
+
+it("a name that is there twice does not break a page", async () => {
+  changed((t) => {
+    t.starters = [t.starters[0]!, t.starters[0]!];
+    t.picture!.arrows = [...t.picture!.arrows, ...t.picture!.arrows];
+    t.routes[1]!.stops = ["start-line", "answer-parse", "start-line"];
+    t.flows[0]!.ways[0]!.when = ["Always", "Always"];
+  });
+  await open("#/learn");
+  expect(screen.getAllByRole("link", { name: /What is pebble made of/ })).toHaveLength(2);
+  progress.setRoute("quick");
+  await go("#/learn/start-line");
+  expect(screen.getByText(/Stop 1 of 3/)).toBeInTheDocument();
+  expect(document.querySelector(".dia.pic")).toHaveTextContent("Reads and answers");
+  await go("#/learn/answer-parse");
+  expect(screen.getAllByText("Always")).toHaveLength(2);
 });

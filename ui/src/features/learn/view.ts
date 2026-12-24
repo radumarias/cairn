@@ -21,6 +21,41 @@ export function walkOf(cb: Codebase, c: Chapter, way: string | undefined): Walk 
   return { flow, way: flow.ways[at]?.id ?? "", other: at > 0, steps: stepsOf(flow, flow.ways[at]?.id) };
 }
 
+/** What the drawing of a flow shows at a stop. */
+export interface Drawn {
+  /** The way that is drawn, and its steps. */
+  way: string;
+  steps: TrailStep[];
+  /** The step that is told now. -1 when no way has it. */
+  at: number;
+}
+
+/**
+ * A chapter need not have one stop for each step of its flow: a stop is where its
+ * step is, on the usual way or else on the first one that has it. `at` is where
+ * the reader is among the stops, or among the steps of another way.
+ */
+export function drawnAt(walk: Walk, s: Stop, at: number): Drawn {
+  if (walk.other) return { way: walk.way, steps: walk.steps, at };
+  for (const { id } of walk.flow.ways) {
+    const steps = stepsOf(walk.flow, id);
+    // A way can go through one step twice.
+    const i = steps[at]?.id === s.step ? at : steps.findIndex((x) => x.id === s.step);
+    if (i >= 0) return { way: id, steps, at: i };
+  }
+  return { way: walk.way, steps: walk.steps, at: -1 };
+}
+
+/** The stop that tells a step of a way, or else the next one that a stop tells. */
+export function stopFrom(c: Chapter, steps: readonly TrailStep[], at: number): Stop | undefined {
+  for (let i = at; i < steps.length; i++) {
+    const { id } = steps[i]!;
+    const s = c.stops[i]?.step === id ? c.stops[i] : c.stops.find((x) => x.step === id);
+    if (s) return s;
+  }
+  return undefined;
+}
+
 /** The symbol or the file that a drawing of surroundings has in the middle. */
 export function middleOf(cb: Codebase, s: Stop): { file: CodeFile; symbol: CodeSymbol | undefined } | null {
   const at = s.around ?? s.parts[0] ?? s.code[0];

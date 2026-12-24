@@ -21,6 +21,8 @@ export interface Note {
   points: number[];
 }
 
+const FIRST_DEPTH: Depth = "learn";
+
 /** How long after the last change it is sent. */
 const SAVE_AFTER_MS = 400;
 
@@ -41,12 +43,15 @@ export class Progress {
   readonly notes = new SvelteMap<string, Note>();
   last = $state<string | null>(null);
   route = $state<string | null>(null);
-  depth = $state<Depth>("learn");
+  depth = $state<Depth>(FIRST_DEPTH);
   loaded = $state(false);
   /** Why the last change was not kept. The page goes on with it until it is closed. */
   error = $state<string | null>(null);
 
   #timer: ReturnType<typeof setTimeout> | undefined;
+  /** How many times something was changed here, and how many saves are on their way. */
+  #changes = 0;
+  #sending = 0;
   #loading: Promise<void> | null = null;
 
   constructor(private readonly api: ProgressApi = http) {}
@@ -55,8 +60,12 @@ export class Progress {
   load(): Promise<void> {
     this.#loading ??= this.api.load().then(
       (p) => {
+        const mine = this.#changes > 0 ? this.snapshot() : null;
         this.#take(p);
         this.loaded = true;
+        if (!mine) return;
+        this.#add(mine);
+        this.#changed();
       },
       (e: unknown) => {
         // Without it the trail can still be walked. What is kept stays as it is: nothing is saved over it.
@@ -79,6 +88,32 @@ export class Progress {
     this.depth = p.depth;
   }
 
+  /** Adds what was done here before the rest was there. */
+  #add(mine: Saved): void {
+    for (const id of mine.read) this.read.add(id);
+    for (const a of mine.answers) {
+      const had = this.answers.get(a.stop);
+      this.answers.set(a.stop, { right: a.right, firstTry: had ? had.firstTry : a.first_try, tries: a.tries + (had?.tries ?? 0) });
+    }
+    for (const n of mine.notes) this.notes.set(n.chapter, { text: n.text || (this.notes.get(n.chapter)?.text ?? ""), points: [...n.points] });
+    this.last = mine.last ?? this.last;
+    this.route = mine.route ?? this.route;
+    if (mine.depth !== FIRST_DEPTH) this.depth = mine.depth;
+  }
+
+  /**
+   * Takes over what another tab saved since. A save sends all there is, so a tab
+   * that has not looked would undo it.
+   */
+  async refresh(): Promise<void> {
+    // What is not saved yet, or could not be, is only here.
+    const waiting = () => this.#timer !== undefined || this.#sending > 0 || this.error !== null;
+    if (!this.loaded || waiting()) return;
+    const before = this.#changes;
+    const p = await this.api.load().catch(() => null);
+    if (p && before === this.#changes && !waiting()) this.#take(p);
+  }
+
   snapshot(): Saved {
     return {
       read: [...this.read],
@@ -91,6 +126,7 @@ export class Progress {
   }
 
   #changed(): void {
+    this.#changes++;
     if (!this.loaded) return;
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => void this.flush(), SAVE_AFTER_MS);
@@ -101,11 +137,14 @@ export class Progress {
     if (this.#timer === undefined) return;
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    this.#sending++;
     try {
       await this.api.save(this.snapshot(), last);
       this.error = null;
     } catch (e) {
-      this.error = `Your progress could not be saved: ${message(e)}`;
+      this.error = `Your progress could not all be saved: ${message(e)}`;
+    } finally {
+      this.#sending--;
     }
   }
 
@@ -175,4 +214,9 @@ export class Progress {
 const message = (e: unknown): string => (e instanceof ApiError || e instanceof Error ? e.message : "the server did not answer");
 
 export const progress = new Progress();
-if (typeof addEventListener === "function") addEventListener("pagehide", () => void progress.flush(true));
+if (typeof addEventListener === "function") {
+  addEventListener("pagehide", () => void progress.flush(true));
+  // From one tab to another: this one saves, and the other one looks what is new.
+  addEventListener("blur", () => void progress.flush());
+  addEventListener("focus", () => void progress.refresh());
+}

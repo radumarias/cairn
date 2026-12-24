@@ -173,7 +173,7 @@
         onchange={(d) => progress.setDepth(d)}
       />
       <nav class="bar" aria-label="Stops">
-        {#each row as s, i (s.id)}
+        {#each row as s, i (i)}
           <button
             type="button"
             class:now={i === at}

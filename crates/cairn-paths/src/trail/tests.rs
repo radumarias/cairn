@@ -395,3 +395,51 @@ fn a_graph_with_nothing_to_tell_gives_an_empty_trail() {
     assert!(trail.flows.is_empty() && trail.starters.is_empty());
     assert_eq!((trail.stack, trail.blurb.as_str()), (None, ""));
 }
+
+/// `src/note-store.rs` and `src/note/store.rs` give one name when what is not a
+/// letter becomes `-`.
+#[test]
+fn two_files_with_like_names_are_two_actors() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let mut json = crate::hierarchy::testing::GraphJson::new();
+    let mut before: Option<String> = None;
+    for (path, name, text) in [
+        ("src/main.rs", "main", "fn main() {\n    save();\n}\n"),
+        (
+            "src/note-store.rs",
+            "save",
+            "pub fn save() {\n    write();\n}\n",
+        ),
+        ("src/note/store.rs", "write", "pub fn write() {}\n"),
+    ] {
+        let at = dir.path().join(path);
+        std::fs::create_dir_all(at.parent().expect("a folder")).expect("the folder");
+        std::fs::write(at, text).expect("the file");
+        let id = path.replace(['/', '.', '-'], "_") + name;
+        json.file(path, Some(1));
+        json.sym(&id, &format!("{name}()"), path, 1, Some(1));
+        if let Some(before) = before.replace(id.clone()) {
+            json.edge(&before, &id, "calls", "EXTRACTED");
+        }
+    }
+    let (atlas, trail) = trail_of(&Made::new(json.graph(), dir.path()), &none());
+    assert_whole(&atlas, &trail, "like names");
+    let [flow] = trail.flows.as_slice() else {
+        panic!("{} flows", trail.flows.len());
+    };
+    let actors: Vec<&str> = flow.actors.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(
+        actors,
+        ["src-main-rs", "src-note-store-rs", "src-note-store-rs-2"]
+    );
+    let steps = flow.steps.iter().map(|s| (s.from.as_str(), s.to.as_str()));
+    assert_eq!(
+        steps.collect::<Vec<_>>(),
+        [
+            (actors[0], actors[0]),
+            (actors[0], actors[1]),
+            (actors[1], actors[2]),
+            (actors[2], actors[0]),
+        ]
+    );
+}

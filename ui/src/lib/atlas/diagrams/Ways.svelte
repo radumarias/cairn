@@ -36,7 +36,7 @@
       </tr>
     </thead>
     <tbody>
-      {#each rows as r (r.title)}
+      {#each rows as r, k (k)}
         <tr>
           <th scope="row">{r.title}</th>
           {#each flow.ways as w, i (w.id)}

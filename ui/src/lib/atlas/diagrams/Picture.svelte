@@ -44,7 +44,7 @@
       if (!a || !b) return [];
       const left = Math.max(a.column, b.column);
       const right = Math.min(a.column + a.width, b.column + b.width);
-      return [{ key: `${from} ${to}`, x: pad + ((left + right) / 2) * unit, y0: y(a.row) + row, y1: y(b.row), on: lit.has(from) && lit.has(to) }];
+      return [{ x: pad + ((left + right) / 2) * unit, y0: y(a.row) + row, y1: y(b.row), on: lit.has(from) && lit.has(to) }];
     }),
   );
 
@@ -86,7 +86,7 @@
         <div class="zone" style:left="{pad - 8}px" style:width="{COLUMNS * unit + 16}px" style:top="{y(z.from_row) - gap / 2 - 1}px" style:height="{(z.to_row - z.from_row + 1) * (row + gap)}px"></div>
       {/if}
       <svg class="wires" width={w} height={tall} aria-hidden="true">
-        {#each arrows as a (a.key)}
+        {#each arrows as a, i (i)}
           <g class:on={a.on}><path d="M{a.x} {a.y0}V{a.y1 - 2}" /><path class="tipp" d="M{a.x - 5} {a.y1 - 8}l5 6 5-6" /></g>
         {/each}
       </svg>

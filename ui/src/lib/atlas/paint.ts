@@ -21,13 +21,15 @@ const KEYWORDS: Partial<Record<Language, Set<string>>> = {
 const LEAN = words("theorem lemma def structure inductive where by have show fun let in if then else match with example instance class namespace end open import deriving exact intro cases simp rw obtain");
 
 // The groups of each: 1 comment, 2 string, 3 (Rust's raw string marks), 4 meta, 5 number, 6 macro or tag, 7 word.
+// A stranger's file is painted too. So no rule goes over the lines or the word it began in again and again:
+// the start of a line takes spaces and not line ends, and an attribute or a link ends before the next one.
 const RULES: Record<Language, RegExp> = {
-  rust: /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(b?r(#*)"[\s\S]*?"\3|b?"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\[^'\n]+|[^\\'\n])')|(#!?\[(?:[^[\]]|\[[^\]]*\])*\]|'[a-z_]\w*\b)|(\b\d[\w.]*)|([A-Za-z_]\w*!(?=[\s({[]))|([A-Za-z_]\w*)/g,
+  rust: /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(b?r(#*)"[\s\S]*?"\3|b?"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\[^'\n]+|[^\\'\n])')|(#!?\[(?:(?!#!?\[)[^[\]]|\[(?:(?!#!?\[)[^\]])*\])*\]|'[a-z_]\w*\b)|(\b\d[\w.]*)|([A-Za-z_]\w*!(?=[\s({[]))|([A-Za-z_]\w*)/g,
   ts: /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`)()|(@\w+|\$[a-z]+\b|\{[#/:@][a-z]+)|(\b\d[\w.]*)|(<\/?[A-Za-z][\w:.-]*)|([A-Za-z_$][\w$]*)/g,
   py: /(#[^\n]*)|([rbf]?"""[\s\S]*?"""|[rbf]?'''[\s\S]*?'''|[rbf]?"(?:\\.|[^"\\\n])*"|[rbf]?'(?:\\.|[^'\\\n])*')()|(@[\w.]+)|(\b\d[\w.]*)|(\b\B)|([A-Za-z_]\w*)/g,
-  conf: /((?:^|(?<=\s))#[^\n]*|\\\*[^\n]*|\(\*[\s\S]*?\*\)|--[^\n]*|\/-[\s\S]*?-\/)|("(?:\\.|[^"\\\n])*"|'[^'\n]*')()|(^\s*\[[^\]\n]+\])|(\b\d[\w.]*)|(^\s*-?\s*[\w."/@-]+(?=\s*[:=](?!=)))|([A-Za-z_]\w*)/gm,
-  css: /(\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'[^'\n]*')()|(@[\w-]+|--[\w-]+)|(#[0-9a-fA-F]{3,8}\b|\b\d[\w.%]*)|([.#][A-Za-z][\w-]*)|([A-Za-z-]+(?=\s*:))/g,
-  md: /(<!--[\s\S]*?-->|^>[^\n]*)|(^```[\s\S]*?^```|`[^`\n]+`)()|(^#{1,6} [^\n]*)|(^\s*(?:[-*]|\d+\.) )|(\*\*[^*\n]+\*\*)|(\]\([^)\n]*\))/gm,
+  conf: /((?:^|(?<=\s))#[^\n]*|\\\*[^\n]*|\(\*[\s\S]*?\*\)|--[^\n]*|\/-[\s\S]*?-\/)|("(?:\\.|[^"\\\n])*"|'[^'\n]*')()|(^[ \t]*\[[^\]\n]+\])|(\b\d[\w.]*)|(^[ \t]*(?:-[ \t]+)?[\w."/@-]+(?=[ \t]*[:=](?!=)))|([A-Za-z_]\w*)/gm,
+  css: /(\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'[^'\n]*')()|(@[\w-]+|--[\w-]+)|(#[0-9a-fA-F]{3,8}\b|\b\d[\w.%]*)|([.#][A-Za-z][\w-]*)|((?<![A-Za-z-])[A-Za-z-]+(?=\s*:))/g,
+  md: /(<!--[\s\S]*?-->|^>[^\n]*)|(^```[\s\S]*?^```|`[^`\n]+`)()|(^#{1,6} [^\n]*)|(^[ \t]*(?:[-*]|\d+\.) )|(\*\*[^*\n]+\*\*)|(\]\((?:(?!\]\()[^)\n])*\))/gm,
 };
 
 const LANGUAGE: Partial<Record<string, Language>> = {

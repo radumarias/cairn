@@ -16,7 +16,7 @@ let unsize: () => void;
 beforeEach(() => {
   trail = structuredClone(written) as Trail;
   loader.codebase = null;
-  session.way = {};
+  session.flowWay = {};
   vi.stubGlobal(
     "fetch",
     vi.fn(async (u: URL | string) => {
@@ -29,7 +29,7 @@ beforeEach(() => {
             ? trail
             : pathname.endsWith("/ideas")
               ? { file: "x", marks: [] }
-              : { file: "x", text: SOURCE, start: 1, end: 30, content_hash: "0", language: "rust" };
+              : { file: "x", span: { start: 1, end: 30 }, total_lines: 30, text: SOURCE };
       return new Response(JSON.stringify(body));
     }),
   );
@@ -159,6 +159,19 @@ describe("Flows", () => {
     history.replaceState(null, "", "#/flows/gone/9");
     await follow();
     expect(crumb()).toBe("Step 3 of 3: Finding it");
+  });
+
+  it("shows a way that goes through one step twice, and a question that a row asks already", async () => {
+    const flow = trail.flows[0]!;
+    flow.ways[0]!.steps = ["parse", "look", "parse", "back"];
+    flow.ways[0]!.when = ["It is slow", "It is slow"];
+    flow.comparisons = [{ question: "How many steps?", answers: ["Four", "Three"] }];
+    await open("#/flows/answer/3");
+    expect([crumb(), step()]).toEqual(["Step 3 of 4: Getting in", "The line is parsed"]);
+    expect(screen.getAllByText("It is slow")).toHaveLength(2);
+    expect(screen.getAllByRole("rowheader", { name: "How many steps?" })).toHaveLength(2);
+    const table = screen.getByRole("heading", { name: "Every step" }).parentElement!;
+    expect(within(table).getAllByRole("link", { name: "The line is parsed" }).map((a) => a.getAttribute("href"))).toEqual(["#/flows/answer/1", "#/flows/answer/3"]);
   });
 
   it("says why there is no flow and what would make one", async () => {

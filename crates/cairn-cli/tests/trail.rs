@@ -244,6 +244,35 @@ fn what_is_finished_is_kept_and_gone_on_with() {
 }
 
 #[test]
+fn when_no_chapter_holds_the_next_run_begins_anew() {
+    let fx = Fx::new();
+    // The outline alone: one answer, and the one in which it was put right.
+    fx.agent(json!({"limit_after": 2}));
+    let (code, out) = fx.run(&["write"]);
+    assert_eq!(code, Some(1), "{out}");
+    fx.calls();
+    let notes = fx.repo.path().join(".cairn/cache/trail.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
+    assert!(kept["draft"]["outline"].is_object(), "{kept}");
+    // As it is after answers for the chapters of which nothing held.
+    kept["draft"]["given_up"] = json!(["picture", {"flow": 0}, "stack", "ideas", "find", "change"]);
+    std::fs::write(&notes, kept.to_string()).unwrap();
+
+    fx.agent(json!({}));
+    let (code, out) = fx.run(&["write"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains("no chapter that the agent wrote holds"),
+        "{out}"
+    );
+    assert_eq!(fx.calls().len(), 0);
+
+    let (code, out) = fx.run(&["write"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(fx.trail()["chapters"].as_array().unwrap().len(), 6);
+}
+
+#[test]
 fn a_file_that_somebody_changed_stays_until_told_otherwise() {
     let fx = Fx::new();
     let (code, out) = fx.run(&["write"]);

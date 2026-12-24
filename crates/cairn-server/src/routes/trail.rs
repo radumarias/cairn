@@ -20,7 +20,7 @@ use cairn_core::trail::{Trail, TrailDepth, TrailProgress};
 use cairn_core::{Error, NodeId};
 use cairn_paths::entry::{Context, Detectors, EntryKind};
 use cairn_paths::trail::{self, Input};
-use cairn_store::StoreError;
+use cairn_store::{Store, StoreError, value_looks_secret};
 
 use super::atlas;
 use super::paths::{Body, generated};
@@ -119,29 +119,61 @@ fn beginning() -> TrailProgress {
 
 async fn get_progress(State(state): State<AppState>) -> ApiResult<TrailProgress> {
     let root = state.repo_root().to_owned();
-    let progress = tokio::task::spawn_blocking(move || -> Result<TrailProgress, Error> {
-        let kept = store(&root)?.get_setting(PROGRESS).map_err(internal)?;
-        // A value that an older or newer version wrote in another form is as
-        // good as none.
-        Ok(kept
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_else(beginning))
-    })
-    .await
-    .map_err(internal)??;
+    let progress = tokio::task::spawn_blocking(move || kept(&store(&root)?))
+        .await
+        .map_err(internal)??;
     Ok(Json(progress))
+}
+
+/// The place that is kept in `store`. A value that an older or newer version
+/// wrote in another form is as good as none.
+fn kept(store: &Store) -> Result<TrailProgress, Error> {
+    let text = store.get_setting(PROGRESS).map_err(internal)?;
+    Ok(text
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(beginning))
+}
+
+/// Takes the notes that read like a key out of `progress`: Cairn stores none
+/// (R3). What `store` has for their chapters stays. Gives these chapters.
+fn leave_out_keys(progress: &mut TrailProgress, store: &Store) -> Result<Vec<String>, Error> {
+    let mut chapters = Vec::new();
+    let mut notes = Vec::with_capacity(progress.notes.len());
+    for note in progress.notes.drain(..) {
+        // As the store sees it: a part of a longer text.
+        let text = serde_json::to_string(&note).map_err(internal)?;
+        if value_looks_secret(&text) {
+            chapters.push(note.chapter);
+        } else {
+            notes.push(note);
+        }
+    }
+    if !chapters.is_empty() {
+        let before = kept(store)?.notes.into_iter();
+        notes.extend(before.filter(|n| chapters.contains(&n.chapter)));
+    }
+    progress.notes = notes;
+    Ok(chapters)
 }
 
 async fn save_progress(
     State(state): State<AppState>,
-    Body(progress): Body<TrailProgress>,
+    Body(mut progress): Body<TrailProgress>,
 ) -> ApiResult<TrailProgress> {
     let root = state.repo_root().to_owned();
     let progress = tokio::task::spawn_blocking(move || -> Result<TrailProgress, Error> {
+        let store = store(&root)?;
+        // The page sends all of it each time: one such note must not keep the
+        // rest from being saved.
+        let left_out = leave_out_keys(&mut progress, &store)?;
         let text = serde_json::to_string(&progress).map_err(internal)?;
-        match store(&root)?.set_setting(PROGRESS, &text) {
-            Ok(()) => Ok(progress),
-            // Something in a note reads like a key. Cairn stores none (R3).
+        match store.set_setting(PROGRESS, &text) {
+            Ok(()) if left_out.is_empty() => Ok(progress),
+            Ok(()) => Err(Error::InvalidRequest(format!(
+                "a note looks like it holds a password or a key, which Cairn never stores, so only \
+                 the rest was saved. It is the note on `{}`",
+                left_out.join("`, `")
+            ))),
             Err(e @ StoreError::CredentialValue(_)) => Err(Error::InvalidRequest(e.to_string())),
             Err(e) => Err(internal(e)),
         }

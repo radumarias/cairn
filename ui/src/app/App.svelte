@@ -18,6 +18,7 @@
     nodeHash,
     parseLocation,
     provideWorkspace,
+    viewHash,
     type Crumb,
     type Persona,
     type WorkspaceApi,
@@ -72,13 +73,17 @@
   /**
    * On load, a fragment that names no view (`#/node?id=`) reopens the view of the last visit
    * in this tab; a view that keeps its place in the fragment (the map) gets it written first.
+   * An empty fragment becomes the address of the view that opens, so that the browser's Back leads to it again.
    */
   function restoreView() {
-    if (parseLocation(location.hash).view !== undefined) return;
-    const last = viewById(session("get") ?? "");
-    if (!last) return;
-    const node = parseLocation(location.hash).node ?? null;
-    if (last.href) history.replaceState(null, "", last.href(node, true));
+    const { view: named, node } = parseLocation(location.hash);
+    if (named !== undefined) return;
+    const last = viewById(session("get") ?? "") ?? viewById(DEFAULT_VIEW)!;
+    // A view that fills the page shows no node: `applyHash` opens the link in one that does.
+    if (node && last.wide) return;
+    // The rest of the fragment (`?persona=`) is for `applyHash`.
+    const href = node === undefined ? viewHash(last.id) + (/\?.*$/.exec(location.hash)?.[0] ?? "") : last.href?.(node, true);
+    if (href) history.replaceState(null, "", href);
     ws.setView(last.id);
   }
 

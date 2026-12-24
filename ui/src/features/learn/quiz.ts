@@ -27,6 +27,11 @@ function put(stop: string, part: Partial<Quiz>): void {
 
 const rightOnStage = (q: Question): readonly (number | string)[] => (q.kind === "line" ? q.lines : q.kind === "file" ? q.files : q.parts);
 
+/** The question is over: the code shows the right line, and not the place that was asked for before. */
+function toAnswer(q: Question): void {
+  if (q.kind === "line") session.code = null;
+}
+
 /** An answer given on the stage: a line, a file or a part of the drawing. */
 export function pickOnStage(stop: Stop, value: number | string): void {
   const q = stop.question;
@@ -34,6 +39,7 @@ export function pickOnStage(stop: Stop, value: number | string): void {
   if (!q || z.done) return;
   const right = rightOnStage(q).includes(value);
   progress.answered(stop.id, right);
+  if (right) toAnswer(q);
   put(stop.id, right ? { done: true, wrong: null, picking: false } : { wrong: value, missed: z.missed + 1 });
 }
 
@@ -83,6 +89,7 @@ export function shuffled(n: number): number[] {
 
 export function reveal(stop: Stop): void {
   if (!quizOf(stop.id).missed) progress.answered(stop.id, false);
+  if (stop.question) toAnswer(stop.question);
   put(stop.id, { done: true, shown: true, wrong: null, picking: false });
 }
 

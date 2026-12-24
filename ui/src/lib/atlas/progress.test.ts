@@ -56,7 +56,61 @@ describe("Progress", () => {
     await p.retry();
     expect(p.error).toBeNull();
     expect(p.loaded).toBe(true);
-    expect(p.snapshot()).toEqual(kept);
+    // Both what was kept and what was done meanwhile.
+    expect(p.snapshot()).toEqual({ ...kept, read: [...kept.read, "one"] });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(a.save).toHaveBeenLastCalledWith(p.snapshot(), false);
+  });
+
+  it("adds what was answered and written before it was loaded to what is kept", async () => {
+    const a = api();
+    const p = new Progress(a);
+    const loading = p.load();
+    const { stop, first_try, tries } = kept.answers[0]!;
+    p.answered(stop, true);
+    p.setNote("new", "In my words");
+    p.setLast("here");
+    await loading;
+    expect(p.answers.get(stop)).toEqual({ right: true, firstTry: first_try, tries: tries + 1 });
+    expect(p.notes.size).toBe(kept.notes.length + 1);
+    expect([p.last, p.depth, p.route]).toEqual(["here", kept.depth, kept.route]);
+  });
+
+  it("takes over what another tab saved, and not over a change of its own", async () => {
+    const a = api();
+    const p = new Progress(a);
+    await p.refresh();
+    expect(a.load).not.toHaveBeenCalled();
+    await p.load();
+    const theirs = { ...structuredClone(kept), read: [...kept.read, "theirs"] };
+    a.load.mockResolvedValue(theirs);
+    await p.refresh();
+    expect(p.snapshot()).toEqual(theirs);
+
+    // Something is waiting to be saved.
+    p.markRead("mine");
+    await p.refresh();
+    expect(a.load).toHaveBeenCalledTimes(2);
+    expect(p.read.has("mine")).toBe(true);
+    await p.flush();
+
+    // Something is changed while the answer is on its way.
+    const looking = p.refresh();
+    p.markRead("later");
+    await looking;
+    expect([...p.read]).toEqual(expect.arrayContaining(["theirs", "mine", "later"]));
+  });
+
+  it("keeps what could not be saved when it looks again", async () => {
+    const a = api();
+    a.save.mockRejectedValueOnce(new Error("disk full"));
+    const p = new Progress(a);
+    await p.load();
+    p.markRead("one");
+    await p.flush();
+    await p.refresh();
+    expect(p.read.has("one")).toBe(true);
+    expect(p.error).toContain("disk full");
   });
 
   it("says that a change was not saved, and tries again when asked", async () => {

@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use cairn_core::trail::{Picture, PictureBox, Stack, StackPart, StackUse};
 
 use super::super::parse::{BoxDef, PartDef, PictureDef, StackDef};
-use super::super::{REST, TrailFiles};
+use super::super::{MAX_STACK_PARTS, REST, TrailFiles};
 use super::{Composer, What};
 use crate::atlas::covers;
 
@@ -41,8 +41,15 @@ impl Composer<'_> {
     }
 
     pub(super) fn stack(&mut self, file: &str, def: &StackDef) -> Option<Stack> {
+        let more = def.parts.len().saturating_sub(MAX_STACK_PARTS);
+        if more > 0 {
+            self.find.at(file, "stack");
+            self.problem(format!(
+                "a stack has at most {MAX_STACK_PARTS} parts, so the last {more} are left out"
+            ));
+        }
         let mut parts = Vec::new();
-        for part in &def.parts {
+        for part in def.parts.iter().take(MAX_STACK_PARTS) {
             self.find.at(file, &format!("stack/{}", part.id));
             if !self.takes(What::Part, "", &part.id) {
                 continue;

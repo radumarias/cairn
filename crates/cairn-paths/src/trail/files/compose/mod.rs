@@ -219,7 +219,10 @@ impl Composer<'_> {
             Some(ids) => {
                 let mut stops = Vec::new();
                 for id in ids {
-                    if self.has_stop(id) {
+                    // On a second visit nobody could tell where the reader is.
+                    if stops.contains(id) {
+                        self.problem(format!("the route has the stop `{id}` twice"));
+                    } else if self.has_stop(id) {
                         stops.push(id.clone());
                     }
                 }

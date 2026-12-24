@@ -147,6 +147,11 @@ impl Desk {
     /// Saves the finished trail `file`, and forgets the work on it.
     pub fn finish(&mut self, file: &str) -> Result<(), DeskError> {
         self.save(file)?;
+        self.forget()
+    }
+
+    /// Forgets the unfinished work, so that the next one begins anew.
+    pub fn forget(&mut self) -> Result<(), DeskError> {
         self.notes.draft = None;
         self.save_notes()
     }

@@ -47,15 +47,21 @@ impl Crates {
                 }
             }
         }
-        let by_dir = dirs
+        let manifests: BTreeMap<&str, Table> = dirs
             .into_iter()
             .filter_map(|dir| {
                 let manifest = match dir {
                     "" => "Cargo.toml".to_owned(),
                     dir => format!("{dir}/Cargo.toml"),
                 };
-                let table: Table = read_text(roots, &manifest)?.parse().ok()?;
-                Some((dir.to_owned(), of_manifest(&table)?))
+                Some((dir, read_text(roots, &manifest)?.parse().ok()?))
+            })
+            .collect();
+        let by_dir = manifests
+            .iter()
+            .filter_map(|(dir, manifest)| {
+                let shared = shared_dependencies(&manifests, dir);
+                Some(((*dir).to_owned(), of_manifest(manifest, shared)?))
             })
             .collect();
         Self { by_dir }
@@ -95,7 +101,24 @@ impl Crates {
     }
 }
 
-fn of_manifest(manifest: &Table) -> Option<Crate> {
+/// The `[workspace.dependencies]` that a crate in `dir` takes from: those of the
+/// nearest workspace at or above it.
+fn shared_dependencies<'a>(
+    manifests: &'a BTreeMap<&str, Table>,
+    mut dir: &str,
+) -> Option<&'a Table> {
+    loop {
+        if let Some(workspace) = manifests.get(dir).and_then(|m| m.get("workspace")) {
+            return workspace.get("dependencies")?.as_table();
+        }
+        if dir.is_empty() {
+            return None;
+        }
+        dir = dir.rsplit_once('/').map_or("", |(d, _)| d);
+    }
+}
+
+fn of_manifest(manifest: &Table, shared: Option<&Table>) -> Option<Crate> {
     let package = manifest.get("package")?.as_table()?;
     let mut found = Crate {
         name: package.get("name")?.as_str()?.to_owned(),
@@ -111,22 +134,28 @@ fn of_manifest(manifest: &Table) -> Option<Crate> {
         .into_iter()
         .flat_map(|t| t.values().filter_map(Value::as_table));
     for table in std::iter::once(manifest).chain(tables) {
-        found.uses.extend(names(table, "dependencies"));
+        found.uses.extend(names(table, "dependencies", shared));
         for beside in ["dev-dependencies", "build-dependencies"] {
-            found.uses_beside.extend(names(table, beside));
+            found.uses_beside.extend(names(table, beside, shared));
         }
     }
     Some(found)
 }
 
 /// The packages one table of dependencies names. A renamed one (`package =`)
-/// goes by its own name.
-fn names(manifest: &Table, table: &str) -> Vec<String> {
+/// goes by its own name, also when the workspace renames it.
+fn names(manifest: &Table, table: &str, shared: Option<&Table>) -> Vec<String> {
     let entries = manifest.get(table).and_then(Value::as_table);
     entries
         .into_iter()
         .flatten()
         .map(|(key, value)| {
+            let inherits = value.get("workspace").and_then(Value::as_bool) == Some(true);
+            let value = if inherits {
+                shared.and_then(|s| s.get(key)).unwrap_or(value)
+            } else {
+                value
+            };
             let package = value.get("package").and_then(Value::as_str);
             package.unwrap_or(key).to_owned()
         })
@@ -176,5 +205,36 @@ mod tests {
         assert!(crates.allow("a/src/lib.rs", "a/src/other.rs"));
         assert!(crates.allow("b/src/lib.rs", "web/a.ts"), "not judged");
         assert_eq!(crates.iter().count(), 3);
+    }
+
+    #[test]
+    fn a_crate_that_the_workspace_renames_goes_by_its_own_name() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let write = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("created");
+            std::fs::write(path, text).expect("written");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/*\"]\n\
+             [workspace.dependencies]\nstore = { package = \"notes-store\", path = \"crates/store\" }\n",
+        );
+        write(
+            "crates/app/Cargo.toml",
+            "[package]\nname = \"notes-app\"\n[dependencies]\nstore.workspace = true\nother = \"1\"\n",
+        );
+        write(
+            "crates/store/Cargo.toml",
+            "[package]\nname = \"notes-store\"\n",
+        );
+        let files = ["crates/app/src/main.rs", "crates/store/src/lib.rs"];
+        let crates = Crates::read(files, &SourceRoots::single(dir.path()));
+        let app = crates.of(files[0]).expect("in a crate");
+        assert_eq!(
+            app.uses.iter().collect::<Vec<_>>(),
+            ["notes-store", "other"]
+        );
+        assert!(crates.allow(files[0], files[1]));
     }
 }

@@ -2,7 +2,7 @@
   import { atlasHref, go, stopHref } from "../../lib/atlas/address";
   import type { Hit } from "../../lib/atlas/camera";
   import type { Chapter, Codebase, Place, Stop } from "../../lib/atlas/codebase";
-  import { partingOf } from "../../lib/atlas/diagrams/flow";
+  import { partingOf, stepsOf } from "../../lib/atlas/diagrams/flow";
   import Flow from "../../lib/atlas/diagrams/Flow.svelte";
   import Near from "../../lib/atlas/diagrams/Near.svelte";
   import Picture from "../../lib/atlas/diagrams/Picture.svelte";
@@ -20,7 +20,7 @@
   import { onStageResult, pickOnStage, quizOf } from "./quiz";
   import StackStop from "./StackStop.svelte";
   import { byFile } from "./trail";
-  import { codeOf, middleOf, type DiagramKind, type Walk } from "./view";
+  import { codeOf, drawnAt, middleOf, stopFrom, type DiagramKind, type Walk } from "./view";
 
   /** What stands beside a lesson: a drawing, the map or the code. */
   interface Props {
@@ -108,32 +108,40 @@
 
   // ---- the flow
 
+  const drawn = $derived(walk && drawnAt(walk, stop, at));
+  const when = $derived(walk?.flow.ways.find((w) => w.id === drawn?.way)?.when ?? []);
+
+  function goStop(to: Stop | undefined) {
+    if (to) go(stopHref(to.id));
+  }
   /** Shows another way from the step at which it leaves the usual one. */
   function goWay(id: string) {
     const flow = walk?.flow;
-    if (!flow) return;
+    if (!flow || !drawn) return;
+    const usual = flow.ways[0]!.id;
+    // The stop itself is on another way: the usual one has stops of its own.
+    if (!walk.other && drawn.way !== usual && (id === usual || id === drawn.way)) {
+      if (id === usual) goStop(stopFrom(chapter, stepsOf(flow, usual), partingOf(flow, drawn.way, usual)));
+      return;
+    }
     session.way[flow.id] = id;
-    session.wayStep = partingOf(flow, flow.ways[0]!.id, id);
+    session.wayStep = partingOf(flow, usual, id);
     session.resetStage();
   }
   function goStep(i: number) {
     if (walk?.other) {
       session.wayStep = i;
       session.resetStage();
-    } else {
-      const to = chapter.stops[i];
-      if (to) go(stopHref(to.id));
-    }
+    } else if (drawn) goStop(stopFrom(chapter, drawn.steps, i));
   }
-  const when = $derived(walk?.flow.ways.find((w) => w.id === walk.way)?.when ?? []);
 </script>
 
 <section class="stage" aria-label="Stage">
   <div class="stagebar">
     <button type="button" class="ghost sq railbtn" aria-label="Chapters" aria-expanded={session.rail} onclick={() => (session.rail = !session.rail)}><Icon n="list" /></button>
     <Seg label="How to look at this stop" value={view} options={views} onchange={(v) => (session.stage = v)} />
-    {#if walk && view === "diagram" && diagram === "flow" && walk.flow.ways.length > 1}
-      <Seg small label="What if" value={walk.way} options={walk.flow.ways.map((w) => ({ value: w.id, title: w.title }))} onchange={goWay} />
+    {#if walk && drawn && view === "diagram" && diagram === "flow" && walk.flow.ways.length > 1}
+      <Seg small label="What if" value={drawn.way} options={walk.flow.ways.map((w) => ({ value: w.id, title: w.title }))} onchange={goWay} />
     {/if}
     {#if view === "map" && !locked}
       <button type="button" class="ghost" onclick={() => toExplore(files[0])}><Icon n="route" /><span>Explore from here</span></button>
@@ -148,10 +156,10 @@
           <Drawing {cb} {chapter} drawing={stop.drawing} {onshow} />
         {/key}
       {:else if diagram === "picture" && cb.trail.picture}
-        <Picture picture={cb.trail.picture} stops={chapter.stops} {at} read={progress.read} onstop={goStep} />
-      {:else if diagram === "flow" && walk}
-        {#if when.length}<p class="when"><span>This way when</span>{#each when as t (t)}<em>{t}</em>{/each}</p>{/if}
-        <div class="under"><Flow flow={walk.flow} steps={walk.steps} {at} onstep={goStep} /></div>
+        <Picture picture={cb.trail.picture} stops={chapter.stops} {at} read={progress.read} onstop={(i) => goStop(chapter.stops[i])} />
+      {:else if diagram === "flow" && walk && drawn}
+        {#if when.length}<p class="when"><span>This way when</span>{#each when as t, i (i)}<em>{t}</em>{/each}</p>{/if}
+        <div class="under"><Flow flow={walk.flow} steps={drawn.steps} at={drawn.at} all={drawn.at < 0} onstep={goStep} /></div>
       {:else if diagram === "stack" && cb.trail.stack}
         <StackStop stack={cb.trail.stack} {stop} picking={picking && kind === "part"} />
       {:else}

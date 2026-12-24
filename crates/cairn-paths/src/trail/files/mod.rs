@@ -77,6 +77,10 @@ pub const MAX_TRAIL_ENTRIES: usize = 1024;
 /// The most problems that are listed one by one.
 pub const MAX_PROBLEMS: usize = 200;
 
+/// The most parts of a stack. Each pair of them is looked at, so a file with
+/// more of them than anyone can read would take gigabytes.
+pub const MAX_STACK_PARTS: usize = 64;
+
 /// The layer of the files that no layer names.
 const REST: &str = "rest";
 

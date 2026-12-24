@@ -30,8 +30,10 @@ class Session {
   stage = $state<StageView | null>(null);
   /** The place in the code that was asked for. `null`: the stop's own. */
   code = $state.raw<Place | null>(null);
-  /** For each flow, the way it goes; the first when there is none. */
+  /** In a chapter, the way its flow goes; the first when there is none. It ends with the stop it was chosen at. */
   way = $state<Record<string, string | undefined>>({});
+  /** The same for the flows in the view of their own. */
+  flowWay = $state<Record<string, string | undefined>>({});
   /** The step of a way that is not the first: it has no stops of its own. */
   wayStep = $state(0);
   /** The list of chapters is open, in a narrow window. */
@@ -47,12 +49,11 @@ class Session {
   /**
    * Tells where the reader is. On another page the stage is as that page wants
    * it; a new graph opens the same page again and leaves everything in place.
-   * `nearby`: still in the same chapter, where the way chosen for its flow goes on.
    */
-  arrive(page: string, nearby = false): void {
+  arrive(page: string): void {
     if (page === this.#page) return;
     this.#page = page;
-    if (!nearby) this.way = {};
+    this.way = {};
     this.resetStage();
     this.wayStep = 0;
     this.rail = false;

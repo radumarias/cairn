@@ -127,6 +127,34 @@ describe("shell", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("an empty address becomes the one of the first page, so Back leads to it again", async () => {
+    at("");
+    render(App);
+    await screen.findByRole("heading", { level: 1, name: /^Learn / });
+    expect(location.hash).toBe("#/learn");
+    await go("#/flows");
+    expect(await screen.findByRole("heading", { level: 1, name: "What happens when…" })).toBeInTheDocument();
+    await go("#/learn");
+    expect(await screen.findByRole("heading", { level: 1, name: /^Learn / })).toBeInTheDocument();
+  });
+
+  it("an empty address with a mode in it keeps the mode", async () => {
+    at("#?persona=deep");
+    render(App);
+    await screen.findByRole("heading", { level: 1, name: /^Learn / });
+    expect(location.hash).toBe("#/learn");
+    expect(screen.getByRole("main")).toHaveAttribute("data-persona", "deep");
+  });
+
+  it.each(["learn", "flows", "atlas"])("a link to a node opens the cards when the last visit was to %s", async (last) => {
+    sessionStorage.setItem("cairn.view", last);
+    at("#/node?id=router_router_route");
+    render(App);
+    expect(await screen.findByRole("main", { name: "Cards canvas" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: /\.route\(\)/ })).toBeInTheDocument();
+    expect(location.hash).toBe("#/node?id=router_router_route");
+  });
+
   it("a link to a node opens the cards when Learn is on screen", async () => {
     at("#/learn");
     render(App);

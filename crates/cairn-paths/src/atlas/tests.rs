@@ -397,6 +397,11 @@ fn names_that_say_a_file_holds_a_secret() {
         ".npmrc",
         "config/secrets.yaml",
         "credentials.json",
+        "client_secret.json",
+        "client_secret_12-ab.apps.example.com.json",
+        "deploy/app-secrets.yaml",
+        "service_account.json",
+        ".envrc",
         "infra/main.tfvars",
     ] {
         assert!(holds_a_secret(file), "{file}");
@@ -413,6 +418,8 @@ fn names_that_say_a_file_holds_a_secret() {
         "docs/credentials.md",
         "environment.yml",
         "keyboard.json",
+        "secretary.json",
+        "src/secret_store.rs",
     ] {
         assert!(!holds_a_secret(file), "{file}");
     }

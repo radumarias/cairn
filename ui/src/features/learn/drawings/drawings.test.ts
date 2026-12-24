@@ -27,7 +27,7 @@ beforeEach(() => {
   onshow = vi.fn();
   unsize = sized(800, 600);
   const text = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n");
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ file: "x", text, start: 1, end: 30, content_hash: "0", language: "rust" }))));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ file: "x", span: { start: 1, end: 30 }, total_lines: 30, text }))));
 });
 afterEach(() => {
   cleanup();

@@ -5,7 +5,7 @@
   import Prose from "../../lib/atlas/ui/Prose.svelte";
   import { whoOf } from "./flows";
 
-  /** Every step of a flow as a table. */
+  /** Every step of a flow as a table. A way can go through one step twice. */
   interface Props {
     cb: Codebase;
     flow: TrailFlow;
@@ -24,7 +24,7 @@
         <tr><th scope="col">Step</th><th scope="col">What happens</th><th scope="col">Who</th><th scope="col">Where</th></tr>
       </thead>
       <tbody>
-        {#each steps as s, i (s.id)}
+        {#each steps as s, i (i)}
           {@const phase = phaseOf(flow, s.id)}
           {#if phase && phase !== phaseOf(flow, steps[i - 1]?.id)}<tr class="tpart"><th colspan="4" scope="colgroup">{phase.title}</th></tr>{/if}
           <tr class:on={i === at}>

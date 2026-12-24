@@ -212,6 +212,22 @@ fn the_parts_of_a_stack_answer_from_the_code() {
     assert_eq!((q, said), (None, vec!["s: no part is right".to_owned()]));
 }
 
+#[test]
+fn a_stack_has_only_so_many_parts() {
+    let part = |n| json!({"id": format!("p{n}"), "title": "A part", "paths": ["src/store.rs"]});
+    let parts: Vec<Value> = (0..MAX_STACK_PARTS + 2).map(part).collect();
+    let trail = trail(&json!({
+        "stack": {"noun": "part", "parts": parts},
+        "chapters": [chapter("stack", json!([{"id": "s", "title": "A stop"}]))],
+    }));
+    let said = said_of(&trail);
+    assert_eq!(
+        said,
+        ["stack: a stack has at most 64 parts, so the last 2 are left out"]
+    );
+    assert_eq!(trail.stack.expect("a stack").parts.len(), MAX_STACK_PARTS);
+}
+
 fn a_flow() -> Value {
     json!({
         "id": "f", "title": "Run it", "ask": "What happens when it runs?",
@@ -339,7 +355,7 @@ fn an_id_is_new_and_not_one_of_the_graph() {
     let trail = trail(&json!({
         "chapters": [chapter("own", stops), chapter("own", json!([stop("z")]))],
         "routes": [
-            {"id": "r", "title": "R", "summary": "", "stops": ["a", "nowhere", "g-core"]},
+            {"id": "r", "title": "R", "summary": "", "stops": ["a", "nowhere", "g-core", "a"]},
             {"id": "e", "title": "E", "summary": "", "stops": ["nowhere"]},
             {"id": "w", "title": "W", "summary": ""},
         ],
@@ -358,7 +374,8 @@ fn an_id_is_new_and_not_one_of_the_graph() {
     assert_eq!(routes, [("r", &Some(vec!["a".to_owned()])), ("w", &None)]);
     assert_eq!(trail.starters.len(), 1);
     let said = said_of(&trail);
-    assert_eq!(said.len(), 4 + 1 + 4 + 1, "{said:#?}");
+    assert_eq!(said.len(), 4 + 1 + 5 + 1, "{said:#?}");
+    assert!(said.contains(&"r: the route has the stop `a` twice".to_owned()));
 }
 
 #[test]

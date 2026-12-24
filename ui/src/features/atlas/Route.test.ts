@@ -33,7 +33,7 @@ beforeEach(() => {
             ? trail
             : pathname.endsWith("/ideas")
               ? { file: "x", marks: [] }
-              : { file: "x", text: SOURCE, start: 1, end: 30, content_hash: "0", language: "rust" };
+              : { file: "x", span: { start: 1, end: 30 }, total_lines: 30, text: SOURCE };
       return new Response(JSON.stringify(body));
     }),
   );

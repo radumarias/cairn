@@ -104,6 +104,34 @@ async fn a_note_with_a_password_in_it_is_refused() {
     assert_eq!(kept["notes"], json!([]));
 }
 
+/// The page sends the whole place each time, so the rest of it is kept, and so
+/// is what the note said before.
+#[tokio::test]
+async fn a_note_with_a_password_in_it_does_not_stop_the_rest() {
+    let f = fixture(vec![]);
+    let path = "/api/trail/progress";
+    let note = |chapter: &str, text: &str| json!({"chapter": chapter, "text": text, "points": []});
+    let place = |read: Value, notes: Value| {
+        json!({
+            "read": read, "answers": [], "notes": notes,
+            "last": null, "route": null, "depth": "learn"
+        })
+    };
+    let before = place(json!([]), json!([note("one", "First it logs in.")]));
+    assert_eq!(post(&f.router, path, &before).await.0, StatusCode::OK);
+
+    let notes = json!([note("two", "It ends."), note("one", "It sends token=abc.")]);
+    let (status, error) = post(&f.router, path, &place(json!(["a"]), notes)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("`one`"), "{message}");
+    assert!(!message.contains("abc"), "{message}");
+    let (_, kept) = get(&f.router, path).await;
+    assert_eq!(kept["read"], json!(["a"]));
+    let notes = json!([note("two", "It ends."), note("one", "First it logs in.")]);
+    assert_eq!(kept["notes"], notes);
+}
+
 fn write_trail(f: &Fixture, name: &str, text: &str) {
     let dir = f.root.join(".cairn/trail");
     std::fs::create_dir_all(&dir).unwrap();

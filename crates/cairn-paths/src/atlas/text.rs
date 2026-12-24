@@ -3,6 +3,10 @@
 /// The longest sentence, in characters. A longer one is cut at a word.
 const MAX_SENTENCE: usize = 220;
 
+/// How many characters of a paragraph are read for its first sentence. The rest
+/// is for the addresses of its links.
+const MAX_PARAGRAPH: usize = 4000;
+
 /// The longest signature, in characters.
 const MAX_SIGNATURE: usize = 240;
 
@@ -31,7 +35,10 @@ pub(crate) fn sentence(doc: &str) -> Option<String> {
         .take_while(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    let text = without_links(&paragraph.split_whitespace().collect::<Vec<_>>().join(" "));
+    let text = without_links(start_of(
+        &paragraph.split_whitespace().collect::<Vec<_>>().join(" "),
+        MAX_PARAGRAPH,
+    ));
     let mut end = text.len();
     // A sentence is at least twenty characters long, so that `e.g. x` or a
     // one-word heading does not end it.
@@ -44,6 +51,11 @@ pub(crate) fn sentence(doc: &str) -> Option<String> {
     }
     let text = text[..end].trim();
     (!text.is_empty()).then(|| cut(text, MAX_SENTENCE))
+}
+
+/// The first `max` characters of `text`.
+fn start_of(text: &str, max: usize) -> &str {
+    &text[..text.char_indices().nth(max).map_or(text.len(), |(i, _)| i)]
 }
 
 /// `text` in at most `max` characters, cut after a word and marked with `…`.
@@ -109,7 +121,7 @@ pub(super) fn opening(path: &str, text: &str) -> Option<String> {
     if matches!(ext.as_str(), "md" | "mdx" | "markdown") {
         return markdown(text);
     }
-    let head = &text[..text.char_indices().nth(HEAD).map_or(text.len(), |(i, _)| i)];
+    let head = start_of(text, HEAD);
     let mut body = head.trim_start_matches('\u{feff}').trim_start();
     if body.starts_with("<script")
         && let Some((_, rest)) = body.split_once('>')
@@ -204,6 +216,17 @@ mod tests {
         );
         let long = sentence(&"word ".repeat(100)).expect("a sentence");
         assert!(long.chars().count() <= MAX_SENTENCE && long.ends_with("word…"));
+    }
+
+    /// Each `[` looks for its end, so a long row of them must not be read whole.
+    #[test]
+    fn a_paragraph_is_read_only_so_far() {
+        let row = format!("An odd page {}", "[é".repeat(1_000_000));
+        let said = sentence(&row).expect("a sentence");
+        assert!(said.starts_with("An odd page"));
+        assert!(said.chars().count() <= MAX_SENTENCE);
+        assert_eq!(start_of("éa", 1), "é");
+        assert_eq!(start_of("éa", 9), "éa");
     }
 
     #[test]

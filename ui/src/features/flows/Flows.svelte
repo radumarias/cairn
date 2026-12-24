@@ -20,7 +20,7 @@
   /** What the program does, step by step between its actors, and the other ways it can go. */
   let { cb, flow, step: wanted }: { cb: Codebase; flow: TrailFlow; step: number } = $props();
 
-  const way = $derived(flow.ways.find((w) => w.id === session.way[flow.id]) ?? flow.ways[0]!);
+  const way = $derived(flow.ways.find((w) => w.id === session.flowWay[flow.id]) ?? flow.ways[0]!);
   const steps = $derived(stepsOf(flow, way.id));
   const at = $derived(Math.min(wanted, steps.length - 1));
   const step = $derived(steps[at]!);
@@ -47,7 +47,7 @@
   }
   function goWay(id: string) {
     const parting = partingOf(flow, way.id, id);
-    session.way[flow.id] = id;
+    session.flowWay[flow.id] = id;
     choose(parting);
   }
   /** The code of a step, or of something further down the page. On a phone the stage can be out of sight. */
@@ -91,7 +91,7 @@
         {#if code}<button type="button" class="ghost" onclick={() => (asked = null)}><Icon n="diagram" /><span>Back to the drawing</span></button>{/if}
       </div>
       {#if way.when.length}
-        <p class="when"><span>This way when</span>{#each way.when as t (t)}<em>{t}</em>{/each}</p>
+        <p class="when"><span>This way when</span>{#each way.when as t, i (i)}<em>{t}</em>{/each}</p>
       {/if}
       <div class="stagebody">
         {#if code}<CodeView {cb} place={code} onclose={() => (asked = null)} />{:else}<Flow {flow} {steps} {at} onstep={choose} />{/if}

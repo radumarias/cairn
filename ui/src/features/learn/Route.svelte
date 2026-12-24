@@ -1,6 +1,5 @@
 <script lang="ts">
   import { homeHref, parseAddress, type Page } from "../../lib/atlas/address";
-  import { loader } from "../../lib/atlas/load.svelte";
   import { session } from "../../lib/atlas/session.svelte";
   import Loaded from "../../lib/atlas/ui/Loaded.svelte";
   import End from "./End.svelte";
@@ -24,8 +23,7 @@
     const to = parseAddress(location.hash);
     // Another view is about to take the place of this one.
     if (!to || to.page === "atlas" || to.page === "flows") return;
-    const chapter = (p: Page) => (p.page === "stop" ? loader.codebase?.stops.get(p.id)?.chapter : undefined);
-    session.arrive(nameOf(to), chapter(to) !== undefined && chapter(to) === chapter(page));
+    session.arrive(nameOf(to));
     page = to;
     if (to.page !== "stop") root?.closest(".ws-canvas")?.scrollTo?.(0, 0);
   }

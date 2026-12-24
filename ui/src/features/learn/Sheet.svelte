@@ -18,7 +18,7 @@
   import StackStop from "./StackStop.svelte";
   import Trap from "./Trap.svelte";
   import { byFile, entryOf, isLocked, sourceOf } from "./trail";
-  import { walkOf } from "./view";
+  import { stopFrom, walkOf } from "./view";
 
   /**
    * One chapter on one page: its question, a short answer, what it said with
@@ -47,8 +47,7 @@
     const place = hit?.type === "file" ? places.find((p) => p.anchor.file === cb.files[hit.i]!.path) : undefined;
     if (place) look("map", place.anchor);
   }
-  const toStop = (i: number) => {
-    const s = stops[i];
+  const toStop = (s: Stop | undefined) => {
     if (s) go(stopHref(s.id));
   };
 </script>
@@ -68,9 +67,9 @@
   </header>
 
   {#if chapter.stage === "picture" && cb.trail.picture}
-    <section class="draw p"><Picture picture={cb.trail.picture} {stops} at={0} read={progress.read} onstop={toStop} /></section>
+    <section class="draw p"><Picture picture={cb.trail.picture} {stops} at={0} read={progress.read} onstop={(i) => toStop(stops[i])} /></section>
   {:else if walk}
-    <section class="draw f"><Flow flow={walk.flow} steps={walk.steps} at={-1} all onstep={toStop} /></section>
+    <section class="draw f"><Flow flow={walk.flow} steps={walk.steps} at={-1} all onstep={(i) => toStop(stopFrom(chapter, walk.steps, i))} /></section>
   {:else if chapter.stage === "stack" && cb.trail.stack}
     <section class="draw s"><StackStop stack={cb.trail.stack} stop={focused} /></section>
   {:else if chapter.drawing && drawingOf(chapter.drawing.kind)}

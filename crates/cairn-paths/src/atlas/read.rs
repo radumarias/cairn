@@ -75,8 +75,11 @@ pub fn holds_a_secret(file: &str) -> bool {
         ext,
         "json" | "yaml" | "yml" | "toml" | "ini" | "txt" | "xml"
     );
-    // `.env`, `.env.local`, `prod.env`
-    hidden.is_some_and(|n| n == "env" || n.starts_with("env."))
+    // `client_secret_12.apps.json` as much as `secrets.json`
+    let mut words = stem.split(['-', '_', '.', ' ']);
+    let says_so = words.any(|w| matches!(w, "secret" | "secrets" | "credential" | "credentials"));
+    // `.env`, `.env.local`, `.envrc`, `prod.env`
+    hidden.is_some_and(|n| n == "env" || n == "envrc" || n.starts_with("env."))
         || ext == "env"
         // What package managers, database clients and git keep logins in.
         || matches!(
@@ -94,7 +97,8 @@ pub fn holds_a_secret(file: &str) -> bool {
         // half ends in `.pub`.
         || (ext.is_empty() && name.starts_with("id_"))
         || (settings
-            && ["secret", "secrets", "credential", "credentials", "service-account"]
-                .iter()
-                .any(|w| stem == *w || stem.starts_with(&format!("{w}."))))
+            && (says_so
+                || ["service-account", "service_account"]
+                    .iter()
+                    .any(|w| stem.starts_with(w))))
 }

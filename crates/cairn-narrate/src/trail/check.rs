@@ -812,10 +812,7 @@ impl<'a> Check<'a> {
 /// `place` without what is often put around its texts.
 fn tidy_place(place: &Place) -> Place {
     let bare = |text: &str| clean_text(text).trim_matches('`').to_owned();
-    let mut s = bare(&place.s);
-    if let Some(at) = s.find(['(', '<']) {
-        s.truncate(at);
-    }
+    let s = tidy_symbol(&bare(&place.s));
     let mut n = clean_text(&place.n);
     if n.chars().count() > 90 {
         n = shorten(&n, 90);
@@ -826,6 +823,32 @@ fn tidy_place(place: &Place) -> Place {
         m: tidy_line(&place.m),
         n,
     }
+}
+
+/// `name` without its type arguments and parameters: `Store<T>::save(&self)`
+/// is `Store::save`.
+fn tidy_symbol(name: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0_usize;
+    let mut before = ' ';
+    for c in name.chars() {
+        match c {
+            '<' => depth += 1,
+            // The one of an arrow closes nothing.
+            '>' if depth > 0 && before != '-' => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+        before = c;
+    }
+    // Such as `operator<`: these are no type arguments.
+    if depth > 0 {
+        name.clone_into(&mut out);
+    }
+    if let Some(at) = out.find('(') {
+        out.truncate(at);
+    }
+    out.trim().trim_matches(':').to_owned()
 }
 
 fn tidy_path(path: &str) -> String {
@@ -869,6 +892,23 @@ mod tests {
         assert_eq!(place.s, "Store::save");
         assert_eq!(place.m, "let id  = self.next;");
         assert_eq!(place.n, "a note");
+    }
+
+    #[test]
+    fn type_arguments_do_not_cut_a_name_short() {
+        for (said, meant) in [
+            ("Store<T>::save", "Store::save"),
+            ("Map<K, Vec<V>>::get(&self, key: &K)", "Map::get"),
+            ("Table<fn(A) -> B>::call", "Table::call"),
+            ("parse::<T>", "parse"),
+            ("<Memory as Store>::load", "load"),
+            ("Store<T>", "Store"),
+            ("read(from: Vec<u8>)", "read"),
+            ("operator<", "operator<"),
+            ("NoteService.create()", "NoteService.create"),
+        ] {
+            assert_eq!(tidy_symbol(said), meant, "{said}");
+        }
     }
 
     #[test]

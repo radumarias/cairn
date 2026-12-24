@@ -254,7 +254,11 @@ async fn ask_all(
         );
     }
     if !writer.draft().has_chapters() {
-        bail!("no chapter that the agent wrote holds");
+        // Kept, it would leave nothing to ask for, and end every later run here.
+        desk.forget()?;
+        bail!(
+            "no chapter that the agent wrote holds; `cairn trail write` asks for all of them again"
+        );
     }
     match desk.finish(&writer.file()) {
         Err(DeskError::Changed) => bail!(

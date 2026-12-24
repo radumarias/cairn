@@ -20,6 +20,8 @@ test("Learn opens first, with nothing over it, and a stop is one click away", as
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("link", { name: /Start the trail/ }).click();
   await expect(page.getByText(/^Stop 1 of/)).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "Learn pebble" })).toBeVisible();
   await context.close();
 });
 
