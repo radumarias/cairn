@@ -19,9 +19,9 @@ const HISTORY_LIMIT: Duration = Duration::from_secs(10);
 
 const SECONDS_A_DAY: u64 = 86_400;
 
-/// Git with nothing in it that a repository of a stranger can have run: its
-/// settings can name programs, and a folder laid out like a bare repository
-/// brings its settings along when it is cloned.
+/// Git for the names of files and the history of a stranger's repository. Its
+/// settings can name programs that these commands would run, and a folder laid
+/// out like a bare repository brings its settings along when it is cloned.
 fn command(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
