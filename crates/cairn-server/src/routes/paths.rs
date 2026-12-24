@@ -261,30 +261,38 @@ struct Cached {
 /// an edit to a plan makes no new snapshot).
 static BUILT: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
 
-/// The paths of `snap`, built on a blocking thread the first time.
+/// Where the paths of `snap` are in `seen`, built the first time. Call it with
+/// the lock on [`BUILT`], so requests that arrive together build once.
+fn position(seen: &mut Vec<Cached>, snap: &Arc<Snapshot>) -> usize {
+    seen.retain(|c| c.snap.strong_count() > 0);
+    match seen
+        .iter()
+        .position(|c| c.snap.as_ptr() == Arc::as_ptr(snap))
+    {
+        Some(at) => at,
+        None => {
+            seen.push(Cached {
+                snap: Arc::downgrade(snap),
+                base: Arc::new(build(snap)),
+                full: None,
+            });
+            seen.len() - 1
+        }
+    }
+}
+
+/// The paths of the current snapshot, built on a blocking thread the first
+/// time.
 pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>), Error> {
     let snap = state.snapshot();
     let root = state.repo_root().to_owned();
     let s = Arc::clone(&snap);
     let built = tokio::task::spawn_blocking(move || {
-        // The lock is held across the build, so requests that arrive together
-        // build once.
         let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
-        seen.retain(|c| c.snap.strong_count() > 0);
         // Inside the lock, so a slow request never stores an older fingerprint
         // over a newer one.
         let fingerprint = plan_fingerprint(&root, &mut Reads::default());
-        let at = match seen.iter().position(|c| c.snap.as_ptr() == Arc::as_ptr(&s)) {
-            Some(at) => at,
-            None => {
-                seen.push(Cached {
-                    snap: Arc::downgrade(&s),
-                    base: Arc::new(build(&s)),
-                    full: None,
-                });
-                seen.len() - 1
-            }
-        };
+        let at = position(&mut seen, &s);
         let c = &mut seen[at];
         match &c.full {
             Some((f, full)) if *f == fingerprint => Arc::clone(full),
@@ -298,6 +306,14 @@ pub(crate) async fn built(state: &AppState) -> Result<(Arc<Snapshot>, Arc<Built>
     .await
     .map_err(|e| Error::Internal(e.to_string()))?;
     Ok((snap, built))
+}
+
+/// The generated paths of `snap` alone, without the plans. Call it on a
+/// blocking thread.
+pub(crate) fn generated(snap: &Arc<Snapshot>) -> Arc<Built> {
+    let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = position(&mut seen, snap);
+    Arc::clone(&seen[at].base)
 }
 
 /// Builds the paths of the current snapshot now and again after each

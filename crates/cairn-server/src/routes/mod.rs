@@ -18,12 +18,14 @@ pub mod narration;
 pub mod paths;
 pub mod progress;
 pub mod team;
+pub mod trail;
 
 /// Every API route, relative to the token.
 pub fn api() -> Router<AppState> {
     Router::new()
         .merge(explorer::router())
         .merge(atlas::router())
+        .merge(trail::router())
         .merge(paths::router())
         .merge(progress::router())
         .merge(team::router())
