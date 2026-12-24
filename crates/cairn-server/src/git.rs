@@ -19,6 +19,9 @@ const HISTORY_LIMIT: Duration = Duration::from_secs(10);
 
 const SECONDS_A_DAY: u64 = 86_400;
 
+/// Git with nothing in it that a repository of a stranger can have run: its
+/// settings can name programs, and a folder laid out like a bare repository
+/// brings its settings along when it is cloned.
 fn command(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
@@ -31,6 +34,9 @@ fn command(root: &Path, args: &[&str]) -> Command {
         .env_remove("GIT_COMMON_DIR")
         // It overrides `-U0` and would add context lines to every hunk.
         .env_remove("GIT_DIFF_OPTS")
+        // Nothing is fetched for a clone that left objects out.
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "none")
         .args([
             "-c",
             "core.quotePath=false",
@@ -38,6 +44,10 @@ fn command(root: &Path, args: &[&str]) -> Command {
             "diff.external=",
             "-c",
             "core.fsmonitor=false",
+            "-c",
+            "log.showSignature=false",
+            "-c",
+            "safe.bareRepository=explicit",
         ])
         .args(args)
         .stdin(Stdio::null())
@@ -256,6 +266,21 @@ mod tests {
 
     fn day(file: &str, days: u32) -> (String, u32) {
         (file.to_owned(), days)
+    }
+
+    #[test]
+    fn a_folder_laid_out_like_a_repository_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outer, inner) = (dir.path().join("work"), dir.path().join("work/api"));
+        std::fs::create_dir_all(&inner).unwrap();
+        git(&inner, &["init", "-q", "--bare", "."], 0);
+        assert!(inner.join("HEAD").is_file());
+        assert_eq!(text(&inner, &["rev-parse", "--git-dir"]), None);
+
+        // Its settings do not count for the repository around it either.
+        git(&outer, &["init", "-q", "."], 0);
+        assert!(text(&outer, &["rev-parse", "--git-dir"]).is_some());
+        assert!(facts(&SourceRoots::single(&inner)).tracked.is_empty());
     }
 
     #[test]
