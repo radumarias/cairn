@@ -79,7 +79,7 @@
       {@const explain = chapter.explain}
       <section class="explain">
         <h2>Explain it back</h2>
-        <p>{explain.ask} Saying it in your own words is the best way to find what is still unclear.</p>
+        <p><Prose text={explain.ask} /> Saying it in your own words is the best way to find what is still unclear.</p>
         <textarea rows="4" aria-label="Your explanation" placeholder="In your own words" value={text} oninput={(e) => write(e.currentTarget.value)}></textarea>
         {#if !note?.text}
           <button
