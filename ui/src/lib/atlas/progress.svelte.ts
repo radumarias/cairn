@@ -52,6 +52,9 @@ export class Progress {
   /** How many times something was changed here, and how many saves are on their way. */
   #changes = 0;
   #sending = 0;
+  /** The save that was begun last, which never fails, and whether it still waits for the one before. */
+  #before: Promise<void> = Promise.resolve();
+  #queued = false;
   #loading: Promise<void> | null = null;
 
   constructor(private readonly api: ProgressApi = http) {}
@@ -132,12 +135,27 @@ export class Progress {
     this.#timer = setTimeout(() => void this.flush(), SAVE_AFTER_MS);
   }
 
-  /** Sends what is waiting to be sent. `last`: the page is about to go away. */
+  /**
+   * Sends what is waiting to be sent. `last`: the page is about to go away.
+   * A save has all there is and takes the place of the one before, so two on
+   * their way at once could end with the older one. Only `last` cannot wait.
+   */
   async flush(last = false): Promise<void> {
-    if (this.#timer === undefined) return;
+    if (this.#timer === undefined && !(last && this.#queued)) return;
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    // The one that waits takes along what has changed since.
+    if (this.#queued && !last) return this.#before;
     this.#sending++;
+    return (this.#before = this.#send(this.#before, last));
+  }
+
+  async #send(before: Promise<void>, last: boolean): Promise<void> {
+    if (!last) {
+      this.#queued = true;
+      await before;
+      this.#queued = false;
+    }
     try {
       await this.api.save(this.snapshot(), last);
       this.error = null;

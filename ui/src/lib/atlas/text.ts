@@ -16,7 +16,8 @@ export type Piece =
 /** A text in which some words name a part of the drawing. */
 export type Linked = { text: string; words: { from: number; to: number; key: string }[] };
 
-const MARK = /`([^`]+)`|\*\*([^*]+)\*\*|\s*\{(\d)\}/g;
+// The blanks before a number are taken from the first of them on: a trail file can hold a million in a row.
+const MARK = /`([^`]+)`|\*\*([^*]+)\*\*|(?<!\s)\s*\{([1-9])\}/g;
 
 function plain(text: string): Piece[] {
   const out: Piece[] = [];
@@ -59,7 +60,7 @@ const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
  * Marks the words that name a part of the drawing, the first time each part is
  * named. `says`: the words of each part. The longest match wins, and nothing
- * inside `code` is marked unless the words are the whole of it.
+ * inside `code` or **strong** is marked unless the words are the whole of it.
  */
 export function linkWords(texts: string[], says: Record<string, string[]>): Linked[] {
   const all = Object.entries(says)
@@ -71,14 +72,21 @@ export function linkWords(texts: string[], says: Record<string, string[]>): Link
   const keyOf = new Map(all.map(([w, key]) => [w.toLowerCase(), key]));
   const seen = new Set<string>();
   return texts.map((text) => {
-    const codes = [...text.matchAll(/`[^`]+`/g)].map((m) => [m.index, m.index + m[0].length] as const);
+    const marks = [...text.matchAll(MARK)]
+      .filter((m) => m[3] === undefined)
+      .map((m) => ({ from: m.index, to: m.index + m[0].length, strong: m[2] !== undefined }));
     const words: Linked["words"] = [];
     for (const m of text.matchAll(find)) {
-      const from = m.index;
-      const to = from + m[0].length;
+      let from = m.index;
+      let to = from + m[0].length;
       const key = keyOf.get(m[0].toLowerCase());
       if (key === undefined || seen.has(key)) continue;
-      if (codes.some(([a, b]) => (from > a && from < b) || (to > a && to < b))) continue;
+      const inside = marks.find((x) => (from > x.from && from < x.to) || (to > x.from && to < x.to));
+      if (inside) {
+        // The marks go along with the words, or they would be cut in two.
+        if (!inside.strong || from !== inside.from + 2 || to !== inside.to - 2) continue;
+        ({ from, to } = inside);
+      }
       seen.add(key);
       words.push({ from, to, key });
     }
@@ -86,7 +94,7 @@ export function linkWords(texts: string[], says: Record<string, string[]>): Link
   });
 }
 
+/** Without the numbers of places. In `code` they are none. */
+export const unpinned = (text: string): string => text.replace(/`[^`]*`|(?<!\s)\s*\{[1-9]\}/g, (m) => (m.startsWith("`") ? m : ""));
 /** Without the marks: for a title attribute, a label, a comparison. */
-export const bare = (text: string): string => text.replace(/\s*\{\d\}/g, "").replace(/`|\*\*/g, "");
-/** Without the numbers of places. */
-export const unpinned = (text: string): string => text.replace(/\s*\{\d\}/g, "");
+export const bare = (text: string): string => unpinned(text).replace(/`|\*\*/g, "");

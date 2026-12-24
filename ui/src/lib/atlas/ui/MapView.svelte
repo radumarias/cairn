@@ -45,7 +45,11 @@
 
   const size = $derived({ w, h });
   const shape = $derived(w ? layoutKey(scene.symbols, size) : "");
-  const layout = $derived(shape ? untrack(() => layoutOf(cb, scene.symbols, size)) : null);
+  const layout = $derived.by(() => {
+    // A new graph brings another codebase, whose files have places of their own.
+    void cb;
+    return shape ? untrack(() => layoutOf(cb, scene.symbols, size)) : null;
+  });
 
   // The view is no state: it changes with each frame of a drag, and only the canvas needs it.
   let camera: Camera | null = null;
@@ -97,12 +101,14 @@
   // The view follows the lesson. In another size, or on another map, it is there at once.
   const target = $derived(JSON.stringify([aim, inset]));
   let last = "";
+  let drawn: typeof layout = null;
   $effect(() => {
     void target;
     if (!layout || !w || !h) return;
     const stage = `${shape} ${w} ${h}`;
-    const jump = last !== stage;
+    const jump = last !== stage || drawn !== layout;
     last = stage;
+    drawn = layout;
     const to = aimAt(layout, size, untrack(() => aim), untrack(() => inset));
     untrack(() => move(to, jump ? 0 : 520));
   });
@@ -110,6 +116,12 @@
   $effect(() => {
     void [scene, pins, lamp.file, theme.resolved, cb];
     untrack(paint);
+  });
+  // What the pointer was over goes by its number, which is another file in another codebase.
+  $effect(() => {
+    void cb;
+    over = null;
+    tip = null;
   });
   // A pin in the text and its label on the map light each other up, also when the labels were drawn after.
   $effect(() => {

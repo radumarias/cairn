@@ -44,6 +44,8 @@
   const result = $derived(onStageResult(stop));
   /** An answer is being looked for on the map: nothing may give it away. */
   const findFile = $derived(kind === "file" && (picking || locked));
+  /** The overview leaves the question out, and the map waits for its answer all the same. */
+  const unasked = $derived(locked && (z.wrong !== null || progress.depth === "overview"));
   const answeredHere = $derived(
     z.done && ((kind === "line" && view === "code" && !session.code) || (kind === "file" && view === "map") || (kind === "part" && view === "diagram")),
   );
@@ -147,7 +149,7 @@
       <button type="button" class="ghost" onclick={() => toExplore(files[0])}><Icon n="route" /><span>Explore from here</span></button>
     {/if}
   </div>
-  {#if stop.question && (picking || (locked && z.wrong !== null) || answeredHere)}<Banner {stop} />{/if}
+  {#if stop.question && (picking || unasked || answeredHere)}<Banner {stop} />{/if}
   <div class="stagebody">
     {#if view === "diagram"}
       {#if diagram === "own" && stop.drawing}

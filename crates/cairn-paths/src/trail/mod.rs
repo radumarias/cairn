@@ -65,7 +65,8 @@ pub struct Input<'a> {
 
 /// The trail of one codebase. The same input gives the same trail.
 ///
-/// Without written chapters it is what the graph gives. With them, the graph's
+/// Without written chapters it is what the graph gives, less the one about the
+/// areas when a trail file names other parts. With them, the graph's
 /// chapters stand beside the trail, and its starting questions and its first
 /// sentence only fill in for missing ones.
 pub fn build(input: &Input<'_>) -> Trail {
@@ -73,10 +74,13 @@ pub fn build(input: &Input<'_>) -> Trail {
     let files = input.atlas.files.iter().map(|f| f.path.as_str());
     let crates = Crates::read(files, input.roots);
     let stack = chapters::stack(&index);
-    let mut trail = files::compose(&index, &crates, input.files, stack);
+    let mut trail = files::compose(&index, &crates, input.files, stack.clone());
 
     let written = !trail.chapters.is_empty();
-    let made = chapters::make(input, &index, written);
+    // A trail file can name the parts and tell no chapter yet. The one about the
+    // areas would point at parts that its drawing does not have.
+    let areas = !written && trail.stack == stack;
+    let made = chapters::make(input, &index, written, areas);
     if !written {
         trail.author = TrailAuthor::Graph;
     }

@@ -23,14 +23,41 @@ const LEAN = words("theorem lemma def structure inductive where by have show fun
 // The groups of each: 1 comment, 2 string, 3 (Rust's raw string marks), 4 meta, 5 number, 6 macro or tag, 7 word.
 // A stranger's file is painted too. So no rule goes over the lines or the word it began in again and again:
 // the start of a line takes spaces and not line ends, and an attribute or a link ends before the next one.
+// Of what can go on over many lines they know the beginning alone: `paint` looks for the end (`endOf`).
 const RULES: Record<Language, RegExp> = {
-  rust: /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(b?r(#*)"[\s\S]*?"\3|b?"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\[^'\n]+|[^\\'\n])')|(#!?\[(?:(?!#!?\[)[^[\]]|\[(?:(?!#!?\[)[^\]])*\])*\]|'[a-z_]\w*\b)|(\b\d[\w.]*)|([A-Za-z_]\w*!(?=[\s({[]))|([A-Za-z_]\w*)/g,
-  ts: /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`)()|(@\w+|\$[a-z]+\b|\{[#/:@][a-z]+)|(\b\d[\w.]*)|(<\/?[A-Za-z][\w:.-]*)|([A-Za-z_$][\w$]*)/g,
-  py: /(#[^\n]*)|([rbf]?"""[\s\S]*?"""|[rbf]?'''[\s\S]*?'''|[rbf]?"(?:\\.|[^"\\\n])*"|[rbf]?'(?:\\.|[^'\\\n])*')()|(@[\w.]+)|(\b\d[\w.]*)|(\b\B)|([A-Za-z_]\w*)/g,
-  conf: /((?:^|(?<=\s))#[^\n]*|\\\*[^\n]*|\(\*[\s\S]*?\*\)|--[^\n]*|\/-[\s\S]*?-\/)|("(?:\\.|[^"\\\n])*"|'[^'\n]*')()|(^[ \t]*\[[^\]\n]+\])|(\b\d[\w.]*)|(^[ \t]*(?:-[ \t]+)?[\w."/@-]+(?=[ \t]*[:=](?!=)))|([A-Za-z_]\w*)/gm,
-  css: /(\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'[^'\n]*')()|(@[\w-]+|--[\w-]+)|(#[0-9a-fA-F]{3,8}\b|\b\d[\w.%]*)|([.#][A-Za-z][\w-]*)|((?<![A-Za-z-])[A-Za-z-]+(?=\s*:))/g,
-  md: /(<!--[\s\S]*?-->|^>[^\n]*)|(^```[\s\S]*?^```|`[^`\n]+`)()|(^#{1,6} [^\n]*)|(^[ \t]*(?:[-*]|\d+\.) )|(\*\*[^*\n]+\*\*)|(\]\((?:(?!\]\()[^)\n])*\))/gm,
+  rust: /(\/\/[^\n]*|\/\*)|(b?r(#*)"|b?"|b?'(?:\\[^'\n]+|[^\\'\n])')|(#!?\[(?:(?!#!?\[)[^[\]]|\[(?:(?!#!?\[)[^\]])*\])*\]|'[a-z_]\w*\b)|(\b\d[\w.]*)|([A-Za-z_]\w*!(?=[\s({[]))|([A-Za-z_]\w*)/g,
+  ts: /(\/\/[^\n]*|\/\*|<!--)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`)()|(@\w+|\$[a-z]+\b|\{[#/:@][a-z]+)|(\b\d[\w.]*)|(<\/?[A-Za-z][\w:.-]*)|([A-Za-z_$][\w$]*)/g,
+  py: /(#[^\n]*)|([rbf]?"""|[rbf]?'''|[rbf]?"(?:\\.|[^"\\\n])*"|[rbf]?'(?:\\.|[^'\\\n])*')()|(@[\w.]+)|(\b\d[\w.]*)|(\b\B)|([A-Za-z_]\w*)/g,
+  conf: /((?:^|(?<=\s))#[^\n]*|\\\*[^\n]*|\(\*|--[^\n]*|\/-)|("(?:\\.|[^"\\\n])*"|'[^'\n]*')()|(^[ \t]*\[[^\]\n]+\])|(\b\d[\w.]*)|(^[ \t]*(?:-[ \t]+)?[\w."/@-]+(?=[ \t]*[:=](?!=)))|([A-Za-z_]\w*)/gm,
+  css: /(\/\*)|("(?:\\.|[^"\\\n])*"|'[^'\n]*')()|(@[\w-]+|--[\w-]+)|(#[0-9a-fA-F]{3,8}\b|\b\d[\w.%]*)|([.#][A-Za-z][\w-]*)|((?<![A-Za-z-])[A-Za-z-]+(?=\s*:))/g,
+  md: /(<!--|^>[^\n]*)|(^```[\s\S]*?^```|`[^`\n]+`)()|(^#{1,6} [^\n]*)|(^[ \t]*(?:[-*]|\d+\.) )|(\*\*[^*\n]+\*\*)|(\]\((?:(?!\]\()[^)\n])*\))/gm,
 };
+
+/** How a comment over many lines ends. */
+const CLOSES: Partial<Record<string, string>> = { "/*": "*/", "<!--": "-->", "(*": "*)", "/-": "-/" };
+/** The rest of a string over many lines, in which a backslash takes the next character along. */
+const QUOTED = /(?:\\[\s\S]|[^"\\])*"/y;
+const TEMPLATE = /(?:\\[\s\S]|[^`\\])*`/y;
+
+/** What ends the token that begins with `m`. `undefined` when the whole of it is there. */
+function endOf(l: Language, m: RegExpExecArray): string | RegExp | undefined {
+  const [begin] = m;
+  if (m[1]) return CLOSES[begin];
+  if (m[2] === undefined) return undefined;
+  if (l === "rust") return !begin.endsWith('"') ? undefined : m[3] === undefined ? QUOTED : `"${m[3]}`;
+  if (l === "ts") return begin === "`" ? TEMPLATE : undefined;
+  return l === "py" ? /^[rbf]?("""|''')$/.exec(begin)?.[1] : undefined;
+}
+
+/** Where `end` ends, looked for from `from` on. -1 when it is not there. */
+function after(text: string, end: string | RegExp, from: number): number {
+  if (typeof end === "string") {
+    const at = text.indexOf(end, from);
+    return at < 0 ? -1 : at + end.length;
+  }
+  end.lastIndex = from;
+  return end.test(text) ? end.lastIndex : -1;
+}
 
 const LANGUAGE: Partial<Record<string, Language>> = {
   rs: "rust",
@@ -66,10 +93,22 @@ export function paint(text: string, path: string): PaintedLine[] {
       if (part) rows.at(-1)!.push([cls, part]);
     });
   let last = 0;
-  for (const m of text.matchAll(RULES[l])) {
-    if (!m[0]) continue;
+  // What was not there once is not there further on, so it is looked for only once.
+  const missing = new Set<string | RegExp>();
+  const rule = new RegExp(RULES[l]);
+  for (let m = rule.exec(text); m; m = rule.exec(text)) {
+    let to = rule.lastIndex;
+    const end = endOf(l, m);
+    if (end !== undefined) {
+      to = missing.has(end) ? -1 : after(text, end, to);
+      if (to < 0) {
+        missing.add(end);
+        continue;
+      }
+      rule.lastIndex = to;
+    }
     if (m.index > last) put(null, text.slice(last, m.index));
-    last = m.index + m[0].length;
+    last = to;
     const cls = m[1]
       ? "k-com"
       : m[2] !== undefined
@@ -89,7 +128,7 @@ export function paint(text: string, path: string): PaintedLine[] {
               : m[7]
                 ? wordClass(l, m[7], text[last], lean)
                 : null;
-    put(cls, m[0]);
+    put(cls, text.slice(m.index, to));
   }
   put(null, text.slice(last));
   return rows;

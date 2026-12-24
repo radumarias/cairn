@@ -29,6 +29,14 @@ describe("a stack", () => {
     expect(p.uses.get("a")).toEqual(["b"]);
   });
 
+  it("draws an arrow to each part of a circle, since none of them follows from the others", () => {
+    const edges = (parts: string, uses: string) => planStack(stack(parts, uses)).edges.map((e) => e.join(">")).sort();
+    // Everything after the first use of `cli` goes around: a, b, c and a again.
+    expect(edges("cli a b c", "cli>a cli>b a>b b>c c>a")).toEqual(["a>b", "b>c", "c>a", "cli>a", "cli>b"]);
+    // What `b` leads to only by way of `a` does not follow for `a`.
+    expect(edges("a b c low", "a>b b>c c>a a>low")).toEqual(["a>b", "a>low", "b>c", "c>a"]);
+  });
+
   it("keeps the boxes of a row apart and leads an arrow around the boxes between", () => {
     // `top` uses `low` directly, past a full row.
     const p = planStack(stack("top a b c low side", "top>a top>b top>c a>side b>side c>side top>low side>low"));

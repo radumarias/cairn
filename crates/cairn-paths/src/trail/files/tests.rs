@@ -1,6 +1,8 @@
 use std::fs;
 
-use cairn_core::trail::{Anchor, QuestionKind, StageKind, Stop, StopQuestion, Trail, TrailAuthor};
+use cairn_core::trail::{
+    Anchor, Chapter, QuestionKind, StageKind, Stop, StopQuestion, Trail, TrailAuthor,
+};
 use serde_json::{Value, json};
 
 use super::*;
@@ -471,6 +473,20 @@ fn files_without_a_chapter_leave_the_graphs_trail_as_it_is() {
     assert_eq!(trail.blurb, "Mine.");
     assert!(trail.chapters.iter().all(|c| !c.aside));
     assert_eq!(said_of(&trail).len(), 3, "{:?}", trail.problems);
+}
+
+#[test]
+fn beside_a_stack_without_a_chapter_none_is_about_the_areas() {
+    let part =
+        |id: &str, path: &str| json!({"id": id, "title": id, "summary": "", "paths": [path]});
+    let parts = [part("mine", "src/"), part("more", "tests/")];
+    let own = trail(&json!({"stack": {"noun": "crate", "parts": parts}}));
+    let graph = trail(&json!({}));
+    assert_eq!(own.stack.expect("a stack").parts[0].id, "mine");
+    assert_eq!(graph.chapters[0].stage, StageKind::Stack);
+    let ids = |of: &[Chapter]| of.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&own.chapters), ids(&graph.chapters[1..]));
+    assert!(own.chapters.iter().all(|c| !c.aside));
 }
 
 #[test]

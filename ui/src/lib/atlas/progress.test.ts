@@ -44,6 +44,32 @@ describe("Progress", () => {
     expect(a.save).toHaveBeenCalledWith(expect.objectContaining({ notes: expect.arrayContaining([{ chapter: "start", text: "In my words", points: [0, 2] }]) }), true);
   });
 
+  it("sends one save after the other, and the last one at once", async () => {
+    const a = api();
+    const done: (() => void)[] = [];
+    a.save.mockImplementation(() => new Promise((ok) => done.push(() => ok({}))));
+    const p = new Progress(a);
+    await p.load();
+    const read = () => a.save.mock.calls.map(([sent]) => sent.read.filter((id) => !kept.read.includes(id)).join(" "));
+    for (const id of ["one", "two", "three"]) {
+      p.markRead(id);
+      await vi.advanceTimersByTimeAsync(400);
+    }
+    // The first is on its way, and an older one could not be told from a newer one there.
+    expect(read()).toEqual(["one"]);
+    done.shift()!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read()).toEqual(["one", "one two three"]);
+
+    p.markRead("four");
+    void p.flush();
+    expect(a.save).toHaveBeenCalledTimes(2);
+    // The page goes away, and what waits with it.
+    void p.flush(true);
+    expect(read().at(-1)).toBe("one two three four");
+    expect(a.save).toHaveBeenLastCalledWith(expect.anything(), true);
+  });
+
   it("never saves over progress it could not read", async () => {
     const a = api();
     a.load.mockRejectedValueOnce(new Error("no server"));

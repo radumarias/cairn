@@ -51,22 +51,26 @@ export function planStack(stack: Pick<Schemas["Stack"], "parts" | "uses">): Stac
       r.sort((a, b) => at.get(a)! - at.get(b)! || ids.indexOf(a) - ids.indexOf(b));
     }
   }
-  const reach = (a: string) => {
+  /** What a part leads to without going through `but`. */
+  const reach = (a: string, but: string) => {
     const found = new Set<string>();
     const queue = [...all(uses, a)];
     for (let x = queue.pop(); x !== undefined; x = queue.pop()) {
-      if (found.has(x)) continue;
+      if (x === but || found.has(x)) continue;
       found.add(x);
       queue.push(...all(uses, x));
     }
     return found;
   };
-  const beyond = new Map(ids.map((i) => [i, reach(i)]));
-  const edges = ids.flatMap((a) =>
-    all(uses, a)
-      .filter((b) => !all(uses, a).some((c) => c !== b && beyond.get(c)!.has(b)))
-      .map((b): [string, string] => [a, b]),
-  );
+  const edges = ids.flatMap((a) => {
+    const beyond = new Map(all(uses, a).map((b) => [b, reach(b, a)]));
+    return (
+      [...beyond.keys()]
+        // Two in a circle follow from each other: neither may leave out the other.
+        .filter((b) => ![...beyond].some(([c, found]) => c !== b && found.has(b) && !beyond.get(b)!.has(c)))
+        .map((b): [string, string] => [a, b])
+    );
+  });
   return { rows, edges, uses, users };
 }
 

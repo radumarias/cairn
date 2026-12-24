@@ -396,22 +396,13 @@ fn a_graph_with_nothing_to_tell_gives_an_empty_trail() {
     assert_eq!((trail.stack, trail.blurb.as_str()), (None, ""));
 }
 
-/// `src/note-store.rs` and `src/note/store.rs` give one name when what is not a
-/// letter becomes `-`.
-#[test]
-fn two_files_with_like_names_are_two_actors() {
+/// Functions that each call the next on line 2: the path, the name and the text
+/// of a file for each.
+fn chain(files: &[(&str, &str, &str)]) -> (Atlas, Trail) {
     let dir = tempfile::tempdir().expect("a directory");
     let mut json = crate::hierarchy::testing::GraphJson::new();
     let mut before: Option<String> = None;
-    for (path, name, text) in [
-        ("src/main.rs", "main", "fn main() {\n    save();\n}\n"),
-        (
-            "src/note-store.rs",
-            "save",
-            "pub fn save() {\n    write();\n}\n",
-        ),
-        ("src/note/store.rs", "write", "pub fn write() {}\n"),
-    ] {
+    for &(path, name, text) in files {
         let at = dir.path().join(path);
         std::fs::create_dir_all(at.parent().expect("a folder")).expect("the folder");
         std::fs::write(at, text).expect("the file");
@@ -422,7 +413,27 @@ fn two_files_with_like_names_are_two_actors() {
             json.edge(&before, &id, "calls", "EXTRACTED");
         }
     }
-    let (atlas, trail) = trail_of(&Made::new(json.graph(), dir.path()), &none());
+    let mut json = json.to_json();
+    for link in json["links"].as_array_mut().expect("the links") {
+        link["source_location"] = "L2".into();
+    }
+    let graph = cairn_graph::load::parse_graph(json.to_string().as_bytes()).expect("a graph");
+    trail_of(&Made::new(graph, dir.path()), &none())
+}
+
+/// `src/note-store.rs` and `src/note/store.rs` give one name when what is not a
+/// letter becomes `-`.
+#[test]
+fn two_files_with_like_names_are_two_actors() {
+    let (atlas, trail) = chain(&[
+        ("src/main.rs", "main", "fn main() {\n    save();\n}\n"),
+        (
+            "src/note-store.rs",
+            "save",
+            "pub fn save() {\n    write();\n}\n",
+        ),
+        ("src/note/store.rs", "write", "pub fn write() {}\n"),
+    ]);
     assert_whole(&atlas, &trail, "like names");
     let [flow] = trail.flows.as_slice() else {
         panic!("{} flows", trail.flows.len());
@@ -442,4 +453,23 @@ fn two_files_with_like_names_are_two_actors() {
             (actors[2], actors[0]),
         ]
     );
+}
+
+/// The graph keeps one line for a pair of functions. A second call that the
+/// reader can see would be marked wrong.
+#[test]
+fn nobody_is_asked_for_a_call_that_stands_there_twice() {
+    let first = |main: &str| {
+        let (_, trail) = chain(&[
+            ("src/main.rs", "main", main),
+            ("src/save.rs", "save", "pub fn save() {\n    write();\n}\n"),
+            ("src/write.rs", "write", "pub fn write() {}\n"),
+        ]);
+        let flow = trail.chapters.iter().find(|c| c.stage == StageKind::Flow);
+        flow.expect("a flow").stops[0].question.clone()
+    };
+    let asked = first("fn main() {\n    save();\n}\n").expect("a question");
+    assert_eq!((asked.kind, asked.lines), (QuestionKind::Line, vec![2]));
+    let twice = first("fn main() {\n    save();\n    save();\n}\n");
+    assert_ne!(twice.map(|q| q.kind), Some(QuestionKind::Line));
 }

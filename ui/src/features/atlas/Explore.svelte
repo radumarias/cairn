@@ -76,11 +76,13 @@
 
   function onpick(hit: Hit | null, pin?: number) {
     if (explore.path) {
+      // With the symbols shown, most of a file is its symbols.
+      const at = hit?.type === "symbol" ? cb.symbols[hit.i]!.file : hit?.type === "file" ? hit.i : null;
       if (pin !== undefined) walkTo(pin - 1);
       // The first press is where the way starts, the next one where it ends, and then it starts anew.
-      else if (hit?.type !== "file") explore.code = null;
-      else if (explore.from === null || explore.to !== null) explore.ends(hit.i, null);
-      else explore.ends(explore.from, hit.i);
+      else if (at === null) explore.code = null;
+      else if (explore.from === null || explore.to !== null) explore.ends(at, null);
+      else explore.ends(explore.from, at);
     } else if (!hit) explore.clear();
     else if (hit.type === "layer") {
       if (selected?.type === "layer" && selected.i === hit.i) explore.clear();

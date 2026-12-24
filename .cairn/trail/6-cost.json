@@ -304,7 +304,7 @@
           ],
           "trap": {
             "said": "Saved lessons are in `.cairn/cache/`.",
-            "right": "The install notes say so, but the code puts them into the database, with your progress. The cache folder holds the domain view. When a document and the code disagree, the code is what runs.",
+            "right": "The install notes say so, but the code puts them into the database, with your progress. The cache folder holds the domain view and chapters that are not finished. When a document and the code disagree, the code is what runs.",
             "at": { "f": "crates/cairn-store/src/lib.rs", "m": "/// Open `<repo>/.cairn/cairn.db`, creating it and migrating as needed." }
           },
           "parts": [{ "f": "crates/cairn-store/src/lib.rs", "s": "Store::open", "n": "makes the folder, keeps the database out of git" }],
@@ -314,7 +314,14 @@
             "text": "Your disk is full and you delete `graphify-out` and `.cairn`. What can nobody bring back?",
             "hint": "Which of these comes from the code, and which comes from you?",
             "why": "The graph, the paths and the questions are worked out from the code, so the next start makes them again. What you have read and answered is only in `cairn.db`.",
-            "proof": [{ "f": "crates/cairn-store/src/lib.rs", "s": "Store::set_progress", "n": "the only place where your progress is written" }],
+            "proof": [
+              {
+                "f": "crates/cairn-server/src/routes/trail.rs",
+                "m": "match store.set_setting(PROGRESS, &text) {",
+                "n": "keeps what you read and answered here"
+              },
+              { "f": "crates/cairn-store/src/lib.rs", "s": "Store::set_progress", "n": "keeps it for the older paths" }
+            ],
             "options": ["The graph", "The questions", "The learning paths", "Your progress"],
             "answers": [3]
           },
@@ -392,8 +399,8 @@
                   "name": ".cairn/cache/",
                   "who": "Cairn",
                   "git": "no",
-                  "text": "The domain view, as your agent last worked it out.",
-                  "lose": "The domain view, until your agent builds it again. That takes minutes.",
+                  "text": "The domain view, as your agent last worked it out, and the chapters `cairn trail write` has so far.",
+                  "lose": "The domain view, until your agent builds it again. That takes minutes. A `cairn trail write` that was stopped begins from the start.",
                   "optional": true,
                   "at": { "f": "crates/cairn-narrate/src/domain.rs", "s": "Kept::cache_path" }
                 },
@@ -488,7 +495,7 @@
                 },
                 {
                   "name": "progress",
-                  "text": "A stop you have read or answered",
+                  "text": "A stop you have read or answered under Paths",
                   "at": { "f": "crates/cairn-store/src/lib.rs", "s": "Store::set_progress" },
                   "columns": [
                     { "name": "learner", "text": "Always `local` here. It is there for the team view.", "key": true },
@@ -510,13 +517,16 @@
                 },
                 {
                   "name": "setting",
-                  "text": "Something you chose, such as your agent",
+                  "text": "One value under one name, such as your agent",
                   "at": { "f": "crates/cairn-store/src/lib.rs", "s": "Store::set_setting" },
                   "columns": [
                     { "name": "name", "text": "The name of the setting. Names that look like a secret are refused.", "key": true },
                     { "name": "value", "text": "Its value. A value that looks like a key is refused too." }
                   ],
-                  "rows": [["agent.provider", "claude-code"]]
+                  "rows": [
+                    ["agent.provider", "claude-code"],
+                    ["trail_progress", "{\"read\":[\"cost-1\",\"cost-2\",\"cost-3\",\"cost-4\"],\"answers\":[{\"stop\":\"cost-4\"…"]
+                  ]
                 }
               ],
               "acts": [
@@ -527,15 +537,21 @@
                   "rows": true
                 },
                 {
-                  "title": "You answer a question",
+                  "title": "You answer a question under Paths",
                   "text": "One row for the stop, with the result and a fingerprint of the code you saw.",
                   "table": "progress",
+                  "rows": true
+                },
+                {
+                  "title": "You answer a question here",
+                  "text": "One row, `trail_progress`, for the whole trail: what you have read, answered and written in Learn. It is written anew each time.",
+                  "table": "setting",
                   "rows": true
                 },
                 { "title": "You choose an agent", "text": "One row, `agent.provider`.", "table": "setting", "rows": true },
                 {
                   "title": "You write a note",
-                  "text": "Nothing happens. The store could keep it, but nothing in the app asks it to.",
+                  "text": "Nothing happens in this table. The store could keep a note on a symbol, but nothing in the app asks it to. Your own words at the end of a chapter go into `trail_progress`.",
                   "table": "note"
                 },
                 {

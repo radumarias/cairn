@@ -12,10 +12,11 @@
    * The end of a chapter, or of a route: what the reader can do now, what to
    * see again, and saying it in their own words. `Route` opens it anew for each.
    */
-  let { cb, id }: { cb: Codebase; id: string } = $props();
+  let { cb, id, route: ofRoute }: { cb: Codebase; id: string; route: boolean } = $props();
 
-  const chapter = $derived(cb.chapter(id));
-  const route = $derived(cb.trail.routes.find((r) => r.id === id));
+  // The two have ids of their own, so a route can go by the id of a chapter.
+  const chapter = $derived(ofRoute ? undefined : cb.chapter(id));
+  const route = $derived(ofRoute ? cb.trail.routes.find((r) => r.id === id) : undefined);
   const title = $derived(chapter?.title ?? route?.title ?? "");
   const stops = $derived(chapter?.stops ?? route?.stops?.flatMap((x) => cb.stops.get(x)?.stop ?? []) ?? cb.main.flatMap((c) => c.stops));
   const done = $derived(stops.filter((s) => progress.read.has(s.id)).length);

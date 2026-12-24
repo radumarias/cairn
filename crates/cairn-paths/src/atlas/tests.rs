@@ -403,6 +403,10 @@ fn names_that_say_a_file_holds_a_secret() {
         "service_account.json",
         ".envrc",
         "infra/main.tfvars",
+        "infra/prod.auto.tfvars.json",
+        "infra/terraform.tfstate.backup",
+        "app/secrets.properties",
+        "credentials.csv",
     ] {
         assert!(holds_a_secret(file), "{file}");
     }
@@ -418,6 +422,9 @@ fn names_that_say_a_file_holds_a_secret() {
         "docs/credentials.md",
         "environment.yml",
         "keyboard.json",
+        "gradle.properties",
+        "data/users.csv",
+        "docs/tfvars.json",
         "secretary.json",
         "src/secret_store.rs",
     ] {

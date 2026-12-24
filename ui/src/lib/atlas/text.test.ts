@@ -22,6 +22,19 @@ describe("pieces", () => {
     const text = "<img src=x onerror=alert(1)> [a](javascript:alert(1)) {12} ` **";
     expect(pieces(text)).toEqual([{ t: "text", text }]);
   });
+
+  it("leaves a zero in braces, which stands for no place", () => {
+    expect(pieces("Fills {0} in.")).toEqual([{ t: "text", text: "Fills {0} in." }]);
+  });
+
+  it("is quick on a text of nothing but blanks", () => {
+    // As much as a trail file can hold. This took minutes.
+    const text = `a${" ".repeat(1024 * 1024)}b`;
+    const from = performance.now();
+    expect(pieces(text)).toEqual([{ t: "text", text }]);
+    expect(bare(text)).toBe(text);
+    expect(performance.now() - from).toBeLessThan(1000);
+  });
 });
 
 describe("linkWords", () => {
@@ -41,6 +54,22 @@ describe("linkWords", () => {
     expect(marked("`use core::fmt`")).toEqual([]);
   });
 
+  it("never cuts a strong text in two", () => {
+    const cut = (text: string) => pieces(linkWords([text], says)[0]!);
+    expect(cut("Ask **the server** first.")).toEqual([
+      { t: "text", text: "Ask " },
+      { t: "word", key: "server", pieces: [{ t: "strong", text: "the server" }] },
+      { t: "text", text: " first." },
+    ]);
+    // Within a longer one it is not marked, and the next time it is.
+    expect(cut("**Ask the server first**, then the server waits.")).toEqual([
+      { t: "strong", text: "Ask the server first" },
+      { t: "text", text: ", then " },
+      { t: "word", key: "server", pieces: [{ t: "text", text: "the server" }] },
+      { t: "text", text: " waits." },
+    ]);
+  });
+
   it("treats the words of a file as words, not as a pattern", () => {
     expect(linkWords(["a (b) c"], { x: [".*", "(b)"] })[0]!.words).toEqual([{ from: 2, to: 5, key: "x" }]);
     expect(linkWords(["abc"], { x: [""] })[0]!.words).toEqual([]);
@@ -58,4 +87,5 @@ describe("linkWords", () => {
 it("bare and unpinned", () => {
   expect(bare("Run `x` **now** {1}.")).toBe("Run x now.");
   expect(unpinned("Run `x` {1}.")).toBe("Run `x`.");
+  expect(bare("`{1}` is code, {0} is text {2}")).toBe("{1} is code, {0} is text");
 });

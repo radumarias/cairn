@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { endHref, go, homeHref, stopHref } from "../../lib/atlas/address";
+  import { endHref, go, homeHref, routeEndHref, stopHref } from "../../lib/atlas/address";
   import { samePlace, type Codebase, type Place } from "../../lib/atlas/codebase";
   import { phaseOf } from "../../lib/atlas/diagrams/flow";
   import { sureText } from "../../lib/atlas/labels";
@@ -63,7 +63,7 @@
     }
     progress.markRead(stop.id);
     const to = row[at + 1];
-    go(to ? stopHref(to.id) : endHref(onRoute && progress.route ? progress.route : chapter.id));
+    go(to ? stopHref(to.id) : onRoute && progress.route ? routeEndHref(progress.route) : endHref(chapter.id));
   }
   function back() {
     if (other) {

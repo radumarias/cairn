@@ -576,7 +576,7 @@ impl Ask<'_> {
                 checked.kept = Some(answer);
                 break;
             }
-            checked.kept = without(self.task, answer, &problem.place);
+            checked.kept = without(self.task, self.outline, answer, &problem.place);
             checked.worth = checked.worth.saturating_sub(2);
         }
         checked
@@ -596,7 +596,7 @@ impl Ask<'_> {
 }
 
 /// `answer` without the stop `id`, or `None` when that cannot be done.
-fn without(task: Task, answer: Answer, id: &str) -> Option<Answer> {
+fn without(task: Task, outline: &Outline, answer: Answer, id: &str) -> Option<Answer> {
     match answer {
         Answer::Lesson(mut l) => {
             let chapter = file::chapter_id(task);
@@ -606,10 +606,14 @@ fn without(task: Task, answer: Answer, id: &str) -> Option<Answer> {
         }
         // The question is all that a stop adds to its step.
         Answer::Flow(mut f) => {
+            let Task::Flow(i) = task else { return None };
+            // `file::flow_chapter` puts the two together.
+            let step = id.strip_prefix(&outline.flows.get(i)?.id)?;
+            let step = step.strip_prefix('-')?;
             let step = f
                 .steps
                 .iter_mut()
-                .find(|s| !s.question.is_empty() && id.ends_with(&format!("-{}", s.id)))?;
+                .find(|s| !s.question.is_empty() && s.id == step)?;
             step.question.clear();
             Some(Answer::Flow(f))
         }

@@ -72,6 +72,16 @@ describe("a drawing", () => {
     draw(kind, {}, { chapter: {} });
     expect(screen.getByText(/This drawing cannot be shown/)).toBeInTheDocument();
   });
+
+  it("draws the next one after one that cannot be drawn", async () => {
+    const good = { kind: "chain", data: { nodes: [RUN, HANDLE] } };
+    const r = render(Drawing, { cb, chapter: cb.chapter("start")!, drawing: good, onshow });
+    await r.rerender({ drawing: { kind: "chain", data: {} } });
+    expect(await screen.findByText(/This drawing cannot be shown/)).toBeInTheDocument();
+    await r.rerender({ drawing: good });
+    expect(await screen.findByRole("button", { name: /handle/ })).toBeInTheDocument();
+    expect(screen.queryByText(/This drawing cannot be shown/)).not.toBeInTheDocument();
+  });
 });
 
 describe("chain", () => {

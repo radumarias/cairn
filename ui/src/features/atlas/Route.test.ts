@@ -62,12 +62,12 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = (key: string, target: Element = document.body) => fireEvent.keyDown(target, { key });
 const title = () => screen.getByRole("heading", { level: 1 }).textContent;
 const tab = (name: string) => screen.getByRole("tab", { name });
-/** Presses the map where this file is, or beside everything. */
-async function pressMap(path: string | null) {
+/** Presses the map where this file is, or this symbol of it, or beside everything. */
+async function pressMap(path: string | null, symbol?: number) {
   const cb = loader.codebase!;
   const l = layoutOf(cb, explore.symbols, STAGE);
   const c = wholeMap(l, STAGE);
-  const r = path === null ? { x: l.w + 5, y: -5, w: 0 } : l.file[cb.file(path)!.i]!;
+  const r = path === null ? { x: l.w + 5, y: -5, w: 0 } : (symbol === undefined ? l.file[cb.file(path)!.i] : l.symbol[symbol])!;
   const at = { button: 0, pointerId: 1, clientX: (r.x + r.w / 2 - c.x) * c.s, clientY: (r.y + 10 - c.y) * c.s };
   const canvas = screen.getByRole("img", { name: /^Map of/ });
   canvas.setPointerCapture = () => {};
@@ -189,6 +189,23 @@ describe("the map page", () => {
     expect(explore.code).toMatchObject({ file: "src/server.rs" });
   });
 
+  it("names the file that uses a symbol when no symbol in it does", async () => {
+    const { links, files } = served;
+    const names = files.flatMap((f) => f.symbols.map((s) => s.name));
+    const get = names.indexOf("get");
+    // An import: a link of the whole file. That of `route` tells about its own file already.
+    for (const path of ["src/main.rs", "src/router.rs"]) {
+      links.source.push(-1 - files.findIndex((f) => f.path === path));
+      links.target.push(get);
+      for (const [column, value] of [["relation", 0], ["confidence", 0], ["score", 100], ["line", 2]] as const) links[column].push(value);
+    }
+    await open();
+    explore.symbol(loader.codebase!, loader.codebase!.symbols[get]!);
+    expect(await screen.findByRole("heading", { name: "Used by 2" })).toBeInTheDocument();
+    await click(button("main.rs"));
+    expect(title()).toBe("main.rs");
+  });
+
   it("finds the way between two files and walks it with the arrow keys", async () => {
     await open();
     await click(button("Path"));
@@ -226,6 +243,17 @@ describe("the map page", () => {
     await pressMap("README.md");
     await pressMap("src/main.rs");
     expect(screen.getByText("No chain of uses joins them.")).toBeInTheDocument();
+  });
+
+  it("takes the file of a symbol that is pressed on the way between two files", async () => {
+    await open();
+    await press("s");
+    await click(tab("Path"));
+    const cb = loader.codebase!;
+    const store = cb.file("src/store.rs")!;
+    await pressMap(store.path, store.symbols[0]!.i);
+    expect(explore.from).toBe(store.i);
+    expect(screen.getByText("It uses no other file, so nothing can be reached from here.")).toBeInTheDocument();
   });
 
   it("shows only the links between two layers", async () => {
@@ -274,6 +302,11 @@ describe("the map page", () => {
     live.version++;
     await open();
     await waitFor(() => expect(loader.codebase!.files[0]!.path).toBe("AAA.md"));
+    expect(title()).toBe("store.rs");
+    // The map has the new places too, without being opened again.
+    await pressMap("src/main.rs");
+    expect(title()).toBe("main.rs");
+    await pressMap("src/store.rs");
     expect(title()).toBe("store.rs");
     // And lets go of it when it is gone.
     view.unmount();

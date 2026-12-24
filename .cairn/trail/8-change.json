@@ -112,7 +112,7 @@
           "short": "The map shows what depends on the file you are about to change.",
           "body": [
             "Before you change `lang/mod.rs` {1}, look at who leans on it. The map marks every file that would notice, nearer ones brighter.",
-            "Nothing outside enrichment calls it directly. The files further out feel it only through what enrichment gives them."
+            "Only one file outside enrichment calls it directly: `routes/atlas.rs` in the server. The files further out feel it only through what these give them."
           ],
           "deep": [
             "This follows calls, imports and uses backwards through the graph, the same idea as the app's change preparation. It shows what could notice, not what will break."
@@ -125,13 +125,18 @@
           "question": {
             "kind": "choose",
             "text": "Which of these files call `for_path`? Choose all that do.",
-            "why": "Those are the three to read again after your change.",
+            "why": "Read these three again after your change, and `routes/atlas.rs` in the server, the fourth.",
             "proof": [
               { "f": "crates/cairn-enrich/src/lib.rs", "m": "&& lang::for_path(file).is_none()", "n": "`categorise` calls it" },
               {
                 "f": "crates/cairn-enrich/src/complexity.rs",
                 "m": "let is_rust = crate::lang::for_path(file).is_some_and(|l| l.name() == \"rust\");",
                 "n": "`grade_with` calls it"
+              },
+              {
+                "f": "crates/cairn-server/src/routes/atlas.rs",
+                "m": "let language = lang::for_path(&file).map(|l| l.name());",
+                "n": "the one outside enrichment"
               },
               {
                 "f": "crates/cairn-enrich/src/concepts/mod.rs",

@@ -3,7 +3,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use cairn_core::atlas::{Atlas, AtlasFile, AtlasSymbol};
@@ -390,6 +390,21 @@ impl<'a> Index<'a> {
             .map(|(_, n)| n)
     }
 
+    /// Whether a line of `s` that is none of `known` reads like a call of `name`.
+    pub fn calls_elsewhere(&self, s: usize, name: &str, known: &BTreeSet<u32>) -> bool {
+        let symbol = self.symbol(s);
+        let Some(lines) = self.lines(self.file_of(s)) else {
+            return true;
+        };
+        (1..)
+            .zip(lines.iter())
+            .take(symbol.span.end as usize)
+            .skip(symbol.span.start.saturating_sub(1) as usize)
+            // A function can have the name of the one it calls. Its own line is no call.
+            .filter(|(n, _)| *n != symbol.span.start || symbol.name != name)
+            .any(|(n, l)| !known.contains(&n) && has_call(l, name))
+    }
+
     // ---- places
 
     /// The whole of a symbol.
@@ -502,10 +517,29 @@ fn endings(path: &str) -> impl Iterator<Item = &str> {
 
 /// Whether `word` stands in `line` and is not part of a longer name.
 fn has_word(line: &str, word: &str) -> bool {
-    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     !word.is_empty()
         && line.match_indices(word).any(|(i, _)| {
-            !part(line[..i].chars().next_back()) && !part(line[i + word.len()..].chars().next())
+            !in_name(line[..i].chars().next_back())
+                && !in_name(line[i + word.len()..].chars().next())
+        })
+}
+
+/// Whether a name goes on with this character.
+fn in_name(c: Option<char>) -> bool {
+    c.is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Whether `line` has `name` with a bracket behind it, also after `::<T>`.
+fn has_call(line: &str, name: &str) -> bool {
+    !name.is_empty()
+        && line.match_indices(name).any(|(i, _)| {
+            let rest = line[i + name.len()..].trim_start();
+            let rest = rest.strip_prefix("::").unwrap_or(rest);
+            let rest = match rest.strip_prefix('<') {
+                Some(types) => types.find(">(").map_or("", |i| &types[i + 1..]),
+                None => rest,
+            };
+            rest.starts_with('(') && !in_name(line[..i].chars().next_back())
         })
 }
 
@@ -537,6 +571,30 @@ mod tests {
         assert!(!has_word("NoteId", "Note"));
         assert!(!has_word("a_note", "note"));
         assert!(!has_word("anything", ""));
+    }
+
+    #[test]
+    fn a_call_is_a_name_with_a_bracket_behind_it() {
+        for line in [
+            "save(a);",
+            "self.save (a)",
+            "é.save(a)",
+            "save::<Vec<T>>(a)",
+            "save<T>(a)",
+        ] {
+            assert!(has_call(line, "save"), "{line}");
+        }
+        for line in [
+            "use a::save;",
+            "resave(a)",
+            "é_save(a)",
+            "saved(a)",
+            "save::all(a)",
+            "",
+        ] {
+            assert!(!has_call(line, "save"), "{line}");
+        }
+        assert!(!has_call("(a)", ""));
     }
 
     #[test]

@@ -195,6 +195,8 @@ describe("a stop", () => {
   it("says so when there is no such stop or chapter", async () => {
     await open("#/learn/gone");
     expect(title()).toBe("There is no such stop");
+    await go("#/learn/gone/route");
+    expect(title()).toBe("There is no such route");
     await go("#/learn/gone/end");
     expect(title()).toBe("There is no such chapter");
     expect(screen.getByRole("link", { name: "All chapters" })).toHaveAttribute("href", "#/learn");
@@ -253,6 +255,29 @@ describe("questions", () => {
     expect((await line(right)).classList).toContain("right");
   });
 
+  it("file: the overview asks it above the map, which waits for the answer", async () => {
+    const hard = structuredClone(trail);
+    hard.chapters[0]!.stops[1]!.parts = [];
+    const good = answer;
+    answer = (p, u) => (p.endsWith("/trail") ? hard : good(p, u));
+    await open("#/learn/start-store");
+    await fireEvent.click(screen.getByRole("button", { name: "Map" }));
+    expect(document.querySelector(".banner")).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(screen.queryByRole("region", { name: "Question" })).not.toBeInTheDocument();
+    expect(document.querySelector(".banner")).toHaveTextContent(hard.chapters[0]!.stops[1]!.question!.text.replace(/`/g, ""));
+  });
+
+  it("a question to see again is there, also when the reader was in the overview", async () => {
+    progress.answered("start-store", false);
+    progress.setDepth("overview");
+    await open("#/learn");
+    const again = screen.getByRole("heading", { name: "Questions to see again" }).closest("section")!;
+    await fireEvent.click(within(again).getAllByRole("button")[0]!);
+    await go(location.hash);
+    expect(question().getByRole("heading", { name: "One to see again" })).toBeInTheDocument();
+  });
+
   it("showing the answer is not knowing it", async () => {
     await open("#/learn/start-store");
     await fireEvent.click(question().getByRole("button", { name: /Answer on the map/ }));
@@ -281,6 +306,23 @@ describe("asking", () => {
 });
 
 describe("the end of a chapter, and the chapter on one page", () => {
+  it("ends a route as a route, also when a chapter has the same id", async () => {
+    const same = structuredClone(trail);
+    same.routes[1]!.id = "start";
+    const good = answer;
+    answer = (p, u) => (p.endsWith("/trail") ? same : good(p, u));
+    await open("#/learn/start-line");
+    progress.setRoute("start");
+    for (const next of ["#/learn/answer-parse", "#/learn/start/route"]) {
+      await press("n");
+      expect(location.hash).toBe(next);
+      await go(next);
+    }
+    expect(title()).toBe("You walked the route “Two minutes”");
+    await go("#/learn/start/end");
+    expect(title()).toBe("The big picture: 1 of 2 stops");
+  });
+
   it("compares the reader's own words with the points to look for", async () => {
     await open("#/learn/start/end");
     expect(title()).toMatch(/The big picture: 0 of 2 stops/);
@@ -299,6 +341,23 @@ describe("the end of a chapter, and the chapter on one page", () => {
     expect(screen.getByText("What happens when the input closes.")).toBeInTheDocument();
     await fireEvent.click(screen.getAllByRole("button", { name: /server\.rs:8/ })[0]!);
     expect(await line(8)).toBeInTheDocument();
+  });
+
+  it("shows another place of the drawing in the place of the one that is open", async () => {
+    const drawn = structuredClone(trail);
+    const [run, get] = drawn.chapters[0]!.stops.map((s) => s.parts[0]!);
+    Object.assign(drawn.chapters[0]!, { stage: "own", drawing: { kind: "chain", data: { nodes: [run, get] } } });
+    const good = answer;
+    answer = (p, u) => (p.endsWith("/trail") ? drawn : good(p, u));
+    await open("#/learn/start/page");
+    const [first, second] = [...document.querySelectorAll(".cnode")];
+    const shown = () => document.querySelector(".peek .path")?.textContent;
+    await fireEvent.click(first!);
+    expect(shown()).toBe("server.rs");
+    await fireEvent.click(second!);
+    expect(shown()).toBe("store.rs");
+    await fireEvent.click(second!);
+    expect(shown()).toBeUndefined();
   });
 
   it("does not give away a file that has to be found first", async () => {

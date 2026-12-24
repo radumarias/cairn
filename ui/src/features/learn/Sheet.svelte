@@ -1,7 +1,7 @@
 <script lang="ts">
   import { go, homeHref, stopHref } from "../../lib/atlas/address";
   import type { Hit } from "../../lib/atlas/camera";
-  import type { Codebase, Place, Stop } from "../../lib/atlas/codebase";
+  import { samePlace, type Codebase, type Place, type Stop } from "../../lib/atlas/codebase";
   import Flow from "../../lib/atlas/diagrams/Flow.svelte";
   import Picture from "../../lib/atlas/diagrams/Picture.svelte";
   import Ways from "../../lib/atlas/diagrams/Ways.svelte";
@@ -37,7 +37,8 @@
 
   /** The code that is open, and the part of the page it belongs to. */
   let peek = $state.raw<{ where: string; place: Place } | null>(null);
-  const look = (where: string, place: Place) => (peek = peek?.where === where ? null : { where, place });
+  /** The same place once more closes it; another one of the same drawing takes its place. */
+  const look = (where: string, place: Place) => (peek = peek?.where === where && samePlace(peek.place, place) ? null : { where, place });
   const close = () => (peek = null);
 
   const places = $derived(chapter.stage === "map" ? byFile(stops.flatMap((s) => (locked(s) ? [] : (sourceOf(s) ?? [])))) : []);

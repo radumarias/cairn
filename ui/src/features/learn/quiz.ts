@@ -97,9 +97,10 @@ export function askAgain(stop: string): void {
   session.quiz = blankQuiz(stop);
 }
 
-/** Opens a stop at its question, to try it once more. */
+/** Opens a stop at its question, to try it once more. The overview has no questions. */
 export function seeAgain(stop: string): void {
   askAgain(stop);
+  if (progress.depth === "overview") progress.setDepth("learn");
   session.toQuestion = true;
   go(stopHref(stop));
 }

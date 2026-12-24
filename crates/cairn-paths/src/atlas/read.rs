@@ -67,13 +67,25 @@ pub fn holds_a_secret(file: &str) -> bool {
     match ext {
         "example" | "sample" | "template" | "dist" => return false,
         // A copy is as secret as the original.
-        "bak" | "old" | "orig" => return holds_a_secret(stem),
+        "bak" | "backup" | "old" | "orig" => return holds_a_secret(stem),
+        // Terraform reads and writes `main.tfvars.json` as well.
+        "json" if stem.ends_with(".tfvars") || stem.ends_with(".tfstate") => return true,
         _ => {}
     }
     let hidden = name.strip_prefix('.');
     let settings = matches!(
         ext,
-        "json" | "yaml" | "yml" | "toml" | "ini" | "txt" | "xml"
+        "json"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "ini"
+            | "txt"
+            | "xml"
+            | "properties"
+            | "conf"
+            | "cfg"
+            | "csv"
     );
     // `client_secret_12.apps.json` as much as `secrets.json`
     let mut words = stem.split(['-', '_', '.', ' ']);

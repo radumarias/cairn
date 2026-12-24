@@ -104,7 +104,8 @@ impl Index<'_> {
         self.file(f).layer
     }
 
-    /// Click the line where `s` hands over to `t`.
+    /// Click the line where `s` hands over to `t`. The graph has one line for a
+    /// pair of functions, so there is no question when the text has more.
     pub(super) fn ask_line(&self, s: usize, link: &Link, t: usize) -> Option<StopQuestion> {
         let span = self.symbol(s).span;
         let name = &self.symbol(t).name;
@@ -117,7 +118,10 @@ impl Index<'_> {
             .filter_map(|l| self.line_naming(l, name))
             .collect();
         let line = self.line_naming(link, name)?;
-        if !lines.contains(&line) || lines.len() as u32 > span.end - span.start {
+        if !lines.contains(&line)
+            || lines.len() as u32 > span.end - span.start
+            || self.calls_elsewhere(s, name, &lines)
+        {
             return None;
         }
         let (from, to) = (code(&self.name(s)), code(&self.name(t)));

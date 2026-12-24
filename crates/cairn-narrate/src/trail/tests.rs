@@ -443,6 +443,27 @@ fn flow() -> Value {
 }
 
 #[test]
+fn a_stop_that_goes_takes_no_question_of_another_step() {
+    let mut writer = started();
+    let plan = writer.draft.outline.clone().unwrap();
+    let (wrote, _, _) = ask(&mut writer, Task::Flow(0), vec![Ok(flow())]);
+    wrote.unwrap();
+    let mut told = writer.draft.flow(0).unwrap().clone();
+    // The id of the second ends with that of the first.
+    let question = told.steps[0].question.clone();
+    told.steps[0].id = "read".to_owned();
+    told.steps[1].id = "cache-read".to_owned();
+    told.steps[1].question = question;
+    let id = format!("{}-cache-read", plan.flows[0].id);
+    let left = without(Task::Flow(0), &plan, Answer::Flow(told), &id);
+    let Some(Answer::Flow(left)) = left else {
+        panic!("a flow")
+    };
+    assert_eq!(left.steps[0].question.len(), 1);
+    assert!(left.steps[1].question.is_empty());
+}
+
+#[test]
 fn the_file_reads_without_a_problem() {
     let store = at("src/store.rs", "MemoryStore::save");
     let stops = |n: usize| {

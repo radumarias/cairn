@@ -45,9 +45,14 @@ pub(super) struct Made {
 }
 
 /// The chapters of the graph. When they stand `aside` a written trail, they
-/// leave out what every such trail begins with, the areas, and files that only
-/// hold settings.
-pub(super) fn make<'a>(input: &'a Input<'a>, index: &'a Index<'a>, aside: bool) -> Made {
+/// leave out files that only hold settings. `areas` says whether there is one
+/// about the areas, which every written trail begins with.
+pub(super) fn make<'a>(
+    input: &'a Input<'a>,
+    index: &'a Index<'a>,
+    aside: bool,
+    areas: bool,
+) -> Made {
     let mut m = Maker {
         input,
         index,
@@ -62,7 +67,7 @@ pub(super) fn make<'a>(input: &'a Input<'a>, index: &'a Index<'a>, aside: bool) 
     let mut chapters = Vec::new();
     let mut starters = Vec::new();
 
-    if !aside && let Some(chapter) = areas::chapter(&mut m, &land) {
+    if areas && let Some(chapter) = areas::chapter(&mut m, &land) {
         starters.push(starter(
             &chapter,
             "What are the parts, and which one leans on which?",
