@@ -3160,6 +3160,7 @@ export interface components {
          * @description One stop of a chapter: a short lesson beside a stage. In its texts, `code`
          *     is in backticks, `**strong**` in double asterisks, and `{1}` to `{9}`
          *     point at the entries of `parts`, counted from 1.
+         *     A mark with no end is text, and so is a number in `code`.
          * @example {
          *       "id": "request-route",
          *       "title": "`handle` calls `route`",
