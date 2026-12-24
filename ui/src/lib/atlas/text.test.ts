@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import marks from "../../../../fixtures/trails/marks.json";
 import { bare, linkWords, pieces, unpinned } from "./text";
 
 describe("pieces", () => {
@@ -12,6 +13,19 @@ describe("pieces", () => {
       { t: "pin", n: 1, tail: "," },
       { t: "text", text: " then stop." },
     ]);
+  });
+
+  it("finds the numbers that the server finds", () => {
+    for (const { text, numbers } of marks) expect(pieces(text).flatMap((p) => (p.t === "pin" ? [p.n] : [])), text).toEqual(numbers);
+  });
+
+  it("knows code and numbers in strong text", () => {
+    expect(pieces("**The `store` {1}**")).toEqual([
+      { t: "strong", text: "The " },
+      { t: "code", text: "store" },
+      { t: "pin", n: 1, tail: "" },
+    ]);
+    expect(bare("**The `store` {1}** waits {2}.")).toBe("The store waits.");
   });
 
   it("keeps two numbers with a comma between them apart", () => {

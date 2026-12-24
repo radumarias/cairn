@@ -16,6 +16,7 @@ export type Piece =
 /** A text in which some words name a part of the drawing. */
 export type Linked = { text: string; words: { from: number; to: number; key: string }[] };
 
+// The server reads the same marks (`cairn_core::trail::Pins`), and `fixtures/trails/marks.json` holds the two together.
 // The blanks before a number are taken from the first of them on: a trail file can hold a million in a row.
 const MARK = /`([^`]+)`|\*\*([^*]+)\*\*|(?<!\s)\s*\{([1-9])\}/g;
 
@@ -30,7 +31,8 @@ function plain(text: string): Piece[] {
     if (m.index > last) push(m.index);
     last = m.index + m[0].length;
     if (m[1] !== undefined) out.push({ t: "code", text: m[1] });
-    else if (m[2] !== undefined) out.push({ t: "strong", text: m[2] });
+    // Of the marks in a strong text the numbers and the code count too.
+    else if (m[2] !== undefined) out.push(...plain(m[2]).map((p): Piece => (p.t === "text" ? { t: "strong", text: p.text } : p)));
     else {
       const next = text[last] ?? "";
       const tail = /[.,:;!?)]/.test(next) ? next : "";
@@ -101,6 +103,7 @@ export function linkWords(texts: string[], says: Record<string, string[]>): Link
 }
 
 /** Without the numbers of places. In `code` they are none. */
-export const unpinned = (text: string): string => text.replace(MARK, (all, _code, _strong, pin) => (pin === undefined ? all : ""));
+export const unpinned = (text: string): string =>
+  text.replace(MARK, (all, _code, strong, pin) => (strong !== undefined ? `**${unpinned(strong)}**` : pin !== undefined ? "" : all));
 /** Without the marks: for a title attribute, a label, a comparison. */
 export const bare = (text: string): string => unpinned(text).replace(/`|\*\*/g, "");
