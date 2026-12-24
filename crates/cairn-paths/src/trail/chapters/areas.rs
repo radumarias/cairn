@@ -128,7 +128,7 @@ pub(super) fn chapter(m: &mut Maker<'_>, land: &Land) -> Option<Chapter> {
     if land.areas.len() < 2 {
         return None;
     }
-    let index = &m.index;
+    let index = m.index;
     let layers = &index.atlas.layers;
     // The areas in the order of the Orientation paths. In a system the first
     // of them goes through the repositories, whose steps are no areas.

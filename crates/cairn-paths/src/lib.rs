@@ -4,6 +4,7 @@ pub mod areas;
 pub mod atlas;
 pub mod change;
 pub mod checkpoints;
+mod committed;
 pub mod entry;
 pub mod generators;
 pub mod hierarchy;

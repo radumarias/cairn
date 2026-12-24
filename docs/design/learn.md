@@ -50,21 +50,58 @@ untrusted input, since it arrives with a cloned repository, so the rules of
 `.cairn/plans/` hold: real files only, no links followed, size and count limits,
 text shown as text and never as HTML.
 
-A file names places in the code by what is there, not by line number:
+Each file is one JSON object with any of these keys. Files are read in the order
+of their names and their lists put together in that order, so a chapter can have
+a file of its own. `fixtures/trails/rust-notes.json` is a small trail that uses
+all of it.
 
-| Written | Means |
+| Key | Holds |
 | --- | --- |
-| `{"f": "src/store.rs"}` | the file |
-| `{"f": "src/store.rs", "s": "Store::open"}` | the symbol, by name or `Owner::name` |
-| `{"f": "src/store.rs", "m": "CREATE TABLE note"}` | the one line that holds this text |
-| `{"f": ..., "s": ..., "m": ...}` | the one line inside the symbol |
+| `blurb` | one sentence that says what the codebase is |
+| `layers`, `leave_out` | the layers of the map from top to bottom, with the paths in each; files that are not on the map |
+| `picture` | the big picture: boxes, arrows, and the arrows that no link stands for, each with the reason |
+| `stack` | the parts, by the beginnings of their paths. Which one uses which comes from the code: from the manifests when each part is a crate, else from the links |
+| `flows`, `purposes` | what the program does, step by step, and the jobs those steps are part of |
+| `chapters` | the chapters with their stops |
+| `routes`, `starters` | shorter ways through the trail, and questions to begin with |
 
-`"n"` adds a note. A place that no longer exists, or that has become ambiguous,
-is left out of the stop, and a question whose answer is gone is not asked;
-`getTrail` lists both under `problems` and `cairn trail check` prints them, so a
+The keys inside are those of the contract (`cairn_core::trail`), and what may be
+missing is empty. Four things differ, so that a file stays true while the code
+changes under it:
+
+- **A place** names what is there, not a line number:
+
+  | Written | Means |
+  | --- | --- |
+  | `{"f": "src/store.rs"}` | the file |
+  | `{"f": "src/store.rs", "s": "Store::open"}` | the symbol, by name or `Owner::name` |
+  | `{"f": "src/store.rs", "m": "CREATE TABLE note"}` | the one line that holds this text |
+  | `{"f": ..., "s": ..., "m": ...}` | the one line inside the symbol |
+
+  `"n"` adds a note.
+- **A question for a line** has the code to look in as `at`, how many lines above
+  it to show as `before`, and a piece of the right line as `line`. **A question
+  for a part** can say `"using": "<part>"` or `"unused": true` in place of
+  `parts`, and Cairn works the answer out.
+- **A stop that tells a step** of its chapter's flow (`step`) needs nothing else:
+  title, text and places come from the step unless the stop has its own.
+- What Cairn can work out is not written: who made a chapter, how long a stop
+  takes, `short` when it is the first sentence of the text, and `code` when it is
+  the same as `parts`.
+
+An id is letters, digits, `-`, `_` and `.`. It does not begin with `g-`, which is
+how the ids of the graph's chapters begin.
+
+A place that no longer exists, or that has become ambiguous, is left out, and the
+`{n}` in the text go with it. What rests on it goes too: a question, a prepared
+answer or a trap is not shown when one of its places is gone. `getTrail` lists
+all of it under `problems`, and `cairn trail check` prints it and exits 1, so a
 lesson that has gone out of date is seen by whoever changed the code and never
-shows a wrong line. The big picture's boxes, the stack's parts and the layers
-name path prefixes; the links between them come from the graph.
+shows a wrong line. A file is read again as soon as it has changed.
+
+Cairn reads at most 64 trail files of at most 1 MiB each. In a system of
+repositories the files are those of the system's own directory, and a path begins
+with the name of its repository.
 
 ### Drawings
 

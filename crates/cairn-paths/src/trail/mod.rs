@@ -1,7 +1,8 @@
 //! The trail: chapters of lessons about a codebase ([`cairn_core::trail`]).
 //!
-//! [`from_graph`] makes them with nothing but the graph and the text of the
-//! files. They say what is where and who uses what, and give no reasons, since
+//! [`build`] puts two kinds of them together: the ones somebody wrote, in the
+//! trail files of the repository ([`files`]), and the ones it makes with
+//! nothing but the graph and the text of the files. The latter say what is where and who uses what, and give no reasons, since
 //! a graph has none:
 //!
 //! | Chapter | Its stops are | Made from |
@@ -21,24 +22,29 @@
 //! repository and named after it.
 
 mod chapters;
+pub mod files;
 mod index;
 mod questions;
 mod words;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::HashMap;
 
 use cairn_core::atlas::Atlas;
-use cairn_core::trail::{Trail, TrailAuthor};
+use cairn_core::trail::{Chapter, Trail, TrailAuthor};
 use cairn_core::{NodeId, Path};
 use cairn_graph::load::{Graph, SourceRoots};
 
 use crate::areas::Areas;
+use crate::atlas::Crates;
 use crate::entry::EntryKind;
 
-/// What [`from_graph`] reads.
+use self::files::TrailFiles;
+use self::index::Index;
+
+/// What [`build`] reads.
 #[derive(Debug, Clone, Copy)]
 pub struct Input<'a> {
     /// The codebase, as the map shows it.
@@ -53,27 +59,41 @@ pub struct Input<'a> {
     pub paths: &'a [Path],
     /// Where execution starts, and what kind of place that is.
     pub entries: &'a HashMap<NodeId, EntryKind>,
-    /// Whether the chapters stand beside a written trail. They then leave out
-    /// what every written trail begins with, the areas, and files that only
-    /// hold settings.
-    pub aside: bool,
+    /// The trail files of the repository.
+    pub files: &'a TrailFiles,
 }
 
-/// The trail of one graph. The same input gives the same trail.
-pub fn from_graph(input: &Input<'_>) -> Trail {
-    let made = chapters::make(input);
-    Trail {
-        author: TrailAuthor::Graph,
-        blurb: blurb(input.atlas),
-        chapters: made.chapters,
-        flows: made.flows,
-        purposes: Vec::new(),
-        routes: Vec::new(),
-        starters: made.starters,
-        picture: None,
-        stack: made.stack,
-        problems: Vec::new(),
+/// The trail of one codebase. The same input gives the same trail.
+///
+/// Without written chapters it is what the graph gives. With them, the graph's
+/// chapters stand beside the trail, and its starting questions and its first
+/// sentence only fill in for missing ones.
+pub fn build(input: &Input<'_>) -> Trail {
+    let index = Index::new(input.atlas, input.graph, input.roots);
+    let files = input.atlas.files.iter().map(|f| f.path.as_str());
+    let crates = Crates::read(files, input.roots);
+    let stack = chapters::stack(&index);
+    let mut trail = files::compose(&index, &crates, input.files, stack);
+
+    let written = !trail.chapters.is_empty();
+    let made = chapters::make(input, &index, written);
+    if !written {
+        trail.author = TrailAuthor::Graph;
     }
+    if trail.blurb.is_empty() {
+        trail.blurb = blurb(input.atlas);
+    }
+    if trail.starters.is_empty() {
+        trail.starters = made.starters;
+    }
+    trail.flows.extend(made.flows);
+    trail
+        .chapters
+        .extend(made.chapters.into_iter().map(|c| Chapter {
+            aside: written,
+            ..c
+        }));
+    trail
 }
 
 /// What the codebase says it is: the first line of its main file or its

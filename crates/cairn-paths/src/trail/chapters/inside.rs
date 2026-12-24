@@ -25,14 +25,14 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(String, Chapter
         Some(repo) => title.strip_suffix(&format!(" ({repo})")).unwrap_or(title),
         None => title,
     };
-    let index = &m.index;
+    let index = m.index;
     let mut files: Vec<usize> = Vec::new();
     for step in &path.steps {
         let file = step.source.as_ref().and_then(|s| index.find_file(&s.file));
         if let Some(f) = file
             && !files.contains(&f)
             && index.file(f).lines > 0
-            && !(m.input.aside && index.file(f).category == NodeCategory::Config)
+            && !(m.aside && index.file(f).category == NodeCategory::Config)
         {
             files.push(f);
         }

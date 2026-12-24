@@ -23,7 +23,7 @@ pub(crate) fn bare_name(label: &str) -> &str {
 
 /// The first sentence of a comment, on one line. `code` stays in backticks, a
 /// link keeps only its text. `None` when there is no text.
-pub(super) fn sentence(doc: &str) -> Option<String> {
+pub(crate) fn sentence(doc: &str) -> Option<String> {
     let paragraph = doc
         .lines()
         .map(str::trim)

@@ -103,3 +103,49 @@ async fn a_note_with_a_password_in_it_is_refused() {
     let (_, kept) = get(&f.router, "/api/trail/progress").await;
     assert_eq!(kept["notes"], json!([]));
 }
+
+fn write_trail(f: &Fixture, name: &str, text: &str) {
+    let dir = f.root.join(".cairn/trail");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(name), text).unwrap();
+}
+
+#[tokio::test]
+async fn an_edit_to_a_trail_file_is_there_on_the_next_request() {
+    let f = fixture(vec![]);
+    let (_, before) = get(&f.router, "/api/trail").await;
+    let chapter = |title: &str, line: &str| {
+        json!({
+            "layers": [{"id": "code", "title": title, "row": 0, "paths": ["src/"]}],
+            "chapters": [{"id": "store", "title": title, "goal": "Know the store.", "stage": "code",
+                "stops": [{"id": "store-1", "title": "Keep a note", "body": ["It counts {1}."],
+                    "parts": [{"f": "src/store.rs", "m": line}]}]}]
+        })
+        .to_string()
+    };
+    write_trail(&f, "store.json", &chapter("First", "self.next_id += 1"));
+    let (_, first) = get(&f.router, "/api/trail").await;
+    validate("Trail", &first);
+    assert_eq!(first["author"], "written");
+    assert_eq!(first["chapters"][0]["title"], "First");
+    assert_eq!(
+        first["chapters"][0]["stops"][0]["parts"][0]["file"],
+        "src/store.rs"
+    );
+    assert_eq!(first["problems"], json!([]));
+    assert!(first["chapters"][1]["aside"].as_bool().unwrap());
+    let (_, atlas) = get(&f.router, "/api/atlas").await;
+    assert_eq!(atlas["layers"][0]["title"], "First");
+
+    write_trail(&f, "store.json", &chapter("Second", "no such line"));
+    let (_, second) = get(&f.router, "/api/trail").await;
+    validate("Trail", &second);
+    assert_eq!(second["chapters"][0]["title"], "Second");
+    assert_eq!(second["problems"][0]["file"], "store.json");
+    assert_eq!(second["problems"][0]["place"], "store-1");
+    let (_, atlas) = get(&f.router, "/api/atlas").await;
+    assert_eq!(atlas["layers"][0]["title"], "Second");
+
+    std::fs::remove_file(f.root.join(".cairn/trail/store.json")).unwrap();
+    assert_eq!(get(&f.router, "/api/trail").await.1, before);
+}

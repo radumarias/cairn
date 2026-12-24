@@ -16,9 +16,11 @@ pub mod routes;
 mod serve;
 pub mod source;
 mod state;
+mod trail_files;
 pub mod watch;
 
 pub use app::app;
 pub use error::ApiError;
+pub use routes::trail::trail_of;
 pub use serve::{Running, ServeConfig, ServeError, bind, random_token};
 pub use state::{AppState, Snapshot};

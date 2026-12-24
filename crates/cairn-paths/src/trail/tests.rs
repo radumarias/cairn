@@ -13,7 +13,7 @@ use crate::generators::system_tests::{NOTES, SystemFixture};
 use crate::order::testing::{TREES, graph, repo};
 
 /// The trail of what `made` holds, and the atlas it stands on.
-pub(crate) fn trail_of(made: &Made, aside: bool) -> (Atlas, Trail) {
+pub(crate) fn trail_of(made: &Made, files: &TrailFiles) -> (Atlas, Trail) {
     let lookup = |id: &NodeId| made.nodes.get(id);
     let curriculum = Curriculum::new(&made.graph, &made.tree, &made.areas)
         .with_nodes(&lookup)
@@ -24,20 +24,34 @@ pub(crate) fn trail_of(made: &Made, aside: bool) -> (Atlas, Trail) {
         .into_iter()
         .map(|e| (e.node, e.kind))
         .collect();
-    let atlas = made.atlas();
-    let trail = from_graph(&Input {
+    let atlas = made.atlas_by(&files.plan());
+    let trail = build(&Input {
         atlas: &atlas,
         graph: &made.graph,
         roots: &made.roots,
         areas: &made.areas,
         paths: &paths,
         entries: &entries,
-        aside,
+        files,
     });
     (atlas, trail)
 }
 
-fn one(name: &str) -> Made {
+/// No trail files.
+fn none() -> TrailFiles {
+    TrailFiles::default()
+}
+
+/// A trail file with one chapter that needs nothing.
+fn hello() -> TrailFiles {
+    TrailFiles::of(&[(
+        "hello.json",
+        r#"{"chapters": [{"id": "hello", "title": "Hello", "goal": "Say hello.", "stage": "own",
+            "stops": [{"id": "hello-1", "title": "Hello", "body": ["Hello."]}]}]}"#,
+    )])
+}
+
+pub(crate) fn one(name: &str) -> Made {
     Made::new(graph(name), &repo(name))
 }
 
@@ -199,10 +213,16 @@ pub(crate) fn assert_whole(atlas: &Atlas, trail: &Trail, name: &str) {
 fn every_fixture_gives_a_whole_trail_that_does_not_change() {
     let repos = TREES.map(|name| (name, one(name)));
     for (name, made) in repos.into_iter().chain(systems()) {
-        for aside in [false, true] {
-            let (atlas, trail) = trail_of(&made, aside);
+        for files in [none(), hello()] {
+            let aside = files.has_chapters();
+            let (atlas, mut trail) = trail_of(&made, &files);
             assert_whole(&atlas, &trail, name);
-            assert_eq!(trail, trail_of(&made, aside).1, "{name}");
+            assert_eq!(trail, trail_of(&made, &files).1, "{name}");
+            if aside {
+                assert_eq!(trail.author, TrailAuthor::Written, "{name}");
+                assert_eq!(trail.chapters.remove(0).id, "hello", "{name}");
+            }
+            assert!(trail.chapters.iter().all(|c| c.aside == aside), "{name}");
             let kinds: BTreeSet<&str> = trail
                 .chapters
                 .iter()
@@ -303,7 +323,7 @@ fn place(at: &Anchor) -> String {
 /// `CAIRN_UPDATE_GOLDEN=1 cargo test -p cairn-paths trail` and read the difference.
 #[test]
 fn the_page_of_rust_notes_reads_as_it_should() {
-    let (_, trail) = trail_of(&one("rust-notes"), false);
+    let (_, trail) = trail_of(&one("rust-notes"), &none());
     let page = page(&trail);
     let kept =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/trail/golden/rust-notes.md");
@@ -322,7 +342,7 @@ fn the_page_of_rust_notes_reads_as_it_should() {
 fn no_wrong_choice_is_right() {
     for name in TREES {
         let made = one(name);
-        let (atlas, trail) = trail_of(&made, false);
+        let (atlas, trail) = trail_of(&made, &none());
         let index = index::Index::new(&atlas, &made.graph, &made.roots);
         let stops = trail.chapters.iter().flat_map(|c| &c.stops);
         for stop in stops {
@@ -345,7 +365,7 @@ fn no_wrong_choice_is_right() {
 #[test]
 fn a_system_names_the_repository_of_each_chapter() {
     for (name, made) in systems() {
-        let (_, trail) = trail_of(&made, false);
+        let (_, trail) = trail_of(&made, &none());
         let (land, others) = trail.chapters.split_first().expect("chapters");
         assert_eq!(land.id, "g-areas", "{name}");
         assert_eq!(land.stops.len(), trail.stack.expect("a stack").parts.len());
@@ -357,9 +377,9 @@ fn a_system_names_the_repository_of_each_chapter() {
 
 #[test]
 fn chapters_beside_a_written_trail_leave_out_the_areas_and_the_settings() {
-    let (_, trail) = trail_of(&one("rust-notes"), true);
-    assert_eq!(trail.chapters[0].id, "g-request");
-    let files = trail.chapters.iter().flat_map(|c| &c.stops);
+    let (_, trail) = trail_of(&one("rust-notes"), &hello());
+    assert_eq!(trail.chapters[1].id, "g-request");
+    let files = trail.chapters[1..].iter().flat_map(|c| &c.stops);
     let files: Vec<&str> = files.map(|s| s.parts[0].file.as_str()).collect();
     assert!(!files.contains(&"Cargo.toml"));
     assert!(files.contains(&"src/router.rs"));
@@ -370,7 +390,7 @@ fn a_graph_with_nothing_to_tell_gives_an_empty_trail() {
     let dir = tempfile::tempdir().expect("a directory");
     let graph = crate::hierarchy::testing::GraphJson::new().graph();
     let made = Made::new(graph, dir.path());
-    let (atlas, trail) = trail_of(&made, false);
+    let (atlas, trail) = trail_of(&made, &none());
     assert!(atlas.files.is_empty() && trail.chapters.is_empty());
     assert!(trail.flows.is_empty() && trail.starters.is_empty());
     assert_eq!((trail.stack, trail.blurb.as_str()), (None, ""));

@@ -23,12 +23,12 @@ const MOST_BACK: usize = 6;
 
 /// The chapter, and whether it begins where a program does.
 pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(bool, Chapter)> {
-    let chain = chain(&m.index, path);
+    let chain = chain(m.index, path);
     if chain.len() < 2 {
         return None;
     }
     let id = m.chapter_ids.take(chapter_id("request", path));
-    let actors = actors(&m.index, &chain);
+    let actors = actors(m.index, &chain);
 
     let entry = m.input.entries.get(&m.index.symbol(chain[0]).id).copied();
     let program = matches!(entry, Some(EntryKind::Binary | EntryKind::Main));
@@ -36,9 +36,9 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(bool, Chapter)>
     let mut stops = Vec::new();
     let mut said_how_sure = false;
     for (i, &s) in chain.iter().enumerate() {
-        let told = tell(&m.index, entry, &chain, i);
+        let told = tell(m.index, entry, &chain, i);
         let stop_id = m.ids.take(format!("{id}-{}", slug(&m.index.name(s))));
-        let index = &m.index;
+        let index = m.index;
         let arrived = i.checked_sub(1).and_then(|p| call(index, chain[p], s));
         let here = match i {
             0 if program => "the program starts here",
@@ -98,7 +98,7 @@ pub(super) fn chapter(m: &mut Maker<'_>, path: &Path) -> Option<(bool, Chapter)>
         stops.push(stop);
     }
 
-    let index = &m.index;
+    let index = m.index;
     let back = way_back(index, &chain);
     let step = TrailStep {
         id: number_of(chain.len()),

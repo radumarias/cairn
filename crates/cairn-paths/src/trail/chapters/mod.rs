@@ -25,7 +25,9 @@ const WORDS_A_MINUTE: f64 = 170.0;
 /// What the chapters are made with.
 pub(super) struct Maker<'a> {
     input: &'a Input<'a>,
-    index: Index<'a>,
+    /// Whether they stand beside a written trail.
+    aside: bool,
+    index: &'a Index<'a>,
     /// The ids of the stops so far.
     ids: Ids,
     /// The ids of the chapters so far.
@@ -40,26 +42,27 @@ pub(super) struct Made {
     pub chapters: Vec<Chapter>,
     pub flows: Vec<TrailFlow>,
     pub starters: Vec<Starter>,
-    pub stack: Option<Stack>,
 }
 
-pub(super) fn make(input: &Input<'_>) -> Made {
+/// The chapters of the graph. When they stand `aside` a written trail, they
+/// leave out what every such trail begins with, the areas, and files that only
+/// hold settings.
+pub(super) fn make<'a>(input: &'a Input<'a>, index: &'a Index<'a>, aside: bool) -> Made {
     let mut m = Maker {
         input,
-        index: Index::new(input.atlas, input.graph, input.roots),
+        index,
+        aside,
         ids: Ids::default(),
         chapter_ids: Ids::default(),
         explained: BTreeSet::new(),
         flows: Vec::new(),
     };
     let of = |kind: PathKind| input.paths.iter().filter(move |p| p.kind == kind);
-    let land = areas::Land::of(&m.index);
+    let land = areas::Land::of(index);
     let mut chapters = Vec::new();
     let mut starters = Vec::new();
 
-    if !input.aside
-        && let Some(chapter) = areas::chapter(&mut m, &land)
-    {
+    if !aside && let Some(chapter) = areas::chapter(&mut m, &land) {
         starters.push(starter(
             &chapter,
             "What are the parts, and which one leans on which?",
@@ -125,7 +128,6 @@ pub(super) fn make(input: &Input<'_>) -> Made {
         chapters,
         flows: m.flows,
         starters,
-        stack: land.stack(&m.index),
     }
 }
 
@@ -158,6 +160,11 @@ fn chapter_id(id: &str, path: &Path) -> String {
         Some(repo) => format!("g-{}-{id}", super::words::slug(repo)),
         None => format!("g-{id}"),
     }
+}
+
+/// The areas and which one leans on which.
+pub(super) fn stack(index: &Index<'_>) -> Option<Stack> {
+    areas::Land::of(index).stack(index)
 }
 
 /// A chapter with nothing written by hand in it.
@@ -210,7 +217,9 @@ pub(super) fn minutes(stop: &Stop) -> f64 {
     let texts = std::iter::once(&stop.short)
         .chain(&stop.body)
         .chain(&stop.deep)
-        .chain(stop.idea.iter().map(|i| &i.text));
+        .chain(&stop.comparison)
+        .chain(stop.idea.iter().map(|i| &i.text))
+        .chain(stop.trap.iter().flat_map(|t| [&t.said, &t.right]));
     let words: usize = texts.map(|t| t.split_whitespace().count()).sum();
     let question = if stop.question.is_some() { 0.7 } else { 0.0 };
     let look = if stop.code.is_empty() { 0.0 } else { 0.6 };

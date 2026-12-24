@@ -2,12 +2,13 @@
 //!
 //! The chapters come from `cairn_paths::trail`. They are built once for each
 //! snapshot, in the background when the server starts and after each
-//! `graph_updated`, and kept until the snapshot is replaced.
+//! `graph_updated`, and again when a trail file has changed.
 //!
 //! The reader's place in the trail is one value in the store
 //! (`.cairn/cairn.db`). The page sends the whole of it after each change.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use axum::extract::{DefaultBodyLimit, State};
@@ -26,6 +27,7 @@ use super::paths::{Body, generated};
 use super::progress::store;
 use crate::error::{ApiError, ApiResult};
 use crate::state::{AppState, Snapshot};
+use crate::trail_files::{self, Now};
 
 /// The most the reader's place may weigh: a few thousand stops and the notes
 /// at the ends of the chapters.
@@ -46,6 +48,8 @@ pub fn router() -> Router<AppState> {
 
 struct Cached {
     snap: Weak<Snapshot>,
+    /// The trail files it is made from.
+    fingerprint: u64,
     trail: Arc<Trail>,
 }
 
@@ -55,14 +59,31 @@ static BUILT: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
 /// The trail of `snap`, built the first time. It reads files and may build the
 /// atlas and the paths, so call it on a blocking thread.
 fn built(state: &AppState, snap: &Arc<Snapshot>) -> Arc<Trail> {
+    let files = trail_files::now(state.repo_root());
     // The lock is held across the build, so requests that arrive together
     // build once.
     let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
     seen.retain(|c| c.snap.strong_count() > 0);
-    if let Some(c) = seen.iter().find(|c| c.snap.as_ptr() == Arc::as_ptr(snap)) {
-        return Arc::clone(&c.trail);
+    let at = seen
+        .iter()
+        .position(|c| c.snap.as_ptr() == Arc::as_ptr(snap));
+    if let Some(at) = at {
+        if seen[at].fingerprint == files.fingerprint {
+            return Arc::clone(&seen[at].trail);
+        }
+        seen.swap_remove(at);
     }
-    let atlas = atlas::built(state, snap);
+    let trail = Arc::new(build(&files, snap));
+    seen.push(Cached {
+        snap: Arc::downgrade(snap),
+        fingerprint: files.fingerprint,
+        trail: Arc::clone(&trail),
+    });
+    trail
+}
+
+fn build(files: &Now, snap: &Arc<Snapshot>) -> Trail {
+    let atlas = atlas::built_by(&files.plan, snap);
     let paths = generated(snap);
     let lookup = |id: &NodeId| snap.node(id);
     let entries: HashMap<NodeId, EntryKind> = Detectors::default()
@@ -70,20 +91,21 @@ fn built(state: &AppState, snap: &Arc<Snapshot>) -> Arc<Trail> {
         .into_iter()
         .map(|e| (e.node, e.kind))
         .collect();
-    let trail = Arc::new(trail::from_graph(&Input {
+    trail::build(&Input {
         atlas: &atlas,
         graph: snap.graph(),
         roots: snap.roots(),
         areas: snap.areas(),
         paths: &paths.paths,
         entries: &entries,
-        aside: false,
-    }));
-    seen.push(Cached {
-        snap: Arc::downgrade(snap),
-        trail: Arc::clone(&trail),
-    });
-    trail
+        files: &files.files,
+    })
+}
+
+/// The trail of the repository at `root` as `getTrail` gives it, for a program
+/// that starts no server. It reads files, so call it on a blocking thread.
+pub fn trail_of(root: &Path, snap: &Arc<Snapshot>) -> Trail {
+    build(&trail_files::now(root), snap)
 }
 
 async fn get_trail(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {

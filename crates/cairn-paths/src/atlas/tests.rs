@@ -61,6 +61,10 @@ impl Made {
     }
 
     pub(crate) fn atlas(&self) -> Atlas {
+        self.atlas_by(&self.plan)
+    }
+
+    pub(crate) fn atlas_by(&self, plan: &Plan) -> Atlas {
         let lookup = |id: &NodeId| self.nodes.get(id);
         build(&Input {
             nodes: Context::new(&self.graph).with_nodes(&lookup),
@@ -69,7 +73,7 @@ impl Made {
             roots: &self.roots,
             entry_points: &self.entry_points,
             git: &self.git,
-            plan: &self.plan,
+            plan,
         })
     }
 }
