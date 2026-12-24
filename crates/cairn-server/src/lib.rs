@@ -11,6 +11,7 @@
 mod app;
 mod assets;
 mod error;
+mod git;
 pub mod routes;
 mod serve;
 pub mod source;

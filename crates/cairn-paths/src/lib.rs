@@ -1,6 +1,7 @@
 //! Hierarchy, areas, learning order, path generators, checkpoints.
 
 pub mod areas;
+pub mod atlas;
 pub mod change;
 pub mod checkpoints;
 pub mod entry;
