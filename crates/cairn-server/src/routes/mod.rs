@@ -8,6 +8,7 @@ use crate::state::AppState;
 
 pub mod agents;
 pub mod ask;
+pub mod atlas;
 pub mod change;
 pub mod diff;
 pub mod domains;
@@ -22,6 +23,7 @@ pub mod team;
 pub fn api() -> Router<AppState> {
     Router::new()
         .merge(explorer::router())
+        .merge(atlas::router())
         .merge(paths::router())
         .merge(progress::router())
         .merge(team::router())

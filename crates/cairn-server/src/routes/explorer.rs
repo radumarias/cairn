@@ -1,6 +1,7 @@
 //! The M1 explorer endpoints: `getRepo`, `getHierarchy`, `getNode`,
 //! `getSource`, `searchNodes`, `getNeighbours`, `getTrace` and `streamEvents`.
 
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 use crate::error::{ApiError, ApiResult};
+use crate::routes::atlas;
 use crate::source;
 use crate::state::AppState;
 
@@ -42,7 +44,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// `Query` whose failure is an `invalid_request` `ErrorBody`.
-struct Q<T>(T);
+pub(super) struct Q<T>(pub T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Q<T> {
     type Rejection = ApiError;
@@ -108,7 +110,12 @@ async fn get_source(State(state): State<AppState>, Q(q): Q<SourceQuery>) -> ApiR
     let snap = state.snapshot();
     // File reads block; keep them off the async workers.
     let slice = tokio::task::spawn_blocking(move || {
-        source::read_slice(snap.roots(), snap.files(), &q.file, q.start, q.end)
+        // A file that only the atlas lists is served like those of the graph.
+        let listed = source::normalise(&q.file)
+            .filter(|file| !snap.files().contains(file) && atlas::lists(&state, &snap, file))
+            .map(|file| HashSet::from([file]));
+        let allowed = listed.as_ref().unwrap_or_else(|| snap.files());
+        source::read_slice(snap.roots(), allowed, &q.file, q.start, q.end)
     })
     .await
     .map_err(|e| Error::Internal(e.to_string()))??;
