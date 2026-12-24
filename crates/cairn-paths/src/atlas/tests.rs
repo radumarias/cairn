@@ -11,21 +11,21 @@ use crate::hierarchy::testing::GraphJson;
 use crate::order::testing::{TREES, graph, repo};
 
 /// Everything an atlas is built from, owned.
-struct Made {
-    graph: Graph,
-    nodes: HashMap<NodeId, Node>,
-    tree: Hierarchy,
-    areas: Areas,
-    roots: SourceRoots,
+pub(crate) struct Made {
+    pub(crate) graph: Graph,
+    pub(crate) nodes: HashMap<NodeId, Node>,
+    pub(crate) tree: Hierarchy,
+    pub(crate) areas: Areas,
+    pub(crate) roots: SourceRoots,
     git: Git,
-    plan: Plan,
+    pub(crate) plan: Plan,
     entry_points: Vec<NodeId>,
 }
 
 impl Made {
     /// The graph with what the server adds to it: resolved imports, enriched
     /// nodes and the calls graphify missed.
-    fn new(mut graph: Graph, root: &Path) -> Self {
+    pub(crate) fn new(mut graph: Graph, root: &Path) -> Self {
         let roots = SourceRoots::single(root);
         graph.resolve_crate_imports(&roots);
         let enricher = cairn_enrich::Enricher::new();
@@ -47,7 +47,7 @@ impl Made {
         }
     }
 
-    fn system(s: SystemFixture) -> Self {
+    pub(crate) fn system(s: SystemFixture) -> Self {
         Self {
             graph: s.graph,
             nodes: s.enriched,
@@ -60,7 +60,7 @@ impl Made {
         }
     }
 
-    fn atlas(&self) -> Atlas {
+    pub(crate) fn atlas(&self) -> Atlas {
         let lookup = |id: &NodeId| self.nodes.get(id);
         build(&Input {
             nodes: Context::new(&self.graph).with_nodes(&lookup),

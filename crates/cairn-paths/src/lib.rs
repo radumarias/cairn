@@ -10,6 +10,7 @@ pub mod hierarchy;
 pub mod order;
 pub mod plans;
 pub mod progress;
+pub mod trail;
 
 #[cfg(test)]
 mod tests {
