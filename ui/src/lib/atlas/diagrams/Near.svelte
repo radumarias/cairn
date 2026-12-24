@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Codebase, CodeFile, CodeSymbol } from "../codebase";
   import { lineOf, placeOf, type Place } from "../codebase";
-  import { kindName, plural, relationVerb } from "../labels";
+  import { kindName, plural, usesText } from "../labels";
   import FileName from "../ui/FileName.svelte";
   import Prose from "../ui/Prose.svelte";
   import { besides, type Beside } from "./near";
@@ -28,12 +28,6 @@
   const files = $derived(Math.max(3, Math.min(9, Math.floor((h - 90) / 58))));
   const symbols = $derived(Math.max(4, Math.min(14, Math.floor((h - 210) / 30))));
 
-  const said = (v: Beside) =>
-    [...v.relations]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 2)
-      .map(([r, n]) => `${relationVerb(r)}${n > 1 ? ` ×${n}` : ""}`)
-      .join(", ");
   const summary = $derived(symbol ? symbol.summary : file.summary);
 </script>
 
@@ -41,7 +35,7 @@
   <div class="side {cls}">
     <h4>{list.length ? `${title} ${plural(list.length, "file")}` : none}</h4>
     {#each list.slice(0, files) as v (v.file.i)}
-      <button type="button" onclick={() => onshow(lineOf(cb, v.file.i, cls === "in" ? v.first.line : 0))}><strong><FileName f={v.file} /></strong><span>{said(v)}</span></button>
+      <button type="button" onclick={() => onshow(lineOf(cb, v.file.i, cls === "in" ? v.first.line : 0))}><strong><FileName f={v.file} /></strong><span>{usesText(v.relations)}</span></button>
     {/each}
     {#if list.length > files}<p class="more">and {list.length - files} more</p>{/if}
   </div>

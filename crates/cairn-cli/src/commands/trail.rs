@@ -6,7 +6,7 @@
 //! [`escape`] first: the repository may be a stranger's.
 
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -29,8 +29,8 @@ use super::plan::escape;
 /// The most things listed of what was left out of one answer.
 const MAX_LISTED: usize = 5;
 
-/// The most bytes of a README that is read. The agent sees its beginning.
-const MAX_README: u64 = 1024 * 1024;
+/// The most characters of the README that are read.
+const README_CHARS: usize = 8 * 1024;
 
 /// How many requests in a row can fail before no more are made.
 const MAX_FAILED: usize = 2;
@@ -109,13 +109,7 @@ pub fn write(engine: &Engine, repo: &Path, replace: bool) -> Result<()> {
     let repos = served.analysed_dirs();
     let snapshot = Arc::new(served.snapshot);
     let atlas = cairn_server::atlas_of(&served.repo, &snapshot);
-    let name = if snapshot.roots().is_system() {
-        snapshot.summary().name.clone()
-    } else {
-        let folder = served.repo.file_name();
-        folder.map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-    };
-    let readme = readme(&served.repo);
+    let readme = cairn_server::readme(&served.repo, README_CHARS);
     let source = RepoFiles::new(snapshot.roots().clone());
     let code = Lookup {
         repo: &served.repo,
@@ -123,7 +117,6 @@ pub fn write(engine: &Engine, repo: &Path, replace: bool) -> Result<()> {
         places: Places::new(&atlas, snapshot.graph(), snapshot.roots()),
     };
     let material = Material {
-        name: &name,
         readme: readme.as_deref(),
         atlas: &atlas,
         source: &source,
@@ -153,18 +146,6 @@ pub fn write(engine: &Engine, repo: &Path, replace: bool) -> Result<()> {
     super::agent::run(work, || {
         println!("\ntrail: stopped. `cairn trail write` goes on with what is not finished");
     })?
-}
-
-/// The text of the repository's README. A link is not followed: it could lead to
-/// a file outside that nobody means to show.
-fn readme(repo: &Path) -> Option<String> {
-    let plain = |f: &PathBuf| {
-        let meta = std::fs::symlink_metadata(f);
-        meta.is_ok_and(|m| m.is_file() && m.len() <= MAX_README)
-    };
-    let files = ["README.md", "README"].map(|f| repo.join(f));
-    let bytes = std::fs::read(files.into_iter().find(plain)?).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Whether a trail can be written here: nobody else's words are lost or said
@@ -329,21 +310,6 @@ fn count(n: usize, noun: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_readme_is_a_file_of_the_repository() {
-        let repo = tempfile::tempdir().unwrap();
-        assert_eq!(readme(repo.path()), None);
-        std::fs::write(repo.path().join("README"), b"Plain \xff").unwrap();
-        #[cfg(unix)]
-        {
-            let elsewhere = tempfile::NamedTempFile::new().unwrap();
-            std::fs::write(elsewhere.path(), "secret").unwrap();
-            let link = repo.path().join("README.md");
-            std::os::unix::fs::symlink(elsewhere.path(), link).unwrap();
-        }
-        assert_eq!(readme(repo.path()).as_deref(), Some("Plain \u{fffd}"));
-    }
 
     #[test]
     fn a_problem_is_one_line_that_cannot_drive_the_terminal() {

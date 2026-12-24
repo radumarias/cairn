@@ -36,6 +36,7 @@ flowchart LR
   gj --> graphc --> enrich --> paths --> server
   repo -->|source text| enrich
   agent --> narrate --> store --> server
+  paths --> narrate
   server -->|HTTP on 127.0.0.1| ui[Browser UI: Svelte, Sigma.js, CodeMirror]
   agent -.->|spawns, optional| cli[claude / codex / gemini / ollama on this machine]
 ```

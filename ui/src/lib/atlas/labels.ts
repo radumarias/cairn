@@ -82,3 +82,13 @@ export function sureText(sure: number, score: number | null | undefined): string
   if (sure === 0) return null;
   return sure === 1 ? (typeof score === "number" ? `worked out, ${score.toFixed(2)}` : "worked out") : "unclear";
 }
+
+/** The kinds of link with the most of them first. */
+export const mostOf = (relations: Record<string, number>): [label: string, n: number][] => Object.entries(relations).sort((a, b) => b[1] - a[1]);
+
+/** "calls ×3, uses a type" */
+export const usesText = (relations: Record<string, number>): string =>
+  mostOf(relations)
+    .slice(0, 2)
+    .map(([r, n]) => `${relationVerb(r)}${n > 1 ? ` ×${n}` : ""}`)
+    .join(", ");

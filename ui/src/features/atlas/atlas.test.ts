@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { usesText } from "../../lib/atlas/labels";
 import { allOf, apply, between, facetsOf, hops, only, reach, route, toggled } from "../../lib/atlas/links";
 import { sample } from "../../lib/atlas/testing";
-import { aheadText, coloursOf, examplePath, filtered, folderOf, layerUses, matching, pairOf, reachText, stepPlace, usesText } from "./atlas";
+import { aheadText, coloursOf, examplePath, filtered, folderOf, layerUses, matching, pairOf, reachText, stepPlace } from "./atlas";
 
 const cb = sample();
 const all = allOf(cb);

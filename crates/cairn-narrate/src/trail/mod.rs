@@ -86,8 +86,6 @@ const MAX_FAULTS: usize = 40;
 /// What the codebase says, for who writes about it.
 #[derive(Clone, Copy)]
 pub struct Material<'a> {
-    /// Its name.
-    pub name: &'a str,
     /// The text of its README.
     pub readme: Option<&'a str>,
     /// Its files, symbols and links.
@@ -101,7 +99,7 @@ pub struct Material<'a> {
 impl std::fmt::Debug for Material<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Material")
-            .field("name", &self.name)
+            .field("name", &self.atlas.name)
             .finish_non_exhaustive()
     }
 }
@@ -281,9 +279,6 @@ fn first(faults: &[String]) -> &str {
 /// What came of one request.
 #[derive(Debug)]
 pub struct Wrote {
-    /// How often the agent was asked: once, or twice when the first answer was
-    /// sent back.
-    pub asked: usize,
     /// What was left out in the end, each with the reason.
     pub left_out: Vec<String>,
     /// Why the answer could not be put right, when the agent failed on it. What
@@ -337,16 +332,12 @@ impl<'a> Writer<'a> {
     pub fn title(&self, task: Task) -> String {
         match task {
             Task::Outline => "Outline".to_owned(),
-            Task::Picture => "The big picture".to_owned(),
             Task::Flow(i) => {
                 let flows = self.draft.outline.as_ref().map(|o| &o.flows);
                 let flow = flows.and_then(|f| f.get(i));
                 flow.map_or_else(|| "Flow".to_owned(), |f| f.title.clone())
             }
-            Task::Stack => "How it stacks".to_owned(),
-            Task::Ideas => "Core ideas".to_owned(),
-            Task::Find => "Find your way".to_owned(),
-            Task::Change => "Your first change".to_owned(),
+            _ => file::chapter_title(task).to_owned(),
         }
     }
 
@@ -399,7 +390,7 @@ impl<'a> Writer<'a> {
 
     /// The trail file with what has been written so far.
     pub fn file(&self) -> String {
-        text(self.material.name, &self.draft)
+        text(&self.material.atlas.name, &self.draft)
     }
 
     /// The trail with that file, as Cairn reads it.
@@ -431,45 +422,22 @@ impl<'a> Writer<'a> {
             uses: &self.uses,
         };
         let raw = ask.send(None).await?;
-        let first = ask.check(&raw);
-        let (best, wrote) = if first.faults.is_empty() {
-            (
-                first,
-                Wrote {
-                    asked: 1,
-                    left_out: Vec::new(),
-                    not_mended: None,
-                },
-            )
-        } else {
-            sent_back(&first.faults);
-            match ask.send(Some((&raw, &first.faults))).await {
+        let mut best = ask.check(&raw);
+        let mut not_mended = None;
+        if !best.faults.is_empty() {
+            sent_back(&best.faults);
+            match ask.send(Some((&raw, &best.faults))).await {
                 Ok(raw) => {
                     let second = ask.check(&raw);
-                    let better = second.kept.is_some() && second.worth >= first.worth;
-                    let best = if better || first.kept.is_none() {
-                        second
-                    } else {
-                        first
-                    };
-                    let wrote = Wrote {
-                        asked: 2,
-                        left_out: best.faults.clone(),
-                        not_mended: None,
-                    };
-                    (best, wrote)
+                    if best.kept.is_none() || (second.kept.is_some() && second.worth >= best.worth)
+                    {
+                        best = second;
+                    }
                 }
-                Err(e) if first.kept.is_none() => return Err(e.into()),
-                Err(e) => {
-                    let wrote = Wrote {
-                        asked: 2,
-                        left_out: first.faults.clone(),
-                        not_mended: Some(e),
-                    };
-                    (first, wrote)
-                }
+                Err(e) if best.kept.is_none() => return Err(e.into()),
+                Err(e) => not_mended = Some(e),
             }
-        };
+        }
         let Some(answer) = best.kept else {
             if task != Task::Outline {
                 self.draft.given_up.push(task);
@@ -480,7 +448,10 @@ impl<'a> Writer<'a> {
         if task == Task::Outline {
             self.read_uses();
         }
-        Ok(wrote)
+        Ok(Wrote {
+            left_out: best.faults,
+            not_mended,
+        })
     }
 
     fn read_uses(&mut self) {
@@ -494,7 +465,10 @@ impl<'a> Writer<'a> {
 
 /// Which part of the stack uses which when the trail file holds `draft`.
 fn uses(material: &Material<'_>, draft: &Draft) -> Vec<(String, String)> {
-    let stack = material.code.trail(&text(material.name, draft)).stack;
+    let stack = material
+        .code
+        .trail(&text(&material.atlas.name, draft))
+        .stack;
     let uses = stack.into_iter().flat_map(|s| s.uses);
     uses.map(|u| (u.from, u.to)).collect()
 }
@@ -614,7 +588,7 @@ impl Ask<'_> {
         for (task, answer) in answers {
             draft.put(*task, answer.clone());
         }
-        let file = text(self.material.name, &draft);
+        let file = text(&self.material.atlas.name, &draft);
         let mut problems = self.material.code.trail(&file).problems;
         problems.retain(|p| p.file == TRAIL_FILE);
         problems
@@ -665,26 +639,12 @@ fn read<A: DeserializeOwned>(raw: &Value, check: impl FnOnce(A) -> Checked<A>) -
     }
 }
 
-/// The most characters of an id.
-const MAX_ID: usize = 40;
-
 /// `text` as an id: lower-case letters, digits and hyphens. `g-` begins the ids
 /// that Cairn gives.
 fn slug(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-        if out.len() >= MAX_ID {
-            break;
-        }
-    }
-    let out = out.trim_end_matches('-');
-    match out.strip_prefix("g-") {
+    let id = crate::domain::slug(text);
+    match id.strip_prefix("g-") {
         Some(rest) => format!("a-{rest}"),
-        None => out.to_owned(),
+        None => id,
     }
 }

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 /// What the numbers in the texts of a stop become. A place that is gone takes
 /// its number with it, and the ones behind it move up.
 #[derive(Debug, Default)]
-pub(super) struct Pins {
+pub struct Pins {
     /// For each place, its new number.
     to: Vec<Option<usize>>,
     /// The numbers that no place ever had.
@@ -42,6 +42,7 @@ impl Pins {
         self.astray.borrow().iter().copied().collect()
     }
 
+    /// [`Pins::text`] of each.
     pub fn texts(&self, texts: &[String]) -> Vec<String> {
         texts.iter().map(|t| self.text(t)).collect()
     }

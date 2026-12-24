@@ -14,6 +14,7 @@ use cairn_core::{NodeKind, Span};
 use super::Material;
 use super::answer::{Outline, Place};
 use super::ground::Ground;
+use crate::narration::input::word;
 use crate::narration::prompt::one_line;
 
 /// The most lines of the README that are shown.
@@ -82,7 +83,7 @@ impl<'a> Blocks<'a> {
         let atlas = self.ground.atlas;
         let symbols: usize = atlas.files.iter().map(|f| f.symbols.len()).sum();
         let lines = [
-            format!("name: {}", self.material.name),
+            format!("name: {}", self.material.atlas.name),
             format!("{} files, {symbols} symbols", atlas.files.len()),
         ];
         self.list("REPOSITORY", usize::MAX, lines);
@@ -195,7 +196,7 @@ impl<'a> Blocks<'a> {
                 let symbol = g.symbol(s);
                 let says = symbol.summary.as_deref().filter(|_| i < TOLD);
                 let says = says.map_or_else(String::new, |t| format!(": {}", cut(t, TOLD_BYTES)));
-                format!("{} ({}{says})", g.name(s), word(symbol.kind))
+                format!("{} ({}{says})", g.name(s), word(&symbol.kind))
             })
             .collect();
         let line = format!(
@@ -460,13 +461,6 @@ fn is_comment(line: &str) -> bool {
     ["//", "/*", "*", "#", "@", "\"\"\""]
         .iter()
         .any(|mark| line.starts_with(mark))
-}
-
-fn word(kind: NodeKind) -> String {
-    serde_json::to_value(kind)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_else(|| "symbol".to_owned())
 }
 
 fn files_word(n: usize) -> String {

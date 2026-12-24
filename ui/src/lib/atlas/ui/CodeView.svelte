@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack, type Snippet } from "svelte";
+  import { untrack } from "svelte";
   import { ApiError } from "../../../api/client";
   import type { Codebase, Place } from "../codebase";
   import type { PaintedLine } from "../paint";
@@ -19,12 +19,11 @@
     onpick?: (line: number) => void;
     /** What the answer was. */
     result?: { right: readonly number[]; wrong: number | null } | null;
-    head?: Snippet;
     onclose?: () => void;
     /** Called to show the file on the map. */
     onexplore?: (file: number) => void;
   }
-  let { cb, place, pick = false, onpick, result = null, head, onclose, onexplore }: Props = $props();
+  let { cb, place, pick = false, onpick, result = null, onclose, onexplore }: Props = $props();
 
   const LINE = 21;
 
@@ -116,7 +115,6 @@
     <span class="path">{#if file}<FileName f={file} />{:else}{place.file}{/if}</span>
     {#if !whole}<span class="lines">{start === end ? `line ${start}` : `lines ${start} to ${end}`}</span>{/if}
     <span class="grow"></span>
-    {@render head?.()}
     {#if onexplore && file}<button type="button" class="ghost" onclick={() => onexplore(file.i)}><Icon n="map" /><span>Show in Explore</span></button>{/if}
     {#if onclose}<button type="button" class="ghost sq" onclick={onclose} aria-label="Close the code"><Icon n="close" /></button>{/if}
   </header>

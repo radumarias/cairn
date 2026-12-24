@@ -5,7 +5,7 @@ import type { Codebase, CodeFile, Link } from "../codebase";
 export interface Beside {
   file: CodeFile;
   n: number;
-  relations: Map<string, number>;
+  relations: Record<string, number>;
   first: Link;
 }
 
@@ -16,10 +16,10 @@ export function besides(cb: Codebase, links: readonly Link[], end: "from" | "to"
     const i = cb.fileOf(e[end]);
     if (i === own) continue;
     let v = by.get(i);
-    if (!v) by.set(i, (v = { file: cb.files[i]!, n: 0, relations: new Map(), first: e }));
+    if (!v) by.set(i, (v = { file: cb.files[i]!, n: 0, relations: {}, first: e }));
     v.n++;
     const r = cb.relations[e.relation]!;
-    v.relations.set(r, (v.relations.get(r) ?? 0) + 1);
+    v.relations[r] = (v.relations[r] ?? 0) + 1;
   }
   return [...by.values()].sort((a, b) => b.n - a.n);
 }

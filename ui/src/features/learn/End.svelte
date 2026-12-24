@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { atlasHref, go, homeHref, sheetHref, stopHref } from "../../lib/atlas/address";
+  import { atlasHref, homeHref, sheetHref, stopHref } from "../../lib/atlas/address";
   import type { Codebase } from "../../lib/atlas/codebase";
   import { plural } from "../../lib/atlas/labels";
   import { progress } from "../../lib/atlas/progress.svelte";
-  import { blankQuiz, session } from "../../lib/atlas/session.svelte";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
   import Prose from "../../lib/atlas/ui/Prose.svelte";
   import Stones from "../../lib/atlas/ui/Stones.svelte";
+  import { seeAgain } from "./quiz";
 
   /**
    * The end of a chapter, or of a route: what the reader can do now, what to
@@ -36,11 +36,6 @@
   const text = $derived(draft ?? note?.text ?? "");
   const long = $derived(text.trim().length >= 20);
 
-  function seeAgain(stop: string) {
-    session.quiz = blankQuiz(stop);
-    session.toQuestion = true;
-    go(stopHref(stop));
-  }
   function tick(i: number, on: boolean) {
     const now = note?.points ?? [];
     progress.setPoints(id, on ? [...now, i] : now.filter((x) => x !== i));

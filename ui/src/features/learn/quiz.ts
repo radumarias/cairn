@@ -3,6 +3,7 @@
  * never the answer. Every try goes into the reader's progress.
  */
 import type { Schemas } from "../../api/client";
+import { go, stopHref } from "../../lib/atlas/address";
 import type { Stop } from "../../lib/atlas/codebase";
 import { progress } from "../../lib/atlas/progress.svelte";
 import { blankQuiz, session, type Quiz, type StageView } from "../../lib/atlas/session.svelte";
@@ -87,6 +88,13 @@ export function reveal(stop: Stop): void {
 
 export function askAgain(stop: string): void {
   session.quiz = blankQuiz(stop);
+}
+
+/** Opens a stop at its question, to try it once more. */
+export function seeAgain(stop: string): void {
+  askAgain(stop);
+  session.toQuestion = true;
+  go(stopHref(stop));
 }
 
 /** Waits for the answer on the stage. */

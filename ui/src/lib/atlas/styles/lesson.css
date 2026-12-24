@@ -110,7 +110,7 @@
   .text > p:not(.lead):not(.small):not(.tag):not(.ontrail) { color: color-mix(in srgb, var(--text) 88%, var(--muted)); }
   .tag { align-self: flex-start; padding: 2px 9px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 13px; font-weight: 500; }
   .deep { display: grid; gap: 8px; padding: 14px 16px; border-radius: 10px; background: var(--surface-2); }
-  .refs h2, .asks h2 { margin-bottom: 4px; }
+  .refs h2 { margin-bottom: 4px; }
   .refs button { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; width: calc(100% + 16px); margin: 0 -8px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; text-align: left; }
   .refs button:hover { background: var(--surface-3); }
   .refs button.on { background: var(--accent-soft); }
@@ -122,12 +122,6 @@
   .rust { padding: 14px 16px; border-radius: 10px; background: var(--rust); border: 1px solid var(--rust-line); display: grid; gap: 6px; justify-items: start; }
   .ontrail { display: flex; gap: 10px; align-items: flex-start; color: var(--muted); font-size: 14px; }
   .ontrail strong { color: var(--text); }
-  .asks > div { border-top: 1px solid var(--border); }
-  .asks > div:last-child { border-bottom: 1px solid var(--border); }
-  .asks > div > button { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 8px 0; border: 0; background: none; text-align: left; }
-  .asks > div > button:hover { color: var(--accent); }
-  .asks .i { color: var(--faint); transition: transform .2s; }
-  .asks .open .i { transform: rotate(180deg); }
   .ans { padding: 0 0 12px; display: grid; gap: 6px; }
   .ans .link { font: 500 13px/1.4 var(--mono); }
   .made { padding-top: 4px; }

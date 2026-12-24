@@ -20,7 +20,7 @@ export interface Aim {
 }
 
 /** What the pointer is over, or what was clicked. */
-export type Hit = { type: "file" | "symbol" | "layer"; i: number; group?: number };
+export type Hit = { type: "file" | "symbol" | "layer"; i: number };
 
 const FARTHEST_IN = 2.4;
 
@@ -91,6 +91,5 @@ export function hitAt(cb: Codebase, l: Layout, c: Camera, px: number, py: number
     }
     return shown.file[file.i] || any ? { type: "file", i: file.i } : null;
   }
-  const group = cb.groups.find((g) => g.layer === layer.i && holds(l.group[g.i], x, y));
-  return { type: "layer", i: layer.i, ...(group ? { group: group.i } : {}) };
+  return { type: "layer", i: layer.i };
 }

@@ -3,7 +3,6 @@
   import { endHref, go, homeHref, stopHref } from "../../lib/atlas/address";
   import { samePlace, type Codebase, type Place } from "../../lib/atlas/codebase";
   import { phaseOf } from "../../lib/atlas/diagrams/flow";
-  import { isPlainKey } from "../../lib/atlas/keys";
   import { sureText } from "../../lib/atlas/labels";
   import { dark, fileKey, hold, lampEvents, paintLamp } from "../../lib/atlas/lamp.svelte";
   import { progress } from "../../lib/atlas/progress.svelte";
@@ -13,6 +12,7 @@
   import Prose from "../../lib/atlas/ui/Prose.svelte";
   import Seg from "../../lib/atlas/ui/Seg.svelte";
   import Stones from "../../lib/atlas/ui/Stones.svelte";
+  import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import Ask from "./Ask.svelte";
   import Question from "./Question.svelte";
   import Rail from "./Rail.svelte";
@@ -81,7 +81,7 @@
   const crumb = $derived(other ? "What if" : onRoute ? cb.trail.routes.find((r) => r.id === progress.route)?.title : chapter.title);
 
   function onkeydown(e: KeyboardEvent) {
-    if (!isPlainKey(e)) return;
+    if (viewKeyBlocked(e)) return;
     // The code and the map take the arrow keys themselves.
     const free = !(e.target instanceof Element && e.target.closest(".codebox, canvas"));
     if ((e.key === "ArrowRight" || e.key === "n") && free) next();

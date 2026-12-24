@@ -3,7 +3,6 @@
   import type { Aim, Hit } from "../../lib/atlas/camera";
   import type { Codebase } from "../../lib/atlas/codebase";
   import { explore } from "../../lib/atlas/explore.svelte";
-  import { isPlainKey } from "../../lib/atlas/keys";
   import { ahead, between, facetsOf, hops, reach, route, toggled } from "../../lib/atlas/links";
   import { progress } from "../../lib/atlas/progress.svelte";
   import type { Scene } from "../../lib/atlas/scene";
@@ -15,6 +14,7 @@
   import Popover from "../../lib/atlas/ui/Popover.svelte";
   import Seg from "../../lib/atlas/ui/Seg.svelte";
   import type { Category } from "../../lib/atlas/labels";
+  import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import { coloursOf, filtered, pairOf, stepPlace } from "./atlas";
   import Filters from "./Filters.svelte";
   import Layers from "./Layers.svelte";
@@ -97,7 +97,7 @@
   const drawer = $derived(explore.code ? Math.round(h * 0.54) : 0);
 
   function onkeydown(e: KeyboardEvent) {
-    if (!isPlainKey(e)) return;
+    if (viewKeyBlocked(e)) return;
     const turn = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (turn) {
       const own = e.target instanceof Element && e.target.closest(".codebox, canvas");

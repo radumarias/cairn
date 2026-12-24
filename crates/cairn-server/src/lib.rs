@@ -10,6 +10,7 @@
 
 mod app;
 mod assets;
+mod derived;
 mod error;
 mod git;
 pub mod routes;
@@ -24,4 +25,4 @@ pub use error::ApiError;
 pub use routes::atlas::atlas_of;
 pub use routes::trail::{trail_of, trail_with};
 pub use serve::{Running, ServeConfig, ServeError, bind, random_token};
-pub use state::{AppState, Snapshot};
+pub use state::{AppState, Snapshot, readme};

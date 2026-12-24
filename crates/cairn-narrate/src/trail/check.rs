@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use cairn_core::trail::Anchor;
+use cairn_paths::trail::files::Pins;
 
 use super::answer::{
     ArrowText, AskText, ExplainText, FlowText, IdeaText, Kind, Lesson, Outline, Place,
@@ -380,7 +381,7 @@ impl<'a> Check<'a> {
         l.explain = self.explain(&l.explain);
         l.sheet = self.sheet(&l.sheet);
         let stops = std::mem::take(&mut l.stops);
-        for (i, stop) in stops.into_iter().take(shape.max).enumerate() {
+        for (i, stop) in stops.into_iter().take(super::MAX_STOPS).enumerate() {
             self.at = format!("stop {}, \"{}\"", i + 1, clean_text(&stop.title));
             l.stops.extend(self.stop(stop, shape));
         }
@@ -429,16 +430,10 @@ impl<'a> Check<'a> {
                 .map(|p| self.place("at", p).map(|(p, _)| p))
                 .collect();
         let pins = Pins::of(&found);
-        let body = self.texts("body", &s.body, PARAGRAPHS, PARAGRAPH);
-        let deep = self.texts("deep", &s.deep, PARAGRAPHS, PARAGRAPH);
-        let comparison = self.text("comparison", &s.comparison, 200);
-        let mut astray = Vec::new();
-        let mut pin = |texts: Vec<String>| -> Vec<String> {
-            texts.iter().map(|t| pins.text(t, &mut astray)).collect()
-        };
-        let (body, deep) = (pin(body), pin(deep));
-        let comparison = pin(vec![comparison]).remove(0);
-        for n in astray {
+        let body = pins.texts(&self.texts("body", &s.body, PARAGRAPHS, PARAGRAPH));
+        let deep = pins.texts(&self.texts("deep", &s.deep, PARAGRAPHS, PARAGRAPH));
+        let comparison = pins.text(&self.text("comparison", &s.comparison, 200));
+        for n in pins.astray() {
             self.fault(format!("`{{{n}}}` is in a text, and `at` has no place {n}"));
         }
         let at: Vec<Place> = found.into_iter().flatten().collect();
@@ -708,17 +703,14 @@ impl<'a> Check<'a> {
             }
             s.message = self.text("message", &s.message, 60);
             s.title = self.text("title", &s.title, TITLE);
-            let body = self.texts("body", &s.body, PARAGRAPHS, PARAGRAPH);
-            let deep = self.texts("deep", &s.deep, PARAGRAPHS, PARAGRAPH);
             let Some((at, _)) = self.place("at", &s.at) else {
                 return false;
             };
             s.at = at;
             let pins = Pins::of(&[Some(())]);
-            let mut astray = Vec::new();
-            s.body = body.iter().map(|t| pins.text(t, &mut astray)).collect();
-            s.deep = deep.iter().map(|t| pins.text(t, &mut astray)).collect();
-            for n in astray {
+            s.body = pins.texts(&self.texts("body", &s.body, PARAGRAPHS, PARAGRAPH));
+            s.deep = pins.texts(&self.texts("deep", &s.deep, PARAGRAPHS, PARAGRAPH));
+            for n in pins.astray() {
                 self.fault(format!(
                     "`{{{n}}}` is in a text, and a step has one place, {{1}}"
                 ));
@@ -861,75 +853,9 @@ fn shorten(text: &str, max: usize) -> String {
     format!("{}…", short[..end].trim_end())
 }
 
-/// The `{1}` to `{9}` in a text, which point at places. When a place goes, its
-/// number goes with it and the ones behind it move up.
-struct Pins(Vec<Option<usize>>);
-
-impl Pins {
-    fn of<T>(places: &[Option<T>]) -> Self {
-        let mut n = 0;
-        let to = places.iter().map(|p| {
-            p.as_ref().map(|_| {
-                n += 1;
-                n
-            })
-        });
-        Self(to.collect())
-    }
-
-    /// `text` with its numbers changed. The numbers that no place ever had go to
-    /// `astray`. Code in backticks stays as it is.
-    fn text(&self, text: &str, astray: &mut Vec<usize>) -> String {
-        let mut out = String::with_capacity(text.len());
-        for (i, piece) in text.split('`').enumerate() {
-            if i > 0 {
-                out.push('`');
-            }
-            if i % 2 == 1 {
-                out.push_str(piece);
-                continue;
-            }
-            let mut rest = piece;
-            while let Some(at) = rest.find('{') {
-                let n = rest[at + 1..]
-                    .split_once('}')
-                    .and_then(|(n, _)| n.parse::<usize>().ok().filter(|_| n.len() == 1))
-                    .filter(|n| *n > 0);
-                let Some(n) = n else {
-                    out.push_str(&rest[..=at]);
-                    rest = &rest[at + 1..];
-                    continue;
-                };
-                out.push_str(&rest[..at]);
-                rest = &rest[at + 3..];
-                match self.0.get(n - 1) {
-                    Some(Some(new)) => out.push_str(&format!("{{{new}}}")),
-                    gone => {
-                        out.truncate(out.trim_end().len());
-                        if gone.is_none() && !astray.contains(&n) {
-                            astray.push(n);
-                        }
-                    }
-                }
-            }
-            out.push_str(rest);
-        }
-        out
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_number_moves_up_when_a_place_before_it_goes() {
-        let pins = Pins::of(&[Some(()), None, Some(())]);
-        let mut astray = Vec::new();
-        let text = pins.text("`a` {1} calls `{2}` {2}, then {x} {3} {4}.", &mut astray);
-        assert_eq!(text, "`a` {1} calls `{2}`, then {x} {2}.");
-        assert_eq!(astray, [4]);
-    }
 
     #[test]
     fn what_is_put_around_a_place_does_not_matter() {

@@ -8,7 +8,8 @@ use cairn_core::trail::{
 use serde::Serialize;
 
 use super::answer::{
-    BoxText, ExplainText, FlowText, Kind, Lesson, Outline, Place, QuestionText, SheetText, StopText,
+    ActorText, BoxText, ComparisonText, ExplainText, FlowText, Kind, Lesson, Outline, Place,
+    PurposeText, QuestionText, SheetText, StopText, StretchText, WayText,
 };
 use super::{Draft, Task, slug};
 
@@ -21,7 +22,7 @@ fn is_false(b: &bool) -> bool {
 
 /// A trail file, as `docs/design/learn.md` describes it. Its fields come in the
 /// order in which a person reads them.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub(super) struct File {
     #[serde(skip_serializing_if = "String::is_empty")]
     blurb: String,
@@ -30,7 +31,7 @@ pub(super) struct File {
     #[serde(skip_serializing_if = "Option::is_none")]
     stack: Option<StackDef>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    purposes: Vec<PurposeDef>,
+    purposes: Vec<PurposeText>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     routes: Vec<RouteDef>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -84,15 +85,6 @@ struct PartDef {
 }
 
 #[derive(Debug, Serialize)]
-struct PurposeDef {
-    id: String,
-    title: String,
-    summary: String,
-    rule: String,
-    code: Vec<Place>,
-}
-
-#[derive(Debug, Serialize)]
 struct RouteDef {
     id: &'static str,
     title: &'static str,
@@ -106,21 +98,13 @@ struct FlowDef {
     id: String,
     title: String,
     ask: String,
-    actors: Vec<ActorDef>,
+    actors: Vec<ActorText>,
     steps: Vec<StepDef>,
-    ways: Vec<WayDef>,
+    ways: Vec<WayText>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    phases: Vec<PhaseDef>,
+    phases: Vec<StretchText>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    comparisons: Vec<ComparisonDef>,
-}
-
-#[derive(Debug, Serialize)]
-struct ActorDef {
-    id: String,
-    title: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    words: Vec<String>,
+    comparisons: Vec<ComparisonText>,
 }
 
 #[derive(Debug, Serialize)]
@@ -141,27 +125,6 @@ struct StepDef {
 }
 
 #[derive(Debug, Serialize)]
-struct WayDef {
-    id: String,
-    title: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    when: Vec<String>,
-    steps: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct PhaseDef {
-    title: String,
-    steps: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct ComparisonDef {
-    question: String,
-    answers: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
 struct ChapterDef {
     id: String,
     title: String,
@@ -178,7 +141,7 @@ struct ChapterDef {
     stops: Vec<StopDef>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 struct StopDef {
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,16 +209,7 @@ struct QuestionDef {
 /// The trail file that `draft` makes for the codebase `name`.
 pub(super) fn file(name: &str, draft: &Draft) -> File {
     let Some(outline) = &draft.outline else {
-        return File {
-            blurb: String::new(),
-            picture: None,
-            stack: None,
-            purposes: Vec::new(),
-            routes: Vec::new(),
-            starters: Vec::new(),
-            flows: Vec::new(),
-            chapters: Vec::new(),
-        };
+        return File::default();
     };
     let mut flows = Vec::new();
     let mut chapters = Vec::new();
@@ -277,17 +231,7 @@ pub(super) fn file(name: &str, draft: &Draft) -> File {
         blurb: outline.blurb.clone(),
         picture: picture(name, outline),
         stack: stack(outline),
-        purposes: outline
-            .purposes
-            .iter()
-            .map(|p| PurposeDef {
-                id: p.id.clone(),
-                title: p.title.clone(),
-                summary: p.summary.clone(),
-                rule: p.rule.clone(),
-                code: p.code.clone(),
-            })
-            .collect(),
+        purposes: outline.purposes.clone(),
         routes: routes(&chapters),
         starters,
         flows,
@@ -379,15 +323,7 @@ fn flow_def(id: &str, title: &str, ask: &str, f: &FlowText) -> FlowDef {
         id: id.to_owned(),
         title: title.to_owned(),
         ask: ask.to_owned(),
-        actors: f
-            .actors
-            .iter()
-            .map(|a| ActorDef {
-                id: a.id.clone(),
-                title: a.title.clone(),
-                words: a.words.clone(),
-            })
-            .collect(),
+        actors: f.actors.clone(),
         steps: f
             .steps
             .iter()
@@ -404,32 +340,9 @@ fn flow_def(id: &str, title: &str, ask: &str, f: &FlowText) -> FlowDef {
                 purpose: some(&s.purpose),
             })
             .collect(),
-        ways: f
-            .ways
-            .iter()
-            .map(|w| WayDef {
-                id: w.id.clone(),
-                title: w.title.clone(),
-                when: w.when.clone(),
-                steps: w.steps.clone(),
-            })
-            .collect(),
-        phases: f
-            .stretches
-            .iter()
-            .map(|s| PhaseDef {
-                title: s.title.clone(),
-                steps: s.steps.clone(),
-            })
-            .collect(),
-        comparisons: f
-            .ways_compared
-            .iter()
-            .map(|c| ComparisonDef {
-                question: c.question.clone(),
-                answers: c.answers.clone(),
-            })
-            .collect(),
+        ways: f.ways.clone(),
+        phases: f.stretches.clone(),
+        comparisons: f.ways_compared.clone(),
     }
 }
 
@@ -447,7 +360,8 @@ fn flow_chapter(id: &str, title: &str, f: &FlowText) -> ChapterDef {
     let stops = steps.map(|step| StopDef {
         step: Some(step.id.clone()),
         question: step.question.first().map(question),
-        ..bare(format!("{id}-{}", step.id))
+        id: format!("{id}-{}", step.id),
+        ..StopDef::default()
     });
     ChapterDef {
         id: id.to_owned(),
@@ -475,21 +389,32 @@ pub(super) fn chapter_id(task: Task) -> &'static str {
     }
 }
 
+/// The title of the chapter that `task` writes. That of a flow is its own.
+pub(super) fn chapter_title(task: Task) -> &'static str {
+    match task {
+        Task::Picture => "The big picture",
+        Task::Stack => "How it stacks",
+        Task::Ideas => "Core ideas",
+        Task::Find => "Find your way",
+        Task::Change => "Your first change",
+        Task::Outline | Task::Flow(_) => "",
+    }
+}
+
 fn chapter(task: Task, l: &Lesson) -> ChapterDef {
     let id = chapter_id(task);
-    let (title, stage) = match task {
-        Task::Picture => ("The big picture", StageKind::Picture),
-        Task::Stack => ("How it stacks", StageKind::Stack),
-        Task::Ideas => ("Core ideas", StageKind::Near),
-        Task::Find => ("Find your way", StageKind::Map),
-        Task::Change => ("Your first change", StageKind::Map),
-        Task::Outline | Task::Flow(_) => ("", StageKind::Code),
+    let stage = match task {
+        Task::Picture => StageKind::Picture,
+        Task::Stack => StageKind::Stack,
+        Task::Ideas => StageKind::Near,
+        Task::Find | Task::Change => StageKind::Map,
+        Task::Outline | Task::Flow(_) => StageKind::Code,
     };
     let view = (task == Task::Change).then_some(StageView::Code);
     let ids = stop_ids(id, l);
     ChapterDef {
         id: id.to_owned(),
-        title: title.to_owned(),
+        title: chapter_title(task).to_owned(),
         goal: l.goal.clone(),
         can: l.can.clone(),
         stage,
@@ -526,25 +451,6 @@ pub(super) fn stop_ids(chapter: &str, l: &Lesson) -> Vec<String> {
     ids
 }
 
-fn bare(id: String) -> StopDef {
-    StopDef {
-        id,
-        step: None,
-        title: String::new(),
-        body: Vec::new(),
-        deep: Vec::new(),
-        comparison: String::new(),
-        asks: Vec::new(),
-        idea: None,
-        trap: None,
-        boxes: Vec::new(),
-        part: None,
-        view: None,
-        parts: Vec::new(),
-        question: None,
-    }
-}
-
 fn stop(id: String, s: &StopText, view: Option<StageView>) -> StopDef {
     let idea = s.idea.first().map(|i| IdeaDef {
         language: i.language.clone(),
@@ -565,7 +471,8 @@ fn stop(id: String, s: &StopText, view: Option<StageView>) -> StopDef {
         view,
         parts: s.at.clone(),
         question: s.question.first().map(question),
-        ..bare(id)
+        id,
+        ..StopDef::default()
     }
 }
 

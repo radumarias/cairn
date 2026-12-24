@@ -2,6 +2,7 @@
   import { atlasHref, go, stopHref } from "../../lib/atlas/address";
   import type { Hit } from "../../lib/atlas/camera";
   import type { Chapter, Codebase, Place, Stop } from "../../lib/atlas/codebase";
+  import { partingOf } from "../../lib/atlas/diagrams/flow";
   import Flow from "../../lib/atlas/diagrams/Flow.svelte";
   import Near from "../../lib/atlas/diagrams/Near.svelte";
   import Picture from "../../lib/atlas/diagrams/Picture.svelte";
@@ -107,13 +108,12 @@
 
   // ---- the flow
 
-  /** The first step at which another way leaves the one that is shown. */
+  /** Shows another way from the step at which it leaves the usual one. */
   function goWay(id: string) {
     const flow = walk?.flow;
-    const next = flow?.ways.find((w) => w.id === id);
-    if (!flow || !next) return;
+    if (!flow) return;
     session.way[flow.id] = id;
-    session.wayStep = Math.max(0, next.steps.findIndex((s, i) => s !== flow.ways[0]!.steps[i]));
+    session.wayStep = partingOf(flow, flow.ways[0]!.id, id);
     session.resetStage();
   }
   function goStep(i: number) {

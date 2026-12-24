@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::header;
@@ -25,6 +25,7 @@ use cairn_store::StoreError;
 use super::atlas;
 use super::paths::{Body, generated};
 use super::progress::store;
+use crate::derived::{self, Derived};
 use crate::error::{ApiError, ApiResult};
 use crate::state::{AppState, Snapshot};
 use crate::trail_files::{self, Now};
@@ -46,40 +47,15 @@ pub fn router() -> Router<AppState> {
     )
 }
 
-struct Cached {
-    snap: Weak<Snapshot>,
-    /// The trail files it is made from.
-    fingerprint: u64,
-    trail: Arc<Trail>,
-}
-
-/// The trails of the snapshots seen lately.
-static BUILT: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
+/// The trails of the snapshots seen lately, each with the fingerprint of the
+/// trail files it is made from.
+static BUILT: Derived<u64, Trail> = Derived::new();
 
 /// The trail of `snap`, built the first time. It reads files and may build the
 /// atlas and the paths, so call it on a blocking thread.
 fn built(state: &AppState, snap: &Arc<Snapshot>) -> Arc<Trail> {
     let files = trail_files::now(state.repo_root());
-    // The lock is held across the build, so requests that arrive together
-    // build once.
-    let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
-    seen.retain(|c| c.snap.strong_count() > 0);
-    let at = seen
-        .iter()
-        .position(|c| c.snap.as_ptr() == Arc::as_ptr(snap));
-    if let Some(at) = at {
-        if seen[at].fingerprint == files.fingerprint {
-            return Arc::clone(&seen[at].trail);
-        }
-        seen.swap_remove(at);
-    }
-    let trail = Arc::new(build(&files, snap));
-    seen.push(Cached {
-        snap: Arc::downgrade(snap),
-        fingerprint: files.fingerprint,
-        trail: Arc::clone(&trail),
-    });
-    trail
+    BUILT.get(snap, files.fingerprint, || build(&files, snap))
 }
 
 fn build(files: &Now, snap: &Arc<Snapshot>) -> Trail {
@@ -175,27 +151,12 @@ async fn save_progress(
     Ok(Json(progress))
 }
 
-/// Builds the trail of the current snapshot now and again after each
-/// `graph_updated`, so that the first request finds it done. The task lives as
-/// long as the runtime; call it once per server.
+/// Builds the trail of the current snapshot, and the atlas under it, now and
+/// again after each `graph_updated`.
 pub fn warm_in_background(state: &AppState) {
-    use tokio::sync::broadcast::error::RecvError;
-    let state = state.clone();
-    let mut events = state.events().subscribe();
-    tokio::spawn(async move {
-        loop {
-            let (now, snap) = (state.clone(), state.snapshot());
-            // A failure is the next request's to report.
-            let _ = tokio::task::spawn_blocking(move || built(&now, &snap)).await;
-            loop {
-                match events.recv().await {
-                    Ok(cairn_core::api::Event::GraphUpdated { .. }) | Err(RecvError::Lagged(_)) => {
-                        break;
-                    }
-                    Ok(_) => {}
-                    Err(RecvError::Closed) => return,
-                }
-            }
-        }
+    derived::warm(state, |state| async move {
+        let snap = state.snapshot();
+        // A failure is the next request's to report.
+        let _ = tokio::task::spawn_blocking(move || built(&state, &snap)).await;
     });
 }

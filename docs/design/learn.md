@@ -128,7 +128,7 @@ every other: a person reads it, edits it and commits it.
 - **The work in progress** is in `.cairn/cache/trail.json`, which is never
   committed. Ctrl-C, a usage limit or an agent that fails keep what is finished, and
   the next run asks only for the rest. When there was no trail file at the
-  beginning, it grows with each chapter, and an open page shows it.
+  beginning, it grows with each chapter: load the page again to see them.
 - **A file that somebody changed is left alone**, and so is one that came with the
   repository: Cairn knows the file it wrote by its hash. `--replace` puts the new
   one in its place. With another trail file that has chapters, a picture, parts or

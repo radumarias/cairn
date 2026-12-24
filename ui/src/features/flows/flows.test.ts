@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Trail } from "../../lib/atlas/codebase";
 import { sample } from "../../lib/atlas/testing";
-import { partingOf, sourceOf, stepsFor, whoOf } from "./flows";
+import { partingOf } from "../../lib/atlas/diagrams/flow";
+import { sourceOf, stepsFor, whoOf } from "./flows";
 
 const withFlows = (keep: (f: Trail["flows"][number]) => boolean, more = 0) =>
   sample("written", (_, t) => {

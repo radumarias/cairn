@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 
 use cairn_core::trail::{Picture, PictureBox, Stack, StackPart, StackUse};
 
-use super::super::parse::{BoxDef, File, PartDef, PictureDef, StackDef};
+use super::super::parse::{BoxDef, PartDef, PictureDef, StackDef};
 use super::super::{REST, TrailFiles};
 use super::{Composer, What};
 use crate::atlas::covers;
@@ -17,12 +17,13 @@ impl Composer<'_> {
     /// The layers are laid out with the atlas, see [`TrailFiles::plan`]. This
     /// only says what is wrong with them.
     pub(super) fn layers(&mut self, files: &TrailFiles) {
-        let layers = |f: &'_ File| (!f.layers.is_empty()).then_some(());
-        let _ = self.the_one(files, "layers", |f| layers(f).map(|()| f.layers.as_slice()));
-        let Some((file, f)) = files.files.iter().find(|(_, f)| !f.layers.is_empty()) else {
+        let laid = self.the_one(files, "layers", |f| {
+            Some(f.layers.as_slice()).filter(|l| !l.is_empty())
+        });
+        let Some((file, layers)) = laid else {
             return;
         };
-        for layer in &f.layers {
+        for layer in layers {
             self.find.at(file, &format!("layers/{}", layer.id));
             if !self.takes(What::Layer, "", &layer.id) {
                 continue;
@@ -80,7 +81,9 @@ impl Composer<'_> {
         } else {
             let index = self.find.index;
             let files = &index.atlas.files;
-            let part: Vec<Option<usize>> = files.iter().map(|f| nearest(parts, &f.path)).collect();
+            let paths = || parts.iter().map(|p| p.paths.as_slice());
+            let part = files.iter().map(|f| nearest(paths(), &f.path));
+            let part: Vec<Option<usize>> = part.collect();
             let mut count = vec![vec![0; parts.len()]; parts.len()];
             for (f, a) in part.iter().enumerate() {
                 for n in index.uses(f) {
@@ -175,14 +178,16 @@ fn part_of(def: &PartDef, paths: Vec<String>) -> StackPart {
     }
 }
 
-/// The part a file is in: the one that names most of its path.
-fn nearest(parts: &[StackPart], file: &str) -> Option<usize> {
-    let longest = |p: &StackPart| {
-        let names = p.paths.iter().filter(|p| file.starts_with(p.as_str()));
+/// Which of several lists of beginnings of paths names most of `file`, such as
+/// the parts of the stack or the boxes of the picture. The first one of equals.
+pub fn nearest<'a>(lists: impl Iterator<Item = &'a [String]>, file: &str) -> Option<usize> {
+    let longest = |paths: &[String]| {
+        let names = paths.iter().filter(|p| file.starts_with(p.as_str()));
         names.map(|p| p.len() + 1).max()
     };
-    let named = parts.iter().map(longest).enumerate();
-    named
+    lists
+        .map(longest)
+        .enumerate()
         .filter_map(|(i, len)| Some((len?, Reverse(i))))
         .max()
         .map(|(_, Reverse(i))| i)

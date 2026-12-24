@@ -118,7 +118,6 @@ impl Code for Lookup {
 
 fn material(readme: Option<&'static str>) -> Material<'static> {
     Material {
-        name: "notes",
         readme,
         atlas: map(),
         source: &made().files,
@@ -210,7 +209,8 @@ fn lesson(stops: &[Value]) -> Value {
 fn started() -> Writer<'static> {
     let mut writer = Writer::new(material(None), None);
     let (wrote, _, back) = ask(&mut writer, Task::Outline, vec![Ok(outline())]);
-    assert_eq!((wrote.unwrap().asked, back), (1, Vec::<String>::new()));
+    wrote.unwrap();
+    assert_eq!(back, Vec::<String>::new());
     writer
 }
 
@@ -280,7 +280,7 @@ fn an_answer_goes_back_once_and_the_better_one_stays() {
     let replies = vec![Ok(first.clone()), Ok(lesson(&[good.clone(), bad.clone()]))];
     let (wrote, prompts, back) = ask(&mut writer, Task::Picture, replies);
     let wrote = wrote.unwrap();
-    assert_eq!((wrote.asked, prompts.len()), (2, 2));
+    assert_eq!(prompts.len(), 2);
     assert!(
         back[0].contains("has no symbol `MemoryStore::gone`"),
         "{back:?}"
@@ -349,7 +349,7 @@ fn an_agent_that_takes_less_is_shown_less() {
     };
     let replies = vec![Err(too_large), Ok(outline())];
     let (wrote, prompts, _) = ask(&mut writer, Task::Outline, replies);
-    assert_eq!(wrote.unwrap().asked, 1);
+    wrote.unwrap();
     assert_eq!(prompts.len(), 2);
     assert!(prompts[1].len() < prompts[0].len());
     let all = prompts[1].len() + prompt::system(Task::Outline).len();
@@ -468,7 +468,7 @@ fn the_file_reads_without_a_problem() {
     ] {
         let (wrote, _, back) = ask(&mut writer, task, vec![Ok(answer)]);
         assert_eq!(back, Vec::<String>::new(), "{task:?}");
-        assert_eq!(wrote.unwrap().asked, 1);
+        wrote.unwrap();
     }
     assert!(writer.todo().is_empty() && writer.draft().has_chapters());
     assert_eq!(writer.count(Task::Flow(0)), "4 steps, 2 ways, 1 question");
@@ -572,7 +572,7 @@ fn an_id_is_plain() {
     assert_eq!(slug(" The `big` Picture!"), "the-big-picture");
     assert_eq!(slug("g-1"), "a-1", "`g-` is what Cairn's own begin with");
     assert_eq!(slug("…"), "");
-    assert!(slug(&"long ".repeat(30)).len() <= MAX_ID);
+    assert!(slug(&"long ".repeat(30)).len() <= 40);
 }
 
 mod desk {

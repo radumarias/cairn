@@ -513,7 +513,8 @@ fn problems(root: &Path) -> Vec<(String, String)> {
 #[test]
 fn a_repository_without_trail_files_has_none() {
     let dir = tempfile::tempdir().expect("a directory");
-    assert!(read(dir.path()).parse().is_empty());
+    let files = read(dir.path()).parse();
+    assert_eq!((files.telling().count(), files.problems.len()), (0, 0));
 }
 
 #[test]

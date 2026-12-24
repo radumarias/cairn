@@ -107,10 +107,11 @@ interface Around {
   usedSymbols?: ReadonlySet<number>;
 }
 // The last answer is kept, since a drag asks again for each frame.
-let kept: { shown: Shown; i: number; around: Around } | null = null;
+const kept = new WeakMap<Shown, { i: number; around: Around }>();
 
 function aroundSymbol(cb: Codebase, shown: Shown, i: number): Around {
-  if (kept && kept.shown === shown && kept.i === i) return kept.around;
+  const had = kept.get(shown);
+  if (had?.i === i) return had.around;
   const collect = (links: Codebase["links"], end: "from" | "to") => {
     const files = new Map<number, { n: number }>();
     const symbols = new Set<number>();
@@ -126,7 +127,7 @@ function aroundSymbol(cb: Codebase, shown: Shown, i: number): Around {
   const out = collect(cb.from[i]!, "to");
   const into = collect(cb.into[i]!, "from");
   const around = { uses: out.files, used: into.files, usesSymbols: out.symbols, usedSymbols: into.symbols };
-  kept = { shown, i, around };
+  kept.set(shown, { i, around });
   return around;
 }
 

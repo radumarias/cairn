@@ -58,7 +58,9 @@ use crate::committed::{self, Folder, Refused};
 use super::index::Index;
 
 pub(super) use compose::compose;
+pub use compose::nearest;
 use parse::{File, Place};
+pub use pins::Pins;
 
 /// Where trail files live, relative to the repository root.
 pub const TRAIL_DIR: &str = ".cairn/trail";
@@ -201,11 +203,6 @@ impl TrailFiles {
         .parse()
     }
 
-    /// Whether there is nothing in them and nothing wrong with them.
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty() && self.problems.is_empty()
-    }
-
     /// The names of the files that tell a trail of their own: with a chapter, a
     /// picture, a stack or a flow in it.
     pub fn telling(&self) -> impl Iterator<Item = &str> {
@@ -219,11 +216,6 @@ impl TrailFiles {
         files
             .filter(move |(_, f)| tells(f))
             .map(|(name, _)| name.as_str())
-    }
-
-    /// Whether there are chapters in them.
-    pub fn has_chapters(&self) -> bool {
-        self.files.iter().any(|(_, f)| !f.chapters.is_empty())
     }
 
     /// What they say about the map. The layers come from the first file that

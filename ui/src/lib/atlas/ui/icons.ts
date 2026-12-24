@@ -23,7 +23,6 @@ export const ICONS = {
   play: "M5 3.5v9l7.5-4.5z",
   pause: "M5.5 3.5v9M10.5 3.5v9",
   sheet: "M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3M5.5 8h5M5.5 11h5",
-  swap: "M4 3 1.5 5.5 4 8M1.5 5.5h11M12 8l2.5 2.5L12 13M14.5 10.5h-11",
   warn: "M8 2 1.5 13.5h13zM8 6.5v3.5M8 12v.1",
   send: "M2 8h11M9 4l4 4-4 4",
   again: "M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3",

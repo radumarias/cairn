@@ -1,12 +1,12 @@
 //! `getAtlas` and `getIdeas`.
 //!
 //! The atlas comes from `cairn_paths::atlas`. It is built once for each
-//! snapshot, and again when the trail files lay the map out in another way; [`warm_in_background`]
-//! builds it when the server starts and after each `graph_updated`.
+//! snapshot, and again when the trail files lay the map out in another way. The
+//! trail stands on it, so `super::trail::warm_in_background` builds it too.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::header;
@@ -21,7 +21,8 @@ use cairn_paths::atlas::{self, Input, Plan, is_plain_file};
 use cairn_paths::entry::Context;
 use serde::Deserialize;
 
-use super::explorer::Q;
+use super::paths::Q;
+use crate::derived::Derived;
 use crate::error::{ApiError, ApiResult};
 use crate::state::{AppState, Snapshot};
 use crate::{git, source, trail_files};
@@ -46,56 +47,25 @@ fn build(snap: &Snapshot, plan: &Plan) -> Atlas {
     })
 }
 
-struct Cached {
-    snap: Weak<Snapshot>,
-    plan: Arc<Plan>,
-    atlas: Arc<Atlas>,
-}
+/// The atlases of the snapshots seen lately, each with the plan it was laid out
+/// by.
+static BUILT: Derived<Arc<Plan>, Atlas> = Derived::new();
 
-/// The atlases of the snapshots seen lately.
-static BUILT: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
-
-/// The atlas of `snap`, built the first time. It reads files and runs git, so
-/// call it on a blocking thread.
-pub(crate) fn built(state: &AppState, snap: &Arc<Snapshot>) -> Arc<Atlas> {
-    built_by(&trail_files::now(state.repo_root()).plan, snap)
-}
-
-/// The atlas of the repository at `root` as `getAtlas` gives it, for a program
-/// that starts no server. It reads files and runs git, so call it on a blocking
-/// thread.
+/// The atlas of the repository at `root` as `getAtlas` gives it, built the
+/// first time. It reads files and runs git, so call it on a blocking thread.
 pub fn atlas_of(root: &Path, snap: &Arc<Snapshot>) -> Arc<Atlas> {
     built_by(&trail_files::now(root).plan, snap)
 }
 
 /// The atlas of `snap` as `plan` lays it out.
 pub(crate) fn built_by(plan: &Arc<Plan>, snap: &Arc<Snapshot>) -> Arc<Atlas> {
-    // The lock is held across the build, so requests that arrive together
-    // build once.
-    let mut seen = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
-    seen.retain(|c| c.snap.strong_count() > 0);
-    let at = seen
-        .iter()
-        .position(|c| c.snap.as_ptr() == Arc::as_ptr(snap));
-    if let Some(at) = at {
-        if seen[at].plan == *plan {
-            return Arc::clone(&seen[at].atlas);
-        }
-        seen.swap_remove(at);
-    }
-    let atlas = Arc::new(build(snap, plan));
-    seen.push(Cached {
-        snap: Arc::downgrade(snap),
-        plan: Arc::clone(plan),
-        atlas: Arc::clone(&atlas),
-    });
-    atlas
+    BUILT.get(snap, Arc::clone(plan), || build(snap, plan))
 }
 
 /// Whether the atlas lists `file`, a normalised name, and it is still reached
 /// through no symbolic link.
 pub(crate) fn lists(state: &AppState, snap: &Arc<Snapshot>, file: &str) -> bool {
-    let atlas = built(state, snap);
+    let atlas = atlas_of(state.repo_root(), snap);
     let found = atlas.files.binary_search_by(|f| f.path.as_str().cmp(file));
     found.is_ok() && is_plain_file(snap.roots(), file)
 }
@@ -104,10 +74,12 @@ async fn get_atlas(State(state): State<AppState>) -> Result<impl IntoResponse, A
     let snap = state.snapshot();
     // Written here and not by `Json`: it can be several megabytes, which is
     // work for a blocking thread too, and the atlas is shared, not copied.
-    let body = tokio::task::spawn_blocking(move || serde_json::to_vec(&*built(&state, &snap)))
-        .await
-        .map_err(|e| Error::Internal(e.to_string()))?
-        .map_err(|e| Error::Internal(e.to_string()))?;
+    let body = tokio::task::spawn_blocking(move || {
+        serde_json::to_vec(&*atlas_of(state.repo_root(), &snap))
+    })
+    .await
+    .map_err(|e| Error::Internal(e.to_string()))?
+    .map_err(|e| Error::Internal(e.to_string()))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body))
 }
 
@@ -127,7 +99,7 @@ fn ideas(state: &AppState, asked: &str) -> Result<LanguageIdeas, Error> {
     let snap = state.snapshot();
     let not_found = || Error::NotFound(format!("file {asked}"));
     let file = source::normalise(asked).ok_or_else(not_found)?;
-    let atlas = built(state, &snap);
+    let atlas = atlas_of(state.repo_root(), &snap);
     let entry = atlas
         .files
         .binary_search_by(|f| f.path.as_str().cmp(&file))
@@ -191,29 +163,4 @@ fn display_name(name: &str) -> String {
                 .unwrap_or_default()
         }
     }
-}
-
-/// Builds the atlas of the current snapshot now and again after each
-/// `graph_updated`, so that the first request finds it done. The task lives as
-/// long as the runtime; call it once per server.
-pub fn warm_in_background(state: &AppState) {
-    use tokio::sync::broadcast::error::RecvError;
-    let state = state.clone();
-    let mut events = state.events().subscribe();
-    tokio::spawn(async move {
-        loop {
-            let (now, snap) = (state.clone(), state.snapshot());
-            // A failure is the next request's to report.
-            let _ = tokio::task::spawn_blocking(move || built(&now, &snap)).await;
-            loop {
-                match events.recv().await {
-                    Ok(cairn_core::api::Event::GraphUpdated { .. }) | Err(RecvError::Lagged(_)) => {
-                        break;
-                    }
-                    Ok(_) => {}
-                    Err(RecvError::Closed) => return,
-                }
-            }
-        }
-    });
 }

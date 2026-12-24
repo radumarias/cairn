@@ -82,6 +82,6 @@ it("besides counts the links to each other file, the most first", () => {
   const route = cb.symbol("router_router_route")!;
   const [store] = besides(cb, cb.from[route.i]!, "to", route.file);
   expect(store).toMatchObject({ file: { path: "src/store.rs" }, n: 2 });
-  expect([...store!.relations]).toEqual([["Calls", 2]]);
+  expect(store!.relations).toEqual({ Calls: 2 });
   expect(besides(cb, cb.from[route.i]!, "to", store!.file.i)).toEqual([]);
 });

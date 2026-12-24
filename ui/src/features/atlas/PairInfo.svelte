@@ -1,10 +1,9 @@
 <script lang="ts">
   import { lineOf, type Codebase } from "../../lib/atlas/codebase";
   import { explore } from "../../lib/atlas/explore.svelte";
-  import { plural, relationVerb } from "../../lib/atlas/labels";
+  import { mostOf, plural, relationVerb } from "../../lib/atlas/labels";
   import type { Between } from "../../lib/atlas/links";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
-  import { mostOf } from "./atlas";
   import More from "./More.svelte";
 
   /** Two layers and nothing else: which uses which, how often, and on which lines. */

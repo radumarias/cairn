@@ -5,8 +5,7 @@ use std::collections::HashSet;
 use std::convert::Infallible;
 use std::time::Duration;
 
-use axum::extract::{FromRequestParts, State};
-use axum::http::request::Parts;
+use axum::extract::State;
 use axum::response::sse::{Event as Sse, KeepAlive, Sse as SseResponse};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -17,12 +16,12 @@ use cairn_core::{Error, HierarchyId, NodeId, NodeKind, Relation};
 use cairn_graph::query;
 use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
-use crate::error::{ApiError, ApiResult};
+use crate::error::ApiResult;
 use crate::routes::atlas;
+use crate::routes::paths::Q;
 use crate::source;
 use crate::state::AppState;
 
@@ -41,20 +40,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/neighbours", get(get_neighbours))
         .route("/api/trace", get(get_trace))
         .route("/api/events", get(stream_events))
-}
-
-/// `Query` whose failure is an `invalid_request` `ErrorBody`.
-pub(super) struct Q<T>(pub T);
-
-impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Q<T> {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        axum::extract::Query::<T>::from_request_parts(parts, state)
-            .await
-            .map(|q| Self(q.0))
-            .map_err(|e| Error::InvalidRequest(e.body_text()).into())
-    }
 }
 
 async fn get_repo(State(state): State<AppState>) -> Json<RepoSummary> {

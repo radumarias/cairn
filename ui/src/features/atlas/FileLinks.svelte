@@ -1,10 +1,9 @@
 <script lang="ts">
   import { lineOf, type Codebase } from "../../lib/atlas/codebase";
   import { explore } from "../../lib/atlas/explore.svelte";
-  import { plural } from "../../lib/atlas/labels";
+  import { plural, usesText } from "../../lib/atlas/labels";
   import type { Use } from "../../lib/atlas/links";
   import FileName from "../../lib/atlas/ui/FileName.svelte";
-  import { usesText } from "./atlas";
   import More from "./More.svelte";
 
   /** The files on the other end of a file's links, with what kind they are of. */

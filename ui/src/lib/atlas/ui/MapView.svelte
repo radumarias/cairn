@@ -8,7 +8,7 @@
 </script>
 
 <script lang="ts">
-  import { untrack, type Snippet } from "svelte";
+  import { untrack } from "svelte";
   import { theme } from "../../theme";
   import { aimAt, between, hitAt, wholeMap, zoomed, type Aim, type Camera, type Hit } from "../camera";
   import type { Codebase } from "../codebase";
@@ -30,13 +30,10 @@
     pins?: readonly MapPin[];
     /** A press on a file, a symbol or a layer; on nothing, `null`; on a label, with its number. */
     onpick?: (hit: Hit | null, pin?: number) => void;
-    label?: string;
-    /** More buttons beside the zoom. */
-    corner?: Snippet;
     /** How much of the lower edge something else covers. */
     inset?: number;
   }
-  let { cb, scene, aim = null, pins = [], onpick, label, corner, inset = 0 }: Props = $props();
+  let { cb, scene, aim = null, pins = [], onpick, inset = 0 }: Props = $props();
 
   let canvas = $state<HTMLCanvasElement>();
   let labels = $state<HTMLElement>();
@@ -242,7 +239,7 @@
     style:height="{h}px"
     tabindex="0"
     role="img"
-    aria-label={label ?? `Map of ${cb.name}. The Files list holds the same files as text.`}
+    aria-label={`Map of ${cb.name}. The Files list holds the same files as text.`}
     {onpointerdown}
     {onpointermove}
     {onpointerup}
@@ -280,7 +277,6 @@
     </div>
   {/if}
   <div class="zoom">
-    {@render corner?.()}
     <button type="button" aria-label="Zoom in" onclick={() => zoom(1.5, 200)}><Icon n="plus" /></button>
     <button type="button" aria-label="Zoom out" onclick={() => zoom(1 / 1.5, 200)}><Icon n="minus" /></button>
     <button type="button" aria-label="Show the whole map" title="Show the whole map" onclick={whole}><Icon n="fit" /></button>

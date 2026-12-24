@@ -87,9 +87,4 @@
   .dlg { padding: 20px 22px 22px; }
   .dlg > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   .dlg > header h2 { font-size: 20px; }
-  .aboutt h3 { margin: 16px 0 3px; font-size: 15px; }
-  .keys { display: grid; gap: 2px; }
-  .keys div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--border); }
-  .keys dt { color: var(--muted); order: 2; }
-  .keys div:last-child { border: 0; }
 }

@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cairn_core::atlas::{Atlas, AtlasFile, AtlasSymbol};
 use cairn_core::trail::Anchor;
-use cairn_core::{NodeCategory, NodeId, NodeKind, Relation};
+use cairn_core::{NodeCategory, NodeId, NodeKind};
+use cairn_paths::trail::files::nearest;
+use cairn_paths::trail::is_call;
 
 /// An [`Atlas`] made easy to ask. Symbols and files go by their numbers.
 pub(super) struct Ground<'a> {
@@ -146,18 +148,8 @@ impl<'a> Ground<'a> {
     /// files whose names begin with one of its paths, and the longest match
     /// decides.
     pub fn linked(&self, boxes: &[&[String]]) -> HashSet<(usize, usize)> {
-        let nearest = |path: &str| {
-            let longest = |paths: &&[String]| {
-                let named = paths.iter().filter(|p| path.starts_with(p.as_str()));
-                named.map(|p| p.len() + 1).max()
-            };
-            let named = boxes.iter().map(longest).enumerate();
-            named
-                .filter_map(|(i, len)| Some((len?, std::cmp::Reverse(i))))
-                .max()
-                .map(|(_, std::cmp::Reverse(i))| i)
-        };
-        let of: Vec<Option<usize>> = self.atlas.files.iter().map(|f| nearest(&f.path)).collect();
+        let home = |f: &AtlasFile| nearest(boxes.iter().copied(), &f.path);
+        let of: Vec<Option<usize>> = self.atlas.files.iter().map(home).collect();
         let pairs = self.uses.keys();
         pairs
             .filter_map(|&(a, b)| Some((of[a]?, of[b]?)))
@@ -226,8 +218,4 @@ impl<'a> Ground<'a> {
         self.symbol(s).kind != NodeKind::Test
             && self.file(self.file_of(s)).category != NodeCategory::Test
     }
-}
-
-fn is_call(relation: &Relation) -> bool {
-    matches!(relation.as_str(), "calls" | "indirect_call" | "invokes")
 }

@@ -60,9 +60,6 @@
   .ask .ans ul { display: grid; gap: 5px; }
   .ask .ans em { color: var(--warn); font-size: 13px; }
   .ask .ans .link span { color: var(--muted); font-size: 14px; }
-  .packet { padding-left: 18px; list-style: disc; }
-  .packet li::marker { color: var(--faint); }
-  .packet .link { display: inline; }
   .youask { font-weight: 500; }
 }
 

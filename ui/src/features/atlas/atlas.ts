@@ -2,7 +2,7 @@
 import type { CodeFile, Codebase, Place } from "../../lib/atlas/codebase";
 import { lineOf, placeOf } from "../../lib/atlas/codebase";
 import { ahead, allOf, apply, route, type Between, type Hidden, type Hop, type Shown } from "../../lib/atlas/links";
-import { plural, relationVerb } from "../../lib/atlas/labels";
+import { plural } from "../../lib/atlas/labels";
 import type { Colouring } from "../../lib/atlas/scene";
 
 /** What the filters leave. */
@@ -30,16 +30,6 @@ export function aheadText(distance: ReadonlyMap<number, number>): string {
   const further = all - one - two;
   return `You can reach ${plural(all, "file")} from here: ${one} in one step, ${two} in two${further ? `, ${further} further on` : ""}. The dim ones cannot be reached.`;
 }
-
-/** The kinds of link with the most of them first. */
-export const mostOf = (relations: Record<string, number>): [label: string, n: number][] => Object.entries(relations).sort((a, b) => b[1] - a[1]);
-
-/** "calls ×3, uses a type" */
-export const usesText = (relations: Record<string, number>): string =>
-  mostOf(relations)
-    .slice(0, 2)
-    .map(([r, n]) => `${relationVerb(r)}${n > 1 ? ` ×${n}` : ""}`)
-    .join(", ");
 
 /** The two ways between two layers as the lines to draw, the thin ones first. */
 export function pairOf(a: number, b: number, two: [Between, Between]) {
@@ -155,9 +145,13 @@ export function folderOf(files: readonly CodeFile[]): Folder {
 /** The files whose path holds the text: those whose name starts with it first, then the shorter paths. */
 export function matching(files: readonly CodeFile[], text: string, most: number): CodeFile[] {
   const t = text.trim().toLowerCase();
-  const starts = (f: CodeFile) => Number(f.name.toLowerCase().startsWith(t));
   return files
-    .filter((f) => f.path.toLowerCase().includes(t))
-    .sort((a, b) => starts(b) - starts(a) || a.path.length - b.path.length)
-    .slice(0, most);
+    .filter((file) => file.path.toLowerCase().includes(t))
+    .map((file) => ({ file, starts: file.name.toLowerCase().startsWith(t) }))
+    .sort(
+      (a, b) =>
+        Number(b.starts) - Number(a.starts) || a.file.path.length - b.file.path.length,
+    )
+    .slice(0, most)
+    .map((hit) => hit.file);
 }

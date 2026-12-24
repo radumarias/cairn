@@ -2,12 +2,13 @@
 //! never committed, and the finished file in `.cairn/trail/`.
 
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::{Draft, TRAIL_FILE};
+use crate::kept;
 
 /// The notes about the work, in `.cairn/cache`.
 const NOTES_FILE: &str = "trail.json";
@@ -167,31 +168,16 @@ impl Desk {
         let bytes = serde_json::to_vec(&self.notes)
             .map_err(|e| DeskError::Io(NOTES_FILE.to_owned(), e.into()))?;
         write(&self.repo, ".cairn/cache", NOTES_FILE, &bytes)?;
-        // Best effort, and never overwrites an existing file.
-        let ignore = self.repo.join(".cairn/cache/.gitignore");
-        if let Ok(mut f) = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(ignore)
-        {
-            let _ = f.write_all(b"*\n");
-        }
+        kept::ignore(&self.repo.join(".cairn/cache"));
         Ok(())
     }
 }
 
-/// Writes a file through another one beside it, so that nobody reads half of it.
 fn write(repo: &Path, folder: &str, name: &str, bytes: &[u8]) -> Result<(), DeskError> {
     let dir = repo.join(folder);
-    let failed = |e: io::Error| DeskError::Io(format!("{folder}/{name}"), e);
-    fs::create_dir_all(&dir).map_err(failed)?;
-    let beside = dir.join(format!("{name}.{}.tmp", std::process::id()));
-    fs::write(&beside, bytes)
-        .and_then(|()| fs::rename(&beside, dir.join(name)))
-        .map_err(|e| {
-            let _ = fs::remove_file(&beside);
-            failed(e)
-        })
+    fs::create_dir_all(&dir)
+        .and_then(|()| kept::write(&dir.join(name), bytes))
+        .map_err(|e| DeskError::Io(format!("{folder}/{name}"), e))
 }
 
 fn hash(bytes: &[u8]) -> String {

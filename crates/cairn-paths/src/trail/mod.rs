@@ -43,6 +43,7 @@ use crate::entry::EntryKind;
 
 use self::files::TrailFiles;
 use self::index::Index;
+pub use self::index::is_call;
 
 /// What [`build`] reads.
 #[derive(Debug, Clone, Copy)]

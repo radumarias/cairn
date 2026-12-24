@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { Codebase, Place, Stop } from "../../lib/atlas/codebase";
-  import { isPlainKey } from "../../lib/atlas/keys";
   import { sureOf, sureText } from "../../lib/atlas/labels";
   import { progress } from "../../lib/atlas/progress.svelte";
   import type { IconName } from "../../lib/atlas/ui/icons";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
   import Prose from "../../lib/atlas/ui/Prose.svelte";
+  import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import { askAgain, check, choose, placeFor, placeNext, quizOf, reveal, shuffled, start } from "./quiz";
 
   /** The question of a stop, under its lesson. */
@@ -20,7 +20,7 @@
   const badOption = (i: number) => wrong && z.chosen.includes(i) && !(several && q.answers.includes(i));
 
   function onkeydown(e: KeyboardEvent) {
-    if (!isPlainKey(e) || (q.kind !== "choose" && q.kind !== "order")) return;
+    if (viewKeyBlocked(e) || (q.kind !== "choose" && q.kind !== "order")) return;
     const n = Number(e.key);
     if (n >= 1 && n <= q.options.length) {
       e.preventDefault();

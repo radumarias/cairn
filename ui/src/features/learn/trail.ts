@@ -34,7 +34,7 @@ export function byFile(parts: readonly Anchor[]): Numbered[] {
 /** Of parts that name the beginnings of their paths, the one a file is in: the longest beginning decides. */
 export function partOfFile(parts: readonly { id: string; paths: string[] }[], file: string): string | undefined {
   let best: string | undefined;
-  let length = 0;
+  let length = -1;
   for (const { id, paths } of parts) {
     for (const p of paths) {
       if (p.length <= length || !file.startsWith(p)) continue;

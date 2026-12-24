@@ -101,13 +101,6 @@ export function apply(cb: Codebase, hidden: Hidden): Shown {
   const sure = [0, 1, 2].map((c) => !is("sure", c));
   const uses = cb.files.map(() => new Map<number, Use>());
   const used = cb.files.map(() => new Map<number, Use>());
-  const add = (m: Map<number, Use>, to: number, e: Link) => {
-    let x = m.get(to);
-    if (!x) m.set(to, (x = { n: 0, relations: {}, first: e }));
-    x.n++;
-    const r = cb.relations[e.relation]!;
-    x.relations[r] = (x.relations[r] ?? 0) + 1;
-  };
   let links = 0;
   for (const e of cb.links) {
     if (!relation[e.relation] || !sure[e.sure]) continue;
@@ -116,8 +109,16 @@ export function apply(cb: Codebase, hidden: Hidden): Shown {
     if (!file[a] || !file[b]) continue;
     links++;
     if (a === b) continue;
-    add(uses[a]!, b, e);
-    add(used[b]!, a, e);
+    // Both ends hold the same one.
+    let use = uses[a]!.get(b);
+    if (!use) {
+      use = { n: 0, relations: {}, first: e };
+      uses[a]!.set(b, use);
+      used[b]!.set(a, use);
+    }
+    use.n++;
+    const r = cb.relations[e.relation]!;
+    use.relations[r] = (use.relations[r] ?? 0) + 1;
   }
   return {
     file,

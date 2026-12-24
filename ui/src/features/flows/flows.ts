@@ -28,15 +28,6 @@ export function whoOf(flow: TrailFlow, step: TrailStep): string {
   return step.from === step.to ? title(step.from) : `${title(step.from)} to ${title(step.to)}`;
 }
 
-/** The first step at which two ways of a flow part. */
-export function partingOf(flow: TrailFlow, now: string, next: string): number {
-  const [a, b] = [stepsOf(flow, now), stepsOf(flow, next)];
-  return Math.max(
-    0,
-    b.findIndex((s, i) => s !== a[i]),
-  );
-}
-
 export interface PurposeStep {
   flow: TrailFlow;
   step: TrailStep;

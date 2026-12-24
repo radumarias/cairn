@@ -7,8 +7,8 @@ use super::answer::{self, Kind, Lights, Outline, Place, StopShape};
 use super::blocks::Blocks;
 use super::ground::Ground;
 use super::{
-    MAX_ACTORS, MAX_BOXES, MAX_FLOWS, MAX_IDEAS, MAX_PARTS, MAX_PURPOSES, MAX_STEPS, MAX_STOPS,
-    MAX_WAYS, Material, Task,
+    MAX_ACTORS, MAX_BOXES, MAX_FLOWS, MAX_IDEAS, MAX_PARTS, MAX_PURPOSES, MAX_STEPS, MAX_WAYS,
+    Material, Task,
 };
 
 /// The rules of every request.
@@ -97,31 +97,26 @@ const PICTURE: StopShape = StopShape {
     lights: Some(Lights::Boxes),
     rich: true,
     kinds: &[Kind::Choose, Kind::Order, Kind::Line, Kind::File],
-    max: MAX_STOPS,
 };
 const STACK: StopShape = StopShape {
     lights: Some(Lights::Part),
     rich: true,
     kinds: &[Kind::Part, Kind::Choose],
-    max: MAX_STOPS,
 };
 const IDEAS: StopShape = StopShape {
     lights: None,
     rich: true,
     kinds: &[Kind::Choose, Kind::Line, Kind::File],
-    max: MAX_STOPS,
 };
 const FIND: StopShape = StopShape {
     lights: None,
     rich: false,
     kinds: &[Kind::File],
-    max: MAX_STOPS,
 };
 const CHANGE: StopShape = StopShape {
     lights: None,
     rich: true,
     kinds: &[Kind::Choose, Kind::Line, Kind::File, Kind::Order],
-    max: MAX_STOPS,
 };
 
 /// What the stops of a chapter look like. `None` for a request that is not
@@ -181,18 +176,17 @@ pub(super) fn system(task: Task) -> String {
             .to_owned(),
     };
     let mut out = format!("{RULES}\n\nYour task:\n{what}\n");
-    if let Some(shape) = shape(task) {
-        if shape.rich {
-            out.push_str(RICH);
-            out.push('\n');
-        }
+    let shape = shape(task);
+    if shape.is_some_and(|s| s.rich) {
+        out.push_str(RICH);
+        out.push('\n');
+    }
+    if task != Task::Outline {
         out.push_str(ENDING);
         out.push_str("\n\n");
-        out.push_str(&ways_to_answer(shape.kinds));
-    } else if task != Task::Outline {
-        out.push_str(ENDING);
-        out.push_str("\n\n");
-        out.push_str(&ways_to_answer(super::FLOW_KINDS));
+        out.push_str(&ways_to_answer(
+            shape.map_or(super::FLOW_KINDS, |s| s.kinds),
+        ));
     }
     out.push_str("\n\nAnswer with JSON that matches the given schema.");
     out

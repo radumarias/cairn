@@ -1,6 +1,7 @@
 /** The big picture held against the code: what the graph has between every two of its boxes. */
 import type { Codebase, Place } from "../../../lib/atlas/codebase";
 import { lineOf } from "../../../lib/atlas/codebase";
+import { partOfFile } from "../trail";
 
 /** The links that lead from one box to another. */
 export interface Way {
@@ -28,12 +29,6 @@ export interface Pair {
 
 export const pairId = (a: string, b: string): string => [a, b].sort().join(" ");
 
-/** The box that a file belongs to: the longest of the paths that its name starts with. */
-function homes(cb: Codebase): (string | null)[] {
-  const paths = (cb.trail.picture?.boxes ?? []).flatMap((b) => b.paths.map((path) => ({ id: b.id, path }))).sort((x, y) => y.path.length - x.path.length);
-  return cb.files.map((f) => (f.category === "test" ? null : (paths.find((p) => f.path.startsWith(p.path))?.id ?? null)));
-}
-
 const RANK: Record<string, number> = { Calls: 0, "Uses a type": 1, Imports: 2 };
 
 const kept = new WeakMap<Codebase, Pair[]>();
@@ -44,7 +39,7 @@ export function compare(cb: Codebase): Pair[] {
   if (had) return had;
   const picture = cb.trail.picture;
   if (!picture) return [];
-  const home = homes(cb);
+  const home = cb.files.map((f) => (f.category === "test" ? undefined : partOfFile(picture.boxes, f.path)));
   const pairs = new Map<string, Omit<Pair, "kind" | "ways"> & { ways: Map<string, { n: number; relations: Map<string, number>; first: { rank: number; place: Place }[] }> }>();
   const between = (a: string, b: string) => {
     const id = pairId(a, b);

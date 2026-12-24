@@ -36,6 +36,15 @@ export function stepsOf(flow: TrailFlow, way: string | undefined): TrailStep[] {
   return w ? w.steps.flatMap((id) => byId.get(id) ?? []) : flow.steps;
 }
 
+/** The first step at which two ways of a flow part. */
+export function partingOf(flow: TrailFlow, now: string, next: string): number {
+  const [a, b] = [stepsOf(flow, now), stepsOf(flow, next)];
+  return Math.max(
+    0,
+    b.findIndex((s, i) => s !== a[i]),
+  );
+}
+
 /** The stretch of the story a step belongs to. */
 export const phaseOf = (flow: TrailFlow, step: string | null | undefined) => flow.phases.find((p) => p.steps.includes(step ?? ""));
 

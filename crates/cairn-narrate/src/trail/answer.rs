@@ -283,6 +283,7 @@ pub struct FlowText {
 pub struct ActorText {
     pub id: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<String>,
 }
 
@@ -311,6 +312,7 @@ pub struct StepText {
 pub struct WayText {
     pub id: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     pub steps: Vec<String>,
 }
@@ -346,8 +348,6 @@ pub(super) struct StopShape {
     pub rich: bool,
     /// How its question can be answered.
     pub kinds: &'static [Kind],
-    /// The most stops.
-    pub max: usize,
 }
 
 /// What a stop lights up in the drawing of its chapter.
@@ -481,7 +481,7 @@ pub(super) fn lesson_schema(shape: &StopShape) -> Value {
     object([
         ("goal", text()),
         ("can", texts()),
-        ("stops", list(shape.max, object(stop))),
+        ("stops", list(super::MAX_STOPS, object(stop))),
         ("explain", explain()),
         ("sheet", sheet()),
     ])

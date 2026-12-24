@@ -4,15 +4,16 @@
   import Flow from "../../lib/atlas/diagrams/Flow.svelte";
   import PlayButton from "../../lib/atlas/diagrams/PlayButton.svelte";
   import Ways from "../../lib/atlas/diagrams/Ways.svelte";
-  import { phaseOf, stepsOf } from "../../lib/atlas/diagrams/flow";
+  import { partingOf, phaseOf, stepsOf } from "../../lib/atlas/diagrams/flow";
   import { Play } from "../../lib/atlas/diagrams/play.svelte";
-  import { calm, isPlainKey } from "../../lib/atlas/keys";
+  import { calm } from "../../lib/atlas/keys";
   import { session } from "../../lib/atlas/session.svelte";
   import CodeView from "../../lib/atlas/ui/CodeView.svelte";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
   import Prose from "../../lib/atlas/ui/Prose.svelte";
   import Seg from "../../lib/atlas/ui/Seg.svelte";
-  import { askOf, partingOf, sizeOf, sourceOf, whoOf } from "./flows";
+  import { viewKeyBlocked } from "../shortcuts/shortcuts";
+  import { askOf, sizeOf, sourceOf, whoOf } from "./flows";
   import Purposes from "./Purposes.svelte";
   import Steps from "./Steps.svelte";
 
@@ -60,7 +61,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
-    if (!isPlainKey(e)) return;
+    if (viewKeyBlocked(e)) return;
     const turn = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (turn && steps[at + turn] && !(e.target instanceof Element && e.target.closest(".codebox"))) {
       e.preventDefault();

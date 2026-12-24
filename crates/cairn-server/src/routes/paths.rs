@@ -317,31 +317,13 @@ pub(crate) fn generated(snap: &Arc<Snapshot>) -> Arc<Built> {
 }
 
 /// Builds the paths of the current snapshot now and again after each
-/// `graph_updated`, so that the first request finds them done. On a graph of
-/// 50,000 nodes the build takes seconds, and a save would otherwise make the
-/// next reader wait for it. A request that arrives meanwhile waits for the
-/// build under way; nothing is built twice. The task lives as long as the
-/// runtime (the state it holds owns the event channel), so call it once per
-/// server. A save during a build does not stop it: the new snapshot is built
-/// when it ends.
+/// `graph_updated`. On a graph of 50,000 nodes the build takes seconds, and a
+/// save would otherwise make the next reader wait for it. A request that arrives
+/// meanwhile waits for the build under way; nothing is built twice.
 pub fn warm_in_background(state: &AppState) {
-    use tokio::sync::broadcast::error::RecvError;
-    let state = state.clone();
-    let mut events = state.events().subscribe();
-    tokio::spawn(async move {
-        loop {
-            // A failure is the next request's to report.
-            let _ = built(&state).await;
-            loop {
-                match events.recv().await {
-                    Ok(cairn_core::api::Event::GraphUpdated { .. }) | Err(RecvError::Lagged(_)) => {
-                        break;
-                    }
-                    Ok(_) => {}
-                    Err(RecvError::Closed) => return,
-                }
-            }
-        }
+    crate::derived::warm(state, |state| async move {
+        // A failure is the next request's to report.
+        let _ = built(&state).await;
     });
 }
 

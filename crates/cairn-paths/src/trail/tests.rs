@@ -214,7 +214,7 @@ fn every_fixture_gives_a_whole_trail_that_does_not_change() {
     let repos = TREES.map(|name| (name, one(name)));
     for (name, made) in repos.into_iter().chain(systems()) {
         for files in [none(), hello()] {
-            let aside = files.has_chapters();
+            let aside = files.telling().next().is_some();
             let (atlas, mut trail) = trail_of(&made, &files);
             assert_whole(&atlas, &trail, name);
             assert_eq!(trail, trail_of(&made, &files).1, "{name}");

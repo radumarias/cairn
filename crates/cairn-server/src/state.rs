@@ -83,7 +83,7 @@ impl Snapshot {
         Ok(Self::assemble(
             roots,
             graph,
-            readme(repo_root),
+            readme(repo_root, README_CHARS),
             parsed,
             |graph| Hierarchy::build(graph, Some(repo_root)),
         ))
@@ -144,7 +144,7 @@ impl Snapshot {
         Ok(Self::assemble(
             roots,
             graph,
-            readme(home),
+            readme(home, README_CHARS),
             parsed,
             |graph| Hierarchy::build_system(graph, label, Some(&tree_roots)),
         ))
@@ -291,7 +291,7 @@ fn summarise(
             repos.push(RepoEntry {
                 name: name.to_owned(),
                 item: item.id.clone(),
-                readme: roots.root_of(name).and_then(readme),
+                readme: roots.root_of(name).and_then(|r| readme(r, README_CHARS)),
                 areas: areas.in_repo(&item.id).map(|a| a.id.clone()).collect(),
                 entry_points,
             });
@@ -405,10 +405,10 @@ fn label_name(label: &str) -> &str {
     label.trim_start_matches('.').trim_end_matches("()")
 }
 
-/// The opening of the README in `dir` (a repository's root, or a system's
-/// directory), read through the same checks as any source file. The README
-/// need not be in the graph.
-fn readme(dir: &Path) -> Option<String> {
+/// The first `chars` characters of the README in `dir` (a repository's root, or a
+/// system's directory), read through the same checks as any source file. The
+/// README need not be in the graph.
+pub fn readme(dir: &Path, chars: usize) -> Option<String> {
     let roots = SourceRoots::single(dir);
     for name in [
         "README.md",
@@ -420,7 +420,7 @@ fn readme(dir: &Path) -> Option<String> {
     ] {
         let allowed = HashSet::from([name.to_owned()]);
         if let Some(text) = source::read_text(&roots, &allowed, name) {
-            let text: String = text.trim().chars().take(README_CHARS).collect();
+            let text: String = text.trim().chars().take(chars).collect();
             if !text.is_empty() {
                 return Some(text);
             }

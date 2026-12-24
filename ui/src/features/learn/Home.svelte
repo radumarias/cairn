@@ -3,11 +3,11 @@
   import type { Codebase } from "../../lib/atlas/codebase";
   import { plural } from "../../lib/atlas/labels";
   import { progress } from "../../lib/atlas/progress.svelte";
-  import { blankQuiz, session } from "../../lib/atlas/session.svelte";
   import Glyph from "../../lib/atlas/ui/Glyph.svelte";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
   import Prose from "../../lib/atlas/ui/Prose.svelte";
   import ChapterCard from "./ChapterCard.svelte";
+  import { seeAgain } from "./quiz";
   import TrailMap from "./TrailMap.svelte";
   import { entryOf, minutesOf, numberWord, stateOf } from "./trail";
 
@@ -33,11 +33,6 @@
   let chosen = $state<string | null>(null);
   const open = $derived(chosen ?? (cb.stops.get(progress.last ?? "")?.chapter ?? cb.main[0])?.id);
 
-  function seeAgain(id: string) {
-    session.quiz = blankQuiz(id);
-    session.toQuestion = true;
-    go(stopHref(id));
-  }
 </script>
 
 <div class="page home">

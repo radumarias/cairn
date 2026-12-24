@@ -1,7 +1,7 @@
 //! An atlas made easy to ask: which symbol is where, what uses it, which
 //! files use a file, and what stands on a line.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -73,6 +73,7 @@ pub(super) struct Index<'a> {
     /// How many files a path ends the same way as.
     ends: HashMap<&'a str, usize>,
     text: RefCell<HashMap<usize, Option<Lines>>>,
+    names: OnceCell<HashMap<(String, NodeKind), usize>>,
     /// The share of the calls that were worked out and not seen, in per cent.
     pub inferred_calls: u32,
 }
@@ -114,6 +115,7 @@ impl<'a> Index<'a> {
             children,
             ends,
             text: RefCell::default(),
+            names: OnceCell::new(),
             inferred_calls: 0,
         };
         index.link();
@@ -460,11 +462,18 @@ impl<'a> Index<'a> {
         list
     }
 
-    /// Every symbol of the codebase with this name.
+    /// How many symbols of the codebase have this name.
     pub fn named(&self, name: &str, kind: NodeKind) -> usize {
-        (0..self.symbols.len())
-            .filter(|&s| self.symbol(s).kind == kind && self.name(s) == name)
-            .count()
+        let names = self.names.get_or_init(|| {
+            let mut names = HashMap::new();
+            for s in 0..self.symbols.len() {
+                *names
+                    .entry((self.name(s), self.symbol(s).kind))
+                    .or_insert(0) += 1;
+            }
+            names
+        });
+        names.get(&(name.to_owned(), kind)).copied().unwrap_or(0)
     }
 }
 
@@ -480,7 +489,8 @@ fn add(list: &mut Vec<Neighbour>, at: &mut HashMap<usize, usize>, file: usize, l
     list[i].count += 1;
 }
 
-fn is_call(relation: &Relation) -> bool {
+/// Whether a link of this kind is a call.
+pub fn is_call(relation: &Relation) -> bool {
     matches!(relation.as_str(), "calls" | "indirect_call" | "invokes")
 }
 
