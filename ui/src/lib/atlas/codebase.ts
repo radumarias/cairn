@@ -237,7 +237,7 @@ export class Codebase {
       if (link.from >= 0) this.from[link.from]?.push(link);
     }
 
-    this.trail = trail;
+    this.trail = { ...trail, flows: trail.flows.map((f) => (f.phases.length ? f : { ...f, phases: this.stretches(f) })) };
     this.main = trail.chapters.filter((c) => !c.aside);
     this.aside = trail.chapters.filter((c) => c.aside);
     for (const chapter of trail.chapters) {
@@ -252,6 +252,21 @@ export class Codebase {
         }
       });
     }
+  }
+
+  /** A flow nobody has divided is divided where it enters another layer. Nothing, when that says nothing. */
+  private stretches(flow: TrailFlow): TrailFlow["phases"] {
+    const steps = new Map(flow.steps.map((s) => [s.id, s]));
+    const usual = flow.ways[0]?.steps ?? [];
+    const phases: TrailFlow["phases"] = [];
+    for (const id of usual) {
+      const at = steps.get(id)?.at;
+      const layer = at && this.layers[this.file(at.file)?.layer ?? -1];
+      const last = phases.at(-1);
+      if (last && (!layer || layer.title === last.title)) last.steps.push(id);
+      else phases.push({ title: layer?.title ?? "", steps: [id] });
+    }
+    return phases.length > 1 && phases.length < usual.length && phases[0]!.title ? phases : [];
   }
 
   /** The number of the file that an end of a link is in. */
@@ -290,6 +305,12 @@ export class Codebase {
     const name = this.file(p.file)?.tile ?? p.file;
     if (!p.span) return name;
     return `${name}:${p.span.start}${range && p.span.end > p.span.start ? ` to ${p.span.end}` : ""}`;
+  }
+
+  /** `commands/serve.rs:38`: the same with a name that no other file has. */
+  exactSpot(p: Place): string {
+    const name = this.file(p.file)?.short ?? p.file;
+    return p.span ? `${name}:${p.span.start}` : name;
   }
 }
 

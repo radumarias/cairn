@@ -307,6 +307,22 @@ describe("keyboard", () => {
     await waitFor(() => expect(screen.getByLabelText("Search by name or path")).toHaveFocus());
   });
 
+  it("/ and Ctrl K search the lessons too in the views that show them", async () => {
+    at("#/learn");
+    render(App);
+    await screen.findByRole("heading", { level: 1, name: "Learn pebble" });
+    await fireEvent.keyDown(document.body, { key: "/" });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Search" })).toHaveFocus());
+    expect(screen.queryByLabelText("Search by name or path")).not.toBeInTheDocument();
+    // Not a second one over it, and no help either.
+    await fireEvent.keyDown(document.body, { key: "?" });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    await fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Search" })).toHaveFocus());
+  });
+
   it("/ typed into a field is just a character", async () => {
     at("#/trace");
     render(App);
