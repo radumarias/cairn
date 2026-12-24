@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::graph::{Confidence, Span};
 use crate::id::NodeId;
 
-pub use self::reading::{Pins, nearest};
+pub use self::reading::{Pins, longest_match};
 
 /// A place in the code that a lesson rests on. The server has checked it: the
 /// file is one of [`Atlas::files`](crate::atlas::Atlas::files), it has the lines, and the graph has the
@@ -504,7 +504,7 @@ pub struct StackPart {
     /// What it is for.
     pub summary: String,
     /// What the names of its files start with, in a system with the
-    /// repository's name first.
+    /// repository's name first. The longest match decides.
     pub paths: Vec<String>,
     /// Words in a lesson that mean it.
     pub words: Vec<String>,

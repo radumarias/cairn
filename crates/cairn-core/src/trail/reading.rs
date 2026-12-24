@@ -1,19 +1,23 @@
 //! What a trail file means: the part that reads one and the part that writes one
 //! have to agree on it.
 
-use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
-/// Which of several lists of beginnings of paths names most of `file`, such as
-/// [`PictureBox::paths`](super::PictureBox::paths) of each box: the one with the
-/// longest beginning, and the first of equals.
-pub fn nearest<'a>(lists: impl Iterator<Item = &'a [String]>, file: &str) -> Option<usize> {
+/// Which of several lists of beginnings of paths `file` belongs to, such as
+/// [`PictureBox::paths`](super::PictureBox::paths) of each box or
+/// [`StackPart::paths`](super::StackPart::paths) of each part: the longest match
+/// decides, and the first of equals. `None` when no list names it.
+pub fn longest_match<'a>(
+    lists: impl IntoIterator<Item = &'a [String]>,
+    file: &str,
+) -> Option<usize> {
     let longest = |paths: &[String]| {
         let names = paths.iter().filter(|p| file.starts_with(p.as_str()));
         names.map(String::len).max()
     };
     lists
+        .into_iter()
         .map(longest)
         .enumerate()
         .filter_map(|(i, len)| Some((len?, Reverse(i))))
@@ -29,7 +33,7 @@ pub struct Pins {
     /// For each place, its new number.
     to: Vec<Option<usize>>,
     /// The numbers that no place ever had.
-    astray: RefCell<BTreeSet<usize>>,
+    astray: BTreeSet<usize>,
 }
 
 impl Pins {
@@ -58,17 +62,17 @@ impl Pins {
 
     /// The numbers seen so far that point at nothing.
     pub fn astray(&self) -> Vec<usize> {
-        self.astray.borrow().iter().copied().collect()
+        self.astray.iter().copied().collect()
     }
 
     /// [`Pins::text`] of each.
-    pub fn texts(&self, texts: &[String]) -> Vec<String> {
+    pub fn texts(&mut self, texts: &[String]) -> Vec<String> {
         texts.iter().map(|t| self.text(t)).collect()
     }
 
     /// `text` with its numbers changed. One that goes takes the space before it
     /// along. Code in backticks stays as it is.
-    pub fn text(&self, text: &str) -> String {
+    pub fn text(&mut self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         for (i, piece) in text.split('`').enumerate() {
             if i > 0 {
@@ -87,7 +91,7 @@ impl Pins {
                     gone => {
                         out.truncate(out.trim_end().len());
                         if gone.is_none() {
-                            self.astray.borrow_mut().insert(n);
+                            self.astray.insert(n);
                         }
                     }
                 }
@@ -119,7 +123,7 @@ mod tests {
             vec!["src/api/".to_owned(), "docs/".to_owned()],
             vec!["src/".to_owned()],
         ];
-        let of = |file| nearest(lists.iter().map(Vec::as_slice), file);
+        let of = |file| longest_match(lists.iter().map(Vec::as_slice), file);
         assert_eq!(of("src/api/mod.rs"), Some(1));
         assert_eq!(of("src/main.rs"), Some(0), "the first of equals");
         assert_eq!(of("README.md"), None);
@@ -127,7 +131,7 @@ mod tests {
 
     #[test]
     fn a_place_that_is_gone_takes_its_number_along() {
-        let pins = Pins::of(&[Some(()), None, Some(())]);
+        let mut pins = Pins::of(&[Some(()), None, Some(())]);
         assert_eq!(
             pins.text("`a` {1} calls `b` {2}, then `c` {3}."),
             "`a` {1} calls `b`, then `c` {2}."
@@ -137,7 +141,7 @@ mod tests {
 
     #[test]
     fn code_and_other_braces_stay() {
-        let pins = Pins::of(&[None::<()>]);
+        let mut pins = Pins::of(&[None::<()>]);
         assert_eq!(
             pins.text("`{1}` is {x}, {0}, {12} or { 1 }"),
             "`{1}` is {x}, {0}, {12} or { 1 }"
@@ -147,9 +151,10 @@ mod tests {
 
     #[test]
     fn a_number_without_a_place_is_told() {
-        let pins = Pins::of(&[Some(())]);
+        let mut pins = Pins::of(&[Some(())]);
         assert_eq!(pins.text("{2} and {1}"), " and {1}");
-        assert_eq!(pins.astray(), [2]);
+        pins.texts(&["{4}".to_owned(), "{2}".to_owned()]);
+        assert_eq!(pins.astray(), [2, 4], "over all the texts");
         assert_eq!(Pins::none().text("One {1}. Two {2}."), "One. Two.");
     }
 }

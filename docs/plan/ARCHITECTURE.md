@@ -158,8 +158,8 @@ Each type has one path: the model is at the crate root (`cairn_core::Node`) and
 the bodies of the M1 and workspace operations are in `cairn_core::api`, those of
 the Learn view in `cairn_core::atlas` and `cairn_core::trail`. The crate depends
 on `serde`, `serde_json` and `thiserror` and on nothing else, and it holds data
-only: no I/O, no graph algorithms, no petgraph. The indexed graph that queries run on
-belongs to `cairn-graph`.
+and the rules for what its fields mean: no I/O, no graph algorithms, no petgraph.
+The indexed graph that queries run on belongs to `cairn-graph`.
 
 ### Decisions
 
@@ -331,6 +331,7 @@ for the tasks LN1 to LN10. The design is in
 | An `Anchor` is the only way a lesson points at code, and the server checks each one: the file is served, the lines exist, the node is in the graph. | A trail file is written by hand or by an agent and goes stale. A place that is gone is left out and listed in `Trail.problems`, so a wrong line is never shown. |
 | `StopQuestion` carries its answer. A `Checkpoint` is still graded by the server. | Nothing is recorded for a team from the Learn view, and a page that grades at once can explain at once. |
 | `Drawing.kind` is an open string and `Drawing.data` is any JSON (`serde_json::Value`), the one open value in the contract. A place inside it is a whole `Anchor` and never a bare line, file or id; one that is gone is `null`. | A drawing is between the trail file and the page. A new kind needs no contract change, and a page that does not know one shows the code. The server can still find and check every place in it. |
+| What a trail file means is said once, in `cairn_core::trail`: what the `{1}` to `{9}` in a text become when a place is gone (`Pins`), and which box or part a file belongs to (`longest_match`). `Relation::is_call` says which links are calls to the Learn view. | `cairn-paths` reads these files and `cairn-narrate` checks what an agent writes for one, and neither uses the other. Two copies would come to differ. |
 | Text in a trail is plain text with three marks: `` `code` ``, `**strong**` and `{1}` to `{9}` for the stop's places. It is never HTML or Markdown. | It comes from files of the repository, which can be someone else's. |
 | `TrailProgress` is one document, replaced as a whole, and separate from `Progress`. | One reader on one machine writes it. `Progress` is about steps of the generated paths and is exported to a team. |
 
