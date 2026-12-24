@@ -31,6 +31,18 @@ describe("Codebase", () => {
     expect(cb.from[cb.symbol("router_router")!.i]!.map((e) => [cb.relations[e.relation], e.sure])).toEqual([["Uses a type", 0]]);
   });
 
+  it("divides a flow that nobody divided where it enters another layer", () => {
+    const phases = (change?: Parameters<typeof sample>[1]) => sample("written", change).flow("g-request-flow")!.phases;
+    expect(phases()).toEqual([
+      { title: "server and router", steps: ["a", "b", "c", "d"] },
+      { title: "store and tests", steps: ["e"] },
+    ]);
+    // Not when all of it is in one layer, nor when every step is in another one.
+    expect(phases((a) => a.files.forEach((f) => (f.layer = 0)))).toEqual([]);
+    expect(phases((_, t) => t.flows[1]!.ways[0]!.steps.splice(1, 3))).toEqual([]);
+    expect(cb.flow("answer")!.phases.map((p) => p.title)).toEqual(["Getting in", "Finding it"]);
+  });
+
   it("names a file by as much of its path as it takes", () => {
     const many = sample("written", (a) => {
       a.files[1]!.path = "a/src/lib.rs";

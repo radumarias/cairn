@@ -5,6 +5,7 @@
   import DomainSwitch from "../features/domain/DomainSwitch.svelte";
   import "../features/persona/density.css";
   import PathPanel from "../features/trace/PathPanel.svelte";
+  import Search from "../features/learn/search/Search.svelte";
   import Palette from "../features/search/Palette.svelte";
   import Overlay from "../features/shortcuts/Overlay.svelte";
   import { commandFor } from "../features/shortcuts/shortcuts";
@@ -243,9 +244,12 @@
   </div>
 </div>
 
-{#key live.version}
-  <Palette bind:this={palette} />
-{/key}
+<!-- The views that fill the page have their own search. In the others a result is a node to open. -->
+{#if view.wide}
+  <Search bind:this={palette} />
+{:else}
+  {#key live.version}<Palette bind:this={palette} />{/key}
+{/if}
 <LiveNotice />
 <Overlay bind:open={helpOpen} />
 <Welcome bind:open={welcomeOpen} />

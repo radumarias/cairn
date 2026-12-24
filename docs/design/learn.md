@@ -174,6 +174,12 @@ storage per port.
   When the map is so far away that a row of symbols is thinner than two pixels,
   the symbols of a file are painted as blocks: it looks the same, and a map of
   50,000 files and symbols pans at more than 30 frames a second.
+- A flow that nobody divided into stretches is divided where it enters another
+  layer. Its code closes with Escape and when the step changes, wherever it was
+  opened; on a phone the page moves to the code, which would open out of sight.
+- `/` and Ctrl K search lessons, files and symbols by name in Learn, Explore and
+  Flows. The older views keep their own search, which also finds by meaning.
+- With no flow, the tab says why there is none and what would make one.
 - What is selected on the map stays selected when a new graph arrives, unless it is
   gone from the code.
 - The addresses are `#/learn`, `#/learn/<stop>`, `#/atlas` and `#/flows`, beside

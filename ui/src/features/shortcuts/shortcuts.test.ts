@@ -81,7 +81,7 @@ describe("Overlay", () => {
   it("lists the shortcuts and closes on Escape", async () => {
     const { rerender } = render(Overlay, { open: true });
     const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
-    expect(dialog).toHaveTextContent("Search symbols and files");
+    expect(dialog).toHaveTextContent("Search lessons, files and symbols");
     expect(dialog).toHaveTextContent("Go up one breadcrumb level");
     await fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
