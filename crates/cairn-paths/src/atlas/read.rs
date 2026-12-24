@@ -53,6 +53,17 @@ pub fn is_plain_file(roots: &SourceRoots, file: &str) -> bool {
     last == Some(true)
 }
 
+/// What the file `name` is a copy of, when a file manager named it: `.env copy`,
+/// `.npmrc copy 2`, `.npmrc 2`, `.npmrc - copy (2)`, `.npmrc (copy)`.
+fn copied(name: &str) -> Option<&str> {
+    let mark = |c: char| matches!(c, ' ' | '-' | '(' | ')');
+    let rest = name.trim_end_matches(|c: char| mark(c) || c.is_ascii_digit());
+    let original = rest.strip_suffix("copy").unwrap_or(rest);
+    let original = original.trim_end_matches(mark);
+    let is_copy = !original.is_empty() && name[original.len()..].starts_with(' ');
+    is_copy.then_some(original)
+}
+
 /// Whether the name of a file says that it holds a password, a key or a token.
 /// Such a file is never listed, tracked or not. A template of one
 /// (`.env.example`) is listed, and so is source code about secrets
@@ -70,9 +81,7 @@ pub fn holds_a_secret(file: &str) -> bool {
         "bak" | "backup" | "old" | "orig" => return holds_a_secret(stem),
         _ => {}
     }
-    // What the Finder calls a copy: `.env copy`, `.npmrc copy 2`.
-    let numbered = name.trim_end_matches(|c: char| c == ' ' || c.is_ascii_digit());
-    if let Some(original) = numbered.strip_suffix(" copy") {
+    if let Some(original) = copied(&name) {
         return holds_a_secret(original);
     }
     let hidden = name.strip_prefix('.');

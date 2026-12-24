@@ -417,6 +417,10 @@ fn names_that_say_a_file_holds_a_secret() {
         "web/.env 2",
         "prod.env copy",
         ".npmrc copy 2",
+        ".npmrc 2",
+        ".pgpass - Copy (2)",
+        "web/.npmrc (copy)",
+        "credentials 2",
     ] {
         assert!(holds_a_secret(file), "{file}");
     }
@@ -440,6 +444,8 @@ fn names_that_say_a_file_holds_a_secret() {
         ".env-example",
         ".env example",
         ".env.example copy",
+        ".env.example 2",
+        "chapter 2",
         ".environment",
         "bin/rotate-secrets",
         ".secrets.baseline",

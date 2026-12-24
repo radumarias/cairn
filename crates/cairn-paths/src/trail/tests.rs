@@ -693,6 +693,15 @@ fn a_part_that_names_a_type_uses_the_other_part() {
     assert!(std::mem::take(&mut naming[1][0]));
     naming[0][0] = false;
     assert_eq!(naming, vec![vec![false; 3]; 3]);
+
+    // A file with a `Kind::Note` of its own means that one.
+    let open = atlas.files.iter_mut().find(|f| f.path == "shell/open.rs");
+    let symbol = &mut open.expect("the file").symbols[0];
+    symbol.name = "Note".to_owned();
+    symbol.owner = Some("Kind".to_owned());
+    symbol.kind = cairn_core::NodeKind::Variant;
+    let index = Index::new(&atlas, &made.graph, &made.roots);
+    assert!(!index.layers_naming()[1][0]);
 }
 
 /// A question of a trail file for the part that nothing uses has no answer that

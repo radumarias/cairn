@@ -546,7 +546,9 @@ fn beside_a_stack_without_a_chapter_none_is_about_the_areas() {
     let parts = [part("mine", "src/"), part("more", "tests/")];
     let own = trail(&json!({"stack": {"noun": "crate", "parts": parts}}));
     let graph = trail(&json!({}));
-    assert_eq!(own.stack.expect("a stack").parts[0].id, "mine");
+    let stack = own.stack.expect("a stack");
+    assert_eq!(stack.parts[0].id, "mine");
+    assert_eq!(stack.noun, "part", "neither has a manifest of its own");
     assert_eq!(graph.chapters[0].stage, StageKind::Stack);
     let ids = |of: &[Chapter]| of.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(&own.chapters), ids(&graph.chapters[1..]));

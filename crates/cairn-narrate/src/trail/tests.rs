@@ -369,11 +369,11 @@ fn the_code_answers_a_question_about_the_parts() {
         stop
     };
     let mut writer = started();
-    assert!(
-        writer
-            .uses
-            .contains(&("service".to_owned(), "store".to_owned()))
-    );
+    assert!(writer.uses.contains(&Use {
+        from: "service".to_owned(),
+        to: "store".to_owned(),
+        drawn: true,
+    }));
     let stops = [
         one("store", "store"),
         one("service", ""),
@@ -399,6 +399,44 @@ fn the_code_answers_a_question_about_the_parts() {
     assert_eq!(first.parts, ["service"]);
     assert_eq!(answers[1].unwrap().parts, ["service"], "nothing uses it");
     assert!(answers[2].is_none());
+}
+
+/// The two halves use each other, and the drawing has an arrow for one of them
+/// only. A question counts both.
+#[test]
+fn the_agent_hears_of_a_use_that_has_no_arrow() {
+    let part = |id: &str, paths: &[&str]| json!({"id": id, "title": id, "paths": paths});
+    let mut plan = outline();
+    plan["parts"] = json!([
+        part("ends", &["src/store.rs", "src/router.rs"]),
+        part("middle", &["src/service.rs", "src/handler.rs"]),
+        part("tests", &["tests/"]),
+    ]);
+    let mut writer = Writer::new(material(None), None);
+    ask(&mut writer, Task::Outline, vec![Ok(plan)]).0.unwrap();
+
+    let store = at("src/store.rs", "Store");
+    let nothing = json!({"answered_by": "part", "ask": "Which part does no other use?",
+        "why": "Nothing uses it.", "using": ""});
+    let using = json!({"answered_by": "part", "ask": "Who uses it?", "why": "It does.",
+        "using": "ends"});
+    let one = |part: &str, question: &Value| {
+        let mut stop = stop(part, std::slice::from_ref(&store), question);
+        stop["part"] = json!(part);
+        stop
+    };
+    let stops = [one("ends", &nothing), one("middle", &using)];
+    let (wrote, prompts, _) = ask(&mut writer, Task::Stack, vec![Ok(lesson(&stops))]);
+    let uses = "BEGIN USES\n- ends uses middle\n- middle uses ends, without an arrow\nEND USES";
+    assert!(prompts[0].contains(uses), "{}", prompts[0]);
+    assert_eq!(wrote.unwrap().left_out, [""; 0]);
+    let trail = writer.trail();
+    let stack = trail.chapters.iter().find(|c| c.id == "stack").unwrap();
+    let parts = |i: usize| &stack.stops[i].question.as_ref().unwrap().parts;
+    assert_eq!(
+        (&parts(0)[..], &parts(1)[..]),
+        (&["tests".to_owned()][..], &["middle".to_owned()][..])
+    );
 }
 
 /// A flow with two ways, told in four steps.

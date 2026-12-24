@@ -65,8 +65,11 @@ impl Composer<'_> {
             return None;
         }
         let uses = self.uses(&parts);
+        // Of a crate the page says that nothing uses it. Only a manifest can tell.
+        let told = def.noun != "crate" || self.all_crates(&parts).is_some();
+        let noun = if told { &def.noun } else { "part" };
         Some(Stack {
-            noun: def.noun.clone(),
+            noun: noun.to_owned(),
             parts,
             uses,
         })

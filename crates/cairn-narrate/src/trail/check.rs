@@ -11,7 +11,7 @@ use super::answer::{
 };
 use super::file::chapter_id;
 use super::ground::Ground;
-use super::{Material, Subject, Task, slug};
+use super::{Material, Subject, Task, Use, slug};
 use crate::narration::cite::clean_text;
 
 /// The most characters of a title, of a sentence beside a drawing, and of a
@@ -47,7 +47,7 @@ pub(super) struct Check<'a> {
     /// What the codebase is made of. Empty while that is what is checked.
     outline: &'a Outline,
     /// Which part of the stack uses which.
-    uses: &'a [(String, String)],
+    uses: &'a [Use],
     /// Where in the answer it is.
     at: String,
     faults: Vec<String>,
@@ -58,7 +58,7 @@ impl<'a> Check<'a> {
         material: &'a Material<'a>,
         ground: &'a Ground<'a>,
         outline: &'a Outline,
-        uses: &'a [(String, String)],
+        uses: &'a [Use],
     ) -> Self {
         Self {
             material,
@@ -645,10 +645,10 @@ impl<'a> Check<'a> {
                 let parts = &self.outline.parts;
                 let right = |id: &str| {
                     if out.using.is_empty() {
-                        !self.uses.iter().any(|(_, to)| to == id)
+                        !self.uses.iter().any(|u| u.to == id)
                     } else {
                         let mut uses = self.uses.iter();
-                        uses.any(|(from, to)| from == id && *to == out.using)
+                        uses.any(|u| u.from == id && u.to == out.using)
                     }
                 };
                 let count = parts.iter().filter(|p| right(&p.id)).count();

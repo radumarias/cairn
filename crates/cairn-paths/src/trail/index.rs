@@ -75,6 +75,8 @@ pub(super) struct Index<'a> {
     text: RefCell<HashMap<usize, Option<Lines>>>,
     names: OnceCell<HashMap<String, Vec<usize>>>,
     functions: OnceCell<HashSet<String>>,
+    /// The files that give something of their own a name.
+    defined: OnceCell<HashMap<String, HashSet<usize>>>,
     /// For each word in a name of a symbol or a file, the files of code that have
     /// it outside a comment.
     words: OnceCell<HashMap<String, Vec<usize>>>,
@@ -121,6 +123,7 @@ impl<'a> Index<'a> {
             text: RefCell::default(),
             names: OnceCell::new(),
             functions: OnceCell::new(),
+            defined: OnceCell::new(),
             words: OnceCell::new(),
             inferred_calls: 0,
         };
@@ -383,17 +386,24 @@ impl<'a> Index<'a> {
     }
 
     /// The files outside its own that name `s` in their code, whether the graph
-    /// has a link or not. A file with a namesake of its own means that one.
+    /// has a link or not.
     fn files_naming(&self, s: usize) -> impl Iterator<Item = usize> {
-        let (own, name) = (self.file_of(s), &self.symbol(s).name);
-        self.naming(name).into_iter().filter(move |&f| {
-            self.file(f).in_graph
-                && self.can_import(f, own)
-                && !self.symbols_of(f).any(|t| {
-                    let kind = self.symbol(t).kind;
-                    self.symbol(t).name == *name && !names_only(kind)
-                })
-        })
+        let by = self.naming(&self.symbol(s).name).into_iter();
+        by.filter(move |&f| self.file(f).in_graph && self.can_mean(f, s))
+    }
+
+    /// Whether the name of `s` in the code of `f` can stand for `s`. A file with
+    /// a namesake of its own, such as a variant, means that one.
+    fn can_mean(&self, f: usize, s: usize) -> bool {
+        let defined = self.defined.get_or_init(|| {
+            let mut defined: HashMap<String, HashSet<usize>> = HashMap::new();
+            for (f, s) in self.symbols.iter().filter(|(_, s)| !names_only(s.kind)) {
+                defined.entry(s.name.clone()).or_default().insert(*f);
+            }
+            defined
+        });
+        let own = defined.get(&self.symbol(s).name);
+        self.can_import(f, self.file_of(s)) && own.is_none_or(|files| !files.contains(&f))
     }
 
     /// The files that name one of `symbols` in their code and that the graph has
@@ -454,8 +464,10 @@ impl<'a> Index<'a> {
                         told.insert(span.start);
                     }
                 }
+                let mut comments = Comments::default();
                 numbered(&lines, None)
-                    .any(|(n, l)| !told.contains(&n) && !is_comment(l) && has_call(l, name))
+                    .filter(|(_, l)| !comments.has(l))
+                    .any(|(n, l)| !told.contains(&n) && has_call(l, name))
             })
     }
 
@@ -465,8 +477,9 @@ impl<'a> Index<'a> {
         let Some(lines) = self.lines(self.file_of(s)) else {
             return true;
         };
+        let mut comments = Comments::default();
         numbered(&lines, Some(symbol.span))
-            .filter(|(_, l)| !is_comment(l))
+            .filter(|(_, l)| !comments.has(l))
             .flat_map(|(_, l)| calls_in(l))
             .any(|called| called != symbol.name && self.functions().contains(called))
     }
@@ -493,7 +506,7 @@ impl<'a> Index<'a> {
             let Some(b) = part[f] else { continue };
             for s in self.types_of(f) {
                 let by = self.naming(&self.symbol(s).name).into_iter();
-                for a in by.filter(|&by| self.can_import(by, f)) {
+                for a in by.filter(|&by| self.can_mean(by, s)) {
                     if let Some(a) = part[a] {
                         out[a][b] = true;
                     }
@@ -539,7 +552,8 @@ impl<'a> Index<'a> {
             let Some(text) = read_text(self.roots, &self.file(f).path) else {
                 continue;
             };
-            for word in text.lines().filter(|l| !is_comment(l)).flat_map(words) {
+            let mut comments = Comments::default();
+            for word in text.lines().filter(|l| !comments.has(l)).flat_map(words) {
                 if let Some(files) = out.get_mut(word)
                     && files.last() != Some(&f)
                 {
@@ -572,8 +586,9 @@ impl<'a> Index<'a> {
 
     /// Whether `name` stands in a file on a line that is not all comment.
     fn names_in_code(&self, f: usize, name: &str) -> bool {
+        let mut comments = Comments::default();
         self.lines(f)
-            .is_some_and(|lines| lines.iter().any(|l| has_word(l, name) && !is_comment(l)))
+            .is_some_and(|lines| lines.iter().any(|l| !comments.has(l) && has_word(l, name)))
     }
 
     /// The lines that hold `text`, inside `span` when one is given. None for an
@@ -781,17 +796,31 @@ fn numbered(lines: &[String], span: Option<Span>) -> impl Iterator<Item = (u32, 
     (from..).zip(inside)
 }
 
-/// Whether a line is all comment. One within a block begins with a star, and so
-/// does code such as `*slot = save();`.
-fn is_comment(line: &str) -> bool {
-    let line = line.trim_start();
-    let code = |c: char| in_name(Some(c)) || matches!(c, '(' | '*');
-    ["//", "/*", "# ", "<!--"]
-        .iter()
-        .any(|mark| line.starts_with(mark))
-        || line
-            .strip_prefix('*')
-            .is_some_and(|rest| !rest.starts_with(code))
+/// Tells which lines are all comment, asked for one after the other.
+#[derive(Debug, Default)]
+struct Comments {
+    /// A block that a line began with goes on.
+    within: bool,
+}
+
+impl Comments {
+    fn has(&mut self, line: &str) -> bool {
+        let line = line.trim_start();
+        let begun = line.strip_prefix("/*");
+        if self.within || begun.is_some() {
+            self.within = !begun.unwrap_or(line).contains("*/");
+            return true;
+        }
+        // Where the block began behind some code, only its stars tell. Code such as
+        // `*slot = save();` has no blank behind them.
+        let code = |c: char| in_name(Some(c)) || c == '(';
+        ["//", "# ", "<!--"]
+            .iter()
+            .any(|mark| line.starts_with(mark))
+            || line
+                .strip_prefix('*')
+                .is_some_and(|rest| !rest.trim_start_matches('*').starts_with(code))
+    }
 }
 
 /// The names in a line, and whatever else has letters in it.
@@ -915,14 +944,20 @@ mod tests {
             "  * Saves it.",
             " *",
             " */",
+            "** Saves it with save().",
+            "**/",
             "/** Saves it. */",
             "// Saves it.",
         ] {
-            assert!(is_comment(line), "{line}");
+            assert!(Comments::default().has(line), "{line}");
         }
         for line in ["*slot = save();", "    *(at) = save();", "**both = save();"] {
-            assert!(!is_comment(line), "{line}");
+            assert!(!Comments::default().has(line), "{line}");
         }
+        let text = "/* Of save(). */\n*a = 1;\n/**\n *Calls save().\n save()\n */\n*b = save();";
+        let mut comments = Comments::default();
+        let code: Vec<&str> = text.lines().filter(|l| !comments.has(l)).collect();
+        assert_eq!(code, ["*a = 1;", "*b = save();"]);
     }
 
     #[test]

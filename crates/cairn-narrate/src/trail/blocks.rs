@@ -11,9 +11,9 @@ use std::ops::RangeInclusive;
 use cairn_core::trail::Trail;
 use cairn_core::{NodeKind, Span};
 
-use super::Material;
 use super::answer::{Outline, Place};
 use super::ground::Ground;
+use super::{Material, Use};
 use crate::narration::input::word;
 use crate::narration::prompt::one_line;
 
@@ -239,7 +239,7 @@ impl<'a> Blocks<'a> {
     }
 
     /// The parts of the stack, and which one uses which.
-    pub fn parts(&mut self, outline: &Outline, uses: &[(String, String)]) {
+    pub fn parts(&mut self, outline: &Outline, uses: &[Use]) {
         let parts = outline.parts.iter();
         let parts: Vec<String> = parts
             .map(|p| {
@@ -248,7 +248,10 @@ impl<'a> Blocks<'a> {
             })
             .collect();
         self.list("PARTS", usize::MAX, parts);
-        let uses = uses.iter().map(|(a, b)| format!("{a} uses {b}"));
+        let uses = uses.iter().map(|u| {
+            let arrow = if u.drawn { "" } else { ", without an arrow" };
+            format!("{} uses {}{arrow}", u.from, u.to)
+        });
         let uses: Vec<String> = uses.collect();
         self.list("USES", usize::MAX, uses);
     }

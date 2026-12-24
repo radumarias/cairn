@@ -60,10 +60,16 @@ fn first_sentence(doc: &str, is_tag: impl Fn(&str) -> bool) -> Option<String> {
     ));
     let mut end = text.len();
     // A sentence is at least twenty characters long, so that `e.g. x` or a
-    // one-word heading does not end it.
+    // one-word heading does not end it. Chinese and Japanese say as much in five,
+    // and have no blank behind it. A mark that is only named is in quotes.
     for (n, (i, c)) in text.char_indices().enumerate() {
         let next = text[i + c.len_utf8()..].chars().next();
-        if n >= 20 && matches!(c, '.' | '!' | '?') && next.is_none_or(char::is_whitespace) {
+        let ends = match c {
+            '.' | '!' | '?' => n >= 20 && next.is_none_or(char::is_whitespace),
+            '。' | '！' | '？' => n >= 5 && !next.is_some_and(|c| "`」』）”".contains(c)),
+            _ => false,
+        };
+        if ends {
             end = i + c.len_utf8();
             break;
         }
@@ -94,10 +100,20 @@ fn heading(line: &str) -> Option<&str> {
     ((1..=6).contains(&marks) && text.starts_with(' ')).then(|| text.trim())
 }
 
-/// Whether `text` is a single word. Chinese and Japanese have no blanks between
-/// theirs, so only plain letters tell.
+/// Whether `text` is a single word. Chinese, Japanese and Thai have no blanks
+/// between theirs, so nobody can tell.
 fn is_one_word(text: &str) -> bool {
-    text.is_ascii() && !text.contains(char::is_whitespace)
+    let without_blanks = |c: char| {
+        matches!(
+            c,
+            '\u{e00}'..='\u{e7f}'
+                | '\u{3040}'..='\u{30ff}'
+                | '\u{3400}'..='\u{9fff}'
+                | '\u{f900}'..='\u{faff}'
+                | '\u{20000}'..='\u{3ffff}'
+        )
+    };
+    !text.contains(char::is_whitespace) && !text.contains(without_blanks)
 }
 
 /// Whether a line of a comment begins with a tag such as `@param`.
@@ -216,21 +232,20 @@ pub(super) fn opening(path: &str, text: &str) -> Option<String> {
         let (lines, rest) = comment(body, &ext, hash)?;
         let mut said = lines.iter().map(String::as_str).peekable();
         while said.next_if(|l| l.is_empty() || is_for_a_tool(l)).is_some() {}
-        if said.peek().is_some_and(|l| !is_notice(l)) {
-            let said = said.collect::<Vec<_>>().join("\n");
-            // One word is a heading for what comes next: `// Std`.
-            if !is_one_word(&said) {
-                return sentence(without_file_tag(&said));
-            }
+        let said = said.collect::<Vec<_>>().join("\n");
+        let said = without_file_tag(&said);
+        // One word is a heading for what comes next: `// Std`.
+        if !is_one_word(said) && !is_notice(said) {
+            return sentence(said);
         }
         body = rest.trim_start();
     }
     None
 }
 
-/// Whether a comment that begins with `line` says nothing about the file: it is
-/// about the licence, or a tag such as `@import` or `@typedef`.
-fn is_notice(line: &str) -> bool {
+/// Whether a comment says nothing about the file: it begins with the licence, or
+/// with a tag such as `@import` or `@typedef`.
+fn is_notice(said: &str) -> bool {
     const NOTICES: [&str; 10] = [
         "copyright",
         "(c) ",
@@ -243,8 +258,8 @@ fn is_notice(line: &str) -> bool {
         "this source code is licensed",
         "use of this source code",
     ];
-    let line = without_file_tag(line).to_lowercase();
-    is_tag(&line) || NOTICES.iter().any(|n| line.starts_with(n))
+    let said = said.to_lowercase();
+    is_tag(&said) || NOTICES.iter().any(|n| said.starts_with(n))
 }
 
 /// `text` without the tag that says that it is about the whole file. The tag can
@@ -315,6 +330,10 @@ fn markdown(text: &str) -> Option<String> {
                 .starts_with(['#', '>', '!', '[', '<', '|', '-', '*'])
     })?;
     let lines: Vec<&str> = body.lines().skip(start).collect();
+    // Such as `@version 1.4.0`. A tag further down is a word of the text.
+    if is_tag(lines[0].trim_start()) {
+        return None;
+    }
     sentence_of_text(&lines.join("\n").replace("**", "").replace("__", ""))
 }
 
@@ -371,6 +390,14 @@ mod tests {
             ("# The store\n@module store", Some("The store")),
             ("# 配置说明", Some("配置说明")),
             ("读取[配置][c]的文件", Some("读取配置的文件")),
+            ("解析配置文件。返回结果。", Some("解析配置文件。")),
+            (
+                "Gives `？` on some systems.",
+                Some("Gives `？` on some systems."),
+            ),
+            // These languages have blanks between their words.
+            ("# Übersicht\n\n```\nrun()\n```", None),
+            ("# Описание\n\n1. Как?", Some("1. Как?")),
             (
                 "Used by\n@acme/widgets and others.",
                 Some("Used by @acme/widgets and others."),
@@ -496,6 +523,22 @@ mod tests {
                 "/**\n * @fileoverview\n * Draws the map of a codebase.\n */\n",
                 Some("Draws the map of a codebase."),
             ),
+            // What is behind the tag can be a tag or a notice too.
+            (
+                "d.js",
+                "/**\n * @fileoverview\n * @author Ann\n */\n// Draws the map of a codebase\n",
+                Some("Draws the map of a codebase"),
+            ),
+            (
+                "d.c",
+                "/**\n * @file\n * Copyright 2020 Ann\n */\n// Draws the map of a codebase\n",
+                Some("Draws the map of a codebase"),
+            ),
+            (
+                "d.go",
+                "// ────────────\n\n// Draws the map of a codebase\n",
+                Some("Draws the map of a codebase"),
+            ),
             // These words have no blanks between them.
             (
                 "d.go",
@@ -506,6 +549,11 @@ mod tests {
                 "README.md",
                 "# Widgets\n\n@acme/widgets draws buttons,\n@media rules and more.\n",
                 Some("@acme/widgets draws buttons, @media rules and more."),
+            ),
+            (
+                "README.md",
+                "@version 1.4.0\n@date 2015-10-26\n\nWidgets\n=======\n",
+                None,
             ),
         ] {
             assert_eq!(opening(path, text).as_deref(), want, "{path}");

@@ -38,7 +38,7 @@ use cairn_core::atlas::Atlas;
 use cairn_core::trail::{Anchor, Trail, TrailProblem};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub use answer::Place;
 pub use desk::{Desk, DeskError, Standing};
@@ -292,7 +292,17 @@ pub struct Writer<'a> {
     material: Material<'a>,
     draft: Draft,
     /// Which part of the stack uses which, as Cairn finds it in the code.
-    uses: Vec<(String, String)>,
+    uses: Vec<Use>,
+}
+
+/// One part of the stack uses another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Use {
+    from: String,
+    to: String,
+    /// Whether the drawing has an arrow for it. Of two parts that use each other
+    /// only one has, and none is drawn for what only the names in the code say.
+    drawn: bool,
 }
 
 impl<'a> Writer<'a> {
@@ -324,7 +334,7 @@ impl<'a> Writer<'a> {
             .into_iter()
             .filter(|t| !self.draft.has(*t) && !self.draft.given_up.contains(t))
             // With no arrow between the parts there is nothing to tell.
-            .filter(|t| *t != Task::Stack || !self.uses.is_empty())
+            .filter(|t| *t != Task::Stack || self.uses.iter().any(|u| u.drawn))
             .collect()
     }
 
@@ -463,14 +473,44 @@ impl<'a> Writer<'a> {
     }
 }
 
-/// Which part of the stack uses which when the trail file holds `draft`.
-fn uses(material: &Material<'_>, draft: &Draft) -> Vec<(String, String)> {
-    let stack = material
-        .code
-        .trail(&text(&material.atlas.name, draft))
-        .stack;
-    let uses = stack.into_iter().flat_map(|s| s.uses);
-    uses.map(|u| (u.from, u.to)).collect()
+/// Which part of the stack uses which when the trail file holds `draft`. Not
+/// every use has an arrow, but a question counts them all. So Cairn is asked for
+/// the users of each part, in a chapter that is never saved.
+fn uses(material: &Material<'_>, draft: &Draft) -> Vec<Use> {
+    let parts = draft.outline.iter().flat_map(|o| &o.parts);
+    let stops = parts.map(|p| {
+        let question = json!({"kind": "part", "text": "?", "why": "?", "using": p.id});
+        json!({"id": p.id, "title": "?", "question": question})
+    });
+    let stops: Vec<Value> = stops.collect();
+    let file = file::file(&material.atlas.name, draft);
+    let mut file = serde_json::to_value(&file).unwrap_or_default();
+    file["chapters"] = json!([
+        {"id": "users", "title": "?", "goal": "?", "stage": "stack", "stops": stops}
+    ]);
+    let trail = material.code.trail(&file.to_string());
+
+    let drawn = trail.stack.into_iter().flat_map(|s| s.uses);
+    let mut uses: Vec<Use> = drawn
+        .map(|u| Use {
+            from: u.from,
+            to: u.to,
+            drawn: true,
+        })
+        .collect();
+    let asked = trail.chapters.into_iter().filter(|c| c.id == "users");
+    for stop in asked.flat_map(|c| c.stops) {
+        for from in stop.question.map(|q| q.parts).unwrap_or_default() {
+            if !uses.iter().any(|u| u.from == from && u.to == stop.id) {
+                uses.push(Use {
+                    from,
+                    to: stop.id.clone(),
+                    drawn: false,
+                });
+            }
+        }
+    }
+    uses
 }
 
 fn text(name: &str, draft: &Draft) -> String {
@@ -488,7 +528,7 @@ struct Ask<'a> {
     material: &'a Material<'a>,
     ground: &'a Ground<'a>,
     outline: &'a Outline,
-    uses: &'a [(String, String)],
+    uses: &'a [Use],
 }
 
 impl Ask<'_> {
