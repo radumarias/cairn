@@ -190,6 +190,35 @@ async fn diff_marks_a_whole_file_node_and_keeps_hunks_without_context() {
 }
 
 #[tokio::test]
+async fn diff_runs_no_program_that_the_repository_names() {
+    let f = fixture(vec![]);
+    let root = &f.root;
+    git(root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join(".gitattributes"), "*.rs filter=x\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "base"]);
+    let ran = root.join("ran");
+    let program = format!("echo ran >> '{}'; cat", ran.display()).replace('\\', "/");
+    git(root, &["config", "filter.x.clean", &program]);
+    git(root, &["config", "filter.x.required", "true"]);
+    let path = root.join("src/validate.rs");
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("n == 0", "n < 1");
+    fs::write(&path, text).unwrap();
+
+    let (s, v) = get(&f.router, "/api/diff?base=HEAD").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(!ran.exists(), "a filter of the repository ran");
+    let changed = ids(&v, "changed");
+    assert!(
+        changed.contains(&"validate_check_title".to_owned()),
+        "{changed:?}"
+    );
+    assert!(!changed.contains(&"store_save".to_owned()), "{changed:?}");
+}
+
+#[tokio::test]
 async fn diff_outside_git_is_git_required() {
     let f = fixture(vec![]);
     let (s, v) = get(&f.router, "/api/diff").await;

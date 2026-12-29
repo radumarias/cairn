@@ -26,7 +26,8 @@ use cairn_core::{HierarchyId, Node, NodeId, NodeKind, Relation};
 use cairn_graph::load::Graph;
 use cairn_graph::query::{affected, tests_for};
 
-pub use diff::{ChangeError, Hunks, parse_patch};
+pub use cairn_graph::git::{Hunks, parse_patch};
+pub use diff::ChangeError;
 
 use crate::order::{Granularity, LearningOrder};
 
