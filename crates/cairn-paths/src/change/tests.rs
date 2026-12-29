@@ -1,5 +1,6 @@
 //! Tests of change prep on the saved Rust fixture graph.
 
+use std::path::Path;
 use std::process::Command;
 
 use cairn_core::{Node, NodeId};
@@ -22,6 +23,25 @@ fn setup() -> (Graph, LearningOrder, Vec<Node>) {
         &mut nodes,
     );
     (g, order, nodes)
+}
+
+/// Git in the test repository only. A git hook that runs the tests names the
+/// repository around this one in the environment, and a commit or a setting
+/// from here would land there.
+fn git(root: &Path, args: &[&str]) {
+    let mut cmd = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            cmd.env_remove(name);
+        }
+    }
+    let s = cmd
+        .current_dir(root)
+        .args(["-c", "user.email=a@b", "-c", "user.name=t"])
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(s.success(), "git {args:?}");
 }
 
 fn ids<'a>(v: impl IntoIterator<Item = &'a NodeId>) -> Vec<&'a str> {
@@ -149,15 +169,7 @@ fn diff_hunks_map_to_nodes_by_line() {
 fn git_diff_against_a_base() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let git = |args: &[&str]| {
-        let s = Command::new("git")
-            .current_dir(root)
-            .args(["-c", "user.email=a@b", "-c", "user.name=t"])
-            .args(args)
-            .status()
-            .unwrap();
-        assert!(s.success());
-    };
+    let git = |args: &[&str]| git(root, args);
     git(&["init", "-q"]);
     std::fs::create_dir_all(root.join("src")).unwrap();
     let src = std::fs::read_to_string(repo("rust-notes").join("src/validate.rs")).unwrap();
@@ -176,6 +188,26 @@ fn git_diff_against_a_base() {
     let Hunks { whole, .. } = diff::git_hunks(root, "HEAD").unwrap();
     assert!(whole.contains("src/new.rs"));
     assert!(ChangeInput::from_git(root, "no-such-rev").is_err());
+}
+
+#[test]
+fn a_git_diff_runs_no_program_that_the_repository_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str]| git(root, args);
+    git(&["init", "-q"]);
+    std::fs::write(root.join(".gitattributes"), "*.rs filter=x\n").unwrap();
+    std::fs::write(root.join("a.rs"), "one\ntwo\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "base"]);
+    let ran = root.join("ran");
+    let program = format!("echo ran >> '{}'; cat", ran.display()).replace('\\', "/");
+    git(&["config", "filter.x.clean", &program]);
+    std::fs::write(root.join("a.rs"), "one\nthree\n").unwrap();
+
+    let hunks = diff::git_hunks(root, "HEAD").unwrap();
+    assert!(!ran.exists(), "a filter of the repository ran");
+    assert_eq!(hunks.ranges["a.rs"], [(2, 1)]);
 }
 
 #[test]
@@ -221,7 +253,7 @@ fn patch_parsing_covers_several_files() {
     let h = parse_patch(patch);
     assert_eq!(h.ranges["a.rs"], [(2, 3), (11, 0)]);
     assert_eq!(h.ranges["b.rs"], [(4, 1)]);
-    assert!(ChangeInput::from_git(std::path::Path::new("."), "--output=x").is_err());
+    assert!(ChangeInput::from_git(Path::new("."), "--output=x").is_err());
 }
 
 #[test]
