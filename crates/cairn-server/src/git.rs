@@ -1,15 +1,13 @@
-//! Running git, and what it knows about the files for the atlas.
-//!
-//! Git runs as a child process with a fixed argument list and no shell. It
-//! reads and never writes.
+//! What git knows about the files, for the atlas.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use cairn_graph::git::{command, names, run, text};
 use cairn_graph::load::SourceRoots;
 use cairn_paths::atlas::Git;
 
@@ -18,55 +16,6 @@ use cairn_paths::atlas::Git;
 const HISTORY_LIMIT: Duration = Duration::from_secs(10);
 
 const SECONDS_A_DAY: u64 = 86_400;
-
-/// Git for the names of files and the history of a stranger's repository. Its
-/// settings can name programs that these commands would run, and a folder laid
-/// out like a bare repository brings its settings along when it is cloned.
-fn command(root: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        // It overrides `-U0` and would add context lines to every hunk.
-        .env_remove("GIT_DIFF_OPTS")
-        // Nothing is fetched for a clone that left objects out.
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ALLOW_PROTOCOL", "none")
-        .args([
-            "-c",
-            "core.quotePath=false",
-            "-c",
-            "diff.external=",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "log.showSignature=false",
-            "-c",
-            "safe.bareRepository=explicit",
-        ])
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    command
-}
-
-/// Runs git in `root` with a fixed argument list. `None` when git cannot run
-/// or exits non-zero.
-pub(crate) fn run(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = command(root, args).output().ok()?;
-    out.status.success().then_some(out.stdout)
-}
-
-/// [`run`] as text, without the white space around it.
-pub(crate) fn text(root: &Path, args: &[&str]) -> Option<String> {
-    let out = run(root, args)?;
-    Some(String::from_utf8_lossy(&out).trim().to_owned())
-}
 
 /// What git knows about the files under `roots`, named as the graph names
 /// them. A repository that is not a git work tree adds nothing.
@@ -102,14 +51,8 @@ pub(crate) fn facts(roots: &SourceRoots) -> Git {
 
 /// The same for one repository, with its files named from its root.
 fn facts_of(root: &Path) -> Option<Git> {
-    let listed = run(root, &["ls-files", "-z"])?;
-    let tracked: Vec<String> = listed
-        .split(|b| *b == 0)
-        .filter(|f| !f.is_empty())
-        .map(|f| String::from_utf8_lossy(f).into_owned())
-        .collect();
     let mut out = Git {
-        tracked,
+        tracked: names(&run(root, &["ls-files", "-z"]).ok()?),
         ..Git::default()
     };
     if let Some(head) = text(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
@@ -163,7 +106,7 @@ fn history(root: &Path, head: &str, files: &[String]) -> Arc<History> {
         .map(|r| (r.head.clone(), Arc::clone(&r.history)));
     let history = match known {
         Some((at, history)) if at == head => return history,
-        Some((at, before)) if run(root, &["merge-base", "--is-ancestor", &at, head]).is_some() => {
+        Some((at, before)) if run(root, &["merge-base", "--is-ancestor", &at, head]).is_ok() => {
             let new = format!("{at}..{head}");
             let mut history = read_history(root, &new, &cut, files, HISTORY_LIMIT);
             history.newest = history.newest.max(before.newest);
@@ -210,20 +153,19 @@ fn read_history(
     let mut out = History::default();
     let mut left: HashSet<&str> = files.iter().map(String::as_str).collect();
     // A line that starts with a tab is a commit; git writes no file name so.
-    let spawned = command(
-        root,
-        &[
-            "log",
-            "--format=%x09%ct %H",
-            "--name-only",
-            "--no-renames",
-            "--relative",
-            commits,
-            "--",
-        ],
-    )
-    .stdout(Stdio::piped())
-    .spawn();
+    let log = [
+        "log",
+        "--format=%x09%ct %H",
+        "--name-only",
+        "--no-renames",
+        "--relative",
+        commits,
+        "--",
+    ];
+    let spawned = command(root, &log)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
     let Ok(mut child) = spawned else {
         return out;
     };
@@ -256,11 +198,17 @@ mod tests {
 
     fn git(root: &Path, args: &[&str], day: u64) {
         let time = 1_700_000_000 + day * SECONDS_A_DAY;
-        let ok = command(root, args)
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            // Run from a git hook, they name the repository around this one.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .env("GIT_AUTHOR_DATE", format!("{time} +0000"))
             .env("GIT_COMMITTER_DATE", format!("{time} +0000"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_ALLOW_PROTOCOL", "file")
             .envs([
                 ("GIT_AUTHOR_NAME", "a"),
                 ("GIT_AUTHOR_EMAIL", "a@example.com"),

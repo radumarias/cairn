@@ -280,7 +280,8 @@ const ENV_ALLOWLIST: &[&str] = &[
     "LOCALAPPDATA",
 ];
 
-/// Builds a command with no shell and a scrubbed environment.
+/// Builds a command with no shell and a scrubbed environment, in which the git
+/// that graphify starts runs no program of the repository.
 pub(crate) fn scrubbed_command(bin: &Path) -> Command {
     scrubbed_command_from(bin, std::env::vars_os())
 }

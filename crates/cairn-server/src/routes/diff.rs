@@ -7,7 +7,7 @@
 //! `<name>/<path>`, the way the system's graph names files. The blast radius
 //! may reach into the other members.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use axum::extract::rejection::QueryRejection;
@@ -16,10 +16,10 @@ use axum::routing::get;
 use axum::{Json, Router};
 use cairn_core::api::{DiffOverlay, DiffStatus};
 use cairn_core::{Error, HierarchyId, Node, NodeId, NodeKind};
+use cairn_graph::git::{self, Hunks};
 use serde::Deserialize;
 
 use crate::error::{ApiError, ApiResult};
-use crate::git::{run as git, text as git_text};
 use crate::source;
 use crate::state::{AppState, Snapshot};
 
@@ -76,14 +76,6 @@ async fn get_diff(
     Ok(Json(overlay))
 }
 
-/// What git says changed: lines per file (new numbering) and files changed whole.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Changes {
-    /// For each file, the hunks as `(start, count)` of the new side.
-    hunks: BTreeMap<String, Vec<(u32, u32)>>,
-    whole: HashSet<String>,
-}
-
 /// The overlay of the work tree at `root`. In a system `member` is the name
 /// of the repository at `root`, and the changes are lifted to its files.
 fn overlay(
@@ -104,23 +96,25 @@ fn overlay(
         });
     };
     if let Some(name) = member {
-        changes = changes.in_member(name);
+        changes = in_member(changes, name);
     }
     Ok(build(snap, base, &changes))
 }
 
-impl Changes {
-    /// The same changes with each path as the system names it: `<name>/<path>`.
-    fn in_member(self, name: &str) -> Self {
-        let lift = |p: String| format!("{name}/{p}");
-        Self {
-            hunks: self.hunks.into_iter().map(|(p, h)| (lift(p), h)).collect(),
-            whole: self.whole.into_iter().map(lift).collect(),
-        }
+/// The same changes with each path as the system names it: `<name>/<path>`.
+fn in_member(hunks: Hunks, name: &str) -> Hunks {
+    let lift = |p: String| format!("{name}/{p}");
+    Hunks {
+        ranges: hunks
+            .ranges
+            .into_iter()
+            .map(|(p, r)| (lift(p), r))
+            .collect(),
+        whole: hunks.whole.into_iter().map(lift).collect(),
     }
 }
 
-fn build(snap: &Snapshot, base: String, changes: &Changes) -> DiffOverlay {
+fn build(snap: &Snapshot, base: String, changes: &Hunks) -> DiffOverlay {
     // Changed nodes, in the order of their files and lines.
     let mut hit: Vec<(String, u32, &Node)> = Vec::new();
     for node in snap.graph().nodes() {
@@ -130,7 +124,7 @@ fn build(snap: &Snapshot, base: String, changes: &Changes) -> DiffOverlay {
         let Some(file) = node.file.as_deref().and_then(source::normalise) else {
             continue;
         };
-        let in_hunks = changes.hunks.get(&file);
+        let in_hunks = changes.ranges.get(&file);
         let touched = changes.whole.contains(&file)
             || in_hunks.is_some_and(|hunks| match node.span {
                 // A file node stands for the whole file, whatever its span says (a file
@@ -225,7 +219,7 @@ fn build(snap: &Snapshot, base: String, changes: &Changes) -> DiffOverlay {
 /// The commit `rev` names, as its full hash.
 fn commit_of(root: &Path, rev: &str) -> Option<String> {
     let spec = format!("{rev}^{{commit}}");
-    git_text(
+    git::text(
         root,
         &[
             "rev-parse",
@@ -240,8 +234,8 @@ fn commit_of(root: &Path, rev: &str) -> Option<String> {
 
 /// The base commit and the changes since it; `None` when there is nothing to
 /// compare with (no git, no work tree, no commit).
-fn changes(root: &Path, base: Option<&str>) -> Result<Option<(String, Changes)>, ApiError> {
-    if git_text(root, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") {
+fn changes(root: &Path, base: Option<&str>) -> Result<Option<(String, Hunks)>, ApiError> {
+    if git::text(root, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") {
         return Ok(None);
     }
     let Some(head) = commit_of(root, "HEAD") else {
@@ -253,64 +247,14 @@ fn changes(root: &Path, base: Option<&str>) -> Result<Option<(String, Changes)>,
         None => default_base(root).unwrap_or(head),
     };
 
-    let patch = git(
-        root,
-        &[
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--no-color",
-            "--no-renames",
-            "--relative",
-            "-U0",
-            // `diff.interHunkContext` would fuse nearby hunks with the lines between them.
-            "--inter-hunk-context=0",
-            &base,
-            "--",
-        ],
-    )
-    .ok_or_else(|| Error::Internal("git diff failed".into()))?;
-    let mut out = Changes {
-        hunks: parse_patch(&String::from_utf8_lossy(&patch)),
-        ..Changes::default()
-    };
-    // Files with no usable hunk (binary, empty, mode-only, a quoted name) count as changed in whole.
-    let names = git(
-        root,
-        &[
-            "diff",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            "--relative",
-            &base,
-            "--",
-        ],
-    )
-    .ok_or_else(|| Error::Internal("git diff failed".into()))?;
-    for name in names.split(|&b| b == 0).filter(|p| !p.is_empty()) {
-        if let Some(p) = source::normalise(&String::from_utf8_lossy(name))
-            && out.hunks.get(&p).is_none_or(Vec::is_empty)
-        {
-            out.whole.insert(p);
-        }
-    }
-    let untracked = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])
-        .ok_or_else(|| Error::Internal("git ls-files failed".into()))?;
-    for path in untracked.split(|&b| b == 0).filter(|p| !p.is_empty()) {
-        if let Some(p) = source::normalise(&String::from_utf8_lossy(path)) {
-            out.whole.insert(p);
-        }
-    }
-    Ok(Some((base, out)))
+    let found = git::changes(root, &base).map_err(|_| Error::Internal("git diff failed".into()))?;
+    Ok(Some((base, found)))
 }
 
 /// The merge base of `HEAD` and the default branch; `None` when there is no
 /// default branch to compare with.
 fn default_base(root: &Path) -> Option<String> {
-    let from_remote = git_text(
+    let from_remote = git::text(
         root,
         &[
             "symbolic-ref",
@@ -324,58 +268,7 @@ fn default_base(root: &Path) -> Option<String> {
         .into_iter()
         .chain(DEFAULT_BRANCHES.iter().map(|s| (*s).to_owned()))
         .find_map(|branch| {
-            commit_of(root, &branch)?;
-            git_text(root, &["merge-base", "HEAD", &branch])
-                .filter(|s| !s.is_empty())
-                .and_then(|s| commit_of(root, &s))
+            let tip = commit_of(root, &branch)?;
+            git::text(root, &["merge-base", "HEAD", &tip])
         })
-}
-
-/// The new-side hunks of a zero-context patch, by file. Deleted files have none.
-fn parse_patch(patch: &str) -> BTreeMap<String, Vec<(u32, u32)>> {
-    let mut out: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
-    let mut file: Option<String> = None;
-    let mut after_old = false;
-    for line in patch.lines() {
-        let header = std::mem::take(&mut after_old);
-        if line.starts_with("diff --git ") {
-            file = None;
-        } else if line.starts_with("--- ") && file.is_none() {
-            after_old = true;
-        } else if let (true, Some(path)) = (header, line.strip_prefix("+++ ")) {
-            // Git adds a tab after a path that holds a space.
-            let path = path.trim_end_matches('\t');
-            file = path
-                .strip_prefix("b/")
-                .and_then(source::normalise)
-                .inspect(|f| {
-                    out.entry(f.clone()).or_default();
-                });
-        } else if let (Some(f), Some(rest)) = (&file, line.strip_prefix("@@ "))
-            && let Some(plus) = rest.split(' ').find(|p| p.starts_with('+'))
-        {
-            let mut it = plus[1..].split(',');
-            let start = it.next().and_then(|s| s.parse().ok());
-            let count = it.next().map_or(Some(1), |s| s.parse().ok());
-            if let (Some(start), Some(count)) = (start, count) {
-                out.entry(f.clone()).or_default().push((start, count));
-            }
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn patch_hunks() {
-        let p = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n\
-                 @@ -3 +3 @@ fn x\n-a\n+b\n@@ -10,2 +10,0 @@\n-x\n-y\n@@ -20,0 +21,3 @@\n+1\n+2\n+3\n\
-                 diff --git a/gone.rs b/gone.rs\n--- a/gone.rs\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n";
-        let h = parse_patch(p);
-        assert_eq!(h["src/a.rs"], vec![(3, 1), (10, 0), (21, 3)]);
-        assert!(!h.contains_key("gone.rs"));
-    }
 }

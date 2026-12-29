@@ -5,15 +5,38 @@
 //! Cairn to read it, not to run it, so no such program runs here, and nothing
 //! is fetched. This is the only place where Cairn starts git.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 /// Settings that win over those of the repository.
-const SETTINGS: [(&str, &str); 1] = [("core.quotePath", "false")];
+const SETTINGS: [(&str, &str); 9] = [
+    ("core.quotePath", "false"),
+    // Before 2.36 git took `false` for the name of a program.
+    ("core.fsmonitor", ""),
+    ("core.hooksPath", "/dev/null"),
+    ("diff.external", ""),
+    // No number: `git fetch` reads it first and ends there. Git before 2.45 does
+    // not know `GIT_NO_LAZY_FETCH` and starts one for an object that is missing,
+    // from a place and by programs that the repository names.
+    ("fetch.parallel", "off"),
+    ("log.showSignature", "false"),
+    // A folder laid out like a bare repository brings its settings along when
+    // the repository around it is cloned.
+    ("safe.bareRepository", "explicit"),
+    // Microsoft's git has two more settings that start a program.
+    ("core.virtualFilesystem", ""),
+    ("core.useGvfsHelper", "false"),
+];
 
-const VARIABLES: [(&str, &str); 1] = [("GIT_OPTIONAL_LOCKS", "0")];
+const VARIABLES: [(&str, &str); 3] = [
+    ("GIT_OPTIONAL_LOCKS", "0"),
+    // Nothing is fetched for a clone that left objects out.
+    ("GIT_NO_LAZY_FETCH", "1"),
+    // The protocols that are allowed. None has this name.
+    ("GIT_ALLOW_PROTOCOL", "."),
+];
 
 /// The subcommands that read the content of no file on the disk. For the others
 /// a repository has more ways to name a program.
@@ -122,8 +145,20 @@ pub struct Hunks {
 /// When git cannot run, `base` is no commit, or a filter cannot be switched off.
 pub fn changes(root: &Path, base: &str) -> io::Result<Hunks> {
     let mut diff = guarded(root);
+    for filter in filters(root)? {
+        for off in ["clean=", "smudge=", "process=", "required=false"] {
+            diff.arg("-c").arg(format!("{filter}.{off}"));
+        }
+    }
     diff.args([
-        "diff",
+        // Unlike `git diff` it never writes the index, after which a hook would run.
+        "diff-index",
+        "--patch",
+        "--no-ext-diff",
+        "--no-textconv",
+        // Git would run itself in a submodule, by the settings there.
+        "--submodule=short",
+        "--ignore-submodules=dirty",
         "--no-color",
         "--no-renames",
         "--relative",
@@ -214,6 +249,31 @@ pub fn names(list: &[u8]) -> Vec<String> {
         .filter(|name| !name.is_empty())
         .map(|name| String::from_utf8_lossy(name).into_owned())
         .collect()
+}
+
+/// The filters that git knows in `root`, each as the beginning of its settings:
+/// `filter.lfs`. Those of the developer are among them, because a repository
+/// can set what such a program does.
+fn filters(root: &Path) -> io::Result<BTreeSet<String>> {
+    let mut config = guarded(root);
+    // The whole list: `--get-regexp` leaves out names that are odd to the system.
+    config.args(["config", "-z", "--name-only", "--list"]);
+    let mut filters = BTreeSet::new();
+    for name in names(&printed(config.output()?)?) {
+        let Some((filter, _)) = name.rsplit_once('.') else {
+            continue;
+        };
+        if !filter.starts_with("filter.") {
+            continue;
+        }
+        // `-c` ends a name at the first `=`, and one that is not UTF-8 cannot be
+        // repeated: the program would stay switched on.
+        if filter.contains(['=', char::REPLACEMENT_CHARACTER]) {
+            return Err(io::Error::other("a filter cannot be switched off"));
+        }
+        filters.insert(filter.to_owned());
+    }
+    Ok(filters)
 }
 
 #[cfg(test)]
