@@ -127,6 +127,7 @@ fn material(readme: Option<&'static str>) -> Material<'static> {
 
 fn options() -> BuildOptions {
     BuildOptions {
+        parallel: 1,
         model: None,
         effort: None,
         timeout: Duration::from_secs(5),
