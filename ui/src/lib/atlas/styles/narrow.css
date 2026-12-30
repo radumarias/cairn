@@ -1,0 +1,85 @@
+/* Smaller windows, fingers and calm. */
+.lx {
+  @media (max-width: 1240px) {
+    .lesson { grid-template-columns: minmax(0, 1fr) clamp(360px, 38vw, 430px); }
+    .rail { position: fixed; z-index: 30; top: var(--toolbar-h); bottom: 0; left: 0; width: min(290px, 86vw); box-shadow: var(--shadow); visibility: hidden; transform: translateX(-100%); transition: transform .2s, visibility .2s; }
+    .railed .rail { visibility: visible; transform: none; }
+    .railbtn { display: inline-flex; }
+    .ebody { grid-template-columns: auto minmax(0, 1fr) 310px; }
+    .layers { width: 200px; }
+  }
+  @media (max-width: 1000px) {
+    .fgroups { columns: 2; }
+    .cols { grid-template-columns: minmax(0, 1fr); }
+    .near { gap: 22px; padding: 14px 12px; }
+    .near .side button::after { width: 20px; }
+  }
+  @media (max-width: 860px) {
+    .page { padding: 18px 16px 56px; }
+    .hero { grid-template-columns: minmax(0, 1fr); }
+    .intro { padding: 24px 20px 6px; }
+    .intro h1 { font-size: 30px; }
+    .hill { min-height: 270px; }
+    .hill > svg { -webkit-mask-image: none; mask-image: none; }
+    .stops { columns: 1; padding-left: 14px; }
+    .stops a { min-height: 44px; align-items: center; }
+    .cm { display: none; }
+    .chead { grid-template-columns: 40px minmax(0, 1fr) 16px; }
+    .main.stop, .main.explore { height: auto; }
+    .lesson { display: block; height: auto; }
+    .stage { position: sticky; top: 0; z-index: 5; height: 46dvh; border-bottom: 1px solid var(--border-strong); }
+    .stagebar { padding: 6px 8px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .stagebar > * { flex: none; }
+    .stagebar .seg button { padding: 0 10px; }
+    .stagebar > .ghost:not(.railbtn) span { display: none; }
+    .card { border-left: 0; }
+    .text { overflow: visible; padding: 10px 16px 24px; }
+    .card > header { padding: 10px 16px 4px; }
+    .card > footer { position: sticky; bottom: 0; z-index: 4; padding: 10px 16px; }
+    .near { grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; align-items: start; }
+    .near .side button::after { display: none; }
+    .near .in h4 { text-align: left; }
+    .near .core { order: -1; }
+    .explore { height: auto; }
+    .ebody { display: flex; flex-direction: column; }
+    .emap { order: -1; flex: none; height: 56dvh; min-height: 320px; }
+    .ebody > .layers { order: 1; }
+    .codehead .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .codehead .ghost span { display: none; }
+    .layers, .layers:not(.open) { position: static; width: auto; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+    .layers ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); max-height: none; }
+    .explore > .ebody > .side { border-left: 0; border-top: 1px solid var(--border); }
+    .tools .grow { display: none; }
+    .fpanel { position: fixed; inset: auto 8px 8px 8px; width: auto; max-height: calc(100dvh - var(--toolbar-h) - 16px); }
+    .fpanel footer { flex-wrap: wrap; }
+    .player { grid-template-columns: minmax(0, 1fr); height: auto; }
+    .player .stage { position: relative; top: 0; height: 400px; }
+    .player .card > footer { position: static; }
+    .page.end { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 24px; }
+    .stage .when { display: none; }
+    .stage .under { inset: 0; }
+    .player .stage .when { display: flex; }
+    .idea { padding: 12px 12px 16px; gap: 10px; }
+    .ihead h3 { font-size: 16px; }
+    .fr { grid-template-columns: 108px minmax(0, 1fr); gap: 10px; }
+    .venn { gap: 0 4px; padding: 28px 6px; }
+    .venn .tok { padding: 0 4px; }
+    .venn .col { padding-inline: 0; }
+    .clink { margin-left: 22%; }
+    .col > code { font-size: 13px; display: none; }
+    .onepage { padding-left: 16px; }
+    .draw, .draw.f { height: 520px; }
+    .draw.m { height: 340px; }
+    .pile { position: static; }
+    .pile .stones { width: 110px; height: 110px; }
+  }
+  @media (max-width: 560px) { .fgroups { columns: 1; } .banner { align-items: flex-start; } }
+  @media (pointer: coarse) {
+    .btn, .ghost, .seg button, .seg.small button, .chip, .frow label, .tree button, .layers .name, .refs button, .select select, .links li > button, .symlist button, .plain a, .plain button { min-height: 44px; }
+    .ghost.sq, .layers .ghost, .codehead .sq, .zoom button { width: 44px; height: 44px; }
+    .frow .only { position: static; opacity: 1; background: none; }
+    button.pin::after { inset: -12px; }
+    .link { min-height: 32px; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+}

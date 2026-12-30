@@ -21,14 +21,39 @@ export const SHORTCUTS: ShortcutGroup[] = [
   {
     title: "Anywhere",
     items: [
-      { keys: ["/"], description: "Search symbols and files", command: "search" },
+      { keys: ["/"], description: "Search lessons, files and symbols", command: "search" },
       { keys: [`${mod}+K`], description: "Open or close search" },
       { keys: ["?"], description: "Show this list", command: "help" },
       { keys: ["Esc"], description: "Go up one breadcrumb level, or close a dialog", command: "up" },
     ],
   },
   {
-    title: "Map",
+    title: "Learn",
+    items: [
+      { keys: ["Right", "n"], description: "Next stop" },
+      { keys: ["Left", "p"], description: "Back" },
+      { keys: ["d", "m", "c"], description: "Diagram, map or code" },
+      { keys: ["1-9"], description: "Choose an answer" },
+      { keys: ["Enter"], description: "Check the answer" },
+    ],
+  },
+  {
+    title: "Explore",
+    items: [
+      { keys: ["f"], description: "Open or close the filter" },
+      { keys: ["s"], description: "Show or hide the symbols in the files" },
+      { keys: ["+", "-", "0"], description: "Closer, further away, or the whole map" },
+      { keys: ["Arrows"], description: "Move the map" },
+      { keys: ["Left", "Right"], description: "Walk along a path" },
+      { keys: ["Esc"], description: "Take back the last step: code, path or selection" },
+    ],
+  },
+  {
+    title: "Flows",
+    items: [{ keys: ["Right", "Left"], description: "Next step, or the one before" }],
+  },
+  {
+    title: "Overview graph",
     items: [
       { keys: ["Arrows"], description: "Move between items" },
       { keys: ["Enter", "+"], description: "Open the selected item" },
@@ -68,7 +93,7 @@ function typing(target: EventTarget | null): boolean {
 function ignored(e: KeyboardEvent): boolean {
   if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return true;
   if (typing(e.target)) return true;
-  return e.target instanceof Element && !!e.target.closest("[role='dialog'], [role='alertdialog']");
+  return e.target instanceof Element && !!e.target.closest("dialog, [role='dialog'], [role='alertdialog']");
 }
 
 /**
@@ -84,7 +109,7 @@ export function viewKeyBlocked(e: KeyboardEvent): boolean {
 
 /** A modal dialog (the search palette, this list, the welcome) is on screen. */
 function modalOpen(): boolean {
-  return typeof document !== "undefined" && document.querySelector("[aria-modal='true']") !== null;
+  return typeof document !== "undefined" && document.querySelector("dialog[open], [aria-modal='true']") !== null;
 }
 
 /**

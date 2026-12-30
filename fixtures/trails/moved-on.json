@@ -1,0 +1,20 @@
+{
+  "chapters": [
+    {
+      "id": "moved",
+      "title": "Written for code that has moved on",
+      "goal": "Show what Cairn does with a lesson that is out of date.",
+      "stage": "code",
+      "stops": [
+        {
+          "id": "moved-1",
+          "title": "One place is gone",
+          "body": ["`archive` {1} is gone, and `Store` {2} is still here."],
+          "parts": [{ "f": "src/store.rs", "s": "archive" }, { "f": "src/store.rs", "s": "Store" }],
+          "question": { "kind": "line", "text": "Click the line that deletes a note.", "why": "It no longer does.", "at": { "f": "src/store.rs", "s": "MemoryStore::save" }, "line": "self.notes.remove" }
+        }
+      ]
+    }
+  ],
+  "starters": [{ "question": "Where do I begin?", "shows": "Nothing any more", "stop": "moved-9", "glyph": "seq" }]
+}

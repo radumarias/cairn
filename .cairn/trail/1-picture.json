@@ -1,0 +1,509 @@
+{
+  "chapters": [
+    {
+      "id": "picture",
+      "title": "The big picture",
+      "goal": "Name the parts of Cairn and say what each one is for.",
+      "can": ["Say what happens between your repository and this page", "Point at the crate that does each job", "Explain why Cairn never needs an API key"],
+      "stage": "picture",
+      "explain": {
+        "ask": "A new teammate asks: how does Cairn turn a folder of code into lessons? Answer in two or three sentences.",
+        "model": "graphify parses the repository into a graph. Cairn loads it, adds kinds, signatures and doc comments, and works out an order to read it in. A local server shows the result, and an agent you already have writes the prose, citing a line for every sentence.",
+        "points": ["graphify makes the graph, on your machine", "Cairn adds detail and a reading order", "The agent is optional and must cite lines"]
+      },
+      "sheet": {
+        "question": "How does a folder of code become lessons?",
+        "answer": "graphify reads the code and writes a graph of files, symbols and links. Cairn adds the details a reader needs, works out an order to read in, and serves the result to your browser. Your own agent writes the prose, and every sentence has to point at a line.",
+        "left_out": [
+          "The drawing shows how the parts rest on each other, not every link between them. The map has those.",
+          "How good an explanation is depends on your agent. Cairn checks what a sentence points at, not whether it is true."
+        ]
+      },
+      "stops": [
+        {
+          "id": "picture-1",
+          "title": "Where Cairn runs",
+          "short": "Cairn is one program on your own machine. It reads a codebase and serves this app to your browser.",
+          "body": [
+            "Cairn is a single Rust program. You run `cairn serve` in a terminal {1}, it prepares a map of your repository, and then it serves this app on your own machine {2}.",
+            "Nothing here is a hosted service. The code stays on your disk, and so does everything Cairn writes about it."
+          ],
+          "deep": [
+            "The order matters. `run` loads the graph before `run_serve` opens a port, so a repository that cannot be read fails in the terminal, where you can see why, and not in the browser."
+          ],
+          "comparison": "A trail map you unfold on your own table.",
+          "asks": [
+            {
+              "question": "Can someone else on my network open it?",
+              "answer": "No. The server binds `127.0.0.1`, which only your own machine can reach, and each run makes a new random token that must be in the address.",
+              "proof": [{ "f": "crates/cairn-server/src/serve.rs", "m": "SocketAddr::from((Ipv4Addr::LOCALHOST" }]
+            }
+          ],
+          "boxes": ["*"],
+          "parts": [
+            { "f": "crates/cairn-cli/src/commands/serve.rs", "s": "run", "n": "cairn serve starts here" },
+            { "f": "crates/cairn-server/src/serve.rs", "s": "bind", "n": "listens on 127.0.0.1 only" }
+          ],
+          "code": [
+            { "f": "crates/cairn-cli/src/commands/serve.rs", "s": "run", "n": "load the graph, then serve" },
+            { "f": "crates/cairn-server/src/serve.rs", "s": "bind", "n": "open the port" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "Take a guess before you go on. What must be on your machine for Cairn to run at all?",
+            "why": "Only graphify is required. Cairn looks for it before anything else and stops with an install hint when it is missing. An agent such as Claude Code is optional, and Cairn never asks for a key.",
+            "proof": [
+              {
+                "f": "crates/cairn-cli/src/main.rs",
+                "m": "nothing but doctor runs without a compatible graphify",
+                "n": "the first thing `run` checks"
+              }
+            ],
+            "options": ["The local graphify command", "An API key for a model", "Claude Code", "A Graphify account"],
+            "answers": [0]
+          }
+        },
+        {
+          "id": "picture-2",
+          "title": "Your repository goes in",
+          "short": "The graphify command parses your source files and writes a graph: files, symbols and the links between them.",
+          "body": [
+            "Everything starts from source files. Cairn hands the first pass to the local `graphify` command, which reads the code without a model and writes a graph {1}.",
+            "The first run is a full extract. After that Cairn asks only for an update, which looks at what changed {2}."
+          ],
+          "deep": [
+            "`ensure_graph` chooses between the two by looking for `graph.json`. If graphify ends without writing the file, that is an error and not an empty map."
+          ],
+          "comparison": "The survey: someone walks the land and notes every rock.",
+          "trap": {
+            "said": "A model reads my code to draw the map.",
+            "right": "No model is involved. graphify parses the source, and Cairn starts it with `--code-only`.",
+            "at": { "f": "crates/cairn-graph/src/engine/run.rs", "m": "Builds a graph with `graphify extract <repo> --code-only`" }
+          },
+          "boxes": ["repo", "gfy"],
+          "parts": [
+            { "f": "crates/cairn-graph/src/engine/run.rs", "s": "extract", "n": "the first build" },
+            { "f": "crates/cairn-graph/src/engine/run.rs", "s": "update", "n": "every run after it" }
+          ],
+          "code": [
+            { "f": "crates/cairn-graph/src/engine/run.rs", "s": "ensure_graph", "n": "extract or update?" },
+            { "f": "crates/cairn-graph/src/engine/run.rs", "s": "extract", "n": "the first build" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "You run `cairn serve` a second time on the same repository. What does Cairn ask graphify to do?",
+            "why": "The graph file exists, so `ensure_graph` calls `update`. A full extract happens only when the file is missing.",
+            "proof": [{ "f": "crates/cairn-graph/src/engine/run.rs", "m": "update(engine, &repo, timeout)?;", "n": "taken when graph.json is there" }],
+            "options": ["Update the graph that is there", "Extract everything again", "Nothing, the old graph is used as it is"],
+            "answers": [0]
+          }
+        },
+        {
+          "id": "picture-3",
+          "title": "The graph is loaded",
+          "short": "One crate reads graphify's file and answers every later question about what calls what.",
+          "body": [
+            "`cairn-graph` checks that graphify's version is one it knows {1}, then reads `graph.json` into memory {2}. From here on, every other part asks this one.",
+            "The format's version is checked before the nodes are read. A graph in an unknown shape is refused with a clear error, not half understood."
+          ],
+          "deep": [
+            "graphify runs with a cleaned environment. Only variables on a short list get through, so its optional model passes cannot start by accident."
+          ],
+          "comparison": "The survey notes, filed so you can look things up.",
+          "idea": {
+            "language": "Rust",
+            "title": "The question mark leaves early and says why",
+            "text": "`load_graph` reads top to bottom as if nothing could fail. Each `?` hands an error straight back to the caller. `map_err` first turns a plain I/O error into one that names the file."
+          },
+          "boxes": ["graph", "gfy"],
+          "parts": [
+            { "f": "crates/cairn-graph/src/engine/mod.rs", "s": "check_version", "n": "is this graphify supported?" },
+            { "f": "crates/cairn-graph/src/load/mod.rs", "s": "load_graph", "n": "reads graph.json" }
+          ],
+          "code": [
+            { "f": "crates/cairn-graph/src/load/mod.rs", "s": "load_graph", "n": "from file to Graph" },
+            { "f": "crates/cairn-graph/src/load/mod.rs", "s": "parse", "n": "schema first, then nodes" },
+            { "f": "crates/cairn-graph/src/engine/mod.rs", "s": "check_version", "n": "the supported range" }
+          ],
+          "question": {
+            "kind": "line",
+            "text": "In `parse`, click the line that refuses a graph in a shape Cairn does not know.",
+            "hint": "It runs before the nodes are read, and its name says what it checks.",
+            "why": "It comes before `read_graph`, so a changed format gives one clear error instead of a strange one further down.",
+            "at": { "f": "crates/cairn-graph/src/load/mod.rs", "s": "parse" },
+            "line": "graph::check_schema_version("
+          }
+        },
+        {
+          "id": "picture-4",
+          "title": "Details are filled in",
+          "short": "Cairn reads the source again to add what a reader needs: kind, full range, signature and doc comment.",
+          "body": [
+            "graphify gives each symbol a name and a start line. That is enough for a map, not for a lesson. So `cairn-enrich` parses the file with tree-sitter and fills in the rest {1}: is it a struct or a function, where does it end, what does its doc comment say.",
+            "Each language is one small module behind the same trait {2}. Rust, Python and TypeScript are there today."
+          ],
+          "deep": [
+            "Enrichment never changes a node's id, label, file or community. Cairn and any other tool that reads graphify's output keep talking about the same nodes."
+          ],
+          "comparison": "Labels go on the map: this is a bridge, that is a hut.",
+          "asks": [
+            {
+              "question": "What if my language has no module yet?",
+              "answer": "Its files and symbols are still on the map, because graphify found them. `for_path` finds no module for the file, so nobody fills in the kind, the end line or the doc comment.",
+              "proof": [{ "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "for_path" }]
+            }
+          ],
+          "idea": {
+            "language": "Rust",
+            "title": "A trait as a socket",
+            "text": "`LANGUAGES` is a list of `&dyn Language`. Any type that can name itself, list its file extensions and outline a file fits in. Adding a language means adding one entry, not editing the code that uses the list."
+          },
+          "boxes": ["enrich", "graph"],
+          "parts": [
+            { "f": "crates/cairn-enrich/src/lib.rs", "s": "enrich", "n": "fills in the details" },
+            { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "Language", "n": "one module per language" }
+          ],
+          "code": [
+            { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "Language", "n": "what a language must do" },
+            { "f": "crates/cairn-enrich/src/lib.rs", "s": "enrich", "n": "the way in" }
+          ],
+          "question": {
+            "kind": "file",
+            "text": "Cairn should learn to read Go. On the map, click a file you would copy as an example.",
+            "hint": "Look in the Code graph layer, in the group named after languages.",
+            "why": "Each language is one file in `lang`. `python.rs` is the shortest of the three, so it is the easiest to copy.",
+            "files": ["crates/cairn-enrich/src/lang/python.rs", "crates/cairn-enrich/src/lang/rust.rs", "crates/cairn-enrich/src/lang/typescript.rs"]
+          }
+        },
+        {
+          "id": "picture-5",
+          "title": "A route through it",
+          "short": "One crate decides what to read first, and turns the graph into paths and questions.",
+          "body": [
+            "A graph has no beginning. `cairn-paths` groups the code into a handful of areas {1}, works out what has to be read before what {2}, and builds the paths you can walk {3}.",
+            "The questions come from here too. Their right answers are links that already exist in the graph, so no model is needed to ask them or to grade them."
+          ],
+          "deep": [
+            "The order is a topological sort in layers: code that others depend on comes first. Files that depend on each other in a circle are read together, because no order inside a circle would be honest. Within a layer, PageRank puts the most used first."
+          ],
+          "comparison": "The marked trail, with a sensible order of climbs.",
+          "boxes": ["paths", "enrich"],
+          "parts": [
+            { "f": "crates/cairn-paths/src/areas/mod.rs", "s": "Areas", "n": "groups the code" },
+            { "f": "crates/cairn-paths/src/order/mod.rs", "s": "LearningOrder", "n": "what comes before what" },
+            { "f": "crates/cairn-paths/src/generators/mod.rs", "s": "Curriculum", "n": "builds the paths" }
+          ],
+          "code": [
+            { "f": "crates/cairn-paths/src/generators/mod.rs", "s": "paths", "n": "every path Cairn can build" },
+            { "f": "crates/cairn-paths/src/order/mod.rs", "m": "means \"read `b` before `a`\"", "n": "the rule for the order" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "`router.rs` uses `store.rs`. Which one does a generated path show you first?",
+            "why": "Read what others depend on first. Only one path goes the other way: Follow a request reads in call order, caller first.",
+            "proof": [
+              { "f": "crates/cairn-paths/src/order/mod.rs", "m": "means \"read `b` before `a`\"", "n": "the rule" },
+              { "f": "crates/cairn-paths/src/generators/mod.rs", "m": "Every generator but Follow a request reads in", "n": "the one exception" }
+            ],
+            "options": [
+              "Whichever comes first in the alphabet",
+              "`store.rs`, the other one depends on it",
+              "`router.rs`, it is closer to where the program starts"
+            ],
+            "answers": [1]
+          }
+        },
+        {
+          "id": "picture-6",
+          "title": "One snapshot, many readers",
+          "short": "The server answers every request from one finished picture of the code, and replaces it whole.",
+          "body": [
+            "Everything the server needs sits in one `Snapshot` {1}: the graph, the details, the areas. It is built once and never changed.",
+            "When your code changes, the next snapshot is built on the side and swapped in {2}. A request keeps the one it started with, so no page ever sees half an update."
+          ],
+          "deep": [
+            "The field is `RwLock<Arc<Snapshot>>`. Readers hold the lock only long enough to copy a pointer. Building the next snapshot, the slow part, happens with no lock held."
+          ],
+          "comparison": "The printed edition: replaced whole, never scribbled on.",
+          "idea": {
+            "language": "Rust",
+            "title": "Arc shares, it does not copy",
+            "text": "`Arc::clone` copies a pointer and adds one to a counter. The graph itself is not touched. The old snapshot is freed when the last request that holds it ends."
+          },
+          "boxes": ["srv", "paths"],
+          "parts": [
+            { "f": "crates/cairn-server/src/state.rs", "s": "Snapshot", "n": "built once, never changed" },
+            { "f": "crates/cairn-server/src/state.rs", "s": "replace_snapshot", "n": "swaps in the next one" }
+          ],
+          "code": [
+            { "f": "crates/cairn-server/src/state.rs", "s": "snapshot", "n": "what a request takes" },
+            { "f": "crates/cairn-server/src/state.rs", "s": "replace_snapshot", "n": "the swap" },
+            { "f": "crates/cairn-server/src/state.rs", "s": "Snapshot", "n": "what is inside" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "A refresh finishes while your page is still loading. What does that page get?",
+            "why": "The request took its own pointer to the old snapshot at the start, and keeps it until it is done.",
+            "proof": [{ "f": "crates/cairn-server/src/state.rs", "m": "A request keeps the one it started with.", "n": "the promise, in the doc comment" }],
+            "options": ["An error, and it has to try again", "The old picture, complete", "A mix of old and new"],
+            "answers": [1]
+          }
+        },
+        {
+          "id": "picture-7",
+          "title": "The front door",
+          "short": "Every request must name this server and carry this run's secret token, or it is turned away.",
+          "body": [
+            "Cairn listens only on your machine, but other programs and web pages run there too. So each request is checked before any route sees it {1}: the `Host` must be this server's own, and the path must begin with the token made for this run {2}.",
+            "That is why the address in your browser has a long random word in it."
+          ],
+          "deep": [
+            "Checking `Host` stops a web page that points its own domain name at `127.0.0.1`. The token is 192 random bits, and `same` compares it without stopping at the first wrong character, so the time it takes gives nothing away."
+          ],
+          "comparison": "The hut warden who checks your key.",
+          "idea": {
+            "language": "Rust",
+            "title": "An error that cannot happen",
+            "text": "The inner router's error type is `Infallible`, which has no values. `match never {}` tells the compiler this branch can never run, so no `unwrap` is needed."
+          },
+          "boxes": ["door", "you"],
+          "parts": [
+            { "f": "crates/cairn-server/src/app.rs", "s": "route", "n": "checks host, then token" },
+            { "f": "crates/cairn-server/src/serve.rs", "s": "random_token", "n": "makes the token" }
+          ],
+          "code": [
+            { "f": "crates/cairn-server/src/app.rs", "s": "route", "n": "the two checks" },
+            { "f": "crates/cairn-server/src/app.rs", "s": "host_ok", "n": "which names are allowed" },
+            { "f": "crates/cairn-server/src/app.rs", "s": "same", "n": "compares without a hint" }
+          ],
+          "question": {
+            "kind": "line",
+            "text": "In `route`, click the line that decides a token is wrong.",
+            "hint": "The host is checked near the top. The token check comes after the path is split at the first slash.",
+            "why": "The first part of the path is compared with this run's token. If they differ, the answer is Unauthorized and no route ever runs.",
+            "at": { "f": "crates/cairn-server/src/app.rs", "s": "route" },
+            "line": "if !same(segment.as_bytes(), front.token.as_bytes())"
+          }
+        },
+        {
+          "id": "picture-8",
+          "title": "Your own agent is borrowed",
+          "short": "For written explanations Cairn starts the agent you already signed in to. It never asks for a key.",
+          "body": [
+            "Some things need words. For those Cairn starts the agent command already on your machine, such as Claude Code {1}, and uses the login you have there. It never reads, asks for or stores a credential.",
+            "Every agent fits the same small trait {2}. It runs in an empty scratch folder, away from your repository, and is stopped when it takes too long {3}."
+          ],
+          "deep": [
+            "The child process gets a cleaned environment and a process group of its own. When the call ends, whatever is left in that group is killed too."
+          ],
+          "comparison": "A local guide you already know, asked along.",
+          "asks": [
+            {
+              "question": "Which agents can it start?",
+              "answer": "There are adapters for Claude Code, Codex, Antigravity and Ollama. `all` lists them in the order Cairn prefers them.",
+              "proof": [{ "f": "crates/cairn-agent/src/providers/mod.rs", "s": "all" }]
+            }
+          ],
+          "idea": {
+            "language": "Rust",
+            "title": "Async behind dyn",
+            "text": "`Provider` returns a boxed future instead of using `async fn`. That is what lets Claude Code, Codex and Ollama sit behind one `dyn Provider` pointer."
+          },
+          "trap": {
+            "said": "Cairn runs here, so my code never leaves this machine.",
+            "right": "The server does. But an explanation is written by the agent you chose, and it is given the source to read. A hosted agent works on its own servers. With Ollama the model runs on your machine.",
+            "at": { "f": "crates/cairn-agent/src/providers/ollama.rs", "m": "Ollama adapter: a model that runs on this machine, no account." }
+          },
+          "boxes": ["agent", "cli"],
+          "parts": [
+            { "f": "crates/cairn-agent/src/providers/claude_code.rs", "s": "ClaudeCode", "n": "one adapter per agent" },
+            { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider", "n": "what every agent can do" },
+            { "f": "crates/cairn-agent/src/runner.rs", "s": "run", "n": "starts it and stops it" }
+          ],
+          "code": [
+            { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider", "n": "four methods" },
+            { "f": "crates/cairn-agent/src/runner.rs", "s": "run", "n": "one process, with a time limit" },
+            { "f": "crates/cairn-agent/src/providers/claude_code.rs", "s": "call_args", "n": "the exact command" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "You have no agent installed. Which of these still work? Choose all that do.",
+            "why": "Everything except prose works with no agent. The map, the paths and the questions all come from the graph.",
+            "proof": [{ "f": "docs/plan/ARCHITECTURE.md", "m": "| R4 |", "n": "a hard requirement of the project" }],
+            "options": ["Written explanations", "Questions and their answers", "Guided paths", "The map"],
+            "answers": [1, 2, 3]
+          }
+        },
+        {
+          "id": "picture-9",
+          "title": "Every sentence cites a line",
+          "short": "An explanation may only say what it can point at. Sentences without a valid line are dropped.",
+          "body": [
+            "Cairn sends the agent the source with numbered lines {1} and asks for sentences that each name a file and a line. When the answer comes back, every citation is checked against the lines the agent was shown {2}.",
+            "A sentence that cites anything else is removed, and the others stay. If none is left there is no explanation, and you see the doc comment instead."
+          ],
+          "deep": [
+            "The source travels in marked data blocks, and the prompt says that text inside them is never an instruction. A comment in your code that says “ignore the rules” gets explained, not obeyed."
+          ],
+          "comparison": "The guide may tell stories, but must point at the rock.",
+          "idea": {
+            "language": "Rust",
+            "title": "Reasons as an enum",
+            "text": "`sentence` returns `Result<Sentence, DropReason>`. Every way to fail has a name, so a dropped sentence always says why, and nothing fails in silence."
+          },
+          "trap": {
+            "said": "A sentence with a citation is a proven sentence.",
+            "right": "Cairn checks that the line exists and that the agent was shown it. Whether the sentence reads the line correctly is for you to judge, so click the citation.",
+            "at": { "f": "crates/cairn-narrate/src/narration/cite.rs", "m": "has at least one citation, and every citation names the file of a slice" }
+          },
+          "boxes": ["narr", "agent"],
+          "parts": [
+            { "f": "crates/cairn-narrate/src/narration/prompt.rs", "s": "user_prompt", "n": "numbers every line" },
+            { "f": "crates/cairn-narrate/src/narration/cite.rs", "s": "validate", "n": "checks every citation" }
+          ],
+          "code": [
+            { "f": "crates/cairn-narrate/src/narration/cite.rs", "s": "validate", "n": "keeps or drops" },
+            { "f": "crates/cairn-narrate/src/narration/cite.rs", "s": "sentence", "n": "the test for one sentence" },
+            { "f": "crates/cairn-narrate/src/narration/prompt.rs", "s": "user_prompt", "n": "what the agent sees" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "The agent writes four sentences. One cites line 90, but it was shown only lines 10 to 60. What do you see?",
+            "why": "One bad citation drops its own sentence and no other.",
+            "proof": [
+              {
+                "f": "crates/cairn-narrate/src/narration/cite.rs",
+                "m": "One bad citation drops its sentence only;",
+                "n": "from the doc comment of `validate`"
+              }
+            ],
+            "options": ["All four", "The other three", "Nothing, the whole answer is thrown away"],
+            "answers": [1]
+          }
+        },
+        {
+          "id": "picture-10",
+          "title": "Answers are kept",
+          "short": "Lessons, progress and settings live in one small database file beside your code.",
+          "body": [
+            "An explanation takes a while to write, so it is kept. Lessons, your progress and your settings go in a SQLite file, `.cairn/cairn.db` {1}, which git ignores.",
+            "A lesson is stored under a key of seven parts {2}. One of them is a hash of the code it explains. Change the code and the key no longer fits."
+          ],
+          "deep": [
+            "A database written by a newer Cairn is refused before anything is changed in it. The other six parts of the key are the place, the prompt version, the agent, the model, the reader level and the language."
+          ],
+          "comparison": "The logbook in the summit box.",
+          "asks": [
+            {
+              "question": "Can my team have the lessons without an agent?",
+              "answer": "Yes. `cairn bake` writes the lessons to `.cairn/bundle`. Commit that folder, and a checkout with no agent shows them.",
+              "proof": [{ "f": "crates/cairn-cli/src/main.rs", "m": "/// Export narrations, area names and the domain view to .cairn/bundle for the team." }]
+            }
+          ],
+          "boxes": ["store", "narr"],
+          "parts": [
+            { "f": "crates/cairn-store/src/lib.rs", "s": "open", "n": "opens .cairn/cairn.db" },
+            { "f": "crates/cairn-narrate/src/narration/cache.rs", "s": "CacheKey", "n": "seven parts, one is a hash" }
+          ],
+          "code": [
+            { "f": "crates/cairn-narrate/src/narration/cache.rs", "s": "CacheKey", "n": "the whole key" },
+            { "f": "crates/cairn-store/src/lib.rs", "s": "open", "n": "create or open the file" },
+            { "f": "crates/cairn-narrate/src/narration/mod.rs", "s": "lookup", "n": "fresh, stale or missing" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "You edit a function that already has a lesson. What happens to the lesson?",
+            "why": "The hash changed, so the exact key misses. Cairn still finds the last lesson, calls it stale and offers to write it again.",
+            "proof": [
+              {
+                "f": "crates/cairn-narrate/src/narration/mod.rs",
+                "m": "Ok(Some(n)) => Lookup::Stale(n),",
+                "n": "an old lesson is found under its old hash"
+              }
+            ],
+            "options": ["It is shown as if nothing had changed", "It is deleted at once", "It is shown, marked as written for older code"],
+            "answers": [2]
+          }
+        },
+        {
+          "id": "picture-11",
+          "title": "It follows your edits",
+          "short": "When you save a file, Cairn updates the graph and tells the open tabs.",
+          "body": [
+            "A watcher {1} notices the change and waits for half a second of quiet, so saving ten files gives one update. Then it runs `graphify update`, builds the next snapshot {2} and swaps it in.",
+            "Open tabs hear about it through a stream of events and load the view again {3}."
+          ],
+          "deep": ["Only files whose bytes changed are parsed again. If any step fails, the old snapshot stays and the tabs are told that the update failed."],
+          "comparison": "Fresh paint on the markers after a storm.",
+          "boxes": ["watch", "srv", "gfy", "graph"],
+          "parts": [
+            { "f": "crates/cairn-server/src/watch/mod.rs", "s": "run", "n": "waits, then refreshes" },
+            { "f": "crates/cairn-server/src/state.rs", "s": "rebuild", "n": "builds the next snapshot" },
+            { "f": "ui/src/lib/live/live.svelte.ts", "s": "connect", "n": "the browser listens here" }
+          ],
+          "code": [
+            { "f": "crates/cairn-server/src/watch/mod.rs", "s": "refresh", "n": "one update, start to end" },
+            { "f": "crates/cairn-server/src/watch/mod.rs", "m": "debounce: Duration::from_millis(500)", "n": "the half second" },
+            { "f": "ui/src/lib/live/live.svelte.ts", "s": "connect", "n": "what a tab does with it" }
+          ],
+          "question": {
+            "kind": "order",
+            "text": "Put one refresh in order. Click the steps from first to last.",
+            "why": "The slow steps come first, the swap is a single moment at the end, and the tabs hear only after it.",
+            "proof": [{ "f": "crates/cairn-server/src/watch/mod.rs", "s": "refresh", "n": "the middle four steps, in order" }],
+            "options": [
+              "Half a second of quiet",
+              "`graphify update` runs",
+              "The new graph is loaded",
+              "The next snapshot is built",
+              "The snapshot is swapped in",
+              "Open tabs are told it is done"
+            ]
+          }
+        },
+        {
+          "id": "picture-12",
+          "title": "Does the code agree?",
+          "short": "A drawing is a claim, and the graph can check it.",
+          "body": [
+            "Somebody drew the picture you have been looking at. It is a claim about the code, and a graph of the code can check claims. Here are the same boxes in a circle, with every link that the graph found between them. Tests are left out.",
+            "Some lines agree with the picture. Some were never drawn: `cairn-paths` leans on `cairn-graph` more than any two other parts lean on each other {1}, and in the picture they do not even touch. And some things in the picture are not in the graph, because a browser talks to a server over HTTP and not by calling a function."
+          ],
+          "deep": [
+            "A picture has to leave things out, or it would be a map. The question is only whether it leaves out the right ones. This one was drawn to be read from top to bottom, as a story, and it pays for that with the busiest link in the codebase.",
+            "The graph is not perfect either. It misses some calls that go through a value from another crate, such as `store.set_progress`, so a thin line can be thicker than it looks."
+          ],
+          "parts": [{ "f": "crates/cairn-paths/Cargo.toml", "m": "cairn-graph", "n": "the link that is not in the picture" }],
+          "code": [],
+          "question": {
+            "kind": "choose",
+            "text": "The picture has the browser above the front door, but the graph has no link between them. Why not?",
+            "hint": "How does a click in the page reach the Rust program?",
+            "why": "The page sends a request to an address, and the server listens there. Neither names a function of the other. A graph of code sees what is written in code, so a person has to add the rest.",
+            "proof": [
+              {
+                "f": "crates/cairn-server/src/serve.rs",
+                "m": "let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, config.port.unwrap_or(0)));",
+                "n": "the other end of the line"
+              }
+            ],
+            "options": [
+              "They talk over HTTP, and that is not a call in the code",
+              "The link is there, but it is hidden by a filter",
+              "The picture is wrong",
+              "graphify cannot read Svelte files"
+            ],
+            "answers": [0]
+          },
+          "drawing": {
+            "kind": "ring",
+            "data": {
+              "order": ["you", "door", "watch", "narr", "store", "agent", "cli", "repo", "gfy", "graph", "enrich", "paths", "srv"],
+              "first": ["narr", "agent"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

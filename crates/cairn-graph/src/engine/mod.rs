@@ -280,7 +280,8 @@ const ENV_ALLOWLIST: &[&str] = &[
     "LOCALAPPDATA",
 ];
 
-/// Builds a command with no shell and a scrubbed environment.
+/// Builds a command with no shell and a scrubbed environment, in which the git
+/// that graphify starts runs no program of the repository.
 pub(crate) fn scrubbed_command(bin: &Path) -> Command {
     scrubbed_command_from(bin, std::env::vars_os())
 }
@@ -297,6 +298,7 @@ fn scrubbed_command_from(bin: &Path, vars: impl Iterator<Item = (OsString, OsStr
             cmd.env(key, value);
         }
     }
+    crate::git::guard(&mut cmd);
     cmd
 }
 
@@ -340,11 +342,39 @@ pub(crate) mod testutil {
         std::fs::rename(&tmp, &path).unwrap();
         path
     }
+
+    /// The files below `dir` in which `needle` stands, added to `hits`.
+    pub fn scan(root: &Path, dir: &Path, needle: &str, hits: &mut Vec<PathBuf>) {
+        const SKIP_DIRS: &[&str] = &["target", "node_modules", ".git"];
+        const EXTS: &[&str] = &[
+            "rs", "toml", "yaml", "yml", "ts", "svelte", "js", "json", "html",
+        ];
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                let name = entry.file_name();
+                let rel = path.strip_prefix(root).unwrap();
+                if SKIP_DIRS.iter().any(|d| name == *d) || rel == Path::new("docs/plan") {
+                    continue;
+                }
+                scan(root, &path, needle, hits);
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| EXTS.contains(&e))
+                && std::fs::read_to_string(&path).is_ok_and(|t| t.contains(needle))
+            {
+                hits.push(path);
+            }
+        }
+    }
 }
 
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
-    use super::testutil::fake_graphify;
+    use super::testutil::{fake_graphify, scan};
     use super::*;
     use cairn_core::{GRAPHIFY_INSTALL_COMMAND, GRAPHIFY_UPGRADE_COMMAND};
 
@@ -554,38 +584,34 @@ mod tests {
     }
 
     #[test]
+    fn graphify_gets_the_safe_settings_for_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = fake_graphify(dir.path(), "git config --get core.fsmonitor; env");
+        // The settings in the developer's own environment are not passed on.
+        let vars = [
+            ("PATH", std::env::var_os("PATH").unwrap()),
+            ("GIT_CONFIG_COUNT", "1".into()),
+            ("GIT_CONFIG_KEY_0", "core.fsmonitor".into()),
+            ("GIT_CONFIG_VALUE_0", "a-program".into()),
+        ]
+        .map(|(k, v)| (OsString::from(k), v));
+        let cmd = scrubbed_command_from(&bin, vars.into_iter());
+        let out = proc::run_capture(cmd, Duration::from_secs(30))
+            .ok()
+            .unwrap()
+            .stdout;
+        // An empty value, which switches it off.
+        assert!(out.starts_with('\n'), "{out}");
+        assert!(!out.contains("a-program"), "{out}");
+        assert!(out.contains("GIT_ALLOW_PROTOCOL=."), "{out}");
+    }
+
+    #[test]
     fn no_hosted_graphify_url_in_sources() {
         let needle = concat!("api.graphify", ".com");
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut hits = Vec::new();
         scan(&root, &root, needle, &mut hits);
         assert!(hits.is_empty(), "hosted Graphify referenced in {hits:?}");
-    }
-
-    fn scan(root: &Path, dir: &Path, needle: &str, hits: &mut Vec<PathBuf>) {
-        const SKIP_DIRS: &[&str] = &["target", "node_modules", ".git"];
-        const EXTS: &[&str] = &[
-            "rs", "toml", "yaml", "yml", "ts", "svelte", "js", "json", "html",
-        ];
-        for entry in std::fs::read_dir(dir).unwrap().flatten() {
-            let path = entry.path();
-            let kind = entry.file_type().unwrap();
-            if kind.is_dir() {
-                let name = entry.file_name();
-                let rel = path.strip_prefix(root).unwrap();
-                if SKIP_DIRS.iter().any(|d| name == *d) || rel == Path::new("docs/plan") {
-                    continue;
-                }
-                scan(root, &path, needle, hits);
-            } else if kind.is_file()
-                && path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| EXTS.contains(&e))
-                && std::fs::read_to_string(&path).is_ok_and(|t| t.contains(needle))
-            {
-                hits.push(path);
-            }
-        }
     }
 }

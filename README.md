@@ -6,7 +6,7 @@ It is built on the local [graphify](https://github.com/Graphify-Labs/graphify) C
 
 ## Status
 
-Milestone 1, the read-only explorer, and the explorer workspace are built: open a repository and explore it as cards from areas down to symbols, filter it, draw the path between two symbols, see what a branch changed and what that touches, take a guided tour with questions checked against the graph, and export what you see. All of it works with no agent. With a local agent CLI you are signed in to, Cairn adds a domain view and semantic search.
+Built: a trail of lessons to walk through a codebase, with drawings, code and questions on every stop; a map of every file with filters, paths and what a change would touch; the program's flows step by step; and the older views, from cards of areas down to symbols to plans for a team. All of it works with no agent. With a local agent CLI you are signed in to, Cairn adds explanations, answers to your own questions, a domain view and semantic search.
 
 - [docs/plan/PLAN.md](docs/plan/PLAN.md): milestones, tasks, parallel waves
 - [docs/plan/ARCHITECTURE.md](docs/plan/ARCHITECTURE.md): design and hard requirements
@@ -48,17 +48,28 @@ cairn serve path/to/repo    # builds the graph if needed and opens the browser
 
 `cairn build path/to/repo` builds the graph without serving and prints the node, edge, enrichment and area counts.
 
-In the browser (dark theme by default):
+In the browser (dark theme by default) there are three tabs:
 
-- **Explore** is the workspace: the repository as cards, from areas (code that belongs together by its calls and imports) to directories, files and symbols. Click to drill down, Esc to go back up; the side panel's **Info** tab shows the selected symbol's code and relationships, each with graphify's confidence.
-- The category chips hide config, docs, infra or tests; **Filter** narrows by kind, category, complexity or confidence, and the URL keeps the filter.
-- **Overview**, **Learn** and **Deep dive** set how much each card and edge says.
-- The **Tour** tab walks a path step by step (Orientation, Core abstractions, Follow a request, one per area); each step moves the canvas, and checkpoints are graded against the graph.
+![A stop of the Learn view: the crates as a drawing, the lesson and its question beside it](docs/images/learn.webp)
+
+- **Learn** is a trail of chapters. Each stop is a short lesson beside a stage that shows a drawing, the map or the code. A question is answered by choosing, or by clicking the line, the file or the part of the drawing it asks for, and a missed one comes back. **Overview**, **Learn** and **Deep dive** set how much a stop says. Your place, answers and notes are kept in the repository's `.cairn/cairn.db`.
+  - With no agent and nothing prepared, the chapters come from the graph alone: the lay of the land, follow a request, core ideas and one chapter for each large area.
+  - Chapters that also say *why* are written in `.cairn/trail/*.json` and committed. Cairn checks every place they name against the code; `cairn trail check` prints what no longer fits and exits 1, so a team can run it in CI. This repository has eight: `cairn serve .` shows them. [docs/design/learn.md](docs/design/learn.md) describes the files.
+  - `cairn trail write`, run in the repository, has your own agent write them: the big picture, one or two flows, how it stacks, core ideas, find your way and a first change. It says first how many requests it will make (one for an outline and at most seven for the chapters, each sent back at most once), looks up every place an answer names, and leaves out what is not in the code. The result is `.cairn/trail/agent.json`: read it, edit it, commit it. Ctrl-C keeps what is finished and the next run goes on from there. A file that somebody has changed stays as it is unless you add `--replace`.
+- **Explore** ([picture](docs/images/explore.webp)) is one map of every file, in layers. The filters are made from what the repository holds (types of file, layers, kinds of symbol, complexity, links, how sure a link is, age). Select a file to see what it uses and what uses it, **What would a change touch?**, the shortest **Path** between two files walked with its code, or the links between two layers. `f` opens the filter, `s` shows the symbols.
+- **Flows** ([picture](docs/images/flows.webp)) tells what the program does step by step between its actors, with Play, the arrow keys and the other ways a flow can go.
+
+`/` or **Ctrl+K** (Cmd+K on Mac) searches lessons, files and symbols. `?` lists all keys.
+
+The older views are under **More**:
+
+- **Cards** is the repository as cards, from areas (code that belongs together by its calls and imports) to directories, files and symbols. Click to drill down, Esc to go back up; the side panel's **Info** tab shows the selected symbol's code and relationships, each with graphify's confidence. **Filter** narrows it, and the URL keeps the filter.
+- The **Tour** tab beside the cards walks a path step by step; each step moves the canvas, and checkpoints are graded against the graph.
 - **Path** draws the route between two symbols and marks its weakest hop. **Diff** marks what the current branch changed and lists what depends on it and the tests to run. **Export** saves the filtered graph as JSON or the canvas as PNG or SVG.
-- **Ctrl+K** (Cmd+K on Mac) searches any symbol by name or path. **Start here**, the overview **map** and **Trace** are still there.
+- **Start here**, **Paths**, **Trace**, **Ask**, **Change prep**, **Progress** and the **Overview graph** are there too.
 - The **Domain** lens shows the product's domains and flows. A local agent builds it ahead of time with `cairn bake path/to/repo`, which writes `.cairn/bundle/` to commit; anyone who serves the repository afterwards sees it with no agent. A large repository is asked about area by area and then once for the flows that cross areas, so each part gets its own domains; `bake` prints how many domains, flows and steps it kept and how many claims it dropped. Every domain and step must cite code in the graph, or it is dropped.
 
-A captioned walkthrough is recorded by `tests/e2e/demo/record.ts`.
+A captioned walkthrough of the cards is recorded by `tests/e2e/demo/record.ts`.
 
 Every command except `doctor`, `--help` and `--version` exits with code 3 and the install hint when graphify is missing or too old.
 

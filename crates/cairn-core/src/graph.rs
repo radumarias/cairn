@@ -198,6 +198,10 @@ impl Relation {
     pub const METHOD: &'static str = "method";
     /// One function or method calls another.
     pub const CALLS: &'static str = "calls";
+    /// A function hands another one on, or keeps it, to be called later.
+    pub const INDIRECT_CALL: &'static str = "indirect_call";
+    /// A workflow or a script runs a file.
+    pub const INVOKES: &'static str = "invokes";
     /// A file imports a name from another.
     pub const IMPORTS_FROM: &'static str = "imports_from";
     /// A symbol mentions another without calling it.
@@ -221,6 +225,17 @@ impl Relation {
     /// `method`, `case_of`), as opposed to linking two separate things.
     pub fn is_containment(&self) -> bool {
         matches!(self.as_str(), Self::CONTAINS | Self::METHOD | Self::CASE_OF)
+    }
+
+    /// Whether the edge says that its source runs its target (`calls`,
+    /// `indirect_call`, `invokes`), which is what the Learn view calls a call.
+    /// The callers and callees of `cairn-graph` and the checkpoints are
+    /// stricter and follow `calls` alone.
+    pub fn is_call(&self) -> bool {
+        matches!(
+            self.as_str(),
+            Self::CALLS | Self::INDIRECT_CALL | Self::INVOKES
+        )
     }
 
     /// Whether the relation has no direction (`same_type_as`): it says that
@@ -282,6 +297,13 @@ pub struct Edge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_is_told_from_other_links() {
+        let is = |name: &str| Relation::from(name).is_call();
+        assert!(is("calls") && is("indirect_call") && is("invokes"));
+        assert!(!is("references") && !is("imports_from") && !is("contains"));
+    }
 
     #[test]
     fn file_labels_are_path_suffixes_at_a_slash() {

@@ -360,6 +360,7 @@ dependencies = [
  "cairn-core",
  "cairn-enrich",
  "cairn-graph",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",

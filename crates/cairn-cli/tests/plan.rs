@@ -1,4 +1,4 @@
-//! `cairn plan` and the plans lines of `bake` and `serve`, over a fake
+//! `cairn plan`, `cairn trail` and the plans lines of `bake` and `serve`, over a fake
 //! `graphify` that writes a saved fixture graph; no agent, no network.
 //! On Windows the fake graphify runs under Git for Windows' `sh`.
 #![cfg(any(unix, windows))]
@@ -69,7 +69,7 @@ impl Fx {
         cmd.env_remove("GRAPHIFY_OUT")
             .env("CAIRN_GRAPHIFY_BIN", &self.bin)
             .args(args);
-        if args[0] == "plan" {
+        if matches!(args[0], "plan" | "trail") {
             cmd.arg("--repo").arg(self.repo.path());
         } else {
             cmd.arg(self.repo.path());
@@ -487,4 +487,41 @@ fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
     let bin = dir.join(format!("{name}.cmd"));
     std::fs::rename(&tmp, &bin).unwrap();
     bin
+}
+
+#[test]
+fn trail_check_accepts_a_good_trail_and_names_what_is_wrong_with_another() {
+    let fx = Fx::new("rust-notes");
+    let check = || {
+        let o = fx.cairn(&["trail", "check"]);
+        (o.status.code(), out(&o))
+    };
+    let (code, text) = check();
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("trail: 0 chapters, 0 stops, 0 questions, 0 problems"));
+
+    let dir = fx.repo.path().join(".cairn/trail");
+    std::fs::create_dir_all(&dir).unwrap();
+    let add = |name: &str| {
+        std::fs::copy(fixtures().join("trails").join(name), dir.join(name)).unwrap();
+    };
+    add("rust-notes.json");
+    let (code, text) = check();
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("trail: 4 chapters, 8 stops, 5 questions, 0 problems"));
+
+    add("moved-on.json");
+    std::fs::write(dir.join("broken.json"), "{\n  \"chapters\": 1\n}").unwrap();
+    let (code, text) = check();
+    assert_eq!(code, Some(1), "{text}");
+    for line in [
+        ".cairn/trail/broken.json: invalid type: integer `1`, expected a sequence at line 2",
+        ".cairn/trail/moved-on.json: moved-1: `src/store.rs` has no symbol `archive`",
+        ".cairn/trail/moved-on.json: moved-1: no line of `src/store.rs` holds `self.notes.remove`",
+        ".cairn/trail/moved-on.json: starters: there is no stop `moved-9`",
+        "trail: 5 chapters, 9 stops, 5 questions, 4 problems",
+        "error: the trail files have problems",
+    ] {
+        assert!(text.contains(line), "no `{line}` in\n{text}");
+    }
 }

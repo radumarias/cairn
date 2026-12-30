@@ -2,10 +2,12 @@
 
 pub mod ask;
 pub mod domain;
+mod kept;
 pub mod narration;
 pub mod rerank;
 #[cfg(test)]
 mod testutil;
+pub mod trail;
 
 #[cfg(test)]
 mod tests {

@@ -345,6 +345,14 @@ test.describe("a system end to end", () => {
     await expect(edges.nth(1)).toContainText(/calls · INFERRED \(0\.\d\d\)/);
   });
 
+  test("Learn has a trail through both repositories", async ({ page }) => {
+    await page.goto(base);
+    await expect(page.getByRole("heading", { level: 1, name: "Learn notes" })).toBeVisible();
+    for (const name of ["core", "cli"]) await expect(page.locator(".chapters")).toContainText(`Follow a request in ${name}`);
+    await page.getByRole("link", { name: "Start the trail" }).click();
+    await expect(page.getByRole("article", { name: "Lesson" }).getByRole("heading", { level: 1 })).toBeVisible();
+  });
+
   test("a save in one repository refreshes the map", async ({ page }) => {
     await page.goto(base + `#/explore?in=${encodeURIComponent(`file:${EDIT.shown}`)}`);
     await expect(page.locator(`[data-card="${EDIT.before}"]`)).toBeVisible();
@@ -356,7 +364,7 @@ test.describe("a system end to end", () => {
     await expect(page.locator(`[data-card="${EDIT.card}"]`)).toBeVisible({ timeout: 90_000 });
     timing.saveToMapMs = Math.round(performance.now() - t0);
     test.info().annotations.push({ type: "save to refreshed map", description: `${timing.saveToMapMs} ms` });
-    await expect(page.getByRole("status")).toContainText(/Graph updated, \d+ nodes? changed\./);
+    await expect(page.getByRole("status").filter({ hasText: "Graph updated" })).toContainText(/Graph updated, \d+ nodes? changed\./);
     // Only the repository that changed ran graphify, then one merge.
     const after = readCalls(log).slice(before);
     expect(after.map((c) => [c.argv[0], c.argv[0] === "update" ? c.argv[1] : ""])).toEqual([

@@ -1,0 +1,1659 @@
+{
+  "author": "written",
+  "blurb": "pebble keeps values under names, one line at a time.",
+  "chapters": [
+    {
+      "id": "start",
+      "title": "The big picture",
+      "goal": "Know the three pieces and who talks to whom.",
+      "can": [
+        "Say what each piece is for"
+      ],
+      "author": "written",
+      "aside": false,
+      "stage": "picture",
+      "flow": null,
+      "explain": {
+        "ask": "Tell a colleague what pebble does.",
+        "model": "It reads a line, decides what is asked, and answers from the store.",
+        "points": [
+          "One line at a time",
+          "The router decides",
+          "The store keeps the values"
+        ]
+      },
+      "sheet": {
+        "question": "What is pebble made of?",
+        "answer": "A server that reads, a router that decides and a store that keeps.",
+        "left_out": [
+          "What happens when the input closes."
+        ]
+      },
+      "drawing": null,
+      "stops": [
+        {
+          "id": "start-line",
+          "title": "A line comes in",
+          "short": "The server reads one line at a time.",
+          "body": [
+            "A client writes one line, and {1} reads it. **Nothing** is read twice."
+          ],
+          "deep": [
+            "The loop ends when the input closes."
+          ],
+          "comparison": "A walker who reads one signpost and goes on.",
+          "asks": [
+            {
+              "question": "Can two lines be read at once?",
+              "answer": "No. `run` reads the next one after it has answered.",
+              "proof": [
+                {
+                  "file": "src/server.rs",
+                  "span": {
+                    "start": 8,
+                    "end": 15
+                  },
+                  "node": "server_run",
+                  "note": null,
+                  "confidence": null,
+                  "score": null
+                }
+              ]
+            }
+          ],
+          "idea": null,
+          "trap": {
+            "said": "The server keeps the values.",
+            "right": "The store does. The server only reads and answers.",
+            "at": {
+              "file": "src/store.rs",
+              "span": {
+                "start": 12,
+                "end": 14
+              },
+              "node": "store_memorystore",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          },
+          "boxes": [
+            "server",
+            "client"
+          ],
+          "part": null,
+          "step": null,
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/server.rs",
+              "span": {
+                "start": 8,
+                "end": 15
+              },
+              "node": "server_run",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "code": [
+            {
+              "file": "src/server.rs",
+              "span": {
+                "start": 8,
+                "end": 15
+              },
+              "node": "server_run",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": {
+            "kind": "order",
+            "text": "Put a request in order.",
+            "hint": null,
+            "why": "`run` reads, `handle` hands over, `route` decides.",
+            "proof": [
+              {
+                "file": "src/server.rs",
+                "span": {
+                  "start": 8,
+                  "end": 15
+                },
+                "node": "server_run",
+                "note": null,
+                "confidence": null,
+                "score": null
+              },
+              {
+                "file": "src/server.rs",
+                "span": {
+                  "start": 18,
+                  "end": 23
+                },
+                "node": "server_handle",
+                "note": null,
+                "confidence": null,
+                "score": null
+              }
+            ],
+            "options": [
+              "The line is read",
+              "The line is parsed",
+              "The router decides",
+              "The store answers"
+            ],
+            "answers": [],
+            "at": null,
+            "lines": [],
+            "files": [],
+            "parts": []
+          },
+          "drawing": null,
+          "minutes": 1.0
+        },
+        {
+          "id": "start-store",
+          "title": "The store answers",
+          "short": "One look-up, and the answer goes back.",
+          "body": [
+            "{1} looks the value up."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [],
+          "idea": null,
+          "trap": null,
+          "boxes": [
+            "store",
+            "server"
+          ],
+          "part": null,
+          "step": null,
+          "around": null,
+          "reach_of": "store_memorystore_get",
+          "view": "map",
+          "parts": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 17,
+                "end": 19
+              },
+              "node": "store_memorystore_get",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "code": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 17,
+                "end": 19
+              },
+              "node": "store_memorystore_get",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": {
+            "kind": "file",
+            "text": "Click the file that keeps the values.",
+            "hint": null,
+            "why": "`MemoryStore` is in `store.rs`.",
+            "proof": [
+              {
+                "file": "src/store.rs",
+                "span": {
+                  "start": 12,
+                  "end": 14
+                },
+                "node": "store_memorystore",
+                "note": null,
+                "confidence": null,
+                "score": null
+              }
+            ],
+            "options": [],
+            "answers": [],
+            "at": null,
+            "lines": [],
+            "files": [
+              "src/store.rs"
+            ],
+            "parts": []
+          },
+          "drawing": {
+            "kind": "chain",
+            "data": {
+              "nodes": [
+                {
+                  "file": "src/server.rs",
+                  "span": {
+                    "start": 8,
+                    "end": 15
+                  },
+                  "node": "server_run",
+                  "note": null,
+                  "confidence": null,
+                  "score": null
+                },
+                {
+                  "file": "src/server.rs",
+                  "span": {
+                    "start": 18,
+                    "end": 23
+                  },
+                  "node": "server_handle",
+                  "note": null,
+                  "confidence": null,
+                  "score": null
+                },
+                {
+                  "file": "src/router.rs",
+                  "span": {
+                    "start": 13,
+                    "end": 21
+                  },
+                  "node": "router_router_route",
+                  "note": null,
+                  "confidence": null,
+                  "score": null
+                },
+                {
+                  "file": "src/store.rs",
+                  "span": {
+                    "start": 17,
+                    "end": 19
+                  },
+                  "node": "store_memorystore_get",
+                  "note": null,
+                  "confidence": null,
+                  "score": null
+                }
+              ]
+            }
+          },
+          "minutes": 1.0
+        }
+      ]
+    },
+    {
+      "id": "answer",
+      "title": "A read, step by step",
+      "goal": "Follow one read through the program.",
+      "can": [],
+      "author": "written",
+      "aside": false,
+      "stage": "flow",
+      "flow": "answer",
+      "explain": null,
+      "sheet": null,
+      "drawing": null,
+      "stops": [
+        {
+          "id": "answer-parse",
+          "title": "The line is parsed",
+          "short": "Parsing comes first.",
+          "body": [
+            "{1} parses the line."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [],
+          "idea": null,
+          "trap": null,
+          "boxes": [],
+          "part": null,
+          "step": "parse",
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/server.rs",
+              "span": {
+                "start": 18,
+                "end": 23
+              },
+              "node": "server_handle",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "code": [
+            {
+              "file": "src/server.rs",
+              "span": {
+                "start": 18,
+                "end": 23
+              },
+              "node": "server_handle",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": null,
+          "drawing": null,
+          "minutes": 1.0
+        },
+        {
+          "id": "answer-back",
+          "title": "The value goes back",
+          "short": "The value goes back the way it came.",
+          "body": [
+            "{1} returns the value."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [],
+          "idea": null,
+          "trap": null,
+          "boxes": [],
+          "part": null,
+          "step": "back",
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 17,
+                "end": 19
+              },
+              "node": "store_memorystore_get",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "code": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 17,
+                "end": 19
+              },
+              "node": "store_memorystore_get",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": null,
+          "drawing": null,
+          "minutes": 1.0
+        }
+      ]
+    },
+    {
+      "id": "parts",
+      "title": "Who leans on whom",
+      "goal": "Know which part can change without the other.",
+      "can": [],
+      "author": "written",
+      "aside": false,
+      "stage": "stack",
+      "flow": null,
+      "explain": null,
+      "sheet": null,
+      "drawing": null,
+      "stops": [
+        {
+          "id": "parts-storage",
+          "title": "The store stands alone",
+          "short": "The store does not know the server.",
+          "body": [
+            "{1} names nothing of the server."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [],
+          "idea": null,
+          "trap": null,
+          "boxes": [],
+          "part": "storage",
+          "step": null,
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 4,
+                "end": 9
+              },
+              "node": "store_store",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "code": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 4,
+                "end": 9
+              },
+              "node": "store_store",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": {
+            "kind": "part",
+            "text": "Click the part that can change without the other noticing.",
+            "hint": null,
+            "why": "Nothing in the store uses the server, and the server uses the store.",
+            "proof": [
+              {
+                "file": "src/store.rs",
+                "span": {
+                  "start": 4,
+                  "end": 9
+                },
+                "node": "store_store",
+                "note": null,
+                "confidence": null,
+                "score": null
+              }
+            ],
+            "options": [],
+            "answers": [],
+            "at": null,
+            "lines": [],
+            "files": [],
+            "parts": [
+              "serving"
+            ]
+          },
+          "drawing": null,
+          "minutes": 1.0
+        }
+      ]
+    },
+    {
+      "id": "g-request",
+      "title": "Follow a request",
+      "goal": "Follow the calls from `main` down to `get`, and back.",
+      "can": [],
+      "author": "graph",
+      "aside": true,
+      "stage": "flow",
+      "flow": "g-request-flow",
+      "explain": null,
+      "sheet": null,
+      "drawing": null,
+      "stops": [
+        {
+          "id": "g-request-main",
+          "title": "`main`",
+          "short": "",
+          "body": [
+            "The program starts in `main` {1}, in `main.rs`."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [],
+          "idea": null,
+          "trap": null,
+          "boxes": [],
+          "part": null,
+          "step": "a",
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/main.rs",
+              "span": {
+                "start": 3,
+                "end": 5
+              },
+              "node": "main_main",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "code": [
+            {
+              "file": "src/main.rs",
+              "span": {
+                "start": 3,
+                "end": 5
+              },
+              "node": "main_main",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": null,
+          "drawing": null,
+          "minutes": 1.0
+        },
+        {
+          "id": "g-request-run",
+          "title": "`main` calls `run`",
+          "short": "",
+          "body": [
+            "`main` calls `run` {1}, in `server.rs`. Reads requests from standard input until it closes."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [
+            {
+              "question": "What calls `run`?",
+              "answer": "The graph has one call: from `main`.",
+              "proof": [
+                {
+                  "file": "src/main.rs",
+                  "span": {
+                    "start": 4,
+                    "end": 4
+                  },
+                  "node": null,
+                  "note": "`main` calls `run`",
+                  "confidence": "EXTRACTED",
+                  "score": 1.0
+                }
+              ]
+            }
+          ],
+          "idea": null,
+          "trap": null,
+          "boxes": [],
+          "part": null,
+          "step": "b",
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/server.rs",
+              "span": {
+                "start": 8,
+                "end": 15
+              },
+              "node": "server_run",
+              "note": null,
+              "confidence": null,
+              "score": null
+            },
+            {
+              "file": "src/main.rs",
+              "span": {
+                "start": 4,
+                "end": 4
+              },
+              "node": null,
+              "note": "`main` calls `run`",
+              "confidence": "EXTRACTED",
+              "score": 1.0
+            }
+          ],
+          "code": [
+            {
+              "file": "src/server.rs",
+              "span": {
+                "start": 8,
+                "end": 15
+              },
+              "node": "server_run",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": null,
+          "drawing": null,
+          "minutes": 1.0
+        },
+        {
+          "id": "g-request-handle",
+          "title": "`run` calls `handle`",
+          "short": "",
+          "body": [
+            "`run` calls `handle` {1}, in `server.rs`. Parses one line and hands the request to the router."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [
+            {
+              "question": "What calls `handle`?",
+              "answer": "The graph has one call: from `run`.",
+              "proof": [
+                {
+                  "file": "src/server.rs",
+                  "span": {
+                    "start": 12,
+                    "end": 12
+                  },
+                  "node": null,
+                  "note": "`run` calls `handle`",
+                  "confidence": "EXTRACTED",
+                  "score": 1.0
+                }
+              ]
+            }
+          ],
+          "idea": null,
+          "trap": null,
+          "boxes": [],
+          "part": null,
+          "step": "c",
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/server.rs",
+              "span": {
+                "start": 18,
+                "end": 23
+              },
+              "node": "server_handle",
+              "note": null,
+              "confidence": null,
+              "score": null
+            },
+            {
+              "file": "src/server.rs",
+              "span": {
+                "start": 12,
+                "end": 12
+              },
+              "node": null,
+              "note": "`run` calls `handle`",
+              "confidence": "EXTRACTED",
+              "score": 1.0
+            }
+          ],
+          "code": [
+            {
+              "file": "src/server.rs",
+              "span": {
+                "start": 18,
+                "end": 23
+              },
+              "node": "server_handle",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": {
+            "kind": "line",
+            "text": "Click the line where `run` calls `handle`.",
+            "hint": "Look for `handle` followed by a bracket.",
+            "why": "The call is on line 12 of `server.rs`.",
+            "proof": [
+              {
+                "file": "src/server.rs",
+                "span": {
+                  "start": 12,
+                  "end": 12
+                },
+                "node": null,
+                "note": null,
+                "confidence": null,
+                "score": null
+              }
+            ],
+            "options": [],
+            "answers": [],
+            "at": {
+              "file": "src/server.rs",
+              "span": {
+                "start": 8,
+                "end": 15
+              },
+              "node": "server_run",
+              "note": null,
+              "confidence": null,
+              "score": null
+            },
+            "lines": [
+              12
+            ],
+            "files": [],
+            "parts": []
+          },
+          "drawing": null,
+          "minutes": 1.0
+        },
+        {
+          "id": "g-request-route",
+          "title": "`handle` calls `route`",
+          "short": "",
+          "body": [
+            "`handle` calls `route` {1}, in `router.rs`. Picks the store call that answers a request."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [
+            {
+              "question": "What calls `route`?",
+              "answer": "The graph has one call: from `handle`.",
+              "proof": [
+                {
+                  "file": "src/server.rs",
+                  "span": {
+                    "start": 21,
+                    "end": 21
+                  },
+                  "node": null,
+                  "note": "`handle` calls `route`",
+                  "confidence": "EXTRACTED",
+                  "score": 1.0
+                }
+              ]
+            }
+          ],
+          "idea": {
+            "language": "Rust",
+            "title": "Pattern matching",
+            "text": "`match` compares a value with patterns in turn and runs the arm of the first that fits.",
+            "at": {
+              "file": "src/router.rs",
+              "span": {
+                "start": 14,
+                "end": 14
+              },
+              "node": null,
+              "note": null,
+              "confidence": null,
+              "score": null
+            },
+            "author": "graph"
+          },
+          "trap": null,
+          "boxes": [],
+          "part": null,
+          "step": "d",
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/router.rs",
+              "span": {
+                "start": 13,
+                "end": 21
+              },
+              "node": "router_router_route",
+              "note": null,
+              "confidence": null,
+              "score": null
+            },
+            {
+              "file": "src/server.rs",
+              "span": {
+                "start": 21,
+                "end": 21
+              },
+              "node": null,
+              "note": "`handle` calls `route`",
+              "confidence": "EXTRACTED",
+              "score": 1.0
+            }
+          ],
+          "code": [
+            {
+              "file": "src/router.rs",
+              "span": {
+                "start": 13,
+                "end": 21
+              },
+              "node": "router_router_route",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "What does `route` call directly?",
+            "hint": null,
+            "why": "The graph has a call from `route` to `get` and one to `put`.",
+            "proof": [
+              {
+                "file": "src/router.rs",
+                "span": {
+                  "start": 15,
+                  "end": 15
+                },
+                "node": null,
+                "note": null,
+                "confidence": null,
+                "score": null
+              },
+              {
+                "file": "src/router.rs",
+                "span": {
+                  "start": 17,
+                  "end": 17
+                },
+                "node": null,
+                "note": null,
+                "confidence": null,
+                "score": null
+              }
+            ],
+            "options": [
+              "`get` in `store.rs`",
+              "`main` in `main.rs`",
+              "`put` in `store.rs`"
+            ],
+            "answers": [
+              0,
+              2
+            ],
+            "at": null,
+            "lines": [],
+            "files": [],
+            "parts": []
+          },
+          "drawing": null,
+          "minutes": 1.0
+        },
+        {
+          "id": "g-request-get",
+          "title": "`route` calls `get`",
+          "short": "",
+          "body": [
+            "`route` calls `get` {1}, in `store.rs`.",
+            "graphify inferred this call: it matched the name and did not see the type."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [
+            {
+              "question": "What calls `get`?",
+              "answer": "The graph has one call: from `route`.",
+              "proof": [
+                {
+                  "file": "src/router.rs",
+                  "span": {
+                    "start": 15,
+                    "end": 15
+                  },
+                  "node": null,
+                  "note": "`route` calls `get`",
+                  "confidence": "INFERRED",
+                  "score": 0.8
+                }
+              ]
+            }
+          ],
+          "idea": null,
+          "trap": null,
+          "boxes": [],
+          "part": null,
+          "step": "e",
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 17,
+                "end": 19
+              },
+              "node": "store_memorystore_get",
+              "note": null,
+              "confidence": null,
+              "score": null
+            },
+            {
+              "file": "src/router.rs",
+              "span": {
+                "start": 15,
+                "end": 15
+              },
+              "node": null,
+              "note": "`route` calls `get`",
+              "confidence": "INFERRED",
+              "score": 0.8
+            }
+          ],
+          "code": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 17,
+                "end": 19
+              },
+              "node": "store_memorystore_get",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": {
+            "kind": "file",
+            "text": "Click the file where `get` is defined.",
+            "hint": null,
+            "why": "`get` is defined in `src/store.rs`, lines 17 to 19.",
+            "proof": [
+              {
+                "file": "src/store.rs",
+                "span": {
+                  "start": 17,
+                  "end": 19
+                },
+                "node": "store_memorystore_get",
+                "note": null,
+                "confidence": null,
+                "score": null
+              }
+            ],
+            "options": [],
+            "answers": [],
+            "at": null,
+            "lines": [],
+            "files": [
+              "src/store.rs"
+            ],
+            "parts": []
+          },
+          "drawing": null,
+          "minutes": 1.0
+        }
+      ]
+    },
+    {
+      "id": "g-core",
+      "title": "The pieces everything rests on",
+      "goal": "Meet the symbols that most of the code uses.",
+      "can": [],
+      "author": "graph",
+      "aside": true,
+      "stage": "near",
+      "flow": null,
+      "explain": null,
+      "sheet": null,
+      "drawing": null,
+      "stops": [
+        {
+          "id": "g-core-route",
+          "title": "`route`",
+          "short": "",
+          "body": [
+            "`route` {1} is used by 1 symbol and uses 2. Picks the store call that answers a request."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [],
+          "idea": null,
+          "trap": null,
+          "boxes": [],
+          "part": null,
+          "step": null,
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/router.rs",
+              "span": {
+                "start": 13,
+                "end": 21
+              },
+              "node": "router_router_route",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "code": [
+            {
+              "file": "src/router.rs",
+              "span": {
+                "start": 13,
+                "end": 21
+              },
+              "node": "router_router_route",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": null,
+          "drawing": null,
+          "minutes": 1.0
+        },
+        {
+          "id": "g-core-get",
+          "title": "`get`",
+          "short": "",
+          "body": [
+            "`get` {1} is used by 1 symbol and uses none."
+          ],
+          "deep": [],
+          "comparison": null,
+          "asks": [],
+          "idea": null,
+          "trap": null,
+          "boxes": [],
+          "part": null,
+          "step": null,
+          "around": null,
+          "reach_of": null,
+          "view": null,
+          "parts": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 17,
+                "end": 19
+              },
+              "node": "store_memorystore_get",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "code": [
+            {
+              "file": "src/store.rs",
+              "span": {
+                "start": 17,
+                "end": 19
+              },
+              "node": "store_memorystore_get",
+              "note": null,
+              "confidence": null,
+              "score": null
+            }
+          ],
+          "question": null,
+          "drawing": null,
+          "minutes": 1.0
+        }
+      ]
+    }
+  ],
+  "flows": [
+    {
+      "id": "answer",
+      "title": "A read",
+      "ask": "What happens when somebody asks for a value?",
+      "author": "written",
+      "actors": [
+        {
+          "id": "client",
+          "title": "Client",
+          "words": [
+            "the client"
+          ]
+        },
+        {
+          "id": "server",
+          "title": "Server",
+          "words": [
+            "the server"
+          ]
+        },
+        {
+          "id": "store",
+          "title": "Store",
+          "words": [
+            "the store"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "parse",
+          "from": "client",
+          "to": "server",
+          "returns": false,
+          "message": "get name",
+          "title": "The line is parsed",
+          "body": [
+            "{1} parses the line."
+          ],
+          "deep": [],
+          "at": {
+            "file": "src/server.rs",
+            "span": {
+              "start": 18,
+              "end": 23
+            },
+            "node": "server_handle",
+            "note": null,
+            "confidence": null,
+            "score": null
+          },
+          "purpose": "answering"
+        },
+        {
+          "id": "look",
+          "from": "server",
+          "to": "store",
+          "returns": false,
+          "message": "get(\"name\")",
+          "title": "The store is asked",
+          "body": [
+            "{1} picks `get`."
+          ],
+          "deep": [
+            "A write takes the other arm."
+          ],
+          "at": {
+            "file": "src/router.rs",
+            "span": {
+              "start": 13,
+              "end": 21
+            },
+            "node": "router_router_route",
+            "note": null,
+            "confidence": null,
+            "score": null
+          },
+          "purpose": "answering"
+        },
+        {
+          "id": "back",
+          "from": "store",
+          "to": "server",
+          "returns": true,
+          "message": "the value",
+          "title": "The value goes back",
+          "body": [
+            "{1} returns it."
+          ],
+          "deep": [],
+          "at": {
+            "file": "src/store.rs",
+            "span": {
+              "start": 17,
+              "end": 19
+            },
+            "node": "store_memorystore_get",
+            "note": null,
+            "confidence": null,
+            "score": null
+          },
+          "purpose": "keeping"
+        },
+        {
+          "id": "none",
+          "from": "store",
+          "to": "server",
+          "returns": true,
+          "message": "nothing",
+          "title": "There is no value",
+          "body": [
+            "{1} returns `None`."
+          ],
+          "deep": [],
+          "at": {
+            "file": "src/store.rs",
+            "span": {
+              "start": 17,
+              "end": 19
+            },
+            "node": "store_memorystore_get",
+            "note": null,
+            "confidence": null,
+            "score": null
+          },
+          "purpose": "keeping"
+        }
+      ],
+      "ways": [
+        {
+          "id": "found",
+          "title": "The name exists",
+          "when": [
+            "Somebody stored it before"
+          ],
+          "steps": [
+            "parse",
+            "look",
+            "back"
+          ]
+        },
+        {
+          "id": "missing",
+          "title": "The name is not there",
+          "when": [
+            "Nobody stored it"
+          ],
+          "steps": [
+            "parse",
+            "look",
+            "none"
+          ]
+        }
+      ],
+      "phases": [
+        {
+          "title": "Getting in",
+          "steps": [
+            "parse"
+          ]
+        },
+        {
+          "title": "Finding it",
+          "steps": [
+            "look",
+            "back",
+            "none"
+          ]
+        }
+      ],
+      "comparisons": [
+        {
+          "question": "What does the client see?",
+          "answers": [
+            "The value",
+            "An empty answer"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g-request-flow",
+      "title": "Follow a request",
+      "ask": "What happens when `main` runs?",
+      "author": "graph",
+      "actors": [
+        {
+          "id": "you",
+          "title": "You",
+          "words": []
+        },
+        {
+          "id": "main",
+          "title": "main.rs",
+          "words": [
+            "`main`"
+          ]
+        },
+        {
+          "id": "server",
+          "title": "server.rs",
+          "words": [
+            "`run`",
+            "`handle`"
+          ]
+        },
+        {
+          "id": "router",
+          "title": "router.rs",
+          "words": [
+            "`route`"
+          ]
+        },
+        {
+          "id": "store",
+          "title": "store.rs",
+          "words": [
+            "`get`"
+          ]
+        }
+      ],
+      "steps": [
+        {
+          "id": "a",
+          "from": "you",
+          "to": "main",
+          "returns": false,
+          "message": "main",
+          "title": "`main`",
+          "body": [
+            "The program starts in `main` {1}, in `main.rs`."
+          ],
+          "deep": [],
+          "at": {
+            "file": "src/main.rs",
+            "span": {
+              "start": 3,
+              "end": 5
+            },
+            "node": "main_main",
+            "note": null,
+            "confidence": null,
+            "score": null
+          },
+          "purpose": null
+        },
+        {
+          "id": "b",
+          "from": "main",
+          "to": "server",
+          "returns": false,
+          "message": "run",
+          "title": "`main` calls `run`",
+          "body": [
+            "`main` calls `run` {1}, in `server.rs`. Reads requests from standard input until it closes."
+          ],
+          "deep": [],
+          "at": {
+            "file": "src/server.rs",
+            "span": {
+              "start": 8,
+              "end": 15
+            },
+            "node": "server_run",
+            "note": null,
+            "confidence": null,
+            "score": null
+          },
+          "purpose": null
+        },
+        {
+          "id": "c",
+          "from": "server",
+          "to": "server",
+          "returns": false,
+          "message": "handle",
+          "title": "`run` calls `handle`",
+          "body": [
+            "`run` calls `handle` {1}, in `server.rs`. Parses one line and hands the request to the router."
+          ],
+          "deep": [],
+          "at": {
+            "file": "src/server.rs",
+            "span": {
+              "start": 18,
+              "end": 23
+            },
+            "node": "server_handle",
+            "note": null,
+            "confidence": null,
+            "score": null
+          },
+          "purpose": null
+        },
+        {
+          "id": "d",
+          "from": "server",
+          "to": "router",
+          "returns": false,
+          "message": "route",
+          "title": "`handle` calls `route`",
+          "body": [
+            "`handle` calls `route` {1}, in `router.rs`. Picks the store call that answers a request."
+          ],
+          "deep": [],
+          "at": {
+            "file": "src/router.rs",
+            "span": {
+              "start": 13,
+              "end": 21
+            },
+            "node": "router_router_route",
+            "note": null,
+            "confidence": null,
+            "score": null
+          },
+          "purpose": null
+        },
+        {
+          "id": "e",
+          "from": "router",
+          "to": "store",
+          "returns": false,
+          "message": "get",
+          "title": "`route` calls `get`",
+          "body": [
+            "`route` calls `get` {1}, in `store.rs`.",
+            "graphify inferred this call: it matched the name and did not see the type."
+          ],
+          "deep": [],
+          "at": {
+            "file": "src/store.rs",
+            "span": {
+              "start": 17,
+              "end": 19
+            },
+            "node": "store_memorystore_get",
+            "note": null,
+            "confidence": null,
+            "score": null
+          },
+          "purpose": null
+        }
+      ],
+      "ways": [
+        {
+          "id": "all",
+          "title": "Start to finish",
+          "when": [],
+          "steps": [
+            "a",
+            "b",
+            "c",
+            "d",
+            "e"
+          ]
+        }
+      ],
+      "phases": [],
+      "comparisons": []
+    }
+  ],
+  "purposes": [
+    {
+      "id": "answering",
+      "title": "Answering",
+      "summary": "Turns a line into a response.",
+      "rule": "One line, one answer.",
+      "code": [
+        {
+          "file": "src/server.rs",
+          "span": {
+            "start": 18,
+            "end": 23
+          },
+          "node": "server_handle",
+          "note": null,
+          "confidence": null,
+          "score": null
+        },
+        {
+          "file": "src/router.rs",
+          "span": {
+            "start": 13,
+            "end": 21
+          },
+          "node": "router_router_route",
+          "note": null,
+          "confidence": null,
+          "score": null
+        }
+      ]
+    },
+    {
+      "id": "keeping",
+      "title": "Keeping",
+      "summary": "Holds the values.",
+      "rule": "Nothing is written to disk.",
+      "code": [
+        {
+          "file": "src/store.rs",
+          "span": {
+            "start": 12,
+            "end": 14
+          },
+          "node": "store_memorystore",
+          "note": null,
+          "confidence": null,
+          "score": null
+        }
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "id": "all",
+      "title": "The whole trail",
+      "summary": "Every stop, in order.",
+      "stops": null
+    },
+    {
+      "id": "quick",
+      "title": "Two minutes",
+      "summary": "Only what you need to follow a conversation.",
+      "stops": [
+        "start-line",
+        "answer-parse"
+      ]
+    }
+  ],
+  "starters": [
+    {
+      "question": "What is pebble made of?",
+      "shows": "Boxes that rest on each other",
+      "stop": "start-line",
+      "glyph": "layers"
+    },
+    {
+      "question": "What happens when `main` runs?",
+      "shows": "A sequence, call by call",
+      "stop": "g-request-main",
+      "glyph": "seq"
+    },
+    {
+      "question": "What does most of the code use?",
+      "shows": "A symbol with its neighbours",
+      "stop": "g-core-route",
+      "glyph": "near"
+    }
+  ],
+  "picture": {
+    "zone": {
+      "from_row": 1,
+      "to_row": 2,
+      "label": "pebble, one program"
+    },
+    "boxes": [
+      {
+        "id": "client",
+        "row": 0,
+        "column": 2.0,
+        "width": 2.0,
+        "title": "Client",
+        "summary": "Writes lines",
+        "outside": true,
+        "paths": [],
+        "words": [
+          "a client",
+          "the client"
+        ]
+      },
+      {
+        "id": "server",
+        "row": 1,
+        "column": 0.0,
+        "width": 6.0,
+        "title": "Server",
+        "summary": "Reads and answers",
+        "outside": false,
+        "paths": [
+          "src/server.rs",
+          "src/router.rs",
+          "src/main.rs"
+        ],
+        "words": [
+          "the server"
+        ]
+      },
+      {
+        "id": "store",
+        "row": 2,
+        "column": 0.0,
+        "width": 6.0,
+        "title": "Store",
+        "summary": "Keeps the values",
+        "outside": false,
+        "paths": [
+          "src/store.rs"
+        ],
+        "words": [
+          "the store"
+        ]
+      }
+    ],
+    "arrows": [
+      {
+        "from": "client",
+        "to": "server"
+      },
+      {
+        "from": "server",
+        "to": "store"
+      }
+    ],
+    "unseen": [
+      {
+        "from": "client",
+        "to": "server",
+        "why": "The client writes to standard input, not by a call."
+      }
+    ]
+  },
+  "stack": {
+    "noun": "part",
+    "parts": [
+      {
+        "id": "serving",
+        "title": "server and router",
+        "summary": "Holds main.rs, server.rs and router.rs; most used: .route() and handle().",
+        "paths": [
+          "src/lib.rs",
+          "src/main.rs",
+          "src/router.rs",
+          "src/server.rs"
+        ],
+        "words": [
+          "the server"
+        ]
+      },
+      {
+        "id": "storage",
+        "title": "store and tests",
+        "summary": "Holds store.rs and the tests; most used: .get() and .put().",
+        "paths": [
+          "src/store.rs",
+          "tests/"
+        ],
+        "words": [
+          "the store"
+        ]
+      }
+    ],
+    "uses": [
+      {
+        "from": "serving",
+        "to": "storage"
+      }
+    ]
+  },
+  "problems": [
+    {
+      "file": "answer.json",
+      "place": "answer-back",
+      "message": "no symbol `MemoryStore::remove` in src/store.rs"
+    }
+  ]
+}

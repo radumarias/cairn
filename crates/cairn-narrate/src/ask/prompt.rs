@@ -5,10 +5,11 @@
 //! number and `|` for source, `> ` for the question), so no line of it can
 //! look like the line that ends a block.
 
-use cairn_core::{Node, NodeKind};
+use cairn_core::Node;
 use serde_json::{Value, json};
 
 use super::retrieve::Retrieval;
+use crate::narration::input::word;
 use crate::narration::prompt::{language_tag, schema as sentence_schema};
 
 /// Version of the prompt and schema.
@@ -92,14 +93,6 @@ fn short(text: &str) -> String {
     out
 }
 
-/// The wire name of a node kind, such as `function`.
-fn kind_word(kind: NodeKind) -> String {
-    serde_json::to_value(kind)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
 /// `create_note() (function, src/handler.rs:6-15)`.
 fn describe(node: &Node) -> String {
     let place = match (&node.file, node.span) {
@@ -108,7 +101,7 @@ fn describe(node: &Node) -> String {
         (Some(f), None) => format!(", {f}"),
         (None, _) => String::new(),
     };
-    format!("{} ({}{place})", node.label, kind_word(node.kind))
+    format!("{} ({}{place})", node.label, word(&node.kind))
 }
 
 /// The user prompt: the question, the subgraph as facts, and the source.

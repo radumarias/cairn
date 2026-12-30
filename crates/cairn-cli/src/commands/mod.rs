@@ -1,10 +1,12 @@
 //! The subcommands.
 
+mod agent;
 pub mod bake;
 pub mod build;
 pub mod doctor;
 pub mod plan;
 pub mod serve;
+pub mod trail;
 
 use std::path::Path;
 

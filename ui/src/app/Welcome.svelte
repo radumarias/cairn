@@ -66,24 +66,24 @@
 
   const cards = [
     {
-      title: "The canvas",
-      text: "The middle of the screen draws the code as a map: areas first, then modules, files and symbols. Select something to read it; open it to go a level deeper.",
-      icon: "M3 4h6v5H3zM15 4h6v5h-6zM9 15h6v5H9zM6 9v3h12V9M12 12v3",
+      title: "Learn",
+      text: "Chapters of short stops, each beside a drawing, the map or the code. Every stop names the lines it rests on, and a question shows what stayed.",
+      icon: "M12 3v4M8 7h8v4H8zM6 11h12v4H6zM4 15h16v5H4z",
     },
     {
-      title: "The side panel",
-      text: "Info shows what you picked: signature, docs, the code itself and every relationship, marked by how sure graphify is of it. Files lists the tree around it.",
-      icon: "M3 4h18v16H3zM14 4v16M16.5 8h2M16.5 11h2M16.5 14h2",
+      title: "Explore",
+      text: "Every file on one map, sorted into layers. Filter by what is in this codebase, open a file, and see what it uses and what would notice a change.",
+      icon: "M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2zM9 4v14M15 6v14",
+    },
+    {
+      title: "Flows",
+      text: "One request at a time, step by step: who calls whom, what is passed on, and which other ways it can go.",
+      icon: "M5 4v16M12 4v16M19 4v16M5 8h7M12 12h7M12 16H5",
     },
     {
       title: "Find anything",
-      text: "Press / or Ctrl+K and type part of a name or a path. Every symbol graphify found is one search away.",
+      text: "Press / or Ctrl+K and type part of a name. ? lists every shortcut, and the older screens are under More.",
       icon: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5L20 20",
-    },
-    {
-      title: "Know where you are",
-      text: "The breadcrumb runs from the repository down to the symbol. Esc steps back up one level, and ? lists every shortcut.",
-      icon: "M4 18l4-4 3 3 5-6 4 4M4 6h4M11 6h3M17 6h3",
     },
   ];
 </script>
@@ -94,7 +94,7 @@
       <header>
         <p class="eyebrow">Welcome</p>
         <h2 id="welcome-title">Learn this codebase one step at a time</h2>
-        <p class="muted lead">Cairn turns graphify's graph of the repository into a place to explore. It all runs on this machine.</p>
+        <p class="muted lead">Cairn turns graphify's graph of the repository into chapters, a map and flows. It all runs on this machine.</p>
       </header>
       <ol class="cards">
         {#each cards as c, i (c.title)}

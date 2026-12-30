@@ -1,0 +1,75 @@
+/* Time, files on the disk and tables. */
+.lx {
+  /* where the time goes */
+  .starts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .starts button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 10px; align-items: baseline; padding: 11px 14px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); text-align: left; }
+  .starts button:hover { border-color: var(--accent); }
+  .starts .on { border-color: var(--accent); background: var(--accent-soft); }
+  .starts strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .starts .tot { grid-column: 1 / -1; grid-row: 2; display: flex; gap: 2px; height: 10px; }
+  .starts .tot i { height: 100%; }
+  .starts .tot i:last-child { border-radius: 0 4px 4px 0; }
+  .tot .gfy, .bars2 .b.gfy { background: var(--c-docs); }
+  .tot .cairn, .bars2 .b.cairn { background: var(--c-code); }
+  .bars2 { position: relative; display: grid; gap: 1px; }
+  .br { display: grid; grid-template-columns: minmax(120px, 210px) minmax(0, 1fr) 62px; align-items: center; gap: 12px; width: 100%; min-height: 30px; padding: 3px 8px; border: 0; border-radius: 7px; background: none; text-align: left; transition: opacity .2s; }
+  button.br:hover { background: var(--surface-2); }
+  button.br.on { background: var(--accent-soft); }
+  .br .bt { line-height: 1.3; }
+  .br .bms { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+  .br.on .bms { color: var(--text); }
+  .track { position: relative; height: 14px; background: linear-gradient(var(--border), var(--border)) 0 50% / 100% 1px no-repeat; }
+  .track i { position: absolute; top: 0; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; transition: left .45s, width .45s; }
+  .track .ghost2 { background: none; border: 1.5px dashed var(--faint); }
+  .bars2 .b.bg, .k.bgk { background: repeating-linear-gradient(-45deg, var(--c-code) 0 3px, color-mix(in srgb, var(--c-code) 35%, var(--bg)) 3px 6px); }
+  .printed { display: flex; align-items: center; gap: 12px; padding: 5px 8px; font-size: 13px; font-weight: 500; color: var(--text); }
+  .printed::before, .printed::after { content: ""; flex: 1; border-top: 1px dashed var(--faint); }
+  .told2 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  .told2 p { flex: 1 1 320px; }
+  .k.l3 { background: var(--c-code); }
+  .whatif { justify-content: space-between; }
+
+  /* the files on the disk */
+  .disk { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 14px; align-items: start; }
+  .tree2 { display: grid; gap: 2px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+  .tree2 .root { padding: 0 8px 6px; }
+  .tree2 code, .fcard h4 code { background: none; padding: 0; font-weight: 500; }
+  .fl { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px; align-items: center; margin-left: 22px; padding: 7px 10px; border: 0; border-radius: 8px; background: none; text-align: left; }
+  .fl::before { content: ""; position: absolute; left: -11px; top: -3px; width: 9px; height: 50%; border: solid var(--border-strong); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 4px; }
+  .fl:not(:last-child)::after { content: ""; position: absolute; left: -11px; top: 0; bottom: -3px; border-left: 1.5px solid var(--border-strong); }
+  .fl:hover { background: var(--surface-2); }
+  .fl.on { background: var(--accent-soft); }
+  .fl .who { grid-column: 1; font-size: 13px; color: var(--muted); }
+  .fl .git { grid-column: 2; grid-row: 1 / span 2; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); }
+  .fl .git.yes { color: var(--accent); }
+  .fl .git.maybe { color: var(--used); }
+  .fl.gone > code, .fl.gone .who { color: var(--faint); text-decoration: line-through; }
+  .fcard { display: grid; gap: 11px; padding: 15px 17px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
+  .fcard.gone { border-style: dashed; background: none; }
+  .fcard dl { display: grid; gap: 7px; }
+  .fcard dl > div { display: grid; gap: 1px; }
+  .fcard dt code { font-size: 13px; }
+  .fcard dd { color: var(--muted); font-size: 14px; }
+  .lost strong { color: var(--warn); }
+
+  /* the four tables */
+  .told3 { min-height: 3.1em; color: var(--text); text-wrap: pretty; }
+  .tabs4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .tb { display: grid; align-content: start; gap: 9px; padding: 12px 14px 13px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); transition: border-color .25s, box-shadow .25s; }
+  .tb.hot { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .tb.lost { border-color: var(--warn); }
+  .tb h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-weight: 400; font-size: 13px; color: var(--muted); }
+  .tb h4 code { background: none; padding: 0; font-size: 15px; font-weight: 600; color: var(--text); }
+  .tb ul { display: flex; flex-wrap: wrap; gap: 5px; }
+  .tb li button { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); }
+  .tb li code { background: none; padding: 0; font-size: 13px; }
+  .tb li em { font-size: 13px; color: var(--muted); }
+  .tb .key { border-color: var(--accent-line); }
+  .tb .key code { font-weight: 600; }
+  .tb .link2 { border-style: dashed; border-color: var(--used); }
+  .tb li .on, .tb li button:hover { background: var(--accent-soft); border-color: var(--accent); }
+  .rows2 p { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 6px 10px; border-radius: 7px; background: var(--accent-soft); animation: lx-rise .35s ease-out; }
+  .tb.lost .rows2 p { background: var(--warn-soft); }
+  .rows2 code { background: none; padding: 0; font-size: 13px; }
+  .empty2 { padding: 5px 10px; border: 1px dashed var(--border-strong); border-radius: 7px; font-size: 13px; color: var(--faint); }
+}

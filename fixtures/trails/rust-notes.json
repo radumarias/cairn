@@ -1,0 +1,140 @@
+{
+  "blurb": "A notes service small enough to read in one sitting.",
+  "layers": [
+    { "id": "edge", "title": "The edge", "summary": "Where a request comes in.", "row": 0, "paths": ["src/main.rs", "src/lib.rs", "src/app.rs", "src/router.rs", "src/handler.rs"] },
+    { "id": "rules", "title": "The rules", "summary": "What may be kept, and how it is asked for.", "row": 1, "paths": ["src/service.rs", "src/validate.rs", "src/model.rs", "src/error.rs"] },
+    { "id": "keeping", "title": "Keeping", "summary": "Where the notes are.", "row": 2, "paths": ["src/store.rs"] },
+    { "id": "beside", "title": "Beside the program", "summary": "Tests and settings.", "row": 3, "paths": [""] }
+  ],
+  "leave_out": ["Cargo.lock"],
+  "picture": {
+    "zone": { "from_row": 1, "to_row": 2, "label": "notes, one program" },
+    "boxes": [
+      { "id": "you", "row": 0, "column": 1, "width": 4, "title": "You", "summary": "ask for a note", "outside": true, "words": ["you"] },
+      { "id": "edge", "row": 1, "column": 0, "width": 3, "title": "The edge", "summary": "finds out what is asked", "paths": ["src/app.rs", "src/router.rs", "src/handler.rs"], "words": ["router"] },
+      { "id": "service", "row": 1, "column": 3, "width": 3, "title": "The service", "summary": "does it", "paths": ["src/service.rs", "src/validate.rs"] },
+      { "id": "store", "row": 2, "column": 0, "width": 6, "title": "The store", "summary": "keeps the notes", "paths": ["src/store.rs"], "words": ["store"] }
+    ],
+    "arrows": [
+      { "from": "you", "to": "edge" },
+      { "from": "edge", "to": "service" },
+      { "from": "service", "to": "store" }
+    ],
+    "unseen": [{ "from": "you", "to": "edge", "why": "A person is not in the code." }]
+  },
+  "stack": {
+    "noun": "part",
+    "parts": [
+      { "id": "edge", "title": "The edge", "summary": "finds out what is asked", "paths": ["src/router.rs", "src/handler.rs"] },
+      { "id": "service", "title": "The service", "summary": "does it", "paths": ["src/service.rs"] },
+      { "id": "store", "title": "The store", "summary": "keeps the notes", "paths": ["src/store.rs"], "words": ["store"] }
+    ]
+  },
+  "purposes": [
+    { "id": "keeping", "title": "Keeping notes", "summary": "Takes a note and gives it a number.", "rule": "A note without a title is never kept.", "code": [{ "f": "src/store.rs", "s": "MemoryStore::save" }, { "f": "src/validate.rs", "s": "check_title" }] }
+  ],
+  "flows": [
+    {
+      "id": "create",
+      "title": "Write a note",
+      "ask": "What happens when you write a note?",
+      "actors": [
+        { "id": "router", "title": "Router", "words": ["router"] },
+        { "id": "service", "title": "Service" },
+        { "id": "store", "title": "Store", "words": ["store"] }
+      ],
+      "steps": [
+        { "id": "a", "from": "router", "to": "service", "message": "a title and a body", "title": "The router picks the way", "body": ["The word `create` decides {1}. The rest of the request goes along."], "at": { "f": "src/router.rs", "m": "\"create\" =>" }, "purpose": "keeping" },
+        { "id": "b", "from": "service", "to": "store", "message": "save", "title": "The service hands it on", "body": ["`create` {1} asks the store and adds nothing."], "deep": ["The service does not know which store it has: `S` is any type that keeps the promise of `Store`."], "at": { "f": "src/service.rs", "s": "create" }, "purpose": "keeping" },
+        { "id": "c", "from": "store", "to": "store", "message": "check the title", "title": "The title is checked", "body": ["A bad title ends it here {1}."], "at": { "f": "src/store.rs", "m": "check_title(title)?;" }, "purpose": "keeping" },
+        { "id": "d", "from": "store", "to": "router", "returns": true, "message": "the note", "title": "The note comes back", "body": ["The note has its number now {1}."], "at": { "f": "src/store.rs", "m": "Ok(note)" } },
+        { "id": "e", "from": "store", "to": "router", "returns": true, "message": "an error", "title": "The error comes back", "body": ["Nothing was kept {1}."], "at": { "f": "src/error.rs", "s": "NotesError" } }
+      ],
+      "ways": [
+        { "id": "kept", "title": "It is kept", "when": ["The title is not empty."], "steps": ["a", "b", "c", "d"] },
+        { "id": "refused", "title": "It is refused", "when": ["The title is empty or too long."], "steps": ["a", "b", "c", "e"] }
+      ],
+      "phases": [
+        { "title": "On the way down", "steps": ["a", "b", "c"] },
+        { "title": "On the way back", "steps": ["d", "e"] }
+      ],
+      "comparisons": [{ "question": "Is there a note afterwards?", "answers": ["Yes, with a new number", "No"] }]
+    }
+  ],
+  "chapters": [
+    {
+      "id": "picture",
+      "title": "The big picture",
+      "goal": "Know the parts and what each one is for.",
+      "can": ["Say where a note is kept"],
+      "stage": "picture",
+      "explain": { "ask": "Tell a friend what this program does.", "model": "It takes a request, finds the way for it, and keeps a note.", "points": ["One request", "One way for it", "One place for notes"] },
+      "sheet": { "question": "What is it made of?", "answer": "An edge that listens, a service that acts and a store that keeps.", "left_out": ["What happens to the notes when the program ends."] },
+      "stops": [
+        {
+          "id": "picture-1",
+          "title": "One request comes in",
+          "short": "`handle_request` is the door.",
+          "body": ["Everything begins at `handle_request` {1}. It asks the router {2} and turns the answer into a **response**."],
+          "deep": ["Each call builds a store of its own, so nothing is left after it."],
+          "comparison": "A gate at the foot of the path: everyone goes through it.",
+          "asks": [{ "question": "Can two requests share a note?", "answer": "No. Each call to `handle_request` starts with an empty store.", "proof": [{ "f": "src/app.rs", "m": "MemoryStore::empty()" }] }],
+          "idea": { "language": "Rust", "title": "Result", "text": "`Result` is either the thing asked for or the reason why not.", "at": { "f": "src/router.rs", "m": "-> Result<Response, NotesError>" } },
+          "trap": { "said": "The router keeps the notes.", "right": "It only finds the way. The store keeps them.", "at": { "f": "src/store.rs", "s": "MemoryStore" } },
+          "boxes": ["edge", "you"],
+          "parts": [{ "f": "src/app.rs", "s": "handle_request" }, { "f": "src/router.rs", "s": "dispatch", "n": "finds the way" }],
+          "question": { "kind": "order", "text": "Put a request in order.", "why": "The door, the router, the service, the store.", "options": ["`handle_request` is called", "The router finds the way", "The service is asked", "The store keeps the note"] }
+        },
+        {
+          "id": "picture-2",
+          "title": "The store keeps it",
+          "body": ["`MemoryStore` {1} holds every note under its number."],
+          "boxes": ["store", "service"],
+          "reach_of": { "f": "src/store.rs", "s": "Store" },
+          "view": "map",
+          "parts": [{ "f": "src/store.rs", "s": "MemoryStore" }],
+          "question": { "kind": "file", "text": "Click the file where the notes are.", "hint": "Its name says it.", "why": "`MemoryStore` is in `store.rs`.", "proof": [{ "f": "src/store.rs", "s": "MemoryStore" }], "files": ["src/store.rs"] }
+        }
+      ]
+    },
+    {
+      "id": "create",
+      "title": "Write a note",
+      "goal": "Follow one note from the door to the store.",
+      "stage": "flow",
+      "flow": "create",
+      "stops": [
+        { "id": "create-1", "step": "a", "question": { "kind": "choose", "text": "What decides which way a request goes?", "why": "`dispatch` looks at the word in `route`.", "options": ["The body", "The word in `route`", "The number of the note"], "answers": [1] } },
+        { "id": "create-2", "step": "b" },
+        { "id": "create-3", "step": "c", "question": { "kind": "line", "text": "Click the line that can end it early.", "why": "`?` returns the error of `check_title`.", "at": { "f": "src/store.rs", "s": "MemoryStore::save" }, "line": "check_title(title)?;" } },
+        { "id": "create-4", "step": "d" }
+      ]
+    },
+    {
+      "id": "parts",
+      "title": "Who leans on whom",
+      "goal": "Know what a change can reach.",
+      "stage": "stack",
+      "stops": [
+        { "id": "parts-1", "title": "The store stands alone", "body": ["`Store` {1} names nothing of the service."], "part": "store", "parts": [{ "f": "src/store.rs", "s": "Store" }], "question": { "kind": "part", "text": "Click the part that nothing else uses.", "why": "The edge is called from outside.", "unused": true } }
+      ]
+    },
+    {
+      "id": "closer",
+      "title": "A closer look",
+      "goal": "See the promise and who keeps it.",
+      "stage": "own",
+      "stops": [
+        { "id": "closer-1", "title": "From the door to the check", "body": ["Four calls lead from the door to `check_title`."], "code": [], "drawing": { "kind": "chain", "data": { "rows": [{ "title": "To keep a note", "steps": [{ "f": "src/router.rs", "s": "dispatch" }, { "f": "src/handler.rs", "s": "create_note" }, { "f": "src/service.rs", "s": "create" }, { "f": "src/store.rs", "s": "MemoryStore::save" }, { "f": "src/validate.rs", "s": "check_title" }] }] } } }
+      ]
+    }
+  ],
+  "routes": [
+    { "id": "all", "title": "The whole trail", "summary": "All of it, at your own pace." },
+    { "id": "quick", "title": "Two minutes", "summary": "Enough to find your way.", "stops": ["picture-1", "parts-1"] }
+  ],
+  "starters": [
+    { "question": "What is it made of?", "shows": "A picture in boxes", "stop": "picture-1", "glyph": "layers" },
+    { "question": "What happens to a note?", "shows": "A sequence, step by step", "stop": "create-1", "glyph": "seq" }
+  ]
+}

@@ -17,7 +17,9 @@
 //! - [`Domain`], [`DomainFlow`] and [`FlowStep`], the domain view;
 //! - the one [`Error`] enum and [`ErrorBody`], its form on the wire.
 //!
-//! The bodies of the M1 and the workspace HTTP operations are in [`api`].
+//! The bodies of the M1 and the workspace HTTP operations are in [`api`], those
+//! of the Learn view in [`atlas`] and [`trail`]. Beside the types, [`trail`] has
+//! the rules for what a trail file means, such as [`trail::longest_match`].
 //!
 //! Every `Option` serialises as `null` when empty, never as a missing key, and
 //! no type here has a field for a credential, for the address of a service or
@@ -36,12 +38,14 @@
 #![warn(missing_docs)]
 
 pub mod api;
+pub mod atlas;
 mod domain;
 mod error;
 mod graph;
 mod hierarchy;
 mod id;
 mod learning;
+pub mod trail;
 
 pub use domain::{Domain, DomainFlow, FlowStep};
 pub use error::{

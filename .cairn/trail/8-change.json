@@ -1,0 +1,184 @@
+{
+  "chapters": [
+    {
+      "id": "change",
+      "title": "Your first change",
+      "goal": "Plan a real change: teach Cairn to read Go.",
+      "can": ["List the files a new language touches", "Say what else could break", "Run the same checks as the project"],
+      "stage": "map",
+      "explain": {
+        "ask": "In three sentences: how would you add Go to Cairn?",
+        "model": "Copy `lang/python.rs` to `lang/go.rs` and make `outline` find Go's definitions. Add it to `LANGUAGES` and add the grammar to the crate's `Cargo.toml`. Prove it with a small Go fixture and an expected file, then run the four checks.",
+        "points": ["Copy the closest language", "Register it, and add the grammar", "Prove it with a fixture"]
+      },
+      "sheet": {
+        "question": "How do I add a language?",
+        "answer": "Copy the closest language module, put it on the one list, add its grammar to the crate, and prove it with a small sample project. Then run the four checks and open one pull request.",
+        "left_out": ["The drawing of what a change touches shows what could notice, not what will break."]
+      },
+      "stops": [
+        {
+          "id": "change-1",
+          "title": "The task",
+          "short": "Adding a language touches four places, and one of them is new.",
+          "body": [
+            "Your task: teach Cairn to read Go. The trait you met earlier says what is missing, so this is a small change in a known place.",
+            "Four places matter: an example to copy {1}, the list of languages {2}, the grammar as a dependency {3}, and a test that proves it {4}."
+          ],
+          "deep": [
+            "graphify already parses Go for the graph. What is missing is enrichment, so until then Go code has names and links on the map, and no kinds or signatures."
+          ],
+          "comparison": "Pack before you leave the hut.",
+          "view": "map",
+          "parts": [
+            { "f": "crates/cairn-enrich/src/lang/python.rs", "n": "copy this one" },
+            { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "LANGUAGES", "n": "add it to the list" },
+            { "f": "crates/cairn-enrich/Cargo.toml", "n": "add the grammar" },
+            { "f": "crates/cairn-enrich/tests/golden_py_inventory.rs", "n": "prove it like this" }
+          ],
+          "code": [{ "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "Language", "n": "what is asked of you" }],
+          "question": {
+            "kind": "choose",
+            "text": "Which file will be new?",
+            "why": "One module per language. The other two exist and each get a line.",
+            "proof": [
+              {
+                "f": "crates/cairn-enrich/src/lang/mod.rs",
+                "m": "One module per language, behind the [`Language`] trait.",
+                "n": "the rule of the folder"
+              }
+            ],
+            "options": ["`lang/go.rs`", "`Cargo.toml`", "`lang/mod.rs`"],
+            "answers": [0]
+          }
+        },
+        {
+          "id": "change-2",
+          "title": "Copy the closest example",
+          "short": "`python.rs` is the shortest language, so start from it.",
+          "body": [
+            "`outline` {1} parses the text and walks the tree. It keeps its own stack instead of calling itself, so broken or very deep code cannot overflow anything.",
+            "It returns what it finds and stops there. Matching those definitions to the graph happens in one place, for all languages."
+          ],
+          "deep": [
+            "A Go module would look for `function_declaration`, `method_declaration` and `type_declaration` in place of Python's classes and functions."
+          ],
+          "comparison": "Follow the last footprints, then make your own.",
+          "view": "code",
+          "parts": [{ "f": "crates/cairn-enrich/src/lang/python.rs", "s": "Python::outline", "n": "parse, walk, collect" }],
+          "code": [{ "f": "crates/cairn-enrich/src/lang/python.rs", "s": "Python::outline", "n": "the part to rewrite" }],
+          "question": {
+            "kind": "line",
+            "text": "Click the line where Python's grammar is chosen. This is the line that would name Go.",
+            "hint": "It is near the top, right after the parser is made.",
+            "why": "Tree-sitter works for any language it has a grammar for. The rest of the function decides what counts as a definition.",
+            "at": { "f": "crates/cairn-enrich/src/lang/python.rs", "s": "Python::outline" },
+            "line": ".set_language(&tree_sitter_python::LANGUAGE.into())"
+          }
+        },
+        {
+          "id": "change-3",
+          "title": "Put it on the list",
+          "short": "One line registers the language everywhere.",
+          "body": [
+            "`LANGUAGES` {1} is the only list. `for_path` picks a language from it by file extension, and everything else asks `for_path`.",
+            "So one entry is enough. No other file has to learn that Go exists."
+          ],
+          "comparison": "Your name goes in the hut book.",
+          "trap": {
+            "said": "On the list means everything works for Go.",
+            "right": "Kinds, ranges, signatures and doc comments do. Working out the calls that graphify misses is written for Rust only, and so are the notes about language ideas.",
+            "at": { "f": "crates/cairn-enrich/src/calls.rs", "m": "reads each Rust file's [`call_sites`]" }
+          },
+          "view": "code",
+          "parts": [{ "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "LANGUAGES", "n": "the only list" }],
+          "code": [
+            { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "LANGUAGES", "n": "three languages today" },
+            { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "for_path", "n": "picks by extension" }
+          ],
+          "question": {
+            "kind": "line",
+            "text": "Click the line that needs `&go::Go`.",
+            "hint": "It is a static list, above the functions.",
+            "why": "Three entries today, four after your change.",
+            "at": { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "for_path" },
+            "before": 45,
+            "line": "pub static LANGUAGES: &[&dyn Language]"
+          }
+        },
+        {
+          "id": "change-4",
+          "title": "What does it touch?",
+          "short": "The map shows what depends on the file you are about to change.",
+          "body": [
+            "Before you change `lang/mod.rs` {1}, look at who leans on it. The map marks every file that would notice, nearer ones brighter.",
+            "Only one file outside enrichment calls it directly: `routes/atlas.rs` in the server. The files further out feel it only through what these give them."
+          ],
+          "deep": [
+            "This follows calls, imports and uses backwards through the graph, the same idea as the app's change preparation. It shows what could notice, not what will break."
+          ],
+          "comparison": "Look down the slope before you loosen a stone.",
+          "reach_of": { "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "for_path" },
+          "view": "map",
+          "parts": [{ "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "for_path", "n": "the file you change" }],
+          "code": [{ "f": "crates/cairn-enrich/src/lang/mod.rs", "s": "for_path", "n": "who asks for a language" }],
+          "question": {
+            "kind": "choose",
+            "text": "Which of these files call `for_path`? Choose all that do.",
+            "why": "Read these three again after your change, and `routes/atlas.rs` in the server, the fourth.",
+            "proof": [
+              { "f": "crates/cairn-enrich/src/lib.rs", "m": "&& lang::for_path(file).is_none()", "n": "`categorise` calls it" },
+              {
+                "f": "crates/cairn-enrich/src/complexity.rs",
+                "m": "let is_rust = crate::lang::for_path(file).is_some_and(|l| l.name() == \"rust\");",
+                "n": "`grade_with` calls it"
+              },
+              {
+                "f": "crates/cairn-server/src/routes/atlas.rs",
+                "m": "let language = lang::for_path(&file).map(|l| l.name());",
+                "n": "the one outside enrichment"
+              },
+              {
+                "f": "crates/cairn-enrich/src/concepts/mod.rs",
+                "m": "&& crate::lang::for_path(file).is_some_and(|l| l.name() == \"rust\")",
+                "n": "`tag_nodes` calls it"
+              }
+            ],
+            "options": ["`complexity.rs`", "`summary.rs`", "`lib.rs`", "`concepts/mod.rs`"],
+            "answers": [0, 2, 3]
+          }
+        },
+        {
+          "id": "change-5",
+          "title": "Prove it, then ship it",
+          "short": "A fixture, an expected file and four commands.",
+          "body": [
+            "Each language has a tiny project and a file with the expected result {1}. Add one for Go. The test compares the two, so a reviewer can read what changed.",
+            "Then run the project's four checks {2} and open one pull request for one issue."
+          ],
+          "deep": ["Tests must pass with no agent installed and no network. That is why there are fixtures and a fake agent."],
+          "comparison": "Add your stone to the cairn.",
+          "trap": {
+            "said": "`cargo test` passes, so I am done.",
+            "right": "There are four checks. Formatting, clippy with every warning an error, and the web app's own check, lint and tests count too.",
+            "at": { "f": "AGENTS.md", "m": "cargo clippy --workspace" }
+          },
+          "view": "code",
+          "parts": [{ "f": "crates/cairn-enrich/tests/golden_py_inventory.rs", "n": "the test to copy" }, { "f": "AGENTS.md", "n": "checks and rules" }],
+          "code": [
+            { "f": "crates/cairn-enrich/tests/golden_py_inventory.rs", "n": "compare with an expected file" },
+            { "f": "AGENTS.md", "m": "cargo clippy --workspace", "n": "the four checks" }
+          ],
+          "question": {
+            "kind": "choose",
+            "text": "The Go grammar you found has a GPL licence. Can you add it?",
+            "why": "Cairn is Apache-2.0, and the project's rules name GPL, AGPL and LGPL as needing the owner's agreement first.",
+            "proof": [{ "f": "AGENTS.md", "m": "with it; GPL, AGPL and LGPL need the owner's agreement first.", "n": "from the project's rules" }],
+            "options": ["Yes, it is only a build dependency", "Not without the owner's agreement", "Yes, if the tests pass"],
+            "answers": [1]
+          }
+        }
+      ]
+    }
+  ]
+}

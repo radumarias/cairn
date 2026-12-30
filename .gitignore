@@ -2,6 +2,7 @@
 node_modules/
 **/.cairn/*
 !**/.cairn/bundle/
+!**/.cairn/trail/
 graphify-out/
 ui/dist/
 .DS_Store

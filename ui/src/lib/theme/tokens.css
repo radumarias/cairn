@@ -38,6 +38,19 @@
 
   --shadow: 0 12px 32px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
 
+  /* The Learn, Explore and Flows views: a quieter ground, files that a filter
+     took away, the two directions of a link, the kinds of file, a language's ideas. */
+  --panel: #11161d;
+  --ghost: #2d3743;
+  --uses: #6fa3f7;
+  --used: #e3a53d;
+  --c-code: #23b5a0;
+  --c-test: #cf8c22;
+  --c-docs: #5b86ea;
+  --c-quiet: #7f8b99;
+  --rust: rgb(214 110 62 / 0.13);
+  --rust-line: rgb(214 110 62 / 0.42);
+
   /* Syntax colours for the code view. */
   --syn-keyword: #c3a6f7;
   --syn-fn: #7cc4f5;
@@ -79,6 +92,17 @@
 
   --shadow: 0 12px 32px rgb(20 30 40 / 0.14), 0 2px 6px rgb(20 30 40 / 0.08);
 
+  --panel: #fafbfc;
+  --ghost: #ccd4dc;
+  --uses: #2f62c9;
+  --used: #a86f00;
+  --c-code: #00917f;
+  --c-test: #a86f00;
+  --c-docs: #3358d4;
+  --c-quiet: #6b7785;
+  --rust: rgb(190 84 38 / 0.09);
+  --rust-line: rgb(190 84 38 / 0.35);
+
   --syn-keyword: #6d3fc7;
   --syn-fn: #0b5f97;
   --syn-type: #0d7469;
@@ -112,10 +136,15 @@
   --text-lg: 1rem;
   --text-xl: 1.25rem;
 
-  --toolbar-h: 3.25rem;
+  --toolbar-h: 3.5rem;
   --crumbs-h: 2.5rem;
   --panel-w: 27rem;
 
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* A narrow window: the tabs get a row of their own under the bar. */
+@media (max-width: 860px) {
+  :root { --toolbar-h: 100px; }
 }

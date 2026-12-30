@@ -379,7 +379,7 @@ fn cut_to_bytes(text: &str, max: usize) -> String {
 }
 
 /// The wire name of a unit enum value, such as `core_abstractions`.
-fn word<T: serde::Serialize>(v: &T) -> String {
+pub(crate) fn word<T: serde::Serialize>(v: &T) -> String {
     serde_json::to_value(v)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))

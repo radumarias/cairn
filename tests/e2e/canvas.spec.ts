@@ -34,9 +34,9 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
-test("the card canvas is the default view and drills from areas to a file's symbols", async ({ page }) => {
-  await page.goto(url(""));
-  await expect(page.getByRole("main", { name: "Explore canvas" })).toBeVisible();
+test("the card canvas drills from areas to a file's symbols", async ({ page }) => {
+  await page.goto(url("#/explore"));
+  await expect(page.getByRole("main", { name: "Cards canvas" })).toBeVisible();
   await expect(level(page)).toContainText(/rust-notes\s+\d+ areas/);
   expect(await cards(page).count()).toBeLessThanOrEqual(60);
   await allInView(page);
@@ -77,7 +77,7 @@ test("the card canvas is the default view and drills from areas to a file's symb
 });
 
 test("Back, Forward and reload return to a level with no node (an area)", async ({ page }) => {
-  await page.goto(url(""));
+  await page.goto(url("#/explore"));
   await page.getByRole("button", { name: /^Open area .*service/ }).click();
   await expect(page).toHaveURL(/#\/explore\?in=area/);
   await expect(level(page)).toContainText(/\d+ parts/);
@@ -109,7 +109,9 @@ test("zoom controls, and the minimap once the reader moves away from the whole l
 
 test("the Sigma map stays reachable as the overview graph", async ({ page }) => {
   await page.goto(url("#/explore"));
-  await page.getByRole("link", { name: "Overview graph" }).click();
+  const views = page.getByRole("navigation", { name: "Views" });
+  await views.getByRole("button", { name: "Cards" }).click();
+  await views.getByRole("link", { name: "Overview graph" }).click();
   await expect(page).toHaveURL(/#\/map/);
   await expect(page.getByTestId("map-level")).toHaveText(/Level 1 of 4: Areas/);
 });
