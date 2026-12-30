@@ -2,14 +2,14 @@
   // The Domain view: the product's domains as cards, joined where a flow crosses
   // from one to the next, and the flows step by step. Every card and step cites
   // nodes of the graph; a chip opens the node. Text is plain and never HTML.
-  import { tick, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { live } from "../../lib/live";
   import { Splitter, sizes } from "../../lib/split";
   import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import { nodeHash, type CanvasProps } from "../../lib/workspace";
   import { domains } from "./domains.svelte";
   import GraphOnly from "./GraphOnly.svelte";
-  import { DOMAIN_CARD, domainsOf, fitScale, hops, place, stepCounts, type DomainFlow, type Hop, type Node } from "./model";
+  import { BADGE, DOMAIN_CARD, badges, domainsOf, fitScale, hops, place, stepCounts, type DomainFlow, type Node } from "./model";
 
   // Optional so tests can render the view alone; the shell always passes it.
   let { workspace }: Partial<CanvasProps> = $props();
@@ -33,30 +33,23 @@
   const nodeById = $derived(new Map<string, Node>((ready?.nodes ?? []).map((n) => [n.id, n])));
   const nameOf = $derived(new Map((ready?.domains ?? []).map((d) => [d.id, d.name])));
 
-  /** The flow open in the panel and the step the reader is on; the flow under the pointer in the list. */
-  let open = $state<string | null>(null);
-  let step = $state(0);
+  /** The flow under the pointer in the list. */
   let hovered = $state<string | null>(null);
   /** The domain picked on the canvas: the flows through it are marked. */
   let focusDomain = $state<string | null>(null);
 
-  const opened = $derived(ready?.flows.find((f) => f.id === open) ?? null);
+  const opened = $derived(ready?.flows.find((f) => f.id === domains.open) ?? null);
   /** The flow drawn on the map: the open one, or the one under the pointer in the list. */
   const flow = $derived(opened ?? ready?.flows.find((f) => f.id === hovered) ?? null);
   const flowDomains = $derived(new Set(flow ? domainsOf(flow) : []));
   /** The step the reader is on, kept inside the flow if a reload shortened it. */
-  const at = $derived(opened ? Math.min(step, opened.steps.length - 1) : 0);
+  const at = $derived(opened ? Math.min(domains.step, opened.steps.length - 1) : 0);
   const current = $derived(opened?.steps[at] ?? null);
   const flowHops = $derived(opened ? hops(opened) : []);
   /** The move into another domain that the current step makes, if it makes one. */
   const landing = $derived(flowHops.find((h) => h.step === at) ?? null);
-  /** The open flow's moves, by the pair of domains they cross between. */
-  const movesBy = $derived(
-    flowHops.reduce<Record<string, Hop[]>>((out, h) => {
-      (out[`${h.from}\u0000${h.to}`] ??= []).push(h);
-      return out;
-    }, {}),
-  );
+  /** The number of each move, where it covers no card and no other number. */
+  const numbers = $derived(placed ? badges(placed, flowHops) : []);
   /** The open flow's steps in each domain, by index. */
   const stepsAt = $derived(
     new Map((opened ? domainsOf(opened) : []).map((d) => [d, opened!.steps.flatMap((s, i) => (s.within === d ? [i] : []))])),
@@ -74,16 +67,16 @@
     listScroll = panel?.scrollTop ?? 0;
     hovered = null;
     focusDomain = null;
-    open = id;
-    step = 0;
+    domains.open = id;
+    domains.step = 0;
     await tick();
     if (panel) panel.scrollTop = 0;
     panel?.querySelector<HTMLElement>(".back")?.focus();
     showStep();
   }
   async function back() {
-    const id = open;
-    open = null;
+    const id = domains.open;
+    domains.open = null;
     await tick();
     if (!panel) return;
     panel.scrollTop = listScroll;
@@ -92,7 +85,7 @@
   async function goTo(i: number) {
     if (!opened) return;
     const from = document.activeElement;
-    step = Math.max(0, Math.min(i, opened.steps.length - 1));
+    domains.step = Math.max(0, Math.min(i, opened.steps.length - 1));
     await tick();
     // Previous or Next, pressed to the end of the flow, is disabled now and drops focus: keep it in the panel.
     if (from instanceof HTMLButtonElement && from.disabled && panel?.contains(from)) {
@@ -100,6 +93,12 @@
     }
     showStep();
   }
+  // A flow that was open before a new graph drew the view again: back to its step, with the focus the old view took along.
+  onMount(() => {
+    if (!opened) return;
+    if (document.activeElement === document.body) panel?.querySelector<HTMLElement>('.steps li[aria-current="step"] .text')?.focus({ preventScroll: true });
+    showStep();
+  });
   /** Scrolls the current step and its domain card into view where they are not. */
   function showStep() {
     panel?.querySelector<HTMLElement>('.steps li[aria-current="step"]')?.scrollIntoView?.({ block: "nearest" });
@@ -195,18 +194,9 @@
             {#each placed.edges as e (`${e.from}\u0000${e.to}`)}
               {@const on = flow ? e.flows.includes(flow.id) : focusDomain ? e.from === focusDomain || e.to === focusDomain : false}
               {@const off = (flow || focusDomain) && !on}
-              {@const moves = movesBy[`${e.from}\u0000${e.to}`] ?? []}
-              {@const cur = moves.some((m) => m.step === at)}
+              {@const cur = landing !== null && landing.from === e.from && landing.to === e.to}
               <path class="edge" class:on class:off class:cur d={e.path} marker-end={on ? "url(#domain-arrow-on)" : "url(#domain-arrow)"} />
-              {#if moves.length}
-                <!-- The steps of the open flow that make this move, numbered as in the panel. -->
-                {#each moves as m, k (m.step)}
-                  <g class="hop" class:cur={m.step === at} transform="translate({e.mid.x + (k - (moves.length - 1) / 2) * 26},{e.mid.y})">
-                    <circle r="11" />
-                    <text dy="4">{m.step + 1}</text>
-                  </g>
-                {/each}
-              {:else if e.flows.length > 1}
+              {#if !(opened && on) && e.flows.length > 1}
                 <text class="count" class:off x={e.mid.x} y={e.mid.y - 6}>{e.flows.length} flows</text>
               {/if}
             {/each}
@@ -263,6 +253,15 @@
               </div>
             {/if}
           {/each}
+          <!-- Above the cards: the open flow's moves, numbered as the steps in the panel. -->
+          <svg class="edges over" width={placed.width} height={placed.height} aria-hidden="true">
+            {#each numbers as m (m.step)}
+              <g class="hop" class:cur={m.step === at} transform="translate({m.x},{m.y})">
+                <circle r={BADGE} />
+                <text dy="4">{m.step + 1}</text>
+              </g>
+            {/each}
+          </svg>
         </div>
         </div>
       </div>
@@ -384,6 +383,7 @@
     animation: along 0.9s linear infinite;
   }
   /* While a flow is open, its moves stay visible but quiet; the current one stands out. */
+  .edges.over { pointer-events: none; }
   .edges.stepping .edge.on:not(.cur) { opacity: 0.5; }
   @keyframes along { from { stroke-dashoffset: 15; } to { stroke-dashoffset: 0; } }
   @media (prefers-reduced-motion: reduce) { .edge.on.cur { animation: none; } }

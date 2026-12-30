@@ -107,6 +107,34 @@ describe("Domain view", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "← Previous" })).toHaveFocus());
   });
 
+  it("keeps the open flow, its step and the focus when a new graph draws the view again", async () => {
+    // The shell renders the view under `{#key live.version}`: a refresh makes a new one.
+    const first = render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    expect(screen.getByText("Step 2 of 3")).toBeInTheDocument();
+    first.unmount();
+    render(Route);
+    expect(await screen.findByText("Step 2 of 3")).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Steps of Answer a read" });
+    await waitFor(() => expect(within(list).getAllByRole("button")[1]).toHaveFocus());
+    await fireEvent.click(screen.getByRole("button", { name: "← Back to flows" }));
+    expect(screen.getByRole("button", { name: /Store a value/ })).toBeInTheDocument();
+  });
+
+  it("shows the list when the open flow is gone from the new view", async () => {
+    const first = render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    first.unmount();
+    const view = JSON.parse(ready);
+    view.flows = view.flows.filter((f: { name: string }) => f.name !== "Answer a read");
+    body = JSON.stringify(view);
+    await domains.load();
+    render(Route);
+    expect(await screen.findByRole("button", { name: /Store a value/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "← Back to flows" })).toBeNull();
+  });
+
   it("shows each step's citation as its file and line, without a hover", async () => {
     render(Route);
     await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));

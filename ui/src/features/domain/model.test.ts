@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import ready from "../../../../fixtures/api/getDomains.json";
-import { DOMAIN_CARD, crossings, domainsOf, hops, place, stepCounts, type DomainView } from "./model";
+import { BADGE, DOMAIN_CARD, badges, crossings, domainsOf, hops, place, stepCounts, type DomainView, type Placed } from "./model";
 
 const view = ready as DomainView;
 
@@ -78,5 +78,47 @@ describe("a flow's moves between domains", () => {
     };
     const [there, back] = place(two).edges;
     expect(there!.mid.y).not.toBe(back!.mid.y);
+  });
+});
+
+describe("the numbers of a flow's moves on the map", () => {
+  const steps = (ks: string[]) => ks.map((k) => ({ text: k, within: `domain:${k}`, cites: ["n"] }));
+  const flowOf = (ks: string[]): DomainView => ({
+    ...view,
+    domains: [...new Set(ks)].map((k) => ({ id: `domain:${k}`, name: k, summary: { text: k, source: "agent" as const }, entities: ["n"] })),
+    flows: [{ id: "flow:f", name: "F", steps: steps(ks) }],
+  });
+  const apart = (at: { x: number; y: number }[]) => {
+    for (const [i, a] of at.entries()) for (const b of at.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(BADGE * 2);
+  };
+  const clear = (at: { x: number; y: number }[], p: Placed) => {
+    for (const { x, y } of at)
+      for (const c of Object.values(p.positions)) {
+        const off = Math.hypot(Math.max(c.x - x, 0, x - c.x - DOMAIN_CARD.width), Math.max(c.y - y, 0, y - c.y - DOMAIN_CARD.height));
+        expect(off).toBeGreaterThanOrEqual(BADGE);
+      }
+  };
+  const stages = { wide: undefined, tall: { width: 320, height: 1200 }, square: { width: 640, height: 600 } };
+
+  it.each(Object.entries(stages))("keeps them apart and off the cards on a %s stage", (_, stage) => {
+    for (const ks of [["a", "b"], ["a", "b", "a", "b", "a"], ["a", "b", "c", "a"], ["a", "b", "c", "d", "a", "c", "b", "d"]]) {
+      const v = flowOf(ks);
+      const p = place(v, stage);
+      const at = badges(p, hops(v.flows[0]!));
+      expect(at.map((b) => b.step)).toEqual(hops(v.flows[0]!).map((h) => h.step));
+      apart(at);
+      clear(at, p);
+    }
+  });
+
+  it("puts a single move's number in the middle of its curve", () => {
+    const v = flowOf(["a", "b"]);
+    const p = place(v);
+    expect(badges(p, hops(v.flows[0]!))).toEqual([{ from: "domain:a", to: "domain:b", step: 1, ...p.edges[0]!.mid }]);
+  });
+
+  it("leaves out a move whose domain has no card", () => {
+    const v = flowOf(["a", "b"]);
+    expect(badges({ ...place(v), edges: [] }, hops(v.flows[0]!))).toEqual([]);
   });
 });

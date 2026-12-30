@@ -12,6 +12,9 @@ class Domains {
   view = $state.raw<DomainView | null>(null);
   error = $state<string | null>(null);
   loading = $state(false);
+  /** The flow open in the panel and the step the reader is on: kept here, because a new graph draws the view again. */
+  open = $state<string | null>(null);
+  step = $state(0);
   #run = 0;
   #loadedFor: number | null = null;
 
@@ -62,6 +65,8 @@ class Domains {
     this.view = null;
     this.error = null;
     this.loading = false;
+    this.open = null;
+    this.step = 0;
   }
 }
 

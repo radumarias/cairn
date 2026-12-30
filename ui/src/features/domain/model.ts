@@ -61,11 +61,16 @@ export function domainsOf(flow: DomainFlow): string[] {
   return seen;
 }
 
+export interface Point {
+  x: number;
+  y: number;
+}
+
 export interface Placed {
   /** Top-left corner of each domain card. */
   positions: Record<string, { x: number; y: number }>;
-  /** Each crossing as an SVG path between two cards, with its flows. */
-  edges: (Crossing & { path: string; mid: { x: number; y: number } })[];
+  /** Each crossing as a curve between two cards, with its flows. */
+  edges: (Crossing & Route)[];
   width: number;
   height: number;
 }
@@ -144,6 +149,59 @@ function placeDir(view: Pick<DomainView, "domains" | "flows">, rankdir: "LR" | "
   return { positions, edges, width, height };
 }
 
+/** A curve between two cards: the points of the Bézier curve, the same as an SVG path, and its middle. */
+interface Route {
+  curve: [Point, Point, Point, Point];
+  path: string;
+  mid: Point;
+}
+
+function curved(curve: Route["curve"]): Route {
+  const [a, b, c, d] = curve.map((p) => `${p.x},${p.y}`);
+  return { curve, path: `M${a} C${b} ${c} ${d}`, mid: along(curve, 0.5) };
+}
+
+/** The point at `t` (0 to 1) of a cubic Bézier curve. */
+function along([a, b, c, d]: Route["curve"], t: number): Point {
+  const u = 1 - t;
+  const at = (k: "x" | "y") => u * u * u * a[k] + 3 * u * u * t * b[k] + 3 * u * t * t * c[k] + t * t * t * d[k];
+  return { x: at("x"), y: at("y") };
+}
+
+/** Radius of the numbered circle that marks a move of the open flow. */
+export const BADGE = 11;
+/** The step numbers on a card's top edge stand out this far above it. */
+const DOTS = 12;
+/** Places to try along a curve: the middle first, then towards both ends. */
+const ALONG = Array.from({ length: 19 }, (_, i) => 0.5 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.05);
+/** How far beside its curve a number may go, when the curve itself has no room. */
+const ASIDE = Array.from({ length: 13 }, (_, i) => (i % 2 ? 1 : -1) * Math.ceil(i / 2) * (BADGE * 2 + 2));
+
+/**
+ * Where the number of each move goes: on its curve, as near the middle as it can
+ * without lying on a card or on another number, else beside the curve.
+ */
+export function badges(placed: Placed, moves: Hop[]): (Hop & Point)[] {
+  const { width: W, height: H } = DOMAIN_CARD;
+  const cards = Object.values(placed.positions);
+  const out: (Hop & Point)[] = [];
+  const free = ({ x, y }: Point) =>
+    x >= BADGE && y >= BADGE && x <= placed.width - BADGE && y <= placed.height - BADGE &&
+    cards.every((c) => x <= c.x - BADGE || x >= c.x + W + BADGE || y <= c.y - DOTS - BADGE || y >= c.y + H + BADGE) &&
+    out.every((b) => Math.hypot(b.x - x, b.y - y) >= BADGE * 2);
+  for (const m of moves) {
+    const edge = placed.edges.find((e) => e.from === m.from && e.to === m.to);
+    if (!edge) continue;
+    const [a, , , d] = edge.curve;
+    const length = Math.hypot(d.x - a.x, d.y - a.y) || 1;
+    const beside = (p: Point, by: number) => ({ x: p.x - ((d.y - a.y) / length) * by, y: p.y + ((d.x - a.x) / length) * by });
+    let spot: Point | undefined;
+    for (const by of ASIDE) if ((spot = ALONG.map((t) => beside(along(edge.curve, t), by)).find(free))) break;
+    out.push({ ...m, ...(spot ?? edge.mid) });
+  }
+  return out;
+}
+
 /** How far apart the two curves of a pair crossed both ways are drawn. */
 const TWO_WAY = 14;
 
@@ -151,7 +209,7 @@ const TWO_WAY = 14;
  * A curve from the side of card `a` that faces card `b`, to the facing side of `b`.
  * `twoWay` moves it aside, so the curve from `b` back to `a` does not cover it.
  */
-function route(a: { x: number; y: number }, b: { x: number; y: number }, twoWay = false): { path: string; mid: { x: number; y: number } } {
+function route(a: Point, b: Point, twoWay = false): Route {
   const { width: W, height: H } = DOMAIN_CARD;
   const aside = twoWay ? TWO_WAY / 2 : 0;
   const forward = b.x > a.x + W / 2;
@@ -164,10 +222,7 @@ function route(a: { x: number; y: number }, b: { x: number; y: number }, twoWay 
     const sy = a.y + H / 2 + shift;
     const ty = b.y + H / 2 + shift;
     const bend = Math.max(40, Math.abs(tx - sx) / 2) * (forward ? 1 : -1);
-    return {
-      path: `M${sx},${sy} C${sx + bend},${sy} ${tx - bend},${ty} ${tx},${ty}`,
-      mid: { x: (sx + tx) / 2, y: (sy + ty) / 2 },
-    };
+    return curved([{ x: sx, y: sy }, { x: sx + bend, y: sy }, { x: tx - bend, y: ty }, { x: tx, y: ty }]);
   }
   // Same column: leave from the bottom (top) edge, bend vertically.
   const down = b.y > a.y;
@@ -177,10 +232,7 @@ function route(a: { x: number; y: number }, b: { x: number; y: number }, twoWay 
   const sy = down ? a.y + H : a.y;
   const ty = down ? b.y : b.y + H;
   const bend = Math.max(30, Math.abs(ty - sy) / 2) * (down ? 1 : -1);
-  return {
-    path: `M${sx},${sy} C${sx},${sy + bend} ${tx},${ty - bend} ${tx},${ty}`,
-    mid: { x: (sx + tx) / 2, y: (sy + ty) / 2 },
-  };
+  return curved([{ x: sx, y: sy }, { x: sx, y: sy + bend }, { x: tx, y: ty - bend }, { x: tx, y: ty }]);
 }
 
 /** How many steps of the view happen in each domain. */
