@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import ready from "../../../../fixtures/api/getDomains.json";
-import { BADGE, DOMAIN_CARD, badges, crossings, domainsOf, hops, place, stepCounts, type DomainView, type Placed } from "./model";
+import { BADGE, DOMAIN_CARD, badges, crossings, domainsOf, hops, place, stepCounts, stepNow, type DomainView, type Placed } from "./model";
 
 const view = ready as DomainView;
 
@@ -111,6 +111,24 @@ describe("the numbers of a flow's moves on the map", () => {
     }
   });
 
+  it("puts no number on the arrow of another move", () => {
+    const v = flowOf(["a", "b", "a", "b", "a", "b", "a", "b"]);
+    for (const stage of Object.values(stages)) {
+      const p = place(v, stage);
+      const at = badges(p, hops(v.flows[0]!));
+      apart(at);
+      clear(at, p);
+      for (const b of at) {
+        const other = p.edges.find((e) => e.from !== b.from)!.curve;
+        // The two curves of the pair are straight here, one beside the other.
+        const [s, , , t] = other;
+        const flat = s.y === t.y;
+        const between = flat ? (b.x - s.x) * (b.x - t.x) < 0 : (b.y - s.y) * (b.y - t.y) < 0;
+        if (between) expect(Math.abs(flat ? b.y - s.y : b.x - s.x)).toBeGreaterThanOrEqual(BADGE);
+      }
+    }
+  });
+
   it("puts a single move's number in the middle of its curve", () => {
     const v = flowOf(["a", "b"]);
     const p = place(v);
@@ -120,5 +138,23 @@ describe("the numbers of a flow's moves on the map", () => {
   it("leaves out a move whose domain has no card", () => {
     const v = flowOf(["a", "b"]);
     expect(badges({ ...place(v), edges: [] }, hops(v.flows[0]!))).toEqual([]);
+  });
+});
+
+describe("where a step is in a view that was built again", () => {
+  const steps = (words: string) => [...words].map((text) => ({ text, within: "domain:a", cites: ["n"] }));
+  it.each([
+    ["nothing changed", "abc", 1, "abc", 1],
+    ["a step before it is gone", "abc", 2, "bc", 1],
+    ["it is gone: the one that follows", "abcdef", 3, "cef", 1],
+    ["it is gone and nothing follows: the last before it", "abcd", 3, "ab", 1],
+    ["the same words twice, and what was before is gone", "pqxrx", 2, "xrx", 0],
+    ["the same words twice, on the last of them", "pqxrx", 4, "xrx", 2],
+    ["one of two in a row is gone", "xxb", 1, "xb", 0],
+    ["another step moved to the front", "abcd", 1, "dabc", 2],
+    ["nothing is left of the old steps", "abcd", 3, "yz", 1],
+    ["nothing is left, near the start", "abcd", 0, "yz", 0],
+  ])("%s", (_, old, step, next, now) => {
+    expect(stepNow(steps(old), step, steps(next))).toBe(now);
   });
 });

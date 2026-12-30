@@ -1,7 +1,7 @@
 // The kept domain view, loaded once and shared by the Structure / Domain switch
 // and the Domain canvas. `getDomains` never starts an agent, so asking is cheap.
 import { get } from "../../api/client";
-import type { DomainView } from "./model";
+import { stepNow, type DomainView } from "./model";
 
 /** The one line the switch and the view show when no agent has built the view. */
 export const NO_AGENT_REASON = "No domain view yet: it is built by a local agent, and none has built one for this repository.";
@@ -65,9 +65,8 @@ class Domains {
   }
 
   /**
-   * Stay on the step that is read when a new view comes, wherever it is now. If it
-   * is gone, go to the first step after it that is left, else to the last one before
-   * it. A flow that is gone is closed, so that it does not open by itself later.
+   * Stay on the step that is read when a new view comes, wherever it is now.
+   * A flow that is gone is closed, so that it does not open by itself later.
    */
   #follow(next: DomainView): void {
     const old = this.view?.flows.find((f) => f.id === this.open);
@@ -78,18 +77,7 @@ class Domains {
       this.step = 0;
       return;
     }
-    // Where each old step is now. Steps keep their order, which tells the same words twice apart.
-    const now: (number | undefined)[] = [];
-    let from = 0;
-    flow.steps.forEach((s, i) => {
-      const k = old.steps.findIndex((o, k) => k >= from && o.text === s.text && o.within === s.within);
-      if (k < 0) return;
-      now[k] = i;
-      from = k + 1;
-    });
-    const after = now.slice(this.step).find((i) => i !== undefined);
-    const before = now.slice(0, this.step).reverse().find((i) => i !== undefined);
-    this.step = after ?? before ?? Math.max(0, Math.min(this.step, flow.steps.length - 1));
+    this.step = stepNow(old.steps, this.step, flow.steps);
   }
 
   /** Forget everything, for tests. */

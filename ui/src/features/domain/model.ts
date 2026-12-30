@@ -174,12 +174,15 @@ export const BADGE = 11;
 const DOTS = 12;
 /** Places to try along a curve: the middle first, then towards both ends. */
 const ALONG = Array.from({ length: 19 }, (_, i) => 0.5 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.05);
+/** The points of a curve, close enough together to see what lies on it. */
+const DENSE = Array.from({ length: 65 }, (_, i) => i / 64);
 /** How far beside its curve a number may go, when the curve itself has no room. */
 const ASIDE = Array.from({ length: 13 }, (_, i) => (i % 2 ? 1 : -1) * Math.ceil(i / 2) * (BADGE * 2 + 2));
 
 /**
  * Where the number of each move goes: on its curve, as near the middle as it can
- * without lying on a card or on another number, else beside the curve.
+ * without lying on a card, on another number or on the arrow of another move, else
+ * beside the curve. With no such place left, it may lie on another arrow.
  */
 export function badges(placed: Placed, moves: Hop[]): (Hop & Point)[] {
   const { width: W, height: H } = DOMAIN_CARD;
@@ -189,15 +192,18 @@ export function badges(placed: Placed, moves: Hop[]): (Hop & Point)[] {
     x >= BADGE && y >= BADGE && x <= placed.width - BADGE && y <= placed.height - BADGE &&
     cards.every((c) => x <= c.x - BADGE || x >= c.x + W + BADGE || y <= c.y - DOTS - BADGE || y >= c.y + H + BADGE) &&
     out.every((b) => Math.hypot(b.x - x, b.y - y) >= BADGE * 2);
+  const edgeOf = (m: Hop) => placed.edges.find((e) => e.from === m.from && e.to === m.to);
+  const arrows = [...new Set(moves.flatMap((m) => edgeOf(m) ?? []))].map((edge) => ({ edge, points: DENSE.map((t) => along(edge.curve, t)) }));
   for (const m of moves) {
-    const edge = placed.edges.find((e) => e.from === m.from && e.to === m.to);
+    const edge = edgeOf(m);
     if (!edge) continue;
+    const others = arrows.filter((o) => o.edge !== edge).flatMap((o) => o.points);
+    const ownArrow = (p: Point) => others.every((o) => Math.hypot(o.x - p.x, o.y - p.y) >= BADGE);
     const [a, , , d] = edge.curve;
     const length = Math.hypot(d.x - a.x, d.y - a.y) || 1;
     const beside = (p: Point, by: number) => ({ x: p.x - ((d.y - a.y) / length) * by, y: p.y + ((d.x - a.x) / length) * by });
-    let spot: Point | undefined;
-    for (const by of ASIDE) if ((spot = ALONG.map((t) => beside(along(edge.curve, t), by)).find(free))) break;
-    out.push({ ...m, ...(spot ?? edge.mid) });
+    const spots = ASIDE.flatMap((by) => ALONG.map((t) => beside(along(edge.curve, t), by))).filter(free);
+    out.push({ ...m, ...(spots.find(ownArrow) ?? spots[0] ?? edge.mid) });
   }
   return out;
 }
@@ -240,4 +246,38 @@ export function stepCounts(view: Pick<DomainView, "flows">): Map<string, number>
   const out = new Map<string, number>();
   for (const f of view.flows) for (const s of f.steps) out.set(s.within, (out.get(s.within) ?? 0) + 1);
   return out;
+}
+
+type Step = DomainFlow["steps"][number];
+const sameStep = (a: Step, b: Step) => a.text === b.text && a.within === b.within;
+
+/** How many steps two lists have in common, in the same order. */
+function common(a: Step[], b: Step[]): number {
+  let row = new Array<number>(b.length + 1).fill(0);
+  for (const s of a) {
+    const next = [0];
+    b.forEach((t, j) => next.push(sameStep(s, t) ? row[j]! + 1 : Math.max(row[j + 1]!, next[j]!)));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/**
+ * Where step `at` of a flow is once the flow has changed from `old` to `next`. If it
+ * is gone: the first step after it that is left, else the last one before it. Among
+ * steps with the same words, the one whose surroundings fit best.
+ */
+export function stepNow(old: Step[], at: number, next: Step[]): number {
+  const order = [...old.keys()].slice(at).concat([...old.keys()].slice(0, at).reverse());
+  for (const k of order) {
+    let best = -1;
+    let fits = -1;
+    next.forEach((s, i) => {
+      if (!sameStep(s, old[k]!)) return;
+      const fit = common(old.slice(0, k), next.slice(0, i)) + common(old.slice(k + 1), next.slice(i + 1));
+      if (fit > fits) [best, fits] = [i, fit];
+    });
+    if (best >= 0) return best;
+  }
+  return Math.max(0, Math.min(at, next.length - 1));
 }
