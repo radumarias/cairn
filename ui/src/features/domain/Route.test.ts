@@ -160,6 +160,20 @@ describe("Domain view", () => {
     expect(await screen.findByText("Step 1 of 1")).toBeInTheDocument();
   });
 
+  it("goes to the step that follows when the one that is read is dropped with some before it", async () => {
+    const steps = ["a", "b", "c", "d", "e", "f"].map((text) => ({ text, within: "domain:requests", cites: ["server_run"] }));
+    await refreshed((v) => (read(v).steps = steps));
+    render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "d" }));
+    await refreshed((v) => (read(v).steps = steps.filter((s) => "cef".includes(s.text))));
+    expect(await screen.findByText("Step 2 of 3")).toBeInTheDocument();
+    expect(document.querySelector('.steps li[aria-current="step"] .text')?.textContent).toBe("e");
+    // Nothing follows: the last one before it.
+    await refreshed((v) => (read(v).steps = steps.filter((s) => s.text === "c")));
+    expect(await screen.findByText("Step 1 of 1")).toBeInTheDocument();
+  });
+
   it("takes the focus after a new graph only when the panel had it", async () => {
     const first = render(Route);
     await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));

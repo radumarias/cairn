@@ -25,7 +25,9 @@
   let stageW = $state(0);
   let stageH = $state(0);
   // Re-laid out only when the stage changes by a noticeable step, not on every pixel of a resize.
-  const stage = $derived(stageW > 0 ? { width: Math.round(stageW / 40) * 40, height: Math.round(stageH / 40) * 40 } : undefined);
+  const roundW = $derived(Math.round(stageW / 40) * 40);
+  const roundH = $derived(Math.round(stageH / 40) * 40);
+  const stage = $derived(roundW > 0 ? { width: roundW, height: roundH } : undefined);
   const placed = $derived(ready ? place(ready, stage) : null);
   /** Shrink to fit the stage, but never below what stays readable; past that the stage scrolls. */
   const scale = $derived(placed && stage ? Math.max(0.75, fitScale(placed, stageW, stageH)) : 1);

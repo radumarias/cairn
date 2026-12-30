@@ -65,8 +65,9 @@ class Domains {
   }
 
   /**
-   * Stay on the step that is read when a new view comes: steps before it may be
-   * gone. A flow that is gone is closed, so that it does not open by itself later.
+   * Stay on the step that is read when a new view comes, wherever it is now. If it
+   * is gone, go to the first step after it that is left, else to the last one before
+   * it. A flow that is gone is closed, so that it does not open by itself later.
    */
   #follow(next: DomainView): void {
     const flow = next.flows.find((f) => f.id === this.open);
@@ -75,10 +76,15 @@ class Domains {
       this.step = 0;
       return;
     }
-    const was = this.view?.flows.find((f) => f.id === this.open)?.steps[this.step];
-    const same = flow.steps.flatMap((s, i) => (s.text === was?.text && s.within === was.within ? [i] : []));
-    same.sort((a, b) => Math.abs(a - this.step) - Math.abs(b - this.step));
-    this.step = same[0] ?? Math.max(0, Math.min(this.step, flow.steps.length - 1));
+    const old = this.view?.flows.find((f) => f.id === this.open)?.steps ?? [];
+    for (const was of [...old.slice(this.step), ...old.slice(0, this.step).reverse()]) {
+      const same = flow.steps.flatMap((s, i) => (s.text === was.text && s.within === was.within ? [i] : []));
+      if (same.length === 0) continue;
+      // The same words twice in a flow: the one nearest to where the reader is.
+      this.step = same.reduce((a, b) => (Math.abs(b - this.step) < Math.abs(a - this.step) ? b : a));
+      return;
+    }
+    this.step = Math.max(0, Math.min(this.step, flow.steps.length - 1));
   }
 
   /** Forget everything, for tests. */
