@@ -38,8 +38,12 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let aborter: AbortController | undefined;
 
-  /** What was said about the results no longer holds. */
+  /** The question changed: drop what was said about the results, and an answer still on its way. */
   function forget() {
+    clearTimeout(timer);
+    seq++;
+    aborter?.abort();
+    busy = false;
     searched = false;
     notice = "";
     ranked = 0;
@@ -47,19 +51,15 @@
   }
 
   async function run() {
-    clearTimeout(timer);
+    forget();
     const term = q.trim();
-    const mine = ++seq;
-    aborter?.abort();
+    const mine = seq;
     aborter = new AbortController();
     const signal = aborter.signal;
-    busy = false;
     fetchedFor = `${kind}\u0000${term}`;
-    forget();
     if (!term) {
       results = [];
       error = "";
-      busy = false;
       return;
     }
     try {

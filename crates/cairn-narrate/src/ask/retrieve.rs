@@ -19,7 +19,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use cairn_core::api::{Direction, Subgraph};
-use cairn_core::{Citation, Confidence, Edge, Node, NodeId, NodeKind, Relation, Span};
+use cairn_core::{
+    Citation, Confidence, Edge, Node, NodeCategory, NodeId, NodeKind, Relation, Span,
+};
 use cairn_graph::query::{neighbours, search};
 use serde::Deserialize;
 
@@ -263,19 +265,21 @@ pub fn retrieve(
         .collect();
     let about = known(cx, &asked.about);
     let mut seeds = seeds(cx, &question, budget.max_seeds);
-    let basis = if !about.is_empty() {
-        Basis::Open
-    } else if !seeds.is_empty() {
-        Basis::Named
-    } else {
+    // An external name that is open has no code to start at.
+    let readable = |id: &NodeId| cx.graph.node(id).is_some_and(|n| !outside(n));
+    let open = about.iter().any(readable);
+    let mut basis = Basis::Named;
+    if seeds.is_empty() {
+        // The code of the last reply stays in sight, also beside what is open.
+        basis = Basis::Conversation;
         seeds = earlier(cx, &history, budget.max_seeds);
-        if seeds.is_empty() {
-            seeds = most_connected(cx, budget.max_seeds);
-            Basis::Overview
-        } else {
-            Basis::Conversation
-        }
-    };
+    }
+    if open {
+        basis = Basis::Open;
+    } else if seeds.is_empty() {
+        basis = Basis::Overview;
+        seeds = most_connected(cx, budget.max_seeds);
+    }
     // What is open leads, whatever the words of the question match.
     let lead = seeds.first().map_or(1.0, |(_, s)| s.max(1.0)) * 1.5;
     seeds.retain(|(id, _)| !about.contains(id));
@@ -323,13 +327,20 @@ fn most_connected(cx: &Context, max: usize) -> Vec<(NodeId, f64)> {
     let mut nodes: Vec<(&Node, usize)> = cx
         .graph
         .nodes()
-        .filter(|n| !outside(n) && !matches!(n.kind, NodeKind::File | NodeKind::Test))
+        .filter(|n| !outside(n))
         .map(|n| (n, links.get(&n.id).copied().unwrap_or(0)))
         .collect();
     nodes.sort_by(|(a, la), (b, lb)| lb.cmp(la).then_with(|| a.id.as_str().cmp(b.id.as_str())));
     let mut files = HashSet::new();
     nodes
         .into_iter()
+        // Only an enriched node says what it is.
+        .filter(|(n, _)| {
+            enriched(cx, &n.id).is_some_and(|n| {
+                n.category == NodeCategory::Code
+                    && !matches!(n.kind, NodeKind::File | NodeKind::Test)
+            })
+        })
         .filter(|(n, _)| files.insert(n.file.as_deref()))
         .take(max)
         .map(|(n, _)| (n.id.clone(), 1.0))

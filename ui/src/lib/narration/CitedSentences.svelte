@@ -15,6 +15,8 @@
     /**
      * Called when the reader opens a citation. Return true when the host shows
      * the cited code itself (its own code view), so no second peek opens here.
+     * Such a host gives `onclose` too when a second click is to close the code;
+     * without it every click shows the code again.
      */
     oncite?: (c: Schemas["Citation"]) => boolean | void;
     /** Called when the open citation is closed, so a host that showed its code can stop. */
@@ -62,7 +64,10 @@
     peek = null;
     const mine = ++seq;
     hosted = oncite?.(c) === true;
-    if (hosted) return;
+    if (hosted) {
+      if (!onclose) open = null;
+      return;
+    }
     try {
       const start = Math.max(1, c.line - PEEK_CONTEXT);
       const s = await get("/api/source", { file: c.file, start, end: c.line + PEEK_CONTEXT });

@@ -358,6 +358,38 @@ describe("asking", () => {
     expect(screen.getByRole("button", { name: "Ask" })).toBeInTheDocument();
   });
 
+  it("keeps the conversation when a new graph makes the view load again, and ends it with the stop", async () => {
+    const good = answer;
+    answer = (p, u) => (p.endsWith("/ask") ? replied : good(p, u));
+    await open("#/learn/start-line");
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Why one line at a time?" } });
+    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    // The view goes while the reply is on its way.
+    cleanup();
+    await open("#/learn/start-line");
+    expect(await screen.findByText(/A put request ends up in/)).toBeInTheDocument();
+    expect(screen.getByText("Why one line at a time?")).toBeInTheDocument();
+    await go("#/learn/start/end");
+    await go("#/learn/start-line");
+    expect(screen.queryByText("Why one line at a time?")).not.toBeInTheDocument();
+  });
+
+  it("a citation shows its line again after the stage has moved on", async () => {
+    const good = answer;
+    answer = (p, u) => (p.endsWith("/ask") ? replied : good(p, u));
+    await open("#/learn/start-line");
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Why?" } });
+    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    await screen.findByText(/A put request ends up in/);
+    const cite = document.querySelector<HTMLElement>(".cite")!;
+    await fireEvent.click(cite);
+    expect(session.stage).toBe("code");
+    await press("m");
+    expect(session.stage).toBe("map");
+    await fireEvent.click(cite);
+    expect(session.stage).toBe("code");
+  });
+
   it("a citation of a reply shows its line on the stage", async () => {
     const good = answer;
     answer = (p, u) => (p.endsWith("/ask") ? replied : good(p, u));

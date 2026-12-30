@@ -2,7 +2,7 @@
 //! and what the graph knows about the question. No model writes any of it.
 
 use cairn_core::api::Direction;
-use cairn_core::{Citation, Node, NodeId, Relation, Sentence, SummarySource};
+use cairn_core::{Citation, Confidence, Node, NodeId, Relation, Sentence, SummarySource};
 
 use super::retrieve::{Basis, Retrieval};
 use super::{Author, CannotTell, Outcome, Paragraph, Reply};
@@ -101,13 +101,19 @@ fn graph(r: &Retrieval) -> Vec<Sentence> {
             }));
         }
     }
-    let calls = linked(r, &first.id, Direction::Out);
-    if let Some(list) = named(&calls) {
-        out.push(sentence(format!("It calls {list}.")));
-    }
-    let callers = linked(r, &first.id, Direction::In);
-    if let Some(list) = named(&callers) {
-        out.push(sentence(format!("It is called by {list}.")));
+    for (way, sure, says) in [
+        (Direction::Out, Confidence::Extracted, "It calls"),
+        (Direction::Out, Confidence::Inferred, "It probably calls"),
+        (Direction::In, Confidence::Extracted, "It is called by"),
+        (
+            Direction::In,
+            Confidence::Inferred,
+            "It is probably called by",
+        ),
+    ] {
+        if let Some(list) = named(&linked(r, &first.id, way, sure)) {
+            out.push(sentence(format!("{says} {list}.")));
+        }
     }
     if let Some(list) = named(others) {
         out.push(Sentence {
@@ -123,11 +129,11 @@ fn graph(r: &Retrieval) -> Vec<Sentence> {
 }
 
 /// The nodes of the subgraph that `id` calls, or with [`Direction::In`] the
-/// ones that call it.
-fn linked<'r>(r: &'r Retrieval, id: &NodeId, way: Direction) -> Vec<&'r Node> {
+/// ones that call it, by the calls the graph is `sure` of to that degree.
+fn linked<'r>(r: &'r Retrieval, id: &NodeId, way: Direction, sure: Confidence) -> Vec<&'r Node> {
     let mut out: Vec<&Node> = Vec::new();
     for e in &r.subgraph.edges {
-        if e.relation.as_str() != Relation::CALLS || e.source == e.target {
+        if e.relation.as_str() != Relation::CALLS || e.confidence != sure || e.source == e.target {
             continue;
         }
         let (near, far) = match way {
@@ -144,11 +150,14 @@ fn linked<'r>(r: &'r Retrieval, id: &NodeId, way: Direction) -> Vec<&'r Node> {
     out
 }
 
-/// `` `a`, `b` and `c` ``, at most [`MAX_NAMED`]; `None` for an empty list.
+/// `` `a`, `b` and `c` ``, at most [`MAX_NAMED`] and then "and more"; `None`
+/// for an empty list.
 fn named(nodes: &[&Node]) -> Option<String> {
     let names: Vec<String> = nodes.iter().take(MAX_NAMED).map(|n| name(n)).collect();
     let (last, rest) = names.split_last()?;
-    Some(if rest.is_empty() {
+    Some(if nodes.len() > MAX_NAMED {
+        format!("{} and more", names.join(", "))
+    } else if rest.is_empty() {
         last.clone()
     } else {
         format!("{} and {last}", rest.join(", "))

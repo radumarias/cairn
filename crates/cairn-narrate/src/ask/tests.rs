@@ -15,7 +15,13 @@ use super::*;
 use crate::narration::{Context, RepoFiles, SourceSlice};
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repos/rust-notes")
+    repo_of("rust-notes")
+}
+
+fn repo_of(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/repos")
+        .join(name)
 }
 
 struct Fixture {
@@ -26,24 +32,25 @@ struct Fixture {
 
 fn fixture() -> &'static Fixture {
     static F: OnceLock<Fixture> = OnceLock::new();
-    F.get_or_init(|| {
-        let dir =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/graphs/rust-notes/0.9.128");
-        let mut graph = load_graph(&dir).unwrap();
-        graph.resolve_crate_imports(&SourceRoots::single(repo()));
-        let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
-        cairn_enrich::enrich(&SourceRoots::single(repo()), &mut nodes);
-        graph.add_inferred_edges(cairn_enrich::calls::infer(
-            &SourceRoots::single(repo()),
-            &nodes,
-            graph.edges(),
-        ));
-        Fixture {
-            graph,
-            nodes: nodes.into_iter().map(|n| (n.id.clone(), n)).collect(),
-            files: RepoFiles::new(SourceRoots::single(repo())),
-        }
-    })
+    F.get_or_init(|| load("rust-notes"))
+}
+
+fn load(name: &str) -> Fixture {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/graphs")
+        .join(name)
+        .join("0.9.128");
+    let roots = SourceRoots::single(repo_of(name));
+    let mut graph = load_graph(&dir).unwrap();
+    graph.resolve_crate_imports(&roots);
+    let mut nodes: Vec<Node> = graph.nodes().cloned().collect();
+    cairn_enrich::enrich(&roots, &mut nodes);
+    graph.add_inferred_edges(cairn_enrich::calls::infer(&roots, &nodes, graph.edges()));
+    Fixture {
+        graph,
+        nodes: nodes.into_iter().map(|n| (n.id.clone(), n)).collect(),
+        files: RepoFiles::new(roots),
+    }
 }
 
 fn ask(question: &str, budget: &Budget) -> Retrieval {
@@ -252,6 +259,65 @@ fn a_question_that_names_nothing_gets_the_most_connected_code() {
             && n.kind != cairn_core::NodeKind::Test
     });
     assert_eq!(links(&seeds[0]), most.map(|n| links(&n.id)).max().unwrap());
+}
+
+#[test]
+fn an_overview_starts_at_code_and_not_at_files_or_tests() {
+    use cairn_core::{NodeCategory, NodeKind};
+    for name in ["py-inventory", "ts-shapes", "rust-notes"] {
+        let f = load(name);
+        let cx = Context {
+            graph: &f.graph,
+            nodes: &f.nodes,
+            areas: &[],
+            source: &f.files,
+        };
+        let q = Question::new("What is this about?");
+        let r = retrieve(&cx, &q, None, &Budget::default());
+        assert!(!r.seeds.is_empty());
+        for id in &r.seeds {
+            let n = &f.nodes[id];
+            assert!(
+                n.category == NodeCategory::Code
+                    && !matches!(n.kind, NodeKind::File | NodeKind::Test),
+                "{name}: {id:?} is {:?} in {:?}",
+                n.kind,
+                n.file
+            );
+        }
+    }
+}
+
+#[test]
+fn a_follow_up_keeps_the_code_of_the_last_reply_beside_what_is_open() {
+    let q = Question {
+        about: vec![NodeId::new("src_validate_check_title")],
+        history: vec![turn(
+            "How does create_note save?",
+            "Through the service.",
+            &["src_handler_create_note"],
+        )],
+        ..Question::new("And why?")
+    };
+    let r = ask_with(&q, &Budget::default());
+    assert_eq!(r.basis, Basis::Open);
+    let first = ["src_validate_check_title", "src_handler_create_note"];
+    assert_eq!(ids(&r)[..2], first);
+    assert!(first.iter().all(|id| has_slice_of(&r, id)));
+}
+
+#[test]
+fn a_general_question_beside_an_external_name_still_has_code_to_show() {
+    let f = fixture();
+    let external = f.nodes.values().find(|n| n.file.is_none()).unwrap();
+    let q = Question {
+        about: vec![external.id.clone()],
+        ..Question::new("What is this about?")
+    };
+    let r = ask_with(&q, &Budget::default());
+    assert_eq!(r.basis, Basis::Overview);
+    assert!(r.about.contains(&external.id));
+    assert!(!r.slices.is_empty());
 }
 
 #[test]
@@ -556,6 +622,50 @@ async fn the_agent_says_in_its_words_that_the_code_does_not_tell() {
     assert_eq!(outcome.name(), "not_in_graph");
     let said = cairn_says(&r, &outcome);
     assert!(said.contains("says the answer is not in it"), "{said}");
+}
+
+#[test]
+fn cairn_says_which_calls_are_a_guess_and_that_there_are_more() {
+    use cairn_core::Confidence;
+    let mut r = ask(QUESTION, &Budget::default());
+    let first = r.seeds[0].clone();
+    let calls: Vec<usize> = (0..r.subgraph.edges.len())
+        .filter(|&i| {
+            let e = &r.subgraph.edges[i];
+            e.source == first && e.relation.as_str() == "calls"
+        })
+        .collect();
+    let edge = r.subgraph.edges[calls[0]].clone();
+    r.subgraph.edges.clear();
+    let label = r.node(&edge.target).unwrap().label.clone();
+    for (confidence, says) in [
+        (Confidence::Extracted, Some("It calls")),
+        (Confidence::Inferred, Some("It probably calls")),
+        (Confidence::Ambiguous, None),
+    ] {
+        let mut e = edge.clone();
+        e.confidence = confidence;
+        r.subgraph.edges = vec![e];
+        let said = cairn_says(&r, &Outcome::NoAgent);
+        match says {
+            Some(says) => assert!(said.contains(&format!("{says} `{label}`.")), "{said}"),
+            None => assert!(!said.contains("calls"), "{said}"),
+        }
+    }
+    let others: Vec<NodeId> = r.subgraph.nodes.iter().map(|n| n.id.clone()).collect();
+    r.subgraph.edges = others
+        .into_iter()
+        .filter(|id| *id != first)
+        .take(5)
+        .map(|source| {
+            let mut e = edge.clone();
+            (e.source, e.target, e.confidence) = (source, first.clone(), Confidence::Extracted);
+            e
+        })
+        .collect();
+    let said = cairn_says(&r, &Outcome::NoAgent);
+    let list = said.split("It is called by ").nth(1).unwrap();
+    assert!(list.split('.').any(|s| s.ends_with(" and more")), "{said}");
 }
 
 #[tokio::test]

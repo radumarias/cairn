@@ -81,6 +81,25 @@ it("shows the agent's order and says it was ranked", async () => {
   await waitFor(() => expect(location.hash).toBe(`#/node?id=${encodeURIComponent(reversed[0].id)}`));
 });
 
+it("an answer to an old question does not appear under a new one", async () => {
+  let answer: (r: Response) => void = () => {};
+  route({ "/api/search/semantic": () => new Promise<Response>((ok) => (answer = ok)) as unknown as Response });
+  const box = await openSemantic("where are notes saved");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Semantic" })).not.toHaveAttribute("aria-disabled", "true"));
+  await fireEvent.click(screen.getByRole("button", { name: "Semantic" }));
+  await fireEvent.keyDown(box, { key: "Enter" });
+  expect(await screen.findByText(/to rank the candidates/)).toBeInTheDocument();
+  await fireEvent.input(box, { target: { value: "how is auth checked" } });
+  expect(screen.queryByText(/to rank the candidates/)).not.toBeInTheDocument();
+  answer(new Response(JSON.stringify({ reply: said("Start with save."), nodes, ranked: 1 })));
+  await new Promise((ok) => setTimeout(ok, 20));
+  expect(screen.queryByText("Start with save.")).not.toBeInTheDocument();
+  // Enter asks the new question at once.
+  const before = urls().filter((p) => p.endsWith("/semantic")).length;
+  await fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect(urls().filter((p) => p.endsWith("/semantic"))).toHaveLength(before + 1));
+});
+
 it("shows what the agent says when none of the candidates fits", async () => {
   route({ "/api/search/semantic": () => new Response(JSON.stringify({ reply: said("None of these does that."), nodes, ranked: 0 })) });
   const box = await openSemantic("where is the billing");

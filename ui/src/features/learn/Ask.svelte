@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { tick } from "svelte";
   import type { Schemas } from "../../api/client";
   import { lineOf, samePlace, type Chapter, type Codebase, type Link, type Place, type Stop } from "../../lib/atlas/codebase";
   import { calm } from "../../lib/atlas/keys";
@@ -9,7 +9,8 @@
   import { bare } from "../../lib/atlas/text";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
   import Prose from "../../lib/atlas/ui/Prose.svelte";
-  import { Chat, ChatLog } from "../../lib/chat";
+  import { session } from "../../lib/atlas/session.svelte";
+  import { ChatLog } from "../../lib/chat";
 
   /**
    * Questions about the stop that is being read. What the lesson, the graph and
@@ -25,7 +26,10 @@
   let { cb, chapter, stop, onshow }: Props = $props();
 
   type Topic = "short" | "deep" | "used" | "from" | "free" | number;
-  let open = $state<Topic | null>(null);
+  // It is kept outside this view, so a new graph does not end the conversation. The view is made again for another stop.
+  // svelte-ignore state_referenced_locally
+  const chat = session.chatAbout(stop.id);
+  let open = $state<Topic | null>(chat.turns.length ? "free" : null);
   let text = $state("");
   let box = $state<HTMLElement>();
 
@@ -53,10 +57,6 @@
   }
 
   // ---- in the reader's own words
-
-  // The conversation is about this stop and ends with it.
-  const chat = new Chat();
-  onDestroy(() => chat.stop());
 
   async function send(e: SubmitEvent) {
     e.preventDefault();
