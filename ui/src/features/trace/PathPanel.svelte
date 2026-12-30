@@ -2,6 +2,7 @@
   // The Path tool on the card canvas: pick two things (click cards or search),
   // and the route between them is drawn on the canvas with its weakest hop marked.
   import { onMount } from "svelte";
+  import { Splitter, sizes } from "../../lib/split";
   import { addCanvasOverlay, fitCanvas, setCanvasInset, setCanvasPicker } from "../canvas/hooks.svelte";
   import type { Workspace } from "../../lib/workspace";
   import EndPicker from "./EndPicker.svelte";
@@ -43,7 +44,8 @@
   const word = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 </script>
 
-<aside class="path" aria-label="Path tool" data-testid="path-panel" bind:clientWidth={width}>
+<aside class="path" aria-label="Path tool" data-testid="path-panel" bind:clientWidth={width} style:width="min({sizes.pathTool.value}px, calc(100% - 2rem))">
+  <Splitter size={sizes.pathTool} label="Resize the path tool" floating />
   <header>
     <h2>Path</h2>
     <div class="switch" role="group" aria-label="Direction">
@@ -111,7 +113,6 @@
     z-index: 5;
     top: 3.6rem;
     right: var(--space-4);
-    width: 22.5rem;
     max-height: calc(100% - 13.5rem);
     overflow: auto;
     display: flex;
