@@ -10,6 +10,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use cairn_agent::{Choice, Provider, Task};
 use cairn_graph::engine::Engine;
+use cairn_narrate::answers::Remembering;
 use cairn_narrate::domain::{
     self, BuildOptions, Built, DomainError, DomainInput, Ensured, Kept, Part, Parts,
 };
@@ -21,6 +22,8 @@ use cairn_server::Snapshot;
 use cairn_store::{Store, bundle};
 
 use super::build::load;
+use super::plan::escape;
+use super::progress::{self, Progress};
 
 /// The bundle directory of the repository at `repo`.
 pub fn bundle_dir(repo: &Path) -> PathBuf {
@@ -177,9 +180,10 @@ pub async fn narrate_plans(
 /// agent is asked to build a domain view that is not yet kept for this graph,
 /// and with `narrate` for the missing lesson of each plan step; without one,
 /// everything else is still baked.
-pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
+/// `jobs` is how many requests for the domain view run at once.
+pub fn run(engine: &Engine, path: &Path, narrate: bool, jobs: Option<u32>) -> Result<()> {
     let prepared = load(engine, path)?.into_served()?;
-    let snapshot = &prepared.snapshot;
+    let snapshot = &Arc::new(prepared.snapshot);
     let tuning = prepared.config.agent.tuning();
     let work = async {
         let provider: Option<Arc<dyn Provider>> =
@@ -216,17 +220,20 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
             agent,
             choice.unwrap_or_default(),
             prepared.config.domain_timeout(),
+            jobs,
         )
         .await
     };
-    let baked = super::agent::run(work, || {})??;
+    let baked = super::agent::run(work, || {
+        println!("\nbake: stopped. The next `cairn bake` goes on with what is not finished");
+    })??;
     println!(
         "baked {} narrations ({} left out: absolute path or email), {} areas",
         baked.narrations, baked.skipped, baked.areas
     );
     match (&baked.domain_note, baked.domains) {
         (_, true) => println!("domain view: baked"),
-        (Some(n), false) => println!("domain view: not baked ({n})"),
+        (Some(n), false) => println!("domain view: not baked ({})", escape(n)),
         (None, false) => {}
     }
     println!("bundle: {}", baked.dir.display());
@@ -241,10 +248,11 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
 /// directory, and the bundle is the system's.
 pub async fn bake(
     repo: &Path,
-    snapshot: &Snapshot,
+    snapshot: &Arc<Snapshot>,
     provider: Option<&dyn Provider>,
     choice: Choice,
     domain_timeout: Duration,
+    jobs: Option<u32>,
 ) -> Result<Baked> {
     let repo = &repo
         .canonicalize()
@@ -282,32 +290,64 @@ pub async fn bake(
         .find_map(|f| std::fs::read_to_string(repo.join(f)).ok());
     let enriched = |id: &cairn_core::NodeId| snapshot.node(id).cloned();
     let input = DomainInput::build(snapshot.graph(), &enriched, &name, readme.as_deref());
-    // A repository too large for one prompt is asked about area by area.
-    let parts = Parts::new(snapshot.graph(), &enriched, area_parts(snapshot));
+    // An agent is asked when no view for this graph and prompt is kept.
+    let asked = provider.filter(|_| {
+        Kept::load(repo, &input.graph_hash).is_none_or(|k| !k.is_current(&input.graph_hash))
+    });
+    // A repository too large for one prompt is asked about part by part.
+    let parts = if asked.is_some() && input.candidates > domain::MAX_PROMPT_NODES {
+        let atlas = cairn_server::atlas_of(repo, snapshot);
+        domain::module_parts(&atlas, snapshot.graph(), &enriched, &area_parts(snapshot))
+    } else {
+        Vec::new()
+    };
+    let parts = Parts::new(snapshot.graph(), &enriched, parts);
     let options = BuildOptions {
         repos: analysed.clone(),
         model: choice.model,
         effort: choice.effort,
         timeout: domain_timeout,
+        parallel: provider.map_or(1, |p| progress::parallel(p.id(), jobs)),
     };
-    // The agent may take many minutes and prints nothing meanwhile: say so,
-    // when one will be asked (no view for this graph and prompt is kept).
-    if let Some(p) = provider
-        && Kept::load(repo, &input.graph_hash).is_none_or(|k| {
-            k.graph_hash != input.graph_hash || k.prompt_version != domain::PROMPT_VERSION
-        })
-    {
+    // It may take many minutes: say so.
+    if let Some(p) = asked {
         let calls = match parts.inputs(&input).len() {
-            0 => "once".to_owned(),
-            n => format!("about {n} areas one by one, then once for the flows across them"),
+            1 => "once".to_owned(),
+            n => format!(
+                "in {n} requests that show all the code, {}, then once for the flows across them",
+                progress::at_a_time(options.parallel)
+            ),
         };
         println!(
-            "domain view: asking {} {calls}; each call can take up to {} s ([agent] domain_timeout_secs)",
+            "domain view: asking {} {calls}; each call can take up to {} s ([agent] \
+             domain_timeout_secs). Ctrl-C keeps what is finished",
             p.id(),
             domain_timeout.as_secs()
         );
     }
-    let ensured = domain::ensure(repo, &input, provider, &options, Some(&parts)).await;
+    // What the agent answered is kept until the view is whole, so that a bake that
+    // was stopped goes on where it was.
+    let remembering = asked.map(|p| Remembering::new(p, repo));
+    let agent = remembering.as_ref().map(|p| p as &dyn Provider);
+    let shown = Progress::new();
+    let ensured = shown
+        .during(domain::ensure(
+            repo,
+            &input,
+            agent,
+            &options,
+            Some(&parts),
+            &shown,
+        ))
+        .await;
+    let is_whole = match &ensured {
+        Ok(Ensured::Built(b)) => b.kept.is_current(&input.graph_hash),
+        Err(DomainError::NothingCited { .. }) => true,
+        _ => false,
+    };
+    if is_whole {
+        Remembering::forget(repo);
+    }
     let (domains, domain_note) = match ensured {
         Ok(ensured) => {
             if let Ensured::Built(b) = &ensured {
@@ -356,7 +396,7 @@ pub async fn bake(
     })
 }
 
-/// Each area of `snapshot` as a part of a domain build in parts.
+/// Each area of `snapshot`, by which a module too large for one prompt is divided.
 fn area_parts(snapshot: &Snapshot) -> Vec<Part> {
     let areas = snapshot.areas();
     let mut by_area: std::collections::HashMap<&cairn_core::AreaId, HashSet<cairn_core::NodeId>> =
@@ -389,7 +429,7 @@ fn built_line(b: &Built) -> String {
         steps
     );
     if b.parts > 0 {
-        line.push_str(&format!(" from {} areas", b.parts));
+        line.push_str(&format!(" from {} parts", b.parts));
     }
     if !b.dropped.is_empty() || !b.unknown.is_empty() {
         line.push_str(&format!(
@@ -399,7 +439,7 @@ fn built_line(b: &Built) -> String {
         ));
     }
     for f in &b.failed {
-        line.push_str(&format!("\ndomain view: no answer for {f}"));
+        line.push_str(&format!("\ndomain view: no answer for {}", escape(f)));
     }
     line
 }
@@ -451,13 +491,13 @@ mod tests {
     }
 
     /// A checkout of the rust-notes fixture and its snapshot.
-    fn checkout() -> (tempfile::TempDir, Snapshot) {
+    fn checkout() -> (tempfile::TempDir, Arc<Snapshot>) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let dir = tempfile::tempdir().unwrap();
         copy_dir(&root.join("repos/rust-notes"), dir.path());
         let graph = load_graph(&root.join("graphs/rust-notes/0.9.128")).unwrap();
         let snap = Snapshot::build(dir.path(), graph).unwrap();
-        (dir, snap)
+        (dir, Arc::new(snap))
     }
 
     fn input(code: &str) -> SlotInput {
@@ -512,6 +552,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();
@@ -566,6 +607,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();
@@ -591,6 +633,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();
@@ -618,6 +661,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();
@@ -646,6 +690,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();
@@ -665,6 +710,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();

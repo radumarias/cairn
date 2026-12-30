@@ -192,6 +192,9 @@ fn cite(args: &[String], prompt: &str) -> String {
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or(Value::Null);
     let props = &schema["properties"];
+    if props.get("modules").is_some() && props.get("ideas").is_some() {
+        return envelope(trail::survey(prompt));
+    }
     if props.get("domains").is_some() && props.get("flows").is_some() {
         return domain_answer(prompt);
     }
@@ -405,6 +408,33 @@ mod trail {
     /// Ids take no dot.
     fn id(path: &str) -> String {
         path.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+    }
+
+    /// The notes about a batch of files, with one flow and one idea.
+    pub fn survey(prompt: &str) -> Value {
+        let modules = entries(prompt, "MODULES").into_iter();
+        let modules = modules.map(|m| {
+            let path = m.split(" | ").next().unwrap_or(m);
+            json!({"path": path, "title": last(path.trim_end_matches('/')),
+                "summary": "fake-agent: it works."})
+        });
+        let modules: Vec<Value> = modules.collect();
+        let files = files(prompt);
+        let first = files.first();
+        let flows = first.map(|(file, name)| {
+            let mut key = with_gone(prompt, file, name);
+            key.extend(files.iter().skip(1).take(3).map(|(f, n)| place(f, n)));
+            json!({"title": format!("Use {name}"), "ask": "What happens when you use it?",
+                "key": key})
+        });
+        let ideas = first.map(|(file, name)| {
+            json!({"title": name, "about": "fake-agent: what it is.", "key": [place(file, name)]})
+        });
+        json!({
+            "modules": modules,
+            "flows": flows.into_iter().collect::<Vec<_>>(),
+            "ideas": ideas.into_iter().collect::<Vec<_>>(),
+        })
     }
 
     pub fn outline(prompt: &str) -> Value {

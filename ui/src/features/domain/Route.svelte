@@ -3,13 +3,15 @@
   // from one to the next, and the flows step by step. Every card and step cites
   // nodes of the graph; a chip opens the node. Text is plain and never HTML.
   import { tick, untrack } from "svelte";
+  import { plural } from "../../lib/atlas/labels";
+  import { hasWords } from "../../lib/atlas/text";
   import { live } from "../../lib/live";
   import { Splitter, sizes } from "../../lib/split";
   import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import { nodeHash, type CanvasProps } from "../../lib/workspace";
   import { domains } from "./domains.svelte";
   import GraphOnly from "./GraphOnly.svelte";
-  import { BADGE, DOMAIN_CARD, badges, domainsOf, fitScale, hops, place, stepCounts, type DomainFlow, type Node } from "./model";
+  import { BADGE, DOMAIN_CARD, badges, domainsOf, LEAST_SCALE, fitScale, flowCounts, hops, place, stepCounts, type Crossing, type DomainFlow, type Node } from "./model";
 
   // Optional so tests can render the view alone; the shell always passes it.
   let { workspace }: Partial<CanvasProps> = $props();
@@ -30,10 +32,21 @@
   const stage = $derived(roundW > 0 ? { width: roundW, height: roundH } : undefined);
   const placed = $derived(ready ? place(ready, stage) : null);
   /** Shrink to fit the stage, but never below what stays readable; past that the stage scrolls. */
-  const scale = $derived(placed && stage ? Math.max(0.75, fitScale(placed, stageW, stageH)) : 1);
+  const scale = $derived(placed && stage ? Math.max(LEAST_SCALE, fitScale(placed, stageW, stageH)) : 1);
   const counts = $derived(ready ? stepCounts(ready) : new Map<string, number>());
+  const passing = $derived(ready ? flowCounts(ready) : new Map<string, number>());
   const nodeById = $derived(new Map<string, Node>((ready?.nodes ?? []).map((n) => [n.id, n])));
   const nameOf = $derived(new Map((ready?.domains ?? []).map((d) => [d.id, d.name])));
+
+  /** Of many flows, those with all of these words in their name or in the domains they pass through. */
+  const MANY_FLOWS = 12;
+  let wanted = $state("");
+  const listed = $derived.by(() => {
+    const flows = ready?.flows ?? [];
+    // With few flows there is no field to clear.
+    const has = hasWords(flows.length > MANY_FLOWS ? wanted : "");
+    return flows.filter((f) => has(`${f.name} ${routes.get(f.id)}`));
+  });
 
   /** The flow under the pointer in the list. */
   let hovered = $state<string | null>(null);
@@ -57,8 +70,11 @@
     new Map((opened ? domainsOf(opened) : []).map((d) => [d, opened!.steps.flatMap((s, i) => (s.within === d ? [i] : []))])),
   );
   const throughFocus = (f: DomainFlow) => focusDomain !== null && f.steps.some((s) => s.within === focusDomain);
-  const flowsOf = (domain: string) => (ready?.flows ?? []).filter((f) => f.steps.some((s) => s.within === domain)).length;
-  const routeOf = (f: DomainFlow) => domainsOf(f).map((id) => nameOf.get(id) ?? id).join(" → ");
+  /** The names of the domains that each flow passes through. */
+  const routes = $derived(new Map((ready?.flows ?? []).map((f) => [f.id, domainsOf(f).map((id) => nameOf.get(id) ?? id).join(" → ")])));
+  const isOn = (e: Crossing) => (flow ? e.flows.includes(flow.id) : focusDomain !== null && (e.from === focusDomain || e.to === focusDomain));
+  /** With very many arrows, only those of what is looked at. */
+  const drawn = $derived(placed ? (placed.many ? placed.edges.filter(isOn) : placed.edges) : []);
 
   let panel = $state<HTMLElement>();
   let stageEl = $state<HTMLElement>();
@@ -209,12 +225,12 @@
                 <path d="M0,1 L9,5 L0,9 z" />
               </marker>
             </defs>
-            {#each placed.edges as e (`${e.from}\u0000${e.to}`)}
-              {@const on = flow ? e.flows.includes(flow.id) : focusDomain ? e.from === focusDomain || e.to === focusDomain : false}
+            {#each drawn as e (`${e.from}\u0000${e.to}`)}
+              {@const on = isOn(e)}
               {@const off = (flow || focusDomain) && !on}
               {@const cur = landing !== null && landing.from === e.from && landing.to === e.to}
               <path class="edge" class:on class:off class:cur d={e.path} marker-end={on ? "url(#domain-arrow-on)" : "url(#domain-arrow)"} />
-              {#if !(opened && on) && e.flows.length > 1}
+              {#if !(opened && on) && !placed.many && e.flows.length > 1}
                 <text class="count" class:off x={e.mid.x} y={e.mid.y - 6}>{e.flows.length} flows</text>
               {/if}
             {/each}
@@ -257,7 +273,7 @@
                 {#if d.entities.length > 4}<li class="more">+{d.entities.length - 4}</li>{/if}
               </ul>
               <footer>
-                {counts.get(d.id) ?? 0} {counts.get(d.id) === 1 ? "step" : "steps"} · {flowsOf(d.id)} {flowsOf(d.id) === 1 ? "flow" : "flows"}
+                {plural(counts.get(d.id) ?? 0, "step")} · {plural(passing.get(d.id) ?? 0, "flow")}
               </footer>
             </article>
             {#if opened && stepsAt.has(d.id)}
@@ -290,7 +306,7 @@
           <div class="detail">
             <button type="button" class="back" onclick={back} onkeydown={keys}>← Back to flows</button>
             <h3 class="title">{opened.name}</h3>
-            <p class="route">{routeOf(opened)}</p>
+            <p class="route">{routes.get(opened.id)}</p>
             <div class="nav">
               <button type="button" onclick={() => goTo(at - 1)} onkeydown={keys} disabled={at === 0}>← Previous</button>
               <span class="where" aria-live="polite">Step {at + 1} of {opened.steps.length}</span>
@@ -320,8 +336,12 @@
           {#if ready.flows.length === 0}
             <p class="muted">The agent named no flow that cites code.</p>
           {/if}
+          {#if ready.flows.length > MANY_FLOWS}
+            <input class="find" type="search" bind:value={wanted} placeholder="Find a flow" aria-label="Find a flow" />
+            {#if !listed.length}<p class="muted">No flow matches.</p>{/if}
+          {/if}
           <ul class="list">
-            {#each ready.flows as f (f.id)}
+            {#each listed as f (f.id)}
               <li>
                 <button
                   type="button"
@@ -333,7 +353,7 @@
                   onpointerleave={() => (hovered = null)}
                 >
                   <span class="fname">{f.name}</span>
-                  <span class="route">{routeOf(f)}</span>
+                  <span class="route">{routes.get(f.id)}</span>
                 </button>
               </li>
             {/each}
@@ -504,6 +524,7 @@
 
   .flows { overflow: auto; min-height: 0; padding: var(--space-4); background: var(--surface); border-left: 1px solid var(--border); }
   .flows > h3 { margin: 0 0 var(--space-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .find { width: 100%; margin-bottom: var(--space-2); }
   .list { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: grid; gap: var(--space-1); }
   .flow {
     width: 100%;

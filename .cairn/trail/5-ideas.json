@@ -442,7 +442,7 @@
                     },
                     {
                       "name": "complete",
-                      "text": "Runs one request. Calls to one provider run one at a time.",
+                      "text": "Runs one request. Calls to one provider run one at a time, unless the request allows more.",
                       "at": { "f": "crates/cairn-agent/src/provider.rs", "s": "Provider", "m": "fn complete(" }
                     }
                   ],
@@ -632,8 +632,8 @@
                   "from": "n",
                   "to": "g",
                   "message": "call two, waits its turn",
-                  "text": "A second call it is. Calls to one agent run one at a time, so it waits for the first.",
-                  "at": { "f": "crates/cairn-agent/src/provider.rs", "m": "Runs one request. Calls to one provider run one at a time." }
+                  "text": "A second call it is. A lesson lets no other call to its agent run beside it, so it waits for the first.",
+                  "at": { "f": "crates/cairn-agent/src/provider.rs", "m": "Runs one request. Calls to one provider run one at a time unless" }
                 },
                 {
                   "id": "G",

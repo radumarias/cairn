@@ -639,7 +639,7 @@ fn a_file_or_a_folder_that_is_too_large_is_not_read() {
         problems(dir.path()),
         [(
             "a.json".to_owned(),
-            "this file is larger than 1 MiB".to_owned()
+            "this file is larger than 16 MiB".to_owned()
         )]
     );
 

@@ -11,6 +11,10 @@
   .box { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 6px 34px 6px 14px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); text-align: left; line-height: 1.3; color: var(--muted); transition: background .25s, border-color .25s, color .25s; overflow: hidden; }
   .box strong { font-size: 15px; }
   .box span { font-size: 13px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .box .held { display: flex; flex-wrap: wrap; gap: 4px; flex: none; margin: 4px -20px 0 0; -webkit-line-clamp: none; }
+  .box .held i { max-width: 100%; height: 19px; padding: 0 6px; border-radius: 5px; background: var(--surface-3); color: var(--muted); font: 12px/19px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .box.tight .held { margin-right: -17px; }
+  .box .held .more { background: none; color: var(--faint); }
   .box em { position: absolute; top: 8px; right: 8px; min-width: 20px; height: 20px; border-radius: 10px; font-size: 13px; line-height: 20px; text-align: center; color: var(--faint); background: var(--surface-3); }
   .box em.done { background: var(--accent-soft); color: var(--accent); }
   .box.ext { border-style: dashed; background: var(--surface-2); }
@@ -18,6 +22,7 @@
   .box.tight { padding: 5px 28px 5px 11px; }
   .box.tight strong { font-size: 13.5px; white-space: nowrap; }
   .box.tight em { top: 6px; right: 5px; }
+  .box.brief span { -webkit-line-clamp: 1; }
   .slim .box { padding: 2px 24px 2px 9px; }
   .slim .box strong { font-size: 13.5px; line-height: 1.2; }
   .slim .box em { top: 50%; right: 4px; margin-top: -10px; }

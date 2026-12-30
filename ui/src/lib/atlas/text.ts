@@ -107,3 +107,12 @@ export const unpinned = (text: string): string =>
   text.replace(MARK, (all, _code, strong, pin) => (strong !== undefined ? `**${unpinned(strong)}**` : pin !== undefined ? "" : all));
 /** Without the marks: for a title attribute, a label, a comparison. */
 export const bare = (text: string): string => unpinned(text).replace(/`|\*\*/g, "");
+
+/** Whether a text has all the words that somebody typed, in any order. */
+export function hasWords(typed: string): (text: string) => boolean {
+  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+  return (text) => {
+    const t = text.toLowerCase();
+    return words.every((w) => t.includes(w));
+  };
+}

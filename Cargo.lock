@@ -346,6 +346,7 @@ dependencies = [
  "cairn-graph",
  "cairn-paths",
  "cairn-store",
+ "futures-util",
  "serde",
  "serde_json",
  "tempfile",

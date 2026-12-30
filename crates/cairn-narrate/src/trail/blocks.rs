@@ -4,6 +4,7 @@
 //! has a mark in front and no line break in it, so nothing in the repository can
 //! end a block, and the rules say that what is in a block is data.
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::ops::RangeInclusive;
@@ -12,10 +13,12 @@ use cairn_core::trail::Trail;
 use cairn_core::{NodeKind, Span};
 
 use super::answer::{Outline, Place};
+use super::found::Found;
 use super::ground::Ground;
 use super::{Material, Use};
 use crate::narration::input::word;
 use crate::narration::prompt::one_line;
+use crate::progress::count;
 
 /// The most lines of the README that are shown.
 const README_LINES: usize = 60;
@@ -24,11 +27,21 @@ const README_LINES: usize = 60;
 const ENTRY_BYTES: usize = 1200;
 const LINE_BYTES: usize = 400;
 
-/// The most names shown of one file, and how many of them with what their
-/// comments say.
+/// How many percent of the room of a request that reads a batch its files have.
+const BATCH_FILES: usize = 70;
+
+/// The most names shown of one file where there is no room for all, and how many
+/// of them with what their comments say.
 const NAMES: usize = 12;
 const TOLD: usize = 4;
 const TOLD_BYTES: usize = 90;
+
+/// The most names shown of one module, and of the modules it uses.
+const MODULE_NAMES: usize = 5;
+const MODULE_USES: usize = 4;
+
+/// The most bytes of what was found out about one module.
+const MODULE_BYTES: usize = 300;
 
 /// How far above a symbol its comment is looked for.
 const COMMENT_LINES: usize = 15;
@@ -66,9 +79,15 @@ impl<'a> Blocks<'a> {
 
     /// A block of entries, cut off after `max` bytes.
     fn list(&mut self, name: &str, max: usize, lines: impl IntoIterator<Item = String>) {
+        let lines = lines.into_iter();
+        let lines = lines.map(|line| cut(&one_line(line.trim_end()), ENTRY_BYTES));
+        self.whole(name, max, lines);
+    }
+
+    /// A block of entries that are one line each, cut off after `max` bytes.
+    fn whole(&mut self, name: &str, max: usize, lines: impl IntoIterator<Item = String>) {
         let mut text = String::new();
         for line in lines {
-            let line = cut(&one_line(line.trim_end()), ENTRY_BYTES);
             if text.len() + line.len() > max {
                 break;
             }
@@ -108,7 +127,7 @@ impl<'a> Blocks<'a> {
         }
         let layers = atlas.layers.iter().zip(files);
         let layers: Vec<String> = layers
-            .map(|(l, n)| format!("{} | {} | {}", l.title, l.summary, files_word(n)))
+            .map(|(l, n)| format!("{} | {} | {}", l.title, l.summary, count(n, "file")))
             .collect();
         self.list("AREAS", self.share(6), layers);
         if let Some(stack) = &made.stack {
@@ -152,15 +171,79 @@ impl<'a> Blocks<'a> {
         format!("{} | {}", g.file(g.file_of(s)).path, g.name(s))
     }
 
-    /// The files with what they say of themselves and what is in them. When
-    /// there is no room for all, those with the fewest links are counted and
-    /// not named.
+    /// `path | files | names | the modules it uses`, for every module of the
+    /// product, with what it is instead of the names where that was `found`. Where
+    /// there is no room for all of that the smallest have only their path, and
+    /// where there is none for that they are counted.
+    pub fn modules(&mut self, percent: usize, found: &Found) {
+        let g = self.ground;
+        if g.modules().len() < 2 {
+            return;
+        }
+        let path = |m: usize| Some(g.modules()[m].path.as_str()).filter(|p| !p.is_empty());
+        let mut shown: Vec<(usize, String)> = (0..g.modules().len())
+            .map(|m| {
+                let path = shown_path(&g.modules()[m].path);
+                (
+                    m,
+                    format!("{path} | {}", count(g.modules()[m].files.len(), "file")),
+                )
+            })
+            .collect();
+        shown.sort_by_key(|&(m, _)| {
+            let module = &g.modules()[m];
+            (!module.is_main(), Reverse(module.files.len()), m)
+        });
+        let mut room = self.share(percent);
+        let fits = |(_, line): &&(usize, String)| {
+            let left = room.checked_sub(line.len() + 3);
+            room = left.unwrap_or(room);
+            left.is_some()
+        };
+        let named = shown.iter().take_while(fits).count();
+        let left_out = shown.split_off(named).len();
+        let uses = g.module_uses();
+        for (m, line) in &mut shown {
+            let module = &g.modules()[*m];
+            let names = match found.modules.get(&module.path) {
+                Some(says) => cut(says, MODULE_BYTES),
+                None => g.names_of(module, MODULE_NAMES).join(", "),
+            };
+            let used = uses[*m].iter().filter_map(|&u| path(u)).take(MODULE_USES);
+            let used: Vec<&str> = used.collect();
+            let mut more = format!(" | {}", one_line(&names));
+            if !used.is_empty() {
+                let _ = write!(more, " | uses {}", used.join(", "));
+            }
+            let Some(left) = room.checked_sub(more.len()) else {
+                break;
+            };
+            room = left;
+            line.push_str(&more);
+        }
+        shown.sort_unstable_by_key(|(m, _)| *m);
+        let mut lines: Vec<String> = shown.into_iter().map(|(_, line)| line).collect();
+        if left_out > 0 {
+            lines.push(format!("and {left_out} more, smaller ones"));
+        }
+        self.list("MODULES", usize::MAX, lines);
+    }
+
+    /// The files with what they say of themselves and what is in them: all the
+    /// names in the files of the product when there is room for that, else the
+    /// first of each. When there is no room for all files, those with the fewest
+    /// links are counted and not named.
     pub fn files(&mut self, percent: usize) {
         let g = self.ground;
         let max = self.share(percent);
+        let whole = self.sized().iter().map(|(_, bytes)| bytes).sum::<usize>() <= max;
         let (mut shown, mut left, mut bytes) = (Vec::new(), 0, 0);
-        for f in g.ranked() {
-            let line = self.file_line(f);
+        for f in g.spread() {
+            let line = if whole && g.is_told(f) {
+                self.whole_file(f)
+            } else {
+                self.file_line(f)
+            };
             if bytes + line.len() > max {
                 left += 1;
                 continue;
@@ -173,48 +256,116 @@ impl<'a> Blocks<'a> {
         if left > 0 {
             lines.push(format!(
                 "and {} more that little else uses",
-                files_word(left)
+                count(left, "file")
             ));
         }
         let tests = g.atlas.files.len() - g.ranked().len();
         if tests > 0 {
-            lines.push(format!("and {} of tests", files_word(tests)));
+            lines.push(format!("and {} of tests", count(tests, "file")));
         }
-        self.list("FILES", usize::MAX, lines);
+        self.whole("FILES", usize::MAX, lines);
     }
 
-    /// `path | summary | names`.
-    fn file_line(&self, f: usize) -> String {
+    /// The modules of a batch of `files`, with how many of their files it has.
+    pub fn modules_of(&mut self, files: &[usize]) {
         let g = self.ground;
-        let file = g.file(f);
+        let modules = g.modules_of(files).into_iter().map(|m| {
+            let module = &g.modules()[m];
+            let here = module.files.iter().filter(|f| files.contains(f)).count();
+            format!("{} | {}", shown_path(&module.path), count(here, "file"))
+        });
+        let modules: Vec<String> = modules.collect();
+        self.list("MODULES", usize::MAX, modules);
+    }
+
+    /// A batch of `files`, each with every name in it.
+    pub fn batch(&mut self, files: &[usize]) {
+        let lines: Vec<String> = files.iter().map(|&f| self.whole_file(f)).collect();
+        self.whole("FILES", usize::MAX, lines);
+    }
+
+    /// The most bytes that the files of a batch take.
+    pub fn batch_bytes(&self) -> usize {
+        self.share(BATCH_FILES)
+    }
+
+    /// The files of the product, and how much room each takes with every name.
+    pub fn sized(&self) -> Vec<(usize, usize)> {
+        let files = (0..self.ground.atlas.files.len()).filter(|&f| self.ground.is_told(f));
+        files.map(|f| (f, self.whole_file(f).len() + 3)).collect()
+    }
+
+    /// The flows and the ideas that were found before.
+    pub fn found(&mut self, percent: usize, found: &Found) {
+        let key = |key: &[Place]| {
+            let names = key.iter().map(|p| format!("{} {}", p.f, p.s));
+            names.collect::<Vec<_>>().join(", ")
+        };
+        let flows = found.flows.iter();
+        let flows = flows.map(|f| format!("{} | {} | {} | {}", f.id, f.title, f.ask, key(&f.key)));
+        let flows: Vec<String> = flows.collect();
+        self.list("FLOWS FOUND", self.share(percent) / 3 * 2, flows);
+        let ideas = found.ideas.iter();
+        let ideas = ideas.map(|i| format!("{} | {} | {}", i.title, i.about, key(&i.key)));
+        let ideas: Vec<String> = ideas.collect();
+        self.list("IDEAS FOUND", self.share(percent) / 3, ideas);
+    }
+
+    /// `path | lines | summary | names`, with the first names only.
+    fn file_line(&self, f: usize) -> String {
+        let names: Vec<String> = self.names_in(f, TOLD).take(NAMES).collect();
+        let line = format!("{}{}", self.about_file(f), names.join(", "));
+        cut(&line, ENTRY_BYTES)
+    }
+
+    /// `path | lines | summary | names`, with every name. Of a file that does not
+    /// fit even a batch of its own, how many more there are.
+    fn whole_file(&self, f: usize) -> String {
+        const MORE: usize = 40;
+        let max = self.batch_bytes().saturating_sub(MORE);
+        let mut line = cut(&self.about_file(f), ENTRY_BYTES);
+        let mut names = self.names_in(f, NAMES).enumerate();
+        while let Some((i, name)) = names.next() {
+            if line.len() + name.len() + 2 > max {
+                let _ = write!(line, ", and {} more names", names.count() + 1);
+                break;
+            }
+            line.push_str(if i == 0 { "" } else { ", " });
+            line.push_str(&name);
+        }
+        line
+    }
+
+    /// `path | lines | summary | `.
+    fn about_file(&self, f: usize) -> String {
+        let file = self.ground.file(f);
+        let says = file.summary.as_deref().unwrap_or("");
+        one_line(&format!("{} | {} lines | {says} | ", file.path, file.lines))
+    }
+
+    /// The names in a file with their kinds, the first `told` with what their
+    /// comments say.
+    fn names_in(&self, f: usize, told: usize) -> impl Iterator<Item = String> {
+        let g = self.ground;
         let symbols = g.symbols_of(f).into_iter();
         let symbols = symbols.filter(|&s| g.symbol(s).kind != NodeKind::Variant);
-        let names: Vec<String> = symbols
-            .take(NAMES)
-            .enumerate()
-            .map(|(i, s)| {
-                let symbol = g.symbol(s);
-                let says = symbol.summary.as_deref().filter(|_| i < TOLD);
-                let says = says.map_or_else(String::new, |t| format!(": {}", cut(t, TOLD_BYTES)));
-                format!("{} ({}{says})", g.name(s), word(&symbol.kind))
-            })
-            .collect();
-        let line = format!(
-            "{} | {} lines | {} | {}",
-            file.path,
-            file.lines,
-            file.summary.as_deref().unwrap_or(""),
-            names.join(", ")
-        );
-        cut(&one_line(&line), ENTRY_BYTES)
+        symbols.enumerate().map(move |(i, s)| {
+            let symbol = g.symbol(s);
+            let says = symbol.summary.as_deref().filter(|_| i < told);
+            let says = says.map_or_else(String::new, |t| format!(": {}", cut(t, TOLD_BYTES)));
+            one_line(&format!("{} ({}{says})", g.name(s), word(&symbol.kind)))
+        })
     }
 
-    /// Which file uses which, the strongest links first.
-    pub fn links(&mut self, percent: usize) {
+    /// Which file uses which, the strongest links first. Only those from or to
+    /// one of `files`, when there are any.
+    pub fn links(&mut self, percent: usize, files: &[usize]) {
         let g = self.ground;
-        let links = g.links();
-        let lines: Vec<String> = links
+        let files: HashSet<usize> = files.iter().copied().collect();
+        let lines: Vec<String> = g
+            .links()
             .iter()
+            .filter(|(a, b, _)| files.is_empty() || files.contains(a) || files.contains(b))
             .take(400)
             .map(|&(a, b, n)| format!("{} uses {} ({n})", g.file(a).path, g.file(b).path))
             .collect();
@@ -466,8 +617,13 @@ fn is_comment(line: &str) -> bool {
         .any(|mark| line.starts_with(mark))
 }
 
-fn files_word(n: usize) -> String {
-    format!("{n} file{}", if n == 1 { "" } else { "s" })
+/// The path of a module as a prompt has it.
+pub(super) fn shown_path(path: &str) -> &str {
+    if path.is_empty() {
+        "(the top folder)"
+    } else {
+        path
+    }
 }
 
 fn or_none(names: &[&str]) -> String {

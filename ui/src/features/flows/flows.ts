@@ -2,9 +2,16 @@
 import type { Codebase, TrailFlow, TrailStep } from "../../lib/atlas/codebase";
 import { stepsOf } from "../../lib/atlas/diagrams/flow";
 import { plural } from "../../lib/atlas/labels";
+import { hasWords } from "../../lib/atlas/text";
 
 /** "What happens when a request arrives?" under the heading "What happens when…" */
 export const askOf = (flow: TrailFlow): string => flow.ask.replace(/^What happens when /, "").replace(/^./, (c) => c.toUpperCase());
+
+/** The flows whose title or question has all of these words. */
+export function matching(flows: readonly TrailFlow[], text: string): TrailFlow[] {
+  const has = hasWords(text);
+  return flows.filter((f) => has(`${f.title} ${f.ask}`));
+}
 
 /** How long a flow is, and where it comes from. */
 export function sizeOf(flow: TrailFlow): string {

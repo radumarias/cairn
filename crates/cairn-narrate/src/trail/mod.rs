@@ -1,17 +1,23 @@
 //! A trail written by the developer's own agent, for `cairn trail write`.
 //!
-//! The first request shows the agent which files there are, what is in them and
-//! who uses whom, and asks for an [`Outline`](answer::Outline): the big picture,
-//! the parts, and what the chapters are to be about. One request for each chapter
-//! follows ([`Task`]), with the code that the outline names. No request asks for
-//! more than one chapter, so each has room for the code it is about, and a
-//! failure costs one chapter.
+//! One request shows the agent which files there are, what is in them and who uses
+//! whom, and asks for an [`Outline`](answer::Outline): the big picture, the parts,
+//! and what the chapters are to be about. One request for each chapter follows
+//! ([`Task`]), with the code that the outline names. No request asks for more than
+//! one chapter, so each has room for the code it is about, and a failure costs one
+//! chapter.
+//!
+//! A codebase that the first request cannot show is read in batches before it
+//! ([`Task::Survey`]): what each module is for, and which flows begin there. Every
+//! flow that was found gets a chapter, and every module is in a box and in a part,
+//! whatever the size of the codebase. Requests that do not need each other's
+//! answers are made side by side ([`Writer::write_all`]).
 //!
 //! Nothing an answer says about the code is taken on trust. Every place in it is
 //! looked up through [`Code`], arrows of the big picture need a link of the graph
 //! or a reason, and a question for a part gets its answer from the code. What
 //! does not hold is sent back once, with the reasons, and then left out
-//! ([`Writer::write`]). The file is read at the end as Cairn will read it, so
+//! ([`Ask::run`]). The file is read at the end as Cairn will read it, so
 //! that what is saved has no problem in it.
 //!
 //! [`Desk`] keeps the unfinished work in `.cairn/cache/`, saves the result as
@@ -26,11 +32,15 @@ mod blocks;
 mod check;
 mod desk;
 mod file;
+mod found;
 mod ground;
 mod prompt;
 
 #[cfg(test)]
 mod tests;
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use cairn_agent::{AgentError, Provider};
 use cairn_core::Span;
@@ -40,42 +50,106 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use futures_util::StreamExt as _;
+use futures_util::stream::FuturesUnordered;
+
 pub use answer::Place;
 pub use desk::{Desk, DeskError, Standing};
 
-use answer::{FlowText, Kind, Lesson, Outline, Subject};
+use answer::{FlowText, Kind, Lesson, Outline, Subject, SurveyText};
 use check::{Check, Checked};
+use found::{Batch, Found};
 use ground::Ground;
 
-use crate::domain::{BuildOptions, request};
+use crate::domain::{BuildOptions, MAX_FAILED, request};
+use crate::modules::Module;
 use crate::narration::SourceText;
+use crate::progress::{Watch, count, some_of};
 
 /// The version of the requests. Work that an older one began is not gone on
 /// with.
-pub const PROMPT_VERSION: &str = "trail-1";
+pub const PROMPT_VERSION: &str = "trail-3";
 
 /// The trail file that is written, in `.cairn/trail`.
 pub const TRAIL_FILE: &str = "agent.json";
 
-/// The most requests for one trail, without those that send an answer back.
-pub const MAX_TASKS: usize = 6 + MAX_FLOWS;
+/// How many requests a trail takes beside those for its flows, without those
+/// that send an answer back.
+const TASKS: usize = 6;
 
 /// About how many bytes of the repository one request shows.
 const ROOM: usize = 100 * 1024;
 
-const MAX_BOXES: usize = 9;
-const MAX_ARROWS: usize = 16;
-const MAX_PARTS: usize = 10;
-const MAX_PURPOSES: usize = 6;
-const MAX_FLOWS: usize = 2;
-const MAX_IDEAS: usize = 6;
+/// The most flows and ideas that are noted of one batch of the files.
+const MAX_FOUND_FLOWS: usize = 10;
+const MAX_FOUND_IDEAS: usize = 4;
+
+/// How often a request that gets no answer is made.
+const MAX_TRIES: usize = 2;
+
 const MAX_KEYS: usize = 8;
-const MAX_STOPS: usize = 10;
 const MAX_PLACES: usize = 5;
 const MAX_PROOF: usize = 3;
 const MAX_ACTORS: usize = 6;
 const MAX_STEPS: usize = 14;
 const MAX_WAYS: usize = 3;
+
+/// The most boxes that stand side by side in the big picture.
+const MAX_IN_ROW: usize = 4;
+
+/// The most of each thing in an [`Outline`]. A codebase of many modules has room
+/// for more than one of a few.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Limits {
+    boxes: usize,
+    arrows: usize,
+    parts: usize,
+    purposes: usize,
+    /// Each is a request, and a chapter. Those found when the files were read come
+    /// on top.
+    flows: usize,
+    ideas: usize,
+}
+
+impl Limits {
+    /// Up to this many modules the least is enough.
+    const FEW: usize = 6;
+
+    /// The limits for a codebase that divides into `modules`.
+    fn of(modules: &[Module]) -> Self {
+        Self::for_modules(modules.iter().filter(|m| m.is_main()).count())
+    }
+
+    /// The limits for a codebase with this many modules of its own
+    /// ([`Module::is_main`]).
+    fn for_modules(modules: usize) -> Self {
+        let more = modules.saturating_sub(Self::FEW);
+        let grow = |least: usize, each: usize, most: usize| (least + more / each).min(most);
+        let boxes = grow(9, 4, 16);
+        Self {
+            boxes,
+            arrows: 2 * boxes - 2,
+            parts: grow(10, 2, 18),
+            purposes: grow(6, 5, 12),
+            flows: grow(5, 3, 20),
+            ideas: grow(6, 8, 10),
+        }
+    }
+}
+
+/// The most stops of the chapter that `task` writes. One that goes through the
+/// boxes has more when there are more of them.
+fn most_stops(task: Task, outline: &Outline) -> usize {
+    match task {
+        Task::Picture => outline
+            .boxes
+            .iter()
+            .filter(|b| !b.outside)
+            .count()
+            .clamp(10, 14),
+        _ => 10,
+    }
+}
 
 /// How a question of a flow is answered.
 const FLOW_KINDS: &[Kind] = &[Kind::Choose, Kind::Line, Kind::Order];
@@ -135,6 +209,9 @@ pub trait Code {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Task {
+    /// The notes about the batch of files at this position, made before anything is
+    /// planned.
+    Survey(usize),
     /// What the codebase is made of, and what the chapters are to be about.
     Outline,
     /// The chapter about the big picture.
@@ -159,7 +236,12 @@ impl Task {
         if outline.boxes.len() >= 2 {
             out.push(Task::Picture);
         }
-        out.extend((0..outline.flows.len()).map(Task::Flow));
+        let flows = |further: bool| {
+            let flows = outline.flows.iter().enumerate();
+            let flows = flows.filter(move |(_, f)| f.further == further);
+            flows.map(|(i, _)| Task::Flow(i))
+        };
+        out.extend(flows(false));
         if outline.parts.len() >= 2 {
             out.push(Task::Stack);
         }
@@ -170,6 +252,7 @@ impl Task {
         if !outline.change.key.is_empty() {
             out.push(Task::Change);
         }
+        out.extend(flows(true));
         out
     }
 }
@@ -180,6 +263,9 @@ impl Task {
 pub struct Draft {
     /// The [`PROMPT_VERSION`] it was begun with.
     version: String,
+    /// The notes about the files, each under the key of its [`Batch`]. Empty once
+    /// there is an outline.
+    notes: BTreeMap<String, SurveyText>,
     outline: Option<Outline>,
     picture: Option<Lesson>,
     flows: Vec<Option<FlowText>>,
@@ -200,7 +286,7 @@ impl Draft {
             Task::Ideas => self.ideas.as_ref(),
             Task::Find => self.find.as_ref(),
             Task::Change => self.change.as_ref(),
-            Task::Outline | Task::Flow(_) => None,
+            Task::Survey(_) | Task::Outline | Task::Flow(_) => None,
         }
     }
 
@@ -236,7 +322,7 @@ impl Draft {
                     Task::Ideas => &mut self.ideas,
                     Task::Find => &mut self.find,
                     Task::Change => &mut self.change,
-                    Task::Outline | Task::Flow(_) => return,
+                    Task::Survey(_) | Task::Outline | Task::Flow(_) => return,
                 };
                 *slot = Some(l);
             }
@@ -256,6 +342,7 @@ impl Draft {
 /// A checked answer.
 #[derive(Debug, Clone)]
 enum Answer {
+    Survey(SurveyText),
     Outline(Box<Outline>),
     Lesson(Lesson),
     Flow(FlowText),
@@ -277,8 +364,10 @@ fn first(faults: &[String]) -> &str {
 }
 
 /// What came of one request.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Wrote {
+    /// What was sent back.
+    pub sent_back: Vec<String>,
     /// What was left out in the end, each with the reason.
     pub left_out: Vec<String>,
     /// Why the answer could not be put right, when the agent failed on it. What
@@ -286,13 +375,23 @@ pub struct Wrote {
     pub not_mended: Option<AgentError>,
 }
 
-/// Writes a trail, one request after the other.
+/// A checked answer to a request, before it is part of the draft.
+#[derive(Debug)]
+struct Reply {
+    task: Task,
+    held: Result<(Answer, Wrote), TrailError>,
+}
+
+/// Writes a trail.
 #[derive(Debug)]
 pub struct Writer<'a> {
     material: Material<'a>,
+    ground: Arc<Ground<'a>>,
     draft: Draft,
+    /// What is read before there is an outline.
+    batches: Vec<Batch>,
     /// Which part of the stack uses which, as Cairn finds it in the code.
-    uses: Vec<Use>,
+    uses: Arc<Vec<Use>>,
 }
 
 /// One part of the stack uses another.
@@ -310,10 +409,22 @@ impl<'a> Writer<'a> {
     /// Cairn wrote it.
     pub fn new(material: Material<'a>, draft: Option<Draft>) -> Self {
         let draft = draft.filter(|d| d.version == PROMPT_VERSION);
+        let draft = draft.unwrap_or_else(|| Draft {
+            version: PROMPT_VERSION.to_owned(),
+            ..Draft::default()
+        });
+        let ground = Arc::new(Ground::new(material.atlas));
+        let batches = if draft.outline.is_some() {
+            Vec::new()
+        } else {
+            Batch::all(&material, &ground)
+        };
         let mut writer = Self {
             material,
-            draft: draft.unwrap_or_default(),
-            uses: Vec::new(),
+            ground,
+            draft,
+            batches,
+            uses: Arc::default(),
         };
         writer.read_uses();
         writer
@@ -324,11 +435,30 @@ impl<'a> Writer<'a> {
         &self.draft
     }
 
-    /// The requests that are left. Before there is an outline only that one is
-    /// known, and at most [`MAX_TASKS`] follow from it in all.
+    /// In how many batches the files are read before the chapters are planned.
+    pub fn batches(&self) -> usize {
+        self.batches.len()
+    }
+
+    /// The most requests for this trail beside those that read the files, those for
+    /// the flows found in them and those that send an answer back. How many there
+    /// are is known once there is an outline.
+    pub fn most_requests(&self) -> usize {
+        TASKS + self.ground.limits().flows
+    }
+
+    /// The requests that can be made now: those that read the files, then the
+    /// outline, and then the chapters.
     pub fn todo(&self) -> Vec<Task> {
         let Some(outline) = &self.draft.outline else {
-            return vec![Task::Outline];
+            let batches = self.batches.iter().enumerate();
+            let left = batches.filter(|(_, b)| !self.draft.notes.contains_key(&b.key));
+            let left: Vec<Task> = left.map(|(i, _)| Task::Survey(i)).collect();
+            return if left.is_empty() {
+                vec![Task::Outline]
+            } else {
+                left
+            };
         };
         Task::chapters(outline)
             .into_iter()
@@ -341,6 +471,13 @@ impl<'a> Writer<'a> {
     /// What a request is about, for a person.
     pub fn title(&self, task: Task) -> String {
         match task {
+            Task::Survey(i) => {
+                let files = self.batches.get(i).map_or(&[][..], |b| &b.files);
+                let modules = self.ground.modules_of(files);
+                let names = modules.iter();
+                let names = names.map(|&m| blocks::shown_path(&self.ground.modules()[m].path));
+                format!("Reading {}", some_of(names))
+            }
             Task::Outline => "Outline".to_owned(),
             Task::Flow(i) => {
                 let flows = self.draft.outline.as_ref().map(|o| &o.flows);
@@ -353,49 +490,50 @@ impl<'a> Writer<'a> {
 
     /// What was written for `task`, in numbers.
     pub fn count(&self, task: Task) -> String {
-        let count = |n: usize, noun: &str| match (n, noun) {
-            (1, _) => format!("1 {noun}"),
-            (_, "box") => format!("{n} boxes"),
-            _ => format!("{n} {noun}s"),
-        };
-        let list = match task {
+        self.counted(task).unwrap_or_default().join(", ")
+    }
+
+    fn counted(&self, task: Task) -> Option<Vec<String>> {
+        Some(match task {
+            Task::Survey(i) => {
+                let n = self.draft.notes.get(&self.batches.get(i)?.key)?;
+                vec![
+                    count(n.modules.len(), "module"),
+                    count(n.flows.len(), "flow"),
+                    count(n.ideas.len(), "idea"),
+                ]
+            }
             Task::Outline => {
-                let Some(o) = &self.draft.outline else {
-                    return String::new();
+                let o = self.draft.outline.as_ref()?;
+                let boxes = match o.boxes.len() {
+                    1 => "1 box".to_owned(),
+                    n => format!("{n} boxes"),
                 };
-                [
-                    count(o.boxes.len(), "box"),
+                vec![
+                    boxes,
                     count(o.parts.len(), "part"),
                     count(o.flows.len(), "flow"),
                     count(o.ideas.len(), "idea"),
                 ]
-                .to_vec()
             }
             Task::Flow(i) => {
-                let Some(f) = self.draft.flow(i) else {
-                    return String::new();
-                };
+                let f = self.draft.flow(i)?;
                 let questions = f.steps.iter().filter(|s| !s.question.is_empty());
-                [
+                vec![
                     count(f.steps.len(), "step"),
                     count(f.ways.len(), "way"),
                     count(questions.count(), "question"),
                 ]
-                .to_vec()
             }
             _ => {
-                let Some(l) = self.draft.lesson(task) else {
-                    return String::new();
-                };
+                let l = self.draft.lesson(task)?;
                 let questions = l.stops.iter().filter(|s| !s.question.is_empty());
-                [
+                vec![
                     count(l.stops.len(), "stop"),
                     count(questions.count(), "question"),
                 ]
-                .to_vec()
             }
-        };
-        list.join(", ")
+        })
     }
 
     /// The trail file with what has been written so far.
@@ -408,68 +546,214 @@ impl<'a> Writer<'a> {
         self.material.code.trail(&self.file())
     }
 
-    /// Asks `provider` for `task`, checks the answer against the code and sends
-    /// it back once when something in it does not hold. `sent_back` hears of the
-    /// problems before that. What still does not hold is left out, and the rest
-    /// becomes part of the draft.
+    /// Asks `provider` for `task` alone. What holds of the answer becomes part of
+    /// the draft.
     pub async fn write(
         &mut self,
         provider: &dyn Provider,
         options: &BuildOptions,
         task: Task,
-        sent_back: &mut dyn FnMut(&[String]),
     ) -> Result<Wrote, TrailError> {
-        let ground = Ground::new(self.material.atlas);
-        let empty = Outline::default();
-        let outline = self.draft.outline.as_ref().unwrap_or(&empty);
-        let ask = Ask {
+        let reply = self.ask(provider, options, task).run().await;
+        self.apply(reply)
+    }
+
+    /// Makes all requests that are left, as many at a time as `options` allow, and
+    /// says why it stopped when some are left. `keep` is called whenever there is
+    /// more to keep.
+    ///
+    /// A request that got no answer is made once more when the others are done. No
+    /// more are made at a usage limit, or when several in a row get no answer; those
+    /// that run are waited for.
+    pub async fn write_all<E>(
+        &mut self,
+        provider: &dyn Provider,
+        options: &BuildOptions,
+        watch: &dyn Watch,
+        keep: &mut dyn FnMut(&Self) -> Result<(), E>,
+    ) -> Result<Option<String>, E> {
+        let mut running = FuturesUnordered::new();
+        let mut asked: Vec<Task> = Vec::new();
+        let mut tries: HashMap<Task, usize> = HashMap::new();
+        let (mut ended, mut in_a_row, mut told) = (0, 0, 0);
+        let mut stop: Option<String> = None;
+        let mut unanswered = None;
+        loop {
+            let tried = |t: &Task| tries.get(t).copied().unwrap_or(0);
+            let mut left = self.todo();
+            left.retain(|t| !asked.contains(t) && tried(t) < MAX_TRIES);
+            left.sort_by_key(tried);
+            if stop.is_some() {
+                left.clear();
+            }
+            // The outline comes after those that read the files.
+            let plans = |t: &Task| *t == Task::Outline;
+            let planned = self.draft.outline.is_some() || asked.iter().chain(&left).any(plans);
+            let more = usize::from(!planned);
+            let known = ended + running.len() + left.len() + more;
+            if known != told && stop.is_none() {
+                watch.known(known);
+                told = known;
+            }
+            let room = options.at_once().saturating_sub(running.len());
+            for task in left.into_iter().take(room) {
+                watch.began(&self.title(task));
+                asked.push(task);
+                running.push(self.ask(provider, options, task).run());
+            }
+            let Some(reply) = running.next().await else {
+                return Ok(stop.or(unanswered));
+            };
+            ended += 1;
+            let task = reply.task;
+            asked.retain(|t| *t != task);
+            let name = self.title(task);
+            match self.apply(reply) {
+                Ok(wrote) => {
+                    in_a_row = 0;
+                    let mut outcome = self.count(task);
+                    if !wrote.sent_back.is_empty() {
+                        let things = count(wrote.sent_back.len(), "thing");
+                        outcome.push_str(&format!("; {things} sent back"));
+                    }
+                    watch.ended(&name, &outcome, &wrote.left_out);
+                    keep(self)?;
+                    if let Some(e @ AgentError::LimitReached { .. }) = wrote.not_mended {
+                        stop.get_or_insert(e.to_string());
+                    }
+                }
+                Err(TrailError::Agent(AgentError::InputTooLarge { .. })) if self.halve(task) => {
+                    watch.ended(
+                        &name,
+                        "too large for the agent, so it is read in halves",
+                        &[],
+                    );
+                }
+                Err(TrailError::Agent(AgentError::InputTooLarge { .. })) if self.skip(task) => {
+                    watch.ended(&name, "too large for the agent, so it is left out", &[]);
+                    keep(self)?;
+                }
+                Err(TrailError::NothingHolds(why)) if task != Task::Outline => {
+                    in_a_row = 0;
+                    watch.ended(&name, "left out, too little of it holds", &why);
+                    keep(self)?;
+                }
+                Err(e) => {
+                    in_a_row += 1;
+                    let may_pass = matches!(&e, TrailError::Agent(e) if e.may_pass());
+                    let too_large =
+                        matches!(&e, TrailError::Agent(AgentError::InputTooLarge { .. }));
+                    let n = tries.entry(task).or_insert(0);
+                    *n = if may_pass { *n + 1 } else { MAX_TRIES };
+                    let again = *n < MAX_TRIES;
+                    // Without its notes nothing is planned, and without a plan there
+                    // are no chapters.
+                    let needed = matches!(task, Task::Outline | Task::Survey(_));
+                    let then = if again {
+                        ", so it is asked again later"
+                    } else {
+                        ""
+                    };
+                    watch.ended(&name, &format!("no answer ({e}){then}"), &[]);
+                    if !(may_pass || too_large) || (needed && !again) || in_a_row >= MAX_FAILED {
+                        stop.get_or_insert(e.to_string());
+                    } else if !again {
+                        unanswered = Some(e.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The request for `task`, with all that it needs.
+    fn ask<'p>(
+        &self,
+        provider: &'p dyn Provider,
+        options: &'p BuildOptions,
+        task: Task,
+    ) -> Ask<'a, 'p> {
+        let notes = self.batches.iter();
+        let notes = notes.filter_map(|b| self.draft.notes.get(&b.key));
+        Ask {
             task,
             provider,
             options,
-            material: &self.material,
-            ground: &ground,
-            outline,
-            uses: &self.uses,
-        };
-        let raw = ask.send(None).await?;
-        let mut best = ask.check(&raw);
-        let mut not_mended = None;
-        if !best.faults.is_empty() {
-            sent_back(&best.faults);
-            match ask.send(Some((&raw, &best.faults))).await {
-                Ok(raw) => {
-                    let second = ask.check(&raw);
-                    if best.kept.is_none() || (second.kept.is_some() && second.worth >= best.worth)
-                    {
-                        best = second;
+            material: self.material,
+            ground: Arc::clone(&self.ground),
+            outline: self.draft.outline.clone().unwrap_or_default(),
+            uses: Arc::clone(&self.uses),
+            found: if task == Task::Outline {
+                Found::of(notes)
+            } else {
+                Found::default()
+            },
+            files: match task {
+                Task::Survey(i) => self.batches[i].files.clone(),
+                _ => Vec::new(),
+            },
+        }
+    }
+
+    /// Makes what holds of `reply` part of the draft.
+    fn apply(&mut self, reply: Reply) -> Result<Wrote, TrailError> {
+        let task = reply.task;
+        match reply.held {
+            Ok((answer, wrote)) => {
+                match (task, answer) {
+                    (Task::Survey(i), Answer::Survey(notes)) => {
+                        let key = self.batches[i].key.clone();
+                        self.draft.notes.insert(key, notes);
+                    }
+                    (_, answer) => self.draft.put(task, answer),
+                }
+                if task == Task::Outline {
+                    self.batches.clear();
+                    self.read_uses();
+                }
+                Ok(wrote)
+            }
+            Err(e) => {
+                if let TrailError::NothingHolds(_) = e {
+                    match task {
+                        Task::Outline => {}
+                        // There is nothing to say about it.
+                        Task::Survey(_) => {
+                            self.skip(task);
+                        }
+                        _ => self.draft.given_up.push(task),
                     }
                 }
-                Err(e) if best.kept.is_none() => return Err(e.into()),
-                Err(e) => not_mended = Some(e),
+                Err(e)
             }
         }
-        let Some(answer) = best.kept else {
-            if task != Task::Outline {
-                self.draft.given_up.push(task);
-            }
-            return Err(TrailError::NothingHolds(best.faults));
+    }
+
+    /// Cuts the batch that `task` reads in two. `false` when that cannot be done.
+    fn halve(&mut self, task: Task) -> bool {
+        let Task::Survey(i) = task else { return false };
+        let Some([a, b]) = self.batches[i].halves(&self.material, &self.ground) else {
+            return false;
         };
-        self.draft.put(task, answer);
-        if task == Task::Outline {
-            self.read_uses();
-        }
-        Ok(Wrote {
-            left_out: best.faults,
-            not_mended,
-        })
+        self.batches[i] = a;
+        self.batches.push(b);
+        true
+    }
+
+    /// Notes nothing of the files that `task` reads, since there is no use in asking.
+    /// `false` when `task` reads none.
+    fn skip(&mut self, task: Task) -> bool {
+        let Task::Survey(i) = task else { return false };
+        let key = self.batches[i].key.clone();
+        self.draft.notes.insert(key, SurveyText::default());
+        true
     }
 
     fn read_uses(&mut self) {
-        self.uses = if self.draft.outline.is_some() {
+        self.uses = Arc::new(if self.draft.outline.is_some() {
             uses(&self.material, &self.draft)
         } else {
             Vec::new()
-        };
+        });
     }
 }
 
@@ -520,37 +804,86 @@ fn text(name: &str, draft: &Draft) -> String {
     text
 }
 
-/// One request and all that it needs.
-struct Ask<'a> {
+/// One request and all that it needs. It borrows nothing from the [`Writer`], so
+/// that several can run while the answers to others are put into the draft.
+struct Ask<'a, 'p> {
     task: Task,
-    provider: &'a dyn Provider,
-    options: &'a BuildOptions,
-    material: &'a Material<'a>,
-    ground: &'a Ground<'a>,
-    outline: &'a Outline,
-    uses: &'a [Use],
+    provider: &'p dyn Provider,
+    options: &'p BuildOptions,
+    material: Material<'a>,
+    ground: Arc<Ground<'a>>,
+    outline: Outline,
+    uses: Arc<Vec<Use>>,
+    /// What was found in the files, for who plans the chapters.
+    found: Found,
+    /// The files that a [`Task::Survey`] reads.
+    files: Vec<usize>,
 }
 
-impl Ask<'_> {
+impl Ask<'_, '_> {
+    /// Makes the request, checks the answer against the code and sends it back once
+    /// when something in it does not hold. What still does not hold is left out.
+    async fn run(self) -> Reply {
+        Reply {
+            task: self.task,
+            held: self.held().await,
+        }
+    }
+
+    async fn held(&self) -> Result<(Answer, Wrote), TrailError> {
+        let raw = self.send(None).await?;
+        let mut best = self.check(&raw);
+        let mut wrote = Wrote::default();
+        if !best.faults.is_empty() || !best.wishes.is_empty() {
+            let wishes = best.wishes.iter();
+            wrote.sent_back = wishes.chain(&best.faults).cloned().collect();
+            match self.send(Some((&raw, &wrote.sent_back))).await {
+                Ok(raw) => {
+                    let second = self.check(&raw);
+                    if best.kept.is_none() || (second.kept.is_some() && second.worth >= best.worth)
+                    {
+                        best = second;
+                    }
+                }
+                Err(e) if best.kept.is_none() => return Err(e.into()),
+                Err(e) => wrote.not_mended = Some(e),
+            }
+        }
+        let Some(answer) = best.kept else {
+            return Err(TrailError::NothingHolds(best.faults));
+        };
+        wrote.left_out = best.faults;
+        Ok((answer, wrote))
+    }
+
     /// Sends the request, with the earlier answer and its faults when there is
-    /// one. An agent that takes less than [`ROOM`] is shown less.
+    /// one. An agent that takes less than [`ROOM`] is shown less, but for several files
+    /// that are to be read: these go to it in two halves ([`Writer::halve`]).
     async fn send(&self, back: Option<(&Value, &[String])>) -> Result<Value, AgentError> {
-        let system = prompt::system(self.task);
+        let limits = self.ground.limits();
+        let system = prompt::system(self.task, limits, &self.outline);
         let back = back.map_or_else(String::new, |(answer, faults)| {
             let faults = &faults[..faults.len().min(MAX_FAULTS)];
             let blocks = blocks::Blocks::sent_back(&answer.to_string(), faults);
             format!("{blocks}{}", prompt::SENT_BACK)
         });
         let send = |room: usize| {
-            let blocks = prompt::user(
-                self.task,
-                self.material,
-                self.ground,
-                self.outline,
-                self.uses,
-                room,
-            );
-            let schema = prompt::schema(self.task);
+            let (blocks, modules) = if let Task::Survey(_) = self.task {
+                let blocks = prompt::batch(&self.material, &self.ground, &self.files, room);
+                (blocks, self.ground.modules_of(&self.files).len())
+            } else {
+                let blocks = prompt::user(
+                    self.task,
+                    &self.material,
+                    &self.ground,
+                    &self.outline,
+                    &self.uses,
+                    &self.found,
+                    room,
+                );
+                (blocks, self.ground.modules().len())
+            };
+            let schema = prompt::schema(self.task, limits, &self.outline, modules);
             request(
                 format!("{blocks}{back}"),
                 schema,
@@ -559,7 +892,9 @@ impl Ask<'_> {
             )
         };
         let answer = match self.provider.complete(send(ROOM)).await {
-            Err(AgentError::InputTooLarge { limit, .. }) => {
+            Err(AgentError::InputTooLarge { limit, .. })
+                if !matches!(self.task, Task::Survey(_)) || self.files.len() == 1 =>
+            {
                 let taken = system.len() + back.len();
                 let room = limit.saturating_sub(taken) / 10 * 8;
                 self.provider.complete(send(room.min(ROOM))).await
@@ -570,12 +905,24 @@ impl Ask<'_> {
     }
 
     fn check(&self, raw: &Value) -> Checked<Answer> {
-        let check = Check::new(self.material, self.ground, self.outline, self.uses);
+        let check = Check::new(&self.material, &self.ground, &self.outline, &self.uses);
+        if let Task::Survey(_) = self.task {
+            let modules = self.ground.modules_of(&self.files);
+            let modules = modules
+                .iter()
+                .map(|&m| self.ground.modules()[m].path.as_str());
+            let modules: Vec<&str> = modules.collect();
+            // The trail file has nothing of it yet.
+            return read(raw, |s| check.survey(s, &modules)).map(Answer::Survey);
+        }
         let shape = prompt::shape(self.task);
         let checked = match (self.task, shape) {
-            (_, Some(shape)) => read(raw, |l| check.lesson(l, shape)).map(Answer::Lesson),
+            (_, Some(shape)) => read(raw, |l| {
+                check.lesson(l, shape, most_stops(self.task, &self.outline))
+            })
+            .map(Answer::Lesson),
             (Task::Outline, _) => {
-                read(raw, |o| check.outline(o)).map(|o| Answer::Outline(Box::new(o)))
+                read(raw, |o| check.outline(o, &self.found)).map(|o| Answer::Outline(Box::new(o)))
             }
             _ => read(raw, |f| check.flow(f)).map(Answer::Flow),
         };
@@ -616,7 +963,7 @@ impl Ask<'_> {
                 checked.kept = Some(answer);
                 break;
             }
-            checked.kept = without(self.task, self.outline, answer, &problem.place);
+            checked.kept = without(self.task, &self.outline, answer, &problem.place);
             checked.worth = checked.worth.saturating_sub(2);
         }
         checked
@@ -653,7 +1000,7 @@ fn without(task: Task, outline: &Outline, answer: Answer, id: &str) -> Option<An
             step.question.clear();
             Some(Answer::Flow(f))
         }
-        Answer::Outline(_) => None,
+        Answer::Survey(_) | Answer::Outline(_) => None,
     }
 }
 
@@ -662,6 +1009,7 @@ impl<A> Checked<A> {
         Checked {
             kept: self.kept.map(f),
             faults: self.faults,
+            wishes: self.wishes,
             worth: self.worth,
         }
     }
@@ -674,6 +1022,7 @@ fn read<A: DeserializeOwned>(raw: &Value, check: impl FnOnce(A) -> Checked<A>) -
         Err(e) => Checked {
             kept: None,
             faults: vec![format!("the answer does not match the schema: {e}")],
+            wishes: Vec::new(),
             worth: 0,
         },
     }

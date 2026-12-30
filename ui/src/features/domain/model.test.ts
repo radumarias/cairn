@@ -60,6 +60,30 @@ describe("domain layout on a narrow stage", () => {
   });
 });
 
+describe("a map of hundreds of domains", () => {
+  const n = 300;
+  const id = (i: number) => `domain:${i % n}`;
+  const many: DomainView = {
+    ...view,
+    domains: Array.from({ length: n }, (_, i) => ({ id: id(i), name: `D${i}`, summary: { text: "x", source: "agent" as const }, entities: ["n"] })),
+    flows: Array.from({ length: 700 }, (_, i) => ({ id: `flow:${i}`, name: `F${i}`, steps: [0, 1, 2, 3].map((k) => ({ text: "t", within: id(i * 7 + k * (1 + (i % 11))), cites: ["n"] })) })),
+  };
+
+  it("is laid out at once, in rows that fill the width, with every card and move", () => {
+    const from = performance.now();
+    const p = place(many, { width: 1000, height: 700 });
+    expect(performance.now() - from).toBeLessThan(2000);
+    expect(p.many).toBe(true);
+    const at = Object.values(p.positions);
+    expect(new Set(at.map((c) => `${c.x} ${c.y}`)).size).toBe(n);
+    expect(new Set(at.map((c) => c.x)).size).toBe(3);
+    expect(p.edges).toHaveLength(crossings(many).length);
+    // What a flow passes through stands together, as far as it goes.
+    expect(Object.keys(p.positions).slice(0, 4)).toEqual([0, 1, 2, 3].map(id));
+    expect(place(view).many).toBe(false);
+  });
+});
+
 describe("a flow's moves between domains", () => {
   const steps = (ks: string[]) => ks.map((k) => ({ text: k, within: `domain:${k}`, cites: ["n"] }));
   it("lists each move with the step that lands in the next domain", () => {

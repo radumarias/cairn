@@ -67,7 +67,7 @@
 
   /* a lesson: chapters, stage, card */
   .lesson { display: grid; grid-template-columns: 244px minmax(0, 1fr) clamp(380px, 31vw, 460px); height: 100%; }
-  .rail { overflow: auto; padding: 12px 10px 24px; background: var(--surface); border-right: 1px solid var(--border); scrollbar-width: thin; }
+  .rail { position: relative; overflow: auto; padding: 12px 10px 24px; background: var(--surface); border-right: 1px solid var(--border); scrollbar-width: thin; }
   .rail .up { display: flex; align-items: center; gap: 6px; padding: 6px 8px; margin-bottom: 6px; color: var(--muted); font-size: 14px; border-radius: 8px; }
   .rail a:hover { background: var(--surface-3); }
   .rc > a { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; font-weight: 500; }

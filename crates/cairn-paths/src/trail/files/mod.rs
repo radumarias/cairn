@@ -66,7 +66,7 @@ pub const TRAIL_DIR: &str = ".cairn/trail";
 pub const MAX_TRAIL_FILES: usize = 64;
 
 /// The most bytes of one trail file.
-pub const MAX_TRAIL_BYTES: u64 = 1024 * 1024;
+pub const MAX_TRAIL_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The most entries of any kind the folder may have.
 pub const MAX_TRAIL_ENTRIES: usize = 1024;
@@ -187,7 +187,7 @@ fn said(refused: Refused) -> &'static str {
         Refused::DirUnreadable => "this folder cannot be read",
         Refused::DirTooLarge => "this folder holds more files than are read",
         Refused::NotAFile => "this is not a regular file",
-        Refused::TooLarge => "this file is larger than 1 MiB",
+        Refused::TooLarge => "this file is larger than 16 MiB",
         Refused::FileUnreadable => "this file cannot be read",
     }
 }

@@ -13,7 +13,8 @@
   import Prose from "../../lib/atlas/ui/Prose.svelte";
   import Seg from "../../lib/atlas/ui/Seg.svelte";
   import { viewKeyBlocked } from "../shortcuts/shortcuts";
-  import { askOf, sizeOf, sourceOf, whoOf } from "./flows";
+  import { sourceOf, whoOf } from "./flows";
+  import FlowList from "./FlowList.svelte";
   import Purposes from "./Purposes.svelte";
   import Steps from "./Steps.svelte";
 
@@ -83,11 +84,7 @@
     <h1>What happens when…</h1>
     <p class="lead">{sourceOf(cb)}</p>
   </header>
-  <nav class="flowlist" aria-label="Flows">
-    {#each cb.trail.flows as f (f.id)}
-      <a href={flowHref(f.id)} class:on={f === flow} aria-current={f === flow ? "true" : undefined}><strong><Prose text={askOf(f)} /></strong><span>{sizeOf(f)}</span></a>
-    {/each}
-  </nav>
+  <FlowList flows={cb.trail.flows} now={flow} />
 
   <section class="player" aria-label={flow.title}>
     <div class="stage" bind:this={stage}>

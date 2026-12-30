@@ -74,7 +74,7 @@ pub fn provider() -> Box<dyn Provider> {
 }
 
 /// The provider. Calls to one `agy` binary run one at a time across the
-/// process ([`runner::call_lock`]).
+/// process ([`runner::call_slot`]).
 #[derive(Debug, Default, Clone)]
 pub struct Gemini {
     bin: Option<PathBuf>,
@@ -206,10 +206,9 @@ impl Gemini {
             provider: ID,
             after: req.timeout,
         };
-        let _one_at_a_time =
-            tokio::time::timeout(req.timeout, runner::call_lock(&bin).lock_owned())
-                .await
-                .map_err(|_| timed_out)?;
+        let _slot = tokio::time::timeout(req.timeout, runner::call_slot(&bin, req.parallel))
+            .await
+            .map_err(|_| timed_out)?;
         let scratch = self.scratch(&req.repos)?;
         let inv = Invocation {
             program: bin,

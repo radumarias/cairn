@@ -9,11 +9,12 @@
 //! The names are chosen so that a thing comes before what points at it: `at`
 //! before the `body` that says `{1}`, `ways` before `ways_compared`.
 
+use super::Limits;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// A place in the code, named as a trail file names it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Place {
     /// The file.
@@ -114,6 +115,38 @@ pub struct FlowPlan {
     pub title: String,
     pub ask: String,
     pub key: Vec<Place>,
+    /// The ids of the flows found before ([`SurveyText`]) that it stands for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub found: Vec<String>,
+    /// Whether whoever planned the chapters did not name it: its chapter comes
+    /// after theirs.
+    #[serde(skip_serializing_if = "is_false")]
+    pub further: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
+}
+
+/// What the agent notes about one batch of the files, before the chapters are
+/// planned.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[allow(missing_docs)]
+pub struct SurveyText {
+    pub modules: Vec<ModuleText>,
+    pub flows: Vec<FlowPlan>,
+    pub ideas: Vec<Subject>,
+}
+
+/// What a module is for.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[allow(missing_docs)]
+pub struct ModuleText {
+    pub path: String,
+    pub title: String,
+    pub summary: String,
 }
 
 /// Something to teach, and the code to teach it with.
@@ -357,13 +390,13 @@ pub(super) enum Lights {
     Part,
 }
 
-pub(super) fn outline_schema() -> Value {
+pub(super) fn outline_schema(limits: Limits) -> Value {
     object([
         ("blurb", text()),
         (
             "boxes",
             list(
-                super::MAX_BOXES,
+                limits.boxes,
                 object([
                     ("id", text()),
                     ("title", text()),
@@ -379,7 +412,7 @@ pub(super) fn outline_schema() -> Value {
         (
             "links",
             list(
-                super::MAX_ARROWS,
+                limits.arrows,
                 object([("from", text()), ("to", text()), ("why", text())]),
             ),
         ),
@@ -387,7 +420,7 @@ pub(super) fn outline_schema() -> Value {
         (
             "parts",
             list(
-                super::MAX_PARTS,
+                limits.parts,
                 object([
                     ("id", text()),
                     ("title", text()),
@@ -401,7 +434,7 @@ pub(super) fn outline_schema() -> Value {
         (
             "purposes",
             list(
-                super::MAX_PURPOSES,
+                limits.purposes,
                 object([
                     ("id", text()),
                     ("title", text()),
@@ -414,17 +447,28 @@ pub(super) fn outline_schema() -> Value {
         (
             "flows",
             list(
-                super::MAX_FLOWS,
+                limits.flows,
                 object([
                     ("id", text()),
                     ("title", text()),
                     ("ask", text()),
+                    ("found", texts()),
                     ("key", keys()),
                 ]),
             ),
         ),
-        ("ideas", list(super::MAX_IDEAS, subject())),
+        ("ideas", list(limits.ideas, subject())),
         ("change", subject()),
+    ])
+}
+
+pub(super) fn survey_schema(modules: usize) -> Value {
+    let module = object([("path", text()), ("title", text()), ("summary", text())]);
+    let flow = object([("title", text()), ("ask", text()), ("key", keys())]);
+    object([
+        ("modules", list(modules, module)),
+        ("flows", list(super::MAX_FOUND_FLOWS, flow)),
+        ("ideas", list(super::MAX_FOUND_IDEAS, subject())),
     ])
 }
 
@@ -432,7 +476,7 @@ fn subject() -> Value {
     object([("title", text()), ("about", text()), ("key", keys())])
 }
 
-pub(super) fn lesson_schema(shape: &StopShape) -> Value {
+pub(super) fn lesson_schema(shape: &StopShape, stops: usize) -> Value {
     let mut stop = vec![
         ("title", text()),
         ("body", texts()),
@@ -481,7 +525,7 @@ pub(super) fn lesson_schema(shape: &StopShape) -> Value {
     object([
         ("goal", text()),
         ("can", texts()),
-        ("stops", list(super::MAX_STOPS, object(stop))),
+        ("stops", list(stops, object(stop))),
         ("explain", explain()),
         ("sheet", sheet()),
     ])

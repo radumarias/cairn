@@ -34,6 +34,9 @@
   let chosen = $state<string | null>(null);
   const open = $derived(chosen ?? (cb.stops.get(progress.last ?? "")?.chapter ?? cb.main[0])?.id);
 
+  /** Of many chapters the first are shown, and the one that is open. */
+  const FIRST = 15;
+  let every = $state(false);
 </script>
 
 <div class="page home">
@@ -92,8 +95,13 @@
     <section class="chapters">
       {#if cb.main.length}<h2>Chapters</h2>{/if}
       {#each cb.main as c, i (c.id)}
-        <ChapterCard chapter={c} n={i + 1} open={open === c.id} onopen={() => (chosen = open === c.id ? "" : c.id)} {route} />
+        {#if every || i < FIRST || open === c.id}
+          <ChapterCard chapter={c} n={i + 1} open={open === c.id} onopen={() => (chosen = open === c.id ? "" : c.id)} {route} />
+        {/if}
       {/each}
+      {#if cb.main.length > FIRST}
+        <button type="button" class="link more" onclick={() => (every = !every)}>{every ? "Show fewer" : `Show all ${cb.main.length} chapters`}</button>
+      {/if}
     </section>
     <aside class="besides">
       {#if missed.length}

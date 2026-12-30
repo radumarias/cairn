@@ -96,4 +96,12 @@ impl AgentError {
             | AgentError::Io { provider, .. } => provider,
         }
     }
+
+    /// Whether the same request may be answered when it is made again at once.
+    pub fn may_pass(&self) -> bool {
+        matches!(
+            self,
+            AgentError::Failed { .. } | AgentError::Timeout { .. } | AgentError::BadOutput { .. }
+        )
+    }
 }
