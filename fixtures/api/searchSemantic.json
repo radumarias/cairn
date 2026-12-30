@@ -1,4 +1,17 @@
 {
+  "reply": {
+    "author": "agent",
+    "paragraphs": [
+      {
+        "sentences": [
+          {
+            "text": "Start with `.route()`: its comment says that it picks the store call for a request.",
+            "citations": []
+          }
+        ]
+      }
+    ]
+  },
   "nodes": [
     {
       "id": "router_router_route",

@@ -1033,8 +1033,9 @@ paths:
       tags: [prose]
       summary: Ask a question
       description: |
-        Retrieves the part of the graph that bears on a question and, when a
-        local agent is available, answers from it with citations.
+        Retrieves the part of the graph that bears on a question and replies
+        to it in sentences, as in a chat. A local agent writes the reply from
+        that code, with citations; without one Cairn says what the graph holds.
       requestBody:
         required: true
         content:
@@ -1043,7 +1044,7 @@ paths:
               $ref: "#/components/schemas/Question"
       responses:
         "200":
-          description: The retrieved subgraph, and the answer when an agent gave one.
+          description: The reply, and the retrieved subgraph.
           content:
             application/json:
               schema:
@@ -3243,43 +3244,181 @@ components:
             - type: "null"
     Question:
       x-unstable: true
-      description: A free-form question about the repository.
+      description: One message to the local agent, with what the reader sees and what was said before.
       type: object
       additionalProperties: false
-      required: [question]
+      required: [question, about, reading, history]
       properties:
         question:
           description: The question, as the reader typed it.
           type: string
           minLength: 1
-    Answer:
+        about:
+          description: |
+            The code the reader has open: the selected node, or the code of the
+            lesson being read. It is retrieved first, so that "this" in the
+            question means it. An id the graph does not have is ignored.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+        reading:
+          description: |
+            What the reader has open, in words, such as the title of a lesson.
+            `null` when nothing more than `about` is known.
+          type: [string, "null"]
+        history:
+          description: |
+            The conversation so far, oldest turn first. The server keeps no
+            conversation; it reads the last six turns of this list.
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatTurn"
+      examples:
+        - question: And what happens when the key is missing?
+          about: [router_router_route]
+          reading: null
+          history:
+            - question: Where does a read end up?
+              reply: The router asks the store for the key.
+              about: [router_router_route]
+    ChatTurn:
       x-unstable: true
-      description: What Cairn found for a question, and what a local agent made of it.
+      description: One question of a conversation and the reply it got.
       type: object
       additionalProperties: false
-      required: [answer, outcome, subgraph]
+      required: [question, reply, about]
       properties:
-        answer:
+        question:
+          description: What the reader asked.
+          type: string
+        reply:
+          description: The text of the reply, without its citations. Empty where the agent gave none.
+          type: string
+        about:
+          description: The nodes the reply cited (`Answer.cited`), so that a follow-up finds them again.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
+      examples:
+        - question: Where does a read end up?
+          reply: The router asks the store for the key.
+          about: [router_router_route]
+    Reply:
+      x-unstable: true
+      description: |
+        What is said back to a reader, in sentences, as in a chat. Show it as
+        text, never as HTML.
+      type: object
+      additionalProperties: false
+      required: [author, paragraphs]
+      properties:
+        author:
+          description: Who wrote it.
+          $ref: "#/components/schemas/ReplyAuthor"
+        paragraphs:
+          description: The paragraphs, in reading order. Never empty.
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ReplyParagraph"
+      examples:
+        - author: agent
+          paragraphs:
+            - sentences:
+                - text: Yes, `route` answers a read.
+                  citations:
+                    - file: src/router.rs
+                      line: 15
+                - text: A map behind a trait like this is a common way to keep tests simple.
+                  citations: []
+    ReplyAuthor:
+      x-unstable: true
+      description: |
+        `agent`: the developer's local agent. `cairn`: Cairn itself, from the
+        graph alone, because no agent gave words that can be shown.
+      type: string
+      enum: [agent, cairn]
+      examples:
+        - agent
+    ReplyParagraph:
+      x-unstable: true
+      description: A paragraph of a reply.
+      type: object
+      additionalProperties: false
+      required: [sentences]
+      properties:
+        sentences:
+          description: The sentences, in reading order. Never empty.
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ReplySentence"
+      examples:
+        - sentences:
+            - text: Yes, `route` answers a read.
+              citations:
+                - file: src/router.rs
+                  line: 15
+    ReplySentence:
+      x-unstable: true
+      description: One sentence of a reply.
+      type: object
+      additionalProperties: false
+      required: [text, citations]
+      properties:
+        text:
+          description: The sentence, as plain text. A name between backticks is code.
+          type: string
+        citations:
           description: |
-            The answer, citing only code inside `subgraph`. `null` unless
-            `outcome` is `answered`.
-          oneOf:
-            - $ref: "#/components/schemas/Narration"
-            - type: "null"
+            The lines that support the sentence. Cairn checked that each lies
+            in the code the agent was shown. Empty for what is not read from a
+            line: general knowledge, a suggestion, or what could not be found.
+          type: array
+          items:
+            $ref: "#/components/schemas/Citation"
+      examples:
+        - text: A map behind a trait like this is a common way to keep tests simple.
+          citations: []
+    Answer:
+      x-unstable: true
+      description: The reply to a question, and the code it was looked for in.
+      type: object
+      additionalProperties: false
+      required: [reply, outcome, cited, subgraph]
+      properties:
+        reply:
+          description: |
+            What is said back. There always is one: with no agent, or when its
+            words cannot be shown, Cairn says why and what the graph holds.
+            Every citation lies inside `subgraph`.
+          $ref: "#/components/schemas/Reply"
         outcome:
           description: |
-            Why `answer` is what it is. `answered`: an agent answered and every
-            sentence cites the retrieved code. `no_agent`: nothing could answer
-            without an agent, and none is ready; the subgraph is all there is.
-            `nothing_retrieved`: no node matched the question. `no_source`:
-            nodes matched but none has source that can be read. `not_in_graph`:
-            the agent read the retrieved code and said it does not hold the
-            answer. `agent_failed`: the agent could not be run or did not
-            answer. `no_cited_sentence`: the agent answered, but no sentence
-            cited the code it was shown.
+            What came of the question. `answered`: the agent answered.
+            `not_in_graph`: the agent read the retrieved code, which does not
+            hold the answer, and `reply` is what it says about that.
+            `no_agent`: code matches the question, and no agent is ready to
+            read it. `nothing_retrieved`: no node matched the question and no
+            agent is ready; the subgraph holds places to start. `no_source`:
+            nodes matched but none has source that can be read; without an
+            agent the subgraph then holds places to start as well.
+            `agent_failed`: the agent could not be run or did not answer.
+            `no_cited_sentence`: the agent answered, but every sentence cited
+            code it was not shown.
           $ref: "#/components/schemas/AnswerOutcome"
+        cited:
+          description: |
+            The nodes of `subgraph` the agent's reply cites, in reading order.
+            Send them as `ChatTurn.about` with the next question. Empty where
+            Cairn wrote the reply.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
         subgraph:
-          description: The part of the graph retrieved for the question.
+          description: |
+            The part of the graph retrieved for the question, or the most
+            connected code when no node matched it.
           $ref: "#/components/schemas/Subgraph"
     AnswerOutcome:
       x-unstable: true
@@ -3318,11 +3457,18 @@ components:
           maximum: 40
     SemanticResults:
       x-unstable: true
-      description: Candidates for a question, in the agent's order.
+      description: Candidates for a question, in the agent's order, and what the agent says about them.
       type: object
       additionalProperties: false
-      required: [nodes, ranked]
+      required: [reply, nodes, ranked]
       properties:
+        reply:
+          description: |
+            The agent's answer in a few sentences, from the names, signatures
+            and comments of the candidates. `null` when no agent ranked them.
+          oneOf:
+            - $ref: "#/components/schemas/Reply"
+            - type: "null"
         nodes:
           description: The candidates, the agent's choices first, then the rest in Cairn's order.
           type: array
@@ -3333,7 +3479,8 @@ components:
           type: integer
           minimum: 0
       examples:
-        - nodes: []
+        - reply: null
+          nodes: []
           ranked: 0
     ChangePrep:
       x-unstable: true

@@ -4,6 +4,7 @@
  * the views load again. The same for the map is in `explore.svelte.ts`.
  */
 import { SvelteMap } from "svelte/reactivity";
+import { Chat } from "../chat/chat.svelte";
 import type { Place } from "./codebase";
 
 export type StageView = "diagram" | "map" | "code";
@@ -48,6 +49,16 @@ class Session {
   back = $state<string | null>(null);
 
   #page = "";
+  #talk: { stop: string; chat: Chat } | null = null;
+
+  /** The conversation about a stop. It ends when the reader goes on to another one. */
+  chatAbout(stop: string): Chat {
+    if (this.#talk?.stop !== stop) {
+      this.#talk?.chat.stop();
+      this.#talk = { stop, chat: new Chat() };
+    }
+    return this.#talk.chat;
+  }
 
   /**
    * Tells where the reader is. On another page the stage is as that page wants
@@ -61,6 +72,8 @@ class Session {
     this.wayStep = 0;
     this.rail = false;
     if (this.quiz?.id !== page) this.quiz = null;
+    this.#talk?.chat.stop();
+    this.#talk = null;
   }
 
   /** The stage as the stop wants it. */

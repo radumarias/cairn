@@ -227,9 +227,10 @@ storage per port.
 
 - The codebase is the one being served. The prototype's switch between two
   codebases is the repository's name.
-- "Ask" sends the question to the developer's own agent when one is installed;
+- "Ask" is a conversation about the stop with the developer's own agent when one is
+  installed, and with none Cairn replies from the graph;
   the prototype could only show answers written in advance. Those stay as
-  suggestions, and with no agent they are all there is.
+  suggestions.
 - The prototype's page is Preact; the app stays Svelte (decision 7 in PLAN.md). It
   loads no fonts: Inter and JetBrains Mono are used when they are installed, else
   the system's own.

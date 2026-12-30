@@ -67,7 +67,7 @@ pub fn validate(output: &Value, sources: &[SourceSlice]) -> Validated {
         let result = if kept.len() >= MAX_SENTENCES {
             Err(DropReason::TooMany)
         } else {
-            sentence(entry, sources)
+            sentence(entry, sources, false)
         };
         match result {
             Ok(s) => kept.push(s),
@@ -80,7 +80,13 @@ pub fn validate(output: &Value, sources: &[SourceSlice]) -> Validated {
     }
 }
 
-fn sentence(entry: &Value, sources: &[SourceSlice]) -> Result<Sentence, DropReason> {
+/// The test for one sentence. With `uncited` a sentence may cite nothing, as
+/// in a conversation; a citation it does have must hold either way.
+pub(crate) fn sentence(
+    entry: &Value,
+    sources: &[SourceSlice],
+    uncited: bool,
+) -> Result<Sentence, DropReason> {
     let text = entry
         .get("text")
         .and_then(Value::as_str)
@@ -96,7 +102,7 @@ fn sentence(entry: &Value, sources: &[SourceSlice]) -> Result<Sentence, DropReas
     if text.chars().count() > MAX_SENTENCE_CHARS {
         return Err(DropReason::TooLong);
     }
-    if raw.is_empty() {
+    if raw.is_empty() && !uncited {
         return Err(DropReason::Uncited);
     }
     if raw.len() > MAX_CITATIONS {
@@ -161,6 +167,13 @@ pub fn clean_text(text: &str) -> String {
         out.push_str(&word);
     }
     out
+}
+
+/// [`clean_text`] of `text`, cut to `max` characters.
+pub(crate) fn clean_cut(text: &str, max: usize) -> String {
+    // Cut before cleaning too, so a pasted essay costs no more than a question.
+    let raw: String = text.chars().take(max * 4).collect();
+    clean_text(&raw).chars().take(max).collect()
 }
 
 #[cfg(test)]

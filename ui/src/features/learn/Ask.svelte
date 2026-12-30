@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
-  import { post, type Schemas } from "../../api/client";
+  import { tick } from "svelte";
+  import type { Schemas } from "../../api/client";
   import { lineOf, samePlace, type Chapter, type Codebase, type Link, type Place, type Stop } from "../../lib/atlas/codebase";
   import { calm } from "../../lib/atlas/keys";
   import { plural, sureText } from "../../lib/atlas/labels";
@@ -9,6 +9,8 @@
   import { bare } from "../../lib/atlas/text";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
   import Prose from "../../lib/atlas/ui/Prose.svelte";
+  import { session } from "../../lib/atlas/session.svelte";
+  import { ChatLog } from "../../lib/chat";
 
   /**
    * Questions about the stop that is being read. What the lesson, the graph and
@@ -23,7 +25,11 @@
   }
   let { cb, chapter, stop, onshow }: Props = $props();
 
-  type Topic = "short" | "deep" | "used" | "from" | "free" | number;
+  type Topic = "short" | "deep" | "used" | "from" | number;
+  // It is kept outside this view, so a new graph does not end the conversation. The view is made again for another stop.
+  // svelte-ignore state_referenced_locally
+  const chat = session.chatAbout(stop.id);
+  let log = $state<ReturnType<typeof ChatLog>>();
   let open = $state<Topic | null>(null);
   let text = $state("");
   let box = $state<HTMLElement>();
@@ -53,41 +59,17 @@
 
   // ---- in the reader's own words
 
-  type Asked = { question: string; answer: Schemas["Answer"] | null; error: string | null };
-  let asked = $state.raw<Asked | null>(null);
-  let sending: AbortController | null = null;
-  onDestroy(() => sending?.abort());
-
-  const NOTHING: Record<Schemas["AnswerOutcome"], string> = {
-    answered: "Your agent gave no answer.",
-    no_agent: "No local agent is ready, so nobody can answer this yet. Choose one or sign in under More, Settings.",
-    nothing_retrieved: "Nothing in the graph matches these words. Try the name of a function or a file.",
-    no_source: "The graph knows the names, but none of them has code that can be read.",
-    not_in_graph: "Your agent read the code that matches and says the answer is not in it.",
-    agent_failed: "Your agent could not be run, or it did not answer.",
-    no_cited_sentence: "Your agent answered without naming a line that proves it, so the answer is not shown.",
-  };
-
   async function send(e: SubmitEvent) {
     e.preventDefault();
-    const question = text.trim();
-    if (question.length < 3) return;
-    sending?.abort();
-    const mine = (sending = new AbortController());
+    if (text.trim().length < 3 || chat.busy) return;
+    const about = [...new Set(basis.flatMap((p) => p.node ?? cb.file(p.file)?.node ?? []))];
+    const asked = text;
+    const reply = chat.ask(asked, { about, reading: bare(stop.title) });
     text = "";
-    open = "free";
-    asked = { question, answer: null, error: null };
-    void showAnswer();
-    // The names of the stop's code tell the search where the reader is.
-    const here = [...new Set(basis.slice(0, 4).map((p) => cb.symbol(p.node)?.full ?? p.file))].join(", ");
-    try {
-      const answer = await post("/api/ask", { question: `${question}\n\nAsked while reading “${bare(stop.title)}”${here ? `, which is about ${here}` : ""}.` }, { signal: mine.signal });
-      asked = { question, answer, error: null };
-    } catch (err) {
-      if (mine.signal.aborted) return;
-      asked = { question, answer: null, error: err instanceof Error ? err.message : "The question could not be sent." };
-    }
-    void showAnswer();
+    open = null;
+    void log?.showLast();
+    if ((await reply) && !text) text = asked;
+    void log?.showLast();
   }
   const cited = (c: Schemas["Citation"]): Place => ({ file: c.file, span: { start: c.line, end: c.line } });
 </script>
@@ -119,8 +101,10 @@
     {@render chip("from", "What is this based on?", () => toggle("from"))}
   </div>
   <form onsubmit={send}>
-    <input type="text" bind:value={text} maxlength="200" placeholder="Ask in your own words" aria-label="Your question about this stop" />
-    <button type="submit" class="ghost sq" aria-label="Ask" disabled={text.trim().length < 3}><Icon n="send" /></button>
+    <input type="text" bind:value={text} maxlength="200" placeholder={chat.turns.length ? "Ask a follow-up" : "Ask in your own words"} aria-label="Your question about this stop" />
+    <!-- Ask keeps its place: a second click on it must not land on Stop. -->
+    {#if chat.busy}<button type="button" class="ghost" onclick={() => chat.stop()}>Stop</button>{/if}
+    <button type="submit" class="ghost sq" aria-label="Ask" disabled={text.trim().length < 3 || chat.busy}><Icon n="send" /></button>
   </form>
   <div bind:this={box} aria-live="polite">
     {#if open !== null}
@@ -155,29 +139,11 @@
           <p>{chapter.author === "graph" ? "It was made from the graph, with no agent:" : "It rests on"} {plural(basis.length, "place")} in the code, {plural(lines, "line")} in all.</p>
           <ul>{#each basis as p, i (i)}<li>{@render place(p)}</li>{/each}</ul>
           {#if chapter.author === "written"}<p class="small">The text is in <code>.cairn/trail/</code> of this repository.</p>{/if}
-        {:else if open === "free" && asked}
-          <p class="youask">“{asked.question}”</p>
-          {#if asked.error}
-            <p role="alert">{asked.error}</p>
-          {:else if !asked.answer}
-            <p>Your agent is reading the code. This can take a while.</p>
-          {:else if asked.answer.outcome === "answered" && asked.answer.answer}
-            {#each asked.answer.answer.sentences as s, i (i)}
-              <p>{s.text}{#each s.citations as c, k (k)}&nbsp;<button type="button" class="link" onclick={() => onshow(cited(c))}><code>{cb.spot(cited(c))}</code></button>{/each}</p>
-            {/each}
-          {:else}
-            <p>{NOTHING[asked.answer.outcome]}</p>
-            {#if asked.answer.subgraph.nodes.some((n) => n.file)}
-              <p class="small">What the graph has on it:</p>
-              <ul>
-                {#each asked.answer.subgraph.nodes.filter((n) => n.file).slice(0, 5) as n (n.id)}
-                  <li>{@render place({ file: n.file!, span: n.span, node: n.id })}</li>
-                {/each}
-              </ul>
-            {/if}
-          {/if}
         {/if}
       </div>
     {/if}
+  </div>
+  <div class="ans" class:none={!chat.turns.length}>
+    <ChatLog bind:this={log} {chat} label={(c) => cb.spot(cited(c))} oncite={(c) => { onshow(cited(c)); return true; }} />
   </div>
 </section>

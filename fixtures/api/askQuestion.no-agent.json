@@ -1,6 +1,45 @@
 {
-  "answer": null,
+  "reply": {
+    "author": "cairn",
+    "paragraphs": [
+      {
+        "sentences": [
+          {
+            "text": "No local agent is ready, so this comes from the graph alone.",
+            "citations": []
+          },
+          {
+            "text": "Choose an agent or sign in to one under Settings, then ask again for a full answer.",
+            "citations": []
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "The closest match is `.route()`, a method in `src/router.rs`.",
+            "citations": [
+              {
+                "file": "src/router.rs",
+                "line": 13
+              }
+            ]
+          },
+          {
+            "text": "Its own comment says: Picks the store call that answers a request.",
+            "citations": [
+              {
+                "file": "src/router.rs",
+                "line": 13
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
   "outcome": "no_agent",
+  "cited": [],
   "subgraph": {
     "nodes": [
       {

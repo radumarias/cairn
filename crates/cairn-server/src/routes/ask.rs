@@ -3,17 +3,17 @@
 //!
 //! The retrieval and the candidate search are Cairn's own and run before any
 //! agent is asked, on a blocking thread (a `Context` is not `Sync`). The agent
-//! only answers from what was retrieved, or reorders what was found. Without
-//! an agent the retrieval (or the candidates) is still the answer (R4).
+//! only answers from what was retrieved, or reorders what was found, and says
+//! so in sentences. Without an agent Cairn replies from the retrieval, and the
+//! candidates keep their order (R4).
 
 use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
 use cairn_agent::Task;
-use cairn_core::api::Subgraph;
-use cairn_core::{Error, Narration, Node, NodeKind};
+use cairn_core::{Error, Node, NodeKind};
 use cairn_graph::query::search;
-use cairn_narrate::ask::{AskOptions, Asker, Budget, CannotTell, Outcome, retrieve};
+use cairn_narrate::ask::{AnswerBody, AskOptions, Asker, Budget, Question, Reply, retrieve};
 use cairn_narrate::narration::{Context, RepoFiles};
 use cairn_narrate::rerank::{candidates, rerank};
 use serde::{Deserialize, Serialize};
@@ -40,34 +40,11 @@ fn internal(e: impl ToString) -> Error {
     Error::Internal(e.to_string())
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Question {
-    question: String,
-}
-
-#[derive(Serialize)]
-struct Answer {
-    answer: Option<Narration>,
-    outcome: &'static str,
-    subgraph: Subgraph,
-}
-
-/// The wire name of what came of a question.
-fn outcome_name(o: &Outcome) -> &'static str {
-    match o {
-        Outcome::Answered { .. } => "answered",
-        Outcome::NoAgent => "no_agent",
-        Outcome::CannotTell(CannotTell::NothingRetrieved) => "nothing_retrieved",
-        Outcome::CannotTell(CannotTell::NoSource) => "no_source",
-        Outcome::CannotTell(CannotTell::NotInGraph { .. }) => "not_in_graph",
-        Outcome::NoCitedSentence { .. } => "no_cited_sentence",
-        _ => "agent_failed",
-    }
-}
-
-async fn ask_question(State(state): State<AppState>, Body(q): Body<Question>) -> ApiResult<Answer> {
-    let question = q.question.trim().to_owned();
+async fn ask_question(
+    State(state): State<AppState>,
+    Body(asked): Body<Question>,
+) -> ApiResult<AnswerBody> {
+    let question = asked.question.trim();
     if question.is_empty() || question.chars().count() > MAX_QUESTION {
         return Err(Error::InvalidRequest(format!(
             "the question must be 1 to {MAX_QUESTION} characters"
@@ -86,7 +63,8 @@ async fn ask_question(State(state): State<AppState>, Body(q): Body<Question>) ->
                 areas: &snap.areas().areas,
                 source: &source,
             };
-            retrieve(&cx, &question, &Budget::default())
+            let readme = snap.summary().readme.as_deref();
+            retrieve(&cx, &asked, readme, &Budget::default())
         })
         .await
         .map_err(internal)?
@@ -111,11 +89,7 @@ async fn ask_question(State(state): State<AppState>, Body(q): Body<Question>) ->
         },
     );
     let outcome = asker.answer(&retrieval).await;
-    Ok(Json(Answer {
-        answer: outcome.narration().cloned(),
-        outcome: outcome_name(&outcome),
-        subgraph: retrieval.subgraph,
-    }))
+    Ok(Json(AnswerBody::new(&retrieval, &outcome)))
 }
 
 #[derive(Deserialize)]
@@ -128,6 +102,7 @@ struct SemanticQuery {
 
 #[derive(Serialize)]
 struct SemanticResults {
+    reply: Option<Reply>,
     nodes: Vec<Node>,
     ranked: usize,
 }
@@ -182,7 +157,7 @@ async fn search_semantic(
         Some(agent) => rerank(agent.as_ref(), &q, &refs).await.ok(),
         None => None,
     };
-    let (nodes, count) = match ranked {
+    let (reply, nodes, count) = match ranked {
         Some(r) => {
             let by_id: std::collections::HashMap<_, _> = found.iter().map(|n| (&n.id, n)).collect();
             let nodes = r
@@ -190,11 +165,13 @@ async fn search_semantic(
                 .iter()
                 .filter_map(|id| by_id.get(id).map(|n| (*n).clone()))
                 .collect::<Vec<_>>();
-            (nodes, r.ranked)
+            let reply = r.reply.map(Reply::plain);
+            (reply, nodes, r.ranked)
         }
-        None => (found.clone(), 0),
+        None => (None, found.clone(), 0),
     };
     Ok(Json(SemanticResults {
+        reply,
         nodes: nodes.into_iter().take(limit).collect(),
         ranked: count.min(limit),
     }))
