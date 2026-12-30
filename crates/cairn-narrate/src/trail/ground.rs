@@ -142,13 +142,14 @@ impl<'a> Ground<'a> {
     }
 
     /// The files of [`Ground::ranked`], with the first of every module before all
-    /// others: a list that is cut off then has something of each.
+    /// others: a list that is cut off then has something of each. What is not told
+    /// comes last.
     pub fn spread(&self) -> Vec<usize> {
         let ranked = self.ranked();
         let is_main = |m: &usize| self.modules[*m].is_main();
         let turns = modules::turns(ranked.iter().map(|&f| self.module_of[f].filter(is_main)));
         let mut files: Vec<(usize, usize)> = turns.into_iter().zip(ranked).collect();
-        files.sort_by_key(|(turn, _)| (*turn).min(FIRST_FILES));
+        files.sort_by_key(|&(turn, f)| (!self.is_told(f), turn.min(FIRST_FILES)));
         files.into_iter().map(|(_, f)| f).collect()
     }
 
@@ -167,6 +168,13 @@ impl<'a> Ground<'a> {
     pub fn is_told(&self, f: usize) -> bool {
         modules::is_product(self.file(f).category)
             && self.module_of[f].is_none_or(|m| !self.modules[m].aside)
+    }
+
+    /// The name of the module that the file `path` is in: its last folder.
+    pub fn module_name(&self, path: &str) -> Option<&str> {
+        let module = &self.modules[self.module_of[self.find_file(path)?]?];
+        let name = module.path.trim_end_matches('/').rsplit('/').next()?;
+        (!name.is_empty()).then_some(name)
     }
 
     /// The modules that some of `files` are in.

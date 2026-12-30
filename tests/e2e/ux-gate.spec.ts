@@ -293,8 +293,10 @@ for (const t of TARGETS) {
       await expect(toggle).toHaveAttribute("aria-pressed", "true");
       const panel = page.getByRole("region", { name: "Diff" });
       await expect(panel.getByRole("button", { name: t.changed })).toBeVisible();
-      await expect(panel.getByText(/^Affected/i)).toBeVisible();
-      const affected = Number((await panel.getByText(/^Affected/i).textContent())!.match(/\d+/)![0]);
+      // By its role: the names of the affected symbols can begin like it.
+      const heading = panel.getByRole("heading", { name: /^Affected/i });
+      await expect(heading).toBeVisible();
+      const affected = Number((await heading.textContent())!.match(/\d+/)![0]);
       expect(affected).toBeGreaterThan(0);
       await expect(marked.first()).toBeVisible();
       await toggle.click();

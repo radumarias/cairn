@@ -181,12 +181,14 @@ impl<'a> Cut<'a> {
     }
 
     /// Whether the last folder of `dir` is one beside the product. No folder
-    /// below such a one is looked at.
+    /// below such a one is looked at. Below `src/main/` the folders are the name of
+    /// a package, which can be `com.example`.
     fn is_aside(&self, dir: &str) -> bool {
         let path = dir.trim_end_matches('/');
         let name = path.rsplit('/').next().unwrap_or(path);
         let is_repository = self.is_system && name == path && self.packages.contains(dir);
-        ASIDE.contains(&name) && !is_repository
+        let is_named = dir.contains("src/main/");
+        ASIDE.contains(&name) && !is_repository && !is_named
     }
 
     fn folder(&mut self, dir: &'a str, files: &[(usize, &'a str)]) {
@@ -290,6 +292,24 @@ mod tests {
                 m("examples/", 6, false),
                 m("modules/mail/", 3, true),
                 m("modules/tiny/", 1, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_package_com_example_is_no_example() {
+        let modules = found(&[
+            vec![("pom.xml".to_owned(), false)],
+            code("src/main/java/com/example/shop/cart", 30),
+            code("src/main/java/com/example/shop/pay", 25),
+            code("src/test/java/com/example/shop", 9),
+        ]);
+        assert_eq!(
+            modules,
+            [
+                m("src/main/java/com/example/shop/cart/", 30, true),
+                m("src/main/java/com/example/shop/pay/", 25, true),
+                m("src/test/", 9, false),
             ]
         );
     }

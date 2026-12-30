@@ -1,6 +1,7 @@
 //! A domain view built in parts: which part of the code each request is about,
 //! the requests, several at a time, and what brings their answers together.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use cairn_agent::{AgentError, Provider, Request};
@@ -511,7 +512,9 @@ pub async fn build_in_parts(
                 tell(pieces, asked);
                 continue;
             }
-            in_a_row += usize::from(e.may_pass());
+            // Those that are asked again come one after the other at the end, and say
+            // nothing new about the agent.
+            in_a_row += usize::from(e.may_pass() && !job.again);
             stopped |= matches!(e, AgentError::LimitReached { .. }) || in_a_row >= MAX_FAILED;
             // The agent may answer next time; an answer that cited nothing, or a
             // prompt it cannot take, would most likely fail again.
@@ -529,6 +532,9 @@ pub async fn build_in_parts(
                 }
                 partial = true;
             }
+        }
+        if let DomainError::NothingCited { .. } = error {
+            in_a_row = 0;
         }
         watch.ended(&name, &format!("no answer: {error}"), &[]);
         failures.insert(job.place, (name, error));
@@ -710,20 +716,28 @@ impl Found {
         const NAME: &str = "Domains found twice";
         self.domains
             .sort_by_cached_key(|d| (d.name.to_lowercase(), d.id.clone()));
-        let ask = async |some: Vec<Domain>| {
+        // None when it was not asked, since the ones before it got no answer.
+        let stopped = Cell::new(false);
+        let ask = async |some: Vec<String>| {
+            if stopped.get() {
+                return (some, None);
+            }
             let merge = MergeInput {
                 repo: whole.repo.clone(),
-                domains: some.iter().map(|d| domain_line(d, &[])).collect(),
+                domains: some,
                 nodes: Vec::new(),
                 edges: Vec::new(),
             };
             watch.began(NAME);
             let answer = provider.complete(merge_request(&merge, options)).await;
             watch.ended(NAME, if answer.is_ok() { "done" } else { "no answer" }, &[]);
-            (some, answer)
+            if let Err(e) = &answer {
+                stopped.set(stopped.get() || !matches!(e, AgentError::InputTooLarge { .. }));
+            }
+            (merge.domains, Some(answer))
         };
-        let mut left: Vec<Vec<Domain>> =
-            self.domains.chunks(MAX_MERGED).map(<[_]>::to_vec).collect();
+        let lines: Vec<String> = self.domains.iter().map(|d| domain_line(d, &[])).collect();
+        let mut left: Vec<Vec<String>> = lines.chunks(MAX_MERGED).map(<[_]>::to_vec).collect();
         let mut failed = Vec::new();
         while !left.is_empty() {
             let answers = futures_util::stream::iter(std::mem::take(&mut left));
@@ -731,14 +745,15 @@ impl Found {
             let answers: Vec<_> = answers.collect().await;
             for (some, answer) in answers {
                 match answer {
-                    Ok(answer) => {
+                    None => {}
+                    Some(Ok(answer)) => {
                         self.join(&answer.output);
                     }
                     // Fewer of them, as long as there are two to compare.
-                    Err(AgentError::InputTooLarge { .. }) if some.len() > 3 => {
+                    Some(Err(AgentError::InputTooLarge { .. })) if some.len() > 3 => {
                         left.extend(some.chunks(some.len().div_ceil(2)).map(<[_]>::to_vec));
                     }
-                    Err(e) => failed.push(e),
+                    Some(Err(e)) => failed.push(e),
                 }
             }
         }

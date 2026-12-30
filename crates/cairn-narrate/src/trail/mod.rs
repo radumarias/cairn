@@ -61,7 +61,7 @@ use check::{Check, Checked};
 use found::{Batch, Found};
 use ground::Ground;
 
-use crate::domain::{BuildOptions, request};
+use crate::domain::{BuildOptions, MAX_FAILED, request};
 use crate::modules::Module;
 use crate::narration::SourceText;
 use crate::progress::{Watch, count, some_of};
@@ -83,9 +83,6 @@ const ROOM: usize = 100 * 1024;
 /// The most flows and ideas that are noted of one batch of the files.
 const MAX_FOUND_FLOWS: usize = 10;
 const MAX_FOUND_IDEAS: usize = 4;
-
-/// How many requests can fail, one after the other, before no more are made.
-const MAX_FAILED: usize = 3;
 
 /// How often a request that gets no answer is made.
 const MAX_TRIES: usize = 2;
@@ -637,6 +634,7 @@ impl<'a> Writer<'a> {
                     keep(self)?;
                 }
                 Err(TrailError::NothingHolds(why)) if task != Task::Outline => {
+                    in_a_row = 0;
                     watch.ended(&name, "left out, too little of it holds", &why);
                     keep(self)?;
                 }
@@ -719,9 +717,8 @@ impl<'a> Writer<'a> {
                     match task {
                         Task::Outline => {}
                         // There is nothing to say about it.
-                        Task::Survey(i) => {
-                            let key = self.batches[i].key.clone();
-                            self.draft.notes.insert(key, SurveyText::default());
+                        Task::Survey(_) => {
+                            self.skip(task);
                         }
                         _ => self.draft.given_up.push(task),
                     }
@@ -742,7 +739,7 @@ impl<'a> Writer<'a> {
         true
     }
 
-    /// Notes nothing of the file that `task` reads, which the agent cannot take.
+    /// Notes nothing of the files that `task` reads, since there is no use in asking.
     /// `false` when `task` reads none.
     fn skip(&mut self, task: Task) -> bool {
         let Task::Survey(i) = task else { return false };

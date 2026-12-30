@@ -1046,6 +1046,8 @@ mod many {
         limit: Option<usize>,
         /// Prompts that hold this get no answer, so many times.
         fails: Mutex<Vec<(String, usize)>>,
+        /// What is asked with this gets an answer with nothing in it.
+        empty: Vec<&'static str>,
         /// At this many requests the plan is used up.
         plan: Option<usize>,
     }
@@ -1106,18 +1108,18 @@ mod many {
                     provider,
                     message: "resets at 5pm".to_owned(),
                 })
-            } else if let Some((_, left)) = self
-                .fails
-                .lock()
-                .unwrap()
-                .iter_mut()
-                .find(|(text, left)| *left > 0 && prompt.contains(text.as_str()))
+            } else if let Some((_, left)) =
+                self.fails.lock().unwrap().iter_mut().find(|(t, left)| {
+                    *left > 0 && (prompt.contains(t.as_str()) || system.contains(t.as_str()))
+                })
             {
                 *left -= 1;
                 Err(AgentError::Failed {
                     provider,
                     message: "it broke".to_owned(),
                 })
+            } else if self.empty.iter().any(|t| system.contains(t)) {
+                Ok(json!({}))
             } else {
                 Ok(if system.contains("Read one part of") {
                     read_answer(&prompt)
@@ -1360,6 +1362,86 @@ mod many {
                 taken.flat_map(|p| block(p, "FILES")).collect();
             assert!(files.len() >= 4 * LARGE + 200, "{}", files.len());
         });
+    }
+
+    #[test]
+    fn flows_with_one_title_are_the_same_only_when_they_share_code() {
+        with(LARGE, |material| {
+            let writer = Writer::new(material, None);
+            let flow = |id: &str, module: &str| answer::FlowPlan {
+                id: id.to_owned(),
+                title: "Import a file".to_owned(),
+                key: vec![answer::Place {
+                    f: format!("modules/{module}/src/a.ts"),
+                    s: "one".to_owned(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let found = Found {
+                flows: vec![flow("c1", "m01"), flow("c2", "m02"), flow("c3", "m03")],
+                ..Found::default()
+            };
+            let mut flows = vec![flow("import", "m01")];
+            found.complete(&mut flows, Default::default(), &writer.ground);
+            let titles: Vec<&str> = flows.iter().map(|f| f.title.as_str()).collect();
+            let expected = [
+                "Import a file",
+                "Import a file (m02)",
+                "Import a file (m03)",
+            ];
+            assert_eq!(titles, expected);
+        });
+    }
+
+    #[test]
+    fn answers_that_do_not_hold_are_answers() {
+        with(LARGE, |material| {
+            let mut writer = Writer::new(material, None);
+            // Three chapters fail, and what is said for those between does not hold.
+            let reader = Reader {
+                fails: vec![
+                    ("Write the first chapter".to_owned(), 1),
+                    ("chapter \"How it stacks\"".to_owned(), 1),
+                    ("BEGIN CHANGE\n".to_owned(), 1),
+                ]
+                .into(),
+                empty: vec!["Tell the flow", "Find your way"],
+                ..Reader::default()
+            };
+            let (stopped, _) = all(&mut writer, &reader, 1, &Heard::default());
+            assert_eq!(stopped, None);
+        });
+    }
+
+    #[test]
+    fn code_of_the_product_is_shown_before_what_is_beside_it() {
+        let mut atlas = atlas(PACKAGES);
+        // What is beside the product is what all links are about.
+        for f in &mut atlas.files {
+            if f.path.starts_with("modules/m0") {
+                f.path = f.path.replacen("modules/", "vendor/", 1);
+            }
+        }
+        atlas.files.sort_by(|a, b| a.path.cmp(&b.path));
+        let code = Listed(atlas);
+        let material = Material {
+            readme: None,
+            atlas: &code.0,
+            source: &Empty,
+            code: &code,
+        };
+        let ground = Ground::new(material.atlas);
+        let told = (0..code.0.files.len()).filter(|&f| ground.is_told(f));
+        // Room for these, and for hardly more.
+        let blocks = blocks::Blocks::new(&material, &ground, ROOM);
+        let bytes: usize = told.clone().map(|f| blocks.file_bytes(f)).sum();
+        let mut blocks = blocks::Blocks::new(&material, &ground, bytes * 2 + 400);
+        blocks.files(50);
+        let shown = blocks.finish();
+        let files = block(&shown, "FILES");
+        let product = files.iter().filter(|f| f.starts_with("modules/")).count();
+        assert_eq!(product, told.count());
     }
 
     #[test]

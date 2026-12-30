@@ -116,8 +116,14 @@ impl Found {
 
     /// Adds to the flows that were planned those found that none of them stands
     /// for, and to each of them the code of what it stands for. `taken` are the
-    /// ids that no flow can have.
-    pub fn complete(&self, flows: &mut Vec<FlowPlan>, mut taken: HashSet<String>) {
+    /// ids that no flow can have. Two of one title are the same flow when a file of
+    /// their code is, and else get the names of their modules.
+    pub fn complete(
+        &self,
+        flows: &mut Vec<FlowPlan>,
+        mut taken: HashSet<String>,
+        ground: &Ground<'_>,
+    ) {
         taken.extend(flows.iter().map(|f| f.id.clone()));
         let mut told = HashSet::new();
         for flow in flows.iter_mut() {
@@ -130,22 +136,32 @@ impl Found {
                 }
             }
         }
-        let title = |f: &FlowPlan| f.title.to_lowercase();
-        let mut titles: HashSet<String> = flows.iter().map(title).collect();
-        let keys: HashSet<&Vec<Place>> = flows.iter().map(|f| &f.key).collect();
-        let others: Vec<&FlowPlan> = self
-            .flows
-            .iter()
-            .filter(|c| !told.contains(&c.id))
-            .filter(|c| !keys.contains(&c.key))
-            .filter(|c| titles.insert(title(c)))
-            .collect();
-        for other in others {
-            let id = free_id(&slug(&other.title), &mut taken);
+        let files = |f: &FlowPlan| -> Vec<String> { f.key.iter().map(|p| p.f.clone()).collect() };
+        let mut keys: HashSet<Vec<Place>> = flows.iter().map(|f| f.key.clone()).collect();
+        // The files of the flows of each title.
+        let mut titles: HashMap<String, HashSet<String>> = HashMap::new();
+        for flow in flows.iter() {
+            let of = titles.entry(flow.title.to_lowercase()).or_default();
+            of.extend(files(flow));
+        }
+        for found in self.flows.iter().filter(|c| !told.contains(&c.id)) {
+            let known = titles.get(&found.title.to_lowercase());
+            let is_same = known.is_some_and(|known| files(found).iter().any(|f| known.contains(f)));
+            if is_same || !keys.insert(found.key.clone()) {
+                continue;
+            }
+            let module = found.key.first().and_then(|p| ground.module_name(&p.f));
+            let title = match module.filter(|_| known.is_some()) {
+                Some(module) => format!("{} ({module})", found.title),
+                None => found.title.clone(),
+            };
+            let of = titles.entry(found.title.to_lowercase()).or_default();
+            of.extend(files(found));
             flows.push(FlowPlan {
-                id,
+                id: free_id(&slug(&title), &mut taken),
+                title,
                 further: true,
-                ..other.clone()
+                ..found.clone()
             });
         }
     }

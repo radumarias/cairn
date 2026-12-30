@@ -337,7 +337,7 @@ impl<'a> Check<'a> {
             self.has(&whole) && self.is_new(&mut ids, &f.id)
         });
         let planned = o.flows.len();
-        found.complete(&mut o.flows, reserved);
+        found.complete(&mut o.flows, reserved, self.ground);
 
         o.ideas.truncate(limits.ideas);
         o.ideas.retain_mut(|i| {

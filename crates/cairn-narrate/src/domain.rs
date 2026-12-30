@@ -98,7 +98,7 @@ pub const MAX_MERGED: usize = 250;
 const MAX_ROUNDS: usize = 3;
 
 /// How many requests can fail, one after the other, before no more are made.
-const MAX_FAILED: usize = 3;
+pub(crate) const MAX_FAILED: usize = 3;
 /// Most flows across parts that one answer holds.
 pub const MAX_CROSS_FLOWS: usize = 40;
 /// Most edges listed in the prompt.
@@ -2306,6 +2306,73 @@ mod tests {
             Err(DomainError::Agent(AgentError::Failed { .. }))
         ));
         assert_eq!(p.requests().len(), MAX_FAILED);
+    }
+
+    #[tokio::test]
+    async fn parts_that_fail_again_at_the_end_do_not_keep_the_others_apart() {
+        let (g, list) = many_modules(100, 70);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, list);
+        let inputs = &parts.inputs(&whole)[..9];
+        let named = |i: usize| {
+            let id = inputs[i].nodes[0].split(" | ").next().unwrap();
+            Ok(
+                json!({"domains": [{"key": "a", "name": format!("Of {id}"), "summary": "S.",
+                "entities": [id]}], "flows": []}),
+            )
+        };
+        let nothing = || Ok(json!({"domains": [], "flows": []}));
+        // Three fail, with an answer between them that counts as one although
+        // nothing in it holds, and once more when the others are done.
+        let answers = vec![
+            Err(broke()),
+            nothing(),
+            Err(broke()),
+            nothing(),
+            Err(broke()),
+            named(5),
+            named(6),
+            named(7),
+            named(8),
+            Err(broke()),
+            Err(broke()),
+            Err(broke()),
+            Ok(json!({"flows": [], "joined": []})),
+        ];
+        let p = ScriptedProvider::new(answers);
+        let options = BuildOptions::default();
+        let built = build_in_parts(&p, &whole, inputs, &parts, &options, &Quiet).await;
+        let built = built.unwrap();
+        assert_eq!(built.kept.domains.len(), 4);
+        assert_eq!(p.requests().len(), 13);
+        assert_eq!(p.requests()[12].schema, prompt::merge_schema());
+    }
+
+    #[tokio::test]
+    async fn no_domains_are_joined_after_a_limit() {
+        let (g, _) = many_modules(100, 70);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, Vec::new());
+        let ids: Vec<&NodeId> = g.nodes().map(|n| &n.id).collect();
+        let answer = |part: usize| {
+            let domain = |i: usize| {
+                let n = part * MAX_DOMAINS + i;
+                json!({"key": format!("k{i}"), "name": format!("Area {n}"), "summary": "S.",
+                    "entities": [ids[n].as_str()]})
+            };
+            Ok(json!({"domains": (0..MAX_DOMAINS).map(domain).collect::<Vec<_>>(), "flows": []}))
+        };
+        let inputs: Vec<DomainInput> = (0..90).map(|_| whole.clone()).collect();
+        let mut answers: Vec<Result<Value, AgentError>> = (0..90).map(answer).collect();
+        answers.push(Err(AgentError::LimitReached {
+            provider: "scripted",
+            message: "resets at 5pm".into(),
+        }));
+        let p = ScriptedProvider::new(answers);
+        let options = BuildOptions::default();
+        let built = build_in_parts(&p, &whole, &inputs, &parts, &options, &Quiet).await;
+        assert_eq!(p.requests().len(), 91);
+        assert!(built.unwrap().kept.prompt_version.ends_with(PARTIAL_SUFFIX));
     }
 
     #[tokio::test]
