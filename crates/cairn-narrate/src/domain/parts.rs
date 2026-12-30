@@ -174,7 +174,12 @@ impl<'a> Parts<'a> {
         let name = input.part.as_deref().unwrap_or("the product");
         let half = |ids: &[NodeId]| {
             let ids = ids.iter().cloned().collect();
-            DomainInput::of_modules(whole, self.graph, self.nodes, &[(name, &ids)])
+            let half = DomainInput::of_modules(whole, self.graph, self.nodes, &[(name, &ids)]);
+            DomainInput {
+                // The files are in order, so each half has about half of them.
+                modules: input.modules.min(input.modules / 2 + 1),
+                ..half
+            }
         };
         Some([half(a), half(b)])
     }
@@ -432,7 +437,7 @@ fn title(input: &DomainInput) -> String {
 ///
 /// A part that is too large for the agent is asked about in two halves, and one
 /// that got no answer once more at the end. One that then fails is skipped and
-/// named in [`Built::failed`]. At a usage limit, or when [`MAX_FAILED`] in a row got
+/// named in [`Built::failed`]. At a usage limit, without a sign-in, or when [`MAX_FAILED`] in a row got
 /// no answer, nothing more is asked. When the
 /// agent failed on something, the view's prompt version carries
 /// [`PARTIAL_SUFFIX`], so it is built again next time. Fails only when no part
@@ -515,7 +520,9 @@ pub async fn build_in_parts(
             // Those that are asked again come one after the other at the end, and say
             // nothing new about the agent.
             in_a_row += usize::from(e.may_pass() && !job.again);
-            stopped |= matches!(e, AgentError::LimitReached { .. }) || in_a_row >= MAX_FAILED;
+            // At a limit or with no sign-in, the next request would fail like this one.
+            let is_final = may_answer_later(e) && !e.may_pass();
+            stopped |= is_final || in_a_row >= MAX_FAILED;
             // The agent may answer next time; an answer that cited nothing, or a
             // prompt it cannot take, would most likely fail again.
             if may_answer_later(e) {
@@ -667,18 +674,21 @@ impl Found {
             let degrees = d.entities.iter().filter_map(|id| whole.degree.get(id));
             degrees.sum()
         };
+        let cut = |some: &mut Vec<Domain>, most: usize| {
+            if some.len() > most {
+                some.sort_by_cached_key(|d| std::cmp::Reverse(weight(d)));
+                some.truncate(most);
+            }
+        };
         let mut some = self.domains.clone();
-        if some.len() > MAX_MERGED {
-            some.sort_by_cached_key(|d| std::cmp::Reverse(weight(d)));
-            some.truncate(MAX_MERGED);
-        }
+        cut(&mut some, MAX_MERGED);
         let mut most = MAX_PROMPT_NODES;
         let answer = loop {
             let merge = MergeInput::of(whole, parts, &some, most);
             match provider.complete(merge_request(&merge, options)).await {
                 Err(AgentError::InputTooLarge { .. }) if most > 1 => {
                     most /= 2;
-                    some.truncate(most.max(2));
+                    cut(&mut some, most.max(2));
                 }
                 answer => break answer,
             }
@@ -699,7 +709,12 @@ impl Found {
         self.unknown.extend(v.unknown);
         let joined = self.join(&answer.output);
         let outcome = format!("{}, {joined} joined", count(across, "flow"));
-        watch.ended(NAME, &outcome, &[]);
+        let more = self.domains.len() + joined - some.len();
+        let left_out = (more > 0).then(|| {
+            let more = count(more, "domain");
+            format!("{more} with the fewest links, which there was no room to compare")
+        });
+        watch.ended(NAME, &outcome, left_out.as_slice());
         failed
     }
 
@@ -716,11 +731,11 @@ impl Found {
         const NAME: &str = "Domains found twice";
         self.domains
             .sort_by_cached_key(|d| (d.name.to_lowercase(), d.id.clone()));
-        // None when it was not asked, since the ones before it got no answer.
+        // Nothing when it was not asked, since the ones before it got no answer.
         let stopped = Cell::new(false);
         let ask = async |some: Vec<String>| {
             if stopped.get() {
-                return (some, None);
+                return None;
             }
             let merge = MergeInput {
                 repo: whole.repo.clone(),
@@ -731,10 +746,10 @@ impl Found {
             watch.began(NAME);
             let answer = provider.complete(merge_request(&merge, options)).await;
             watch.ended(NAME, if answer.is_ok() { "done" } else { "no answer" }, &[]);
-            if let Err(e) = &answer {
-                stopped.set(stopped.get() || !matches!(e, AgentError::InputTooLarge { .. }));
+            if answer.as_ref().is_err_and(may_answer_later) {
+                stopped.set(true);
             }
-            (merge.domains, Some(answer))
+            Some((merge.domains, answer))
         };
         let lines: Vec<String> = self.domains.iter().map(|d| domain_line(d, &[])).collect();
         let mut left: Vec<Vec<String>> = lines.chunks(MAX_MERGED).map(<[_]>::to_vec).collect();
@@ -743,17 +758,16 @@ impl Found {
             let answers = futures_util::stream::iter(std::mem::take(&mut left));
             let answers = answers.map(&ask).buffered(options.at_once());
             let answers: Vec<_> = answers.collect().await;
-            for (some, answer) in answers {
+            for (some, answer) in answers.into_iter().flatten() {
                 match answer {
-                    None => {}
-                    Some(Ok(answer)) => {
+                    Ok(answer) => {
                         self.join(&answer.output);
                     }
                     // Fewer of them, as long as there are two to compare.
-                    Some(Err(AgentError::InputTooLarge { .. })) if some.len() > 3 => {
+                    Err(AgentError::InputTooLarge { .. }) if some.len() > 3 => {
                         left.extend(some.chunks(some.len().div_ceil(2)).map(<[_]>::to_vec));
                     }
-                    Some(Err(e)) => failed.push(e),
+                    Err(e) => failed.push(e),
                 }
             }
         }

@@ -2191,6 +2191,7 @@ mod tests {
         known: std::cell::Cell<usize>,
         began: std::cell::RefCell<Vec<String>>,
         ended: std::cell::RefCell<Vec<String>>,
+        left_out: std::cell::RefCell<Vec<String>>,
     }
 
     impl Watch for Heard {
@@ -2202,7 +2203,8 @@ mod tests {
             self.began.borrow_mut().push(name.to_owned());
         }
 
-        fn ended(&self, name: &str, outcome: &str, _: &[String]) {
+        fn ended(&self, name: &str, outcome: &str, left_out: &[String]) {
+            self.left_out.borrow_mut().extend_from_slice(left_out);
             self.ended.borrow_mut().push(format!("{name}: {outcome}"));
         }
     }
@@ -2346,6 +2348,95 @@ mod tests {
         assert_eq!(built.kept.domains.len(), 4);
         assert_eq!(p.requests().len(), 13);
         assert_eq!(p.requests()[12].schema, prompt::merge_schema());
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_is_signed_out_is_not_asked_again() {
+        let (g, list) = many_modules(100, 70);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, list);
+        let p = ScriptedProvider::new([Err(AgentError::NotSignedIn {
+            provider: "scripted",
+            message: "sign in first".into(),
+        })]);
+        let options = BuildOptions::default();
+        let inputs = parts.inputs(&whole);
+        let built = build_in_parts(&p, &whole, inputs, &parts, &options, &Quiet).await;
+        assert!(matches!(
+            built,
+            Err(DomainError::Agent(AgentError::NotSignedIn { .. }))
+        ));
+        assert_eq!(p.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn half_a_part_is_asked_for_the_domains_of_all_its_modules() {
+        let (g, list) = many_modules(100, 20);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, list);
+        let input = parts.inputs(&whole)[0].clone();
+        assert_eq!(input.modules, 20);
+        let answer = |id: &NodeId| {
+            Ok(
+                json!({"domains": [{"key": "a", "name": "A", "summary": "S.",
+                "entities": [id.as_str()]}], "flows": []}),
+            )
+        };
+        let p = ScriptedProvider::new([
+            Err(too_large()),
+            answer(&input.listed[0]),
+            answer(&input.listed[0]),
+        ]);
+        let options = BuildOptions::default();
+        let one = std::slice::from_ref(&input);
+        build_in_parts(&p, &whole, one, &parts, &options, &Quiet)
+            .await
+            .unwrap();
+        let system = p.requests()[1].system.clone().unwrap();
+        assert_eq!(system, prompt::part_system_prompt(11));
+    }
+
+    fn too_large() -> AgentError {
+        AgentError::InputTooLarge {
+            provider: "scripted",
+            bytes: 2,
+            limit: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_best_connected_domains_are_brought_together_when_not_all_fit() {
+        let (g, _) = many_modules(100, 70);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, Vec::new());
+        // The nodes of the first module have the most links by far. They come last.
+        let ids: Vec<NodeId> = (0..60)
+            .rev()
+            .map(|i| NodeId::from(format!("m{:02}_f{:03}", i, i)))
+            .collect();
+        let answer = |part: usize| {
+            let domain = |i: usize| {
+                let n = part * MAX_DOMAINS + i;
+                json!({"key": format!("k{i}"), "name": format!("Area {n}"), "summary": "S.",
+                    "entities": [ids[n].as_str()]})
+            };
+            Ok(json!({"domains": (0..MAX_DOMAINS).map(domain).collect::<Vec<_>>(), "flows": []}))
+        };
+        let inputs: Vec<DomainInput> = (0..5).map(|_| whole.clone()).collect();
+        let mut answers: Vec<Result<Value, AgentError>> = (0..5).map(answer).collect();
+        // 400, 200, 100 and 50 nodes.
+        answers.extend((0..3).map(|_| Err(too_large())));
+        answers.push(Ok(json!({"flows": [], "joined": []})));
+        let p = ScriptedProvider::new(answers);
+        let options = BuildOptions::default();
+        let heard = Heard::default();
+        build_in_parts(&p, &whole, &inputs, &parts, &options, &heard)
+            .await
+            .unwrap();
+        let last = p.requests().pop().unwrap().prompt;
+        assert!(last.contains("| Area 59 |"), "the best connected is there");
+        let told = heard.left_out.borrow().concat();
+        assert!(told.contains("10 domains"), "{told}");
     }
 
     #[tokio::test]

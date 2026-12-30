@@ -233,7 +233,7 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool, jobs: Option<u32>) -> Re
     );
     match (&baked.domain_note, baked.domains) {
         (_, true) => println!("domain view: baked"),
-        (Some(n), false) => println!("domain view: not baked ({n})"),
+        (Some(n), false) => println!("domain view: not baked ({})", escape(n)),
         (None, false) => {}
     }
     println!("bundle: {}", baked.dir.display());

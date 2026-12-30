@@ -136,27 +136,25 @@ impl Found {
                 }
             }
         }
-        let files = |f: &FlowPlan| -> Vec<String> { f.key.iter().map(|p| p.f.clone()).collect() };
         let mut keys: HashSet<Vec<Place>> = flows.iter().map(|f| f.key.clone()).collect();
         // The files of the flows of each title.
         let mut titles: HashMap<String, HashSet<String>> = HashMap::new();
         for flow in flows.iter() {
             let of = titles.entry(flow.title.to_lowercase()).or_default();
-            of.extend(files(flow));
+            of.extend(flow.key.iter().map(|p| p.f.clone()));
         }
         for found in self.flows.iter().filter(|c| !told.contains(&c.id)) {
-            let known = titles.get(&found.title.to_lowercase());
-            let is_same = known.is_some_and(|known| files(found).iter().any(|f| known.contains(f)));
+            let known = titles.entry(found.title.to_lowercase()).or_default();
+            let is_same = found.key.iter().any(|p| known.contains(&p.f));
             if is_same || !keys.insert(found.key.clone()) {
                 continue;
             }
             let module = found.key.first().and_then(|p| ground.module_name(&p.f));
-            let title = match module.filter(|_| known.is_some()) {
+            let title = match module.filter(|_| !known.is_empty()) {
                 Some(module) => format!("{} ({module})", found.title),
                 None => found.title.clone(),
             };
-            let of = titles.entry(found.title.to_lowercase()).or_default();
-            of.extend(files(found));
+            known.extend(found.key.iter().map(|p| p.f.clone()));
             flows.push(FlowPlan {
                 id: free_id(&slug(&title), &mut taken),
                 title,
