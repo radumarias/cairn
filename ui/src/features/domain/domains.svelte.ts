@@ -1,7 +1,7 @@
 // The kept domain view, loaded once and shared by the Structure / Domain switch
 // and the Domain canvas. `getDomains` never starts an agent, so asking is cheap.
 import { get } from "../../api/client";
-import type { DomainView } from "./model";
+import { stepNow, type DomainView } from "./model";
 
 /** The one line the switch and the view show when no agent has built the view. */
 export const NO_AGENT_REASON = "No domain view yet: it is built by a local agent, and none has built one for this repository.";
@@ -12,6 +12,14 @@ class Domains {
   view = $state.raw<DomainView | null>(null);
   error = $state<string | null>(null);
   loading = $state(false);
+  // Where the reader is, kept here because a new graph draws the view again.
+  /** The flow open in the panel, and the step the reader is on. */
+  open = $state<string | null>(null);
+  step = $state(0);
+  /** Where the list of flows was scrolled when the flow was opened, to go back to it. */
+  listScroll = 0;
+  /** Whether the keyboard is on the open flow. */
+  focused = false;
   #run = 0;
   #loadedFor: number | null = null;
 
@@ -46,6 +54,7 @@ class Domains {
     try {
       const v = await get("/api/domains");
       if (run !== this.#run) return;
+      this.#follow(v);
       this.view = v;
     } catch (e) {
       if (run !== this.#run) return;
@@ -55,6 +64,22 @@ class Domains {
     }
   }
 
+  /**
+   * Stay on the step that is read when a new view comes, wherever it is now.
+   * A flow that is gone is closed, so that it does not open by itself later.
+   */
+  #follow(next: DomainView): void {
+    const old = this.view?.flows.find((f) => f.id === this.open);
+    // Ids can be positions (`flow:4`), so a view that was built again may give this one to another flow.
+    const flow = next.flows.find((f) => f.id === this.open && f.name === old?.name);
+    if (!old || !flow) {
+      this.open = null;
+      this.step = 0;
+      return;
+    }
+    this.step = stepNow(old.steps, this.step, flow.steps);
+  }
+
   /** Forget everything, for tests. */
   reset(): void {
     this.#run++;
@@ -62,6 +87,10 @@ class Domains {
     this.view = null;
     this.error = null;
     this.loading = false;
+    this.open = null;
+    this.step = 0;
+    this.listScroll = 0;
+    this.focused = false;
   }
 }
 

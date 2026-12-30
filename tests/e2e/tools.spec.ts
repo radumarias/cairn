@@ -102,6 +102,18 @@ test("the path tool draws the route on the canvas and marks the weakest hop", as
   await expect(panel.getByTestId("path-summary")).toContainText("weakest is hop 4");
   await expect(panel.getByTestId("path-hop").nth(3)).toContainText("inferred 0.80");
 
+  // In a low window the route scrolls, and the handle that resizes the panel stays along its whole edge.
+  await page.setViewportSize({ width: 1440, height: 560 });
+  await panel.getByTestId("path-hop").last().scrollIntoViewIfNeeded();
+  await expect(panel.getByTestId("path-hop").first()).not.toBeInViewport({ ratio: 1 });
+  const box = (await panel.boundingBox())!;
+  await page.mouse.move(box.x + 1, box.y + box.height - 12);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 79, box.y + box.height - 12);
+  await page.mouse.up();
+  expect((await panel.boundingBox())!.width).toBeCloseTo(box.width + 80, -1);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   // Nothing calls back from check_title to main: the tool says so and offers the other way.
   await panel.getByRole("button", { name: "Swap ends" }).click();
   await expect(panel.getByText(/No path connects these two/)).toBeVisible();
