@@ -13,9 +13,9 @@ use cairn_core::trail::{
 };
 use cairn_core::{
     Area, AreaId, CategoryCount, Confidence, DomainId, Edge, ErrorBody, HierarchyId, HierarchyItem,
-    HierarchyLevel, LOCAL_LEARNER, Link, Narration, Node, NodeCategory, NodeId, NodeKind,
+    HierarchyLevel, LOCAL_LEARNER, Link, Node, NodeCategory, NodeId, NodeKind,
     PROGRESS_EXPORT_SCHEMA_VERSION, Path, PathKind, PlanProblemKind, Progress, ProgressExport,
-    ProgressState, Relation, Step, StepId, Summary, SummarySource,
+    ProgressState, Relation, Sentence, Step, StepId, Summary, SummarySource,
 };
 use serde_json::{Value, json};
 
@@ -1107,9 +1107,12 @@ fn sketch_fixtures_keep_the_promises_of_the_spec() {
                     .iter()
                     .flat_map(|edge| [&edge.source, &edge.target]);
                 assert_nodes_resolve(&subgraph.nodes, ends, &what);
-                if !body["answer"].is_null() {
-                    let answer: Narration = read(&body["answer"]);
-                    for citation in answer.sentences.iter().flat_map(|s| &s.citations) {
+                let cited: Vec<NodeId> = read(&body["cited"]);
+                assert_nodes_resolve(&subgraph.nodes, cited.iter(), &what);
+                let paragraphs = body["reply"]["paragraphs"].as_array().unwrap();
+                for paragraph in paragraphs {
+                    let sentences: Vec<Sentence> = read(&paragraph["sentences"]);
+                    for citation in sentences.iter().flat_map(|s| &s.citations) {
                         let inside = subgraph.nodes.iter().any(|node| {
                             node.file.as_deref() == Some(citation.file.as_str())
                                 && node.span.is_some_and(|span| {

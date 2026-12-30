@@ -2,8 +2,9 @@ import type { Schemas } from "../../../api/client";
 
 type Node = Schemas["Node"];
 
-/** The answer to `POST api/search/semantic`: the agent's order, and how many it chose. */
+/** The answer to `POST api/search/semantic`: what the agent says, its order, and how many it chose. */
 export interface SemanticResults {
+  reply: Schemas["Reply"] | null;
   nodes: Node[];
   ranked: number;
 }
@@ -36,5 +37,5 @@ export async function semanticSearch(q: string, kind?: string, signal?: AbortSig
   }
   const body = (await res.json().catch(() => null)) as Partial<SemanticResults> | null;
   if (!body || !Array.isArray(body.nodes)) throw new SemanticError("The server answered with something Cairn cannot read.");
-  return { nodes: body.nodes, ranked: body.ranked ?? 0 };
+  return { reply: body.reply ?? null, nodes: body.nodes, ranked: body.ranked ?? 0 };
 }

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import replied from "../../../../fixtures/api/askQuestion.json";
 import atlas from "../../../../fixtures/api/getAtlas.json";
 import made from "../../../../fixtures/api/getTrail.json";
 import blank from "../../../../fixtures/api/getTrailProgress.json";
@@ -309,6 +310,16 @@ describe("questions", () => {
 });
 
 describe("asking", () => {
+  /** An agent answers. */
+  const replies = () => {
+    const good = answer;
+    answer = (p, u) => (p.endsWith("/ask") ? replied : good(p, u));
+  };
+  const say = async (text: string) => {
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: text } });
+    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+  };
+
   it("answers a prepared question from the trail, with its proof", async () => {
     await open("#/learn/start-line");
     await fireEvent.click(screen.getByRole("button", { name: "Can two lines be read at once?" }));
@@ -318,11 +329,90 @@ describe("asking", () => {
 
   it("gives a free question to the reader's agent, and says so when there is none", async () => {
     await open("#/learn/start-line");
-    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Why one line at a time?" } });
-    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    await say("Why one line at a time?");
     await waitFor(() => expect(posted.some((p) => p.path.endsWith("/ask"))).toBe(true));
     expect(JSON.stringify(posted.find((p) => p.path.endsWith("/ask"))!.body)).toContain("Why one line at a time?");
     expect(await screen.findByText(/no such thing/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("Why one line at a time?"));
+  });
+
+  it("talks about the stop: the reply has text, and a follow-up knows what was said", async () => {
+    replies();
+    await open("#/learn/start-line");
+    await say("Why one line at a time?");
+    expect(await screen.findByText(/A put request ends up in/)).toBeInTheDocument();
+    // The first question stays on the page, and the second one is sent with it.
+    await say("And then?");
+    await waitFor(() => expect(screen.getAllByText(/A put request ends up in/)).toHaveLength(2));
+    expect(screen.getByText("Why one line at a time?")).toBeInTheDocument();
+    const asks = posted.filter((p) => p.path.endsWith("/ask")).map((p) => p.body as { question: string; reading: string; about: string[]; history: { question: string }[] });
+    expect(asks[0]!.question).toBe("Why one line at a time?");
+    expect(asks[0]!.reading).toContain(title());
+    expect(asks[0]!.about.length).toBeGreaterThan(0);
+    expect(asks[0]!.history).toEqual([]);
+    expect(asks[1]!.history.map((t) => t.question)).toEqual(["Why one line at a time?"]);
+  });
+
+  it("stops waiting for a reply when the reader says so", async () => {
+    await open("#/learn/start-line");
+    vi.stubGlobal("fetch", vi.fn((_: URL, init?: RequestInit) => new Promise((_ok, no) => init?.signal?.addEventListener("abort", () => no(new DOMException("stopped", "AbortError"))))));
+    await say("Why so?");
+    // Ask keeps its place, so a second click on it does not stop the question.
+    expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
+    await fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("You stopped this one.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask" })).toBeInTheDocument();
+  });
+
+  it("keeps the conversation when a new graph makes the view load again, and ends it with the stop", async () => {
+    replies();
+    await open("#/learn/start-line");
+    await say("Why one line at a time?");
+    // The view goes while the reply is on its way.
+    cleanup();
+    await open("#/learn/start-line");
+    expect(await screen.findByText(/A put request ends up in/)).toBeInTheDocument();
+    expect(screen.getByText("Why one line at a time?")).toBeInTheDocument();
+    await go("#/learn/start/end");
+    await go("#/learn/start-line");
+    expect(screen.queryByText("Why one line at a time?")).not.toBeInTheDocument();
+  });
+
+  it("the conversation stays beside the answers of the lesson", async () => {
+    replies();
+    await open("#/learn/start-line");
+    await say("Why one line at a time?");
+    await screen.findByText(/A put request ends up in/);
+    const shorter = screen.getByRole("button", { name: "Say it shorter" });
+    await fireEvent.click(shorter);
+    expect(shorter).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/A put request ends up in/)).toBeInTheDocument();
+    // A new question is about the conversation again.
+    await say("And then?");
+    expect(shorter).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("a citation shows its line again after the stage has moved on", async () => {
+    replies();
+    await open("#/learn/start-line");
+    await say("Why?");
+    await screen.findByText(/A put request ends up in/);
+    const cite = document.querySelector<HTMLElement>(".cite")!;
+    await fireEvent.click(cite);
+    expect(session.stage).toBe("code");
+    await press("m");
+    expect(session.stage).toBe("map");
+    await fireEvent.click(cite);
+    expect(session.stage).toBe("code");
+  });
+
+  it("a citation of a reply shows its line on the stage", async () => {
+    replies();
+    await open("#/learn/start-line");
+    await say("Why?");
+    await fireEvent.click(await screen.findByRole("button", { name: /router\.rs.*17/ }));
+    await line(17);
+    expect(screen.queryByRole("region", { name: /Code at/ })).not.toBeInTheDocument();
   });
 });
 

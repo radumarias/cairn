@@ -537,8 +537,19 @@ agent and no account.
 - Cache key: content hash of the source span, prompt version, provider id, model,
   reader level, language. A changed hash marks the lesson stale.
 - With no provider, the slot shows the doc comment and signature instead.
-- Ask retrieves a subgraph (seed match, bounded breadth-first walk, source slices
-  within a token budget) and answers with citations that the UI can click.
+- Ask is a conversation. It retrieves a subgraph (what the reader has open, seed
+  match, bounded breadth-first walk, source slices within a token budget) and
+  replies in sentences, with citations that the UI can click. The page sends the
+  last six turns along; the server keeps none.
+- A sentence of a reply may cite nothing: a greeting, general knowledge, the agent's
+  judgement, or what it could not find. The page says that such sentences are the
+  agent's own words. A sentence that cites a line the agent was not shown is dropped,
+  as in a lesson. Lessons keep the stricter rule: no sentence without a citation.
+- There always is a reply. A question that names nothing in the code is asked with
+  the most connected code, the top of the README and the areas. With no agent, or
+  when none of its words can be shown, Cairn says why and what the graph knows (R4).
+- Semantic search says in a few words what it found. The agent sees names, signatures
+  and comments there, not code, so those words cite nothing.
 
 ## Server and UI
 

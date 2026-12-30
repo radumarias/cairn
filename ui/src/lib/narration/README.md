@@ -24,6 +24,6 @@ Behaviour
 - Re-runs when `kind`, `id` or the reader level change.
 
 Other exports
-- `CitedSentences`: render an existing `Narration` (used by Ask).
+- `CitedSentences`: render an existing `Narration`, or a paragraph of a reply (`lib/chat`), where a sentence may cite nothing. Names between backticks are printed as code.
 - `readerLevel`: reactive store (`.value`, `.set(level)`), kept in localStorage `cairn.readerLevel`.
 - `nodeAt(nodes, file, line)`: the tightest graph node holding a cited line.

@@ -66,7 +66,8 @@ The older views are under **More**:
 - **Cards** is the repository as cards, from areas (code that belongs together by its calls and imports) to directories, files and symbols. Click to drill down, Esc to go back up; the side panel's **Info** tab shows the selected symbol's code and relationships, each with graphify's confidence. **Filter** narrows it, and the URL keeps the filter.
 - The **Tour** tab beside the cards walks a path step by step; each step moves the canvas, and checkpoints are graded against the graph.
 - **Path** draws the route between two symbols and marks its weakest hop. **Diff** marks what the current branch changed and lists what depends on it and the tests to run. **Export** saves the filtered graph as JSON or the canvas as PNG or SVG.
-- **Start here**, **Paths**, **Trace**, **Ask**, **Change prep**, **Progress** and the **Overview graph** are there too.
+- **Ask** is a conversation with your agent about the code: it replies in sentences, with links to the lines they rest on, knows which symbol you have open, and takes follow-up questions. A sentence without a link is the agent's own word, and the page says so. With no agent Cairn replies from the graph.
+- **Start here**, **Paths**, **Trace**, **Change prep**, **Progress** and the **Overview graph** are there too.
 - The **Domain** lens shows the product's domains and flows. A local agent builds it ahead of time with `cairn bake path/to/repo`, which writes `.cairn/bundle/` to commit; anyone who serves the repository afterwards sees it with no agent. A large repository is asked about area by area and then once for the flows that cross areas, so each part gets its own domains; `bake` prints how many domains, flows and steps it kept and how many claims it dropped. Every domain and step must cite code in the graph, or it is dropped.
 
 A captioned walkthrough of the cards is recorded by `tests/e2e/demo/record.ts`.
@@ -105,7 +106,7 @@ The end-to-end tests run the real binary in a browser, on the fixtures and on a 
 
 ## Local agents
 
-Optional, for the domain view, semantic search and (in a later milestone) explanations and questions in plain language: an agent CLI you are already signed in to, such as Claude Code. Cairn uses your existing login and never asks for an API key. Without one, everything else works, and each place that would use it says why it is off.
+Optional, for explanations, questions in plain language, the domain view and semantic search: an agent CLI you are already signed in to, such as Claude Code. Cairn uses your existing login and never asks for an API key. Without one, everything else works, and each place that would use it says why it is off.
 
 Explanations are short and a reader waits for them, so Cairn asks Claude Code for Sonnet at low effort for them, and Codex and Gemini for low effort, whatever model your agent is set to. Ask and the domain view keep your agent's own model. To choose, add a section per agent to `.cairn/config.toml`:
 

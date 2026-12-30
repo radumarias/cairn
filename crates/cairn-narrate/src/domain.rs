@@ -291,7 +291,7 @@ fn listing(
 }
 
 /// Each node's degree in `graph`, without containment, as the areas count it.
-fn degree(graph: &Graph) -> HashMap<NodeId, usize> {
+pub(crate) fn degree(graph: &Graph) -> HashMap<NodeId, usize> {
     let mut degree: HashMap<NodeId, usize> = HashMap::new();
     for e in graph.edges() {
         if e.relation.is_containment() || e.source == e.target {

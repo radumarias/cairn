@@ -5,19 +5,28 @@
   import { PEEK_CONTEXT } from "./citations";
 
   let {
-    narration,
+    paragraphs,
     oncite,
     onclose,
+    label = (c) => `${c.file}:${c.line}`,
   }: {
-    narration: Schemas["Narration"];
+    /** The text: one narration, or the paragraphs of a reply, where a sentence may cite nothing. One citation is open at a time. */
+    paragraphs: (Schemas["Narration"] | Schemas["ReplyParagraph"])[];
     /**
      * Called when the reader opens a citation. Return true when the host shows
      * the cited code itself (its own code view), so no second peek opens here.
+     * Such a host gives `onclose` too when a second click is to close the code;
+     * without it every click shows the code again.
      */
     oncite?: (c: Schemas["Citation"]) => boolean | void;
     /** Called when the open citation is closed, so a host that showed its code can stop. */
     onclose?: () => void;
+    /** How a citation reads. */
+    label?: (c: Schemas["Citation"]) => string;
   } = $props();
+
+  // A blank at the end of a line would be dropped.
+  const SPACE = " ";
 
   let open = $state<Schemas["Citation"] | null>(null);
   let peek = $state<{ text: string; first: number } | { error: string } | null>(null);
@@ -38,9 +47,9 @@
     if (hosted) onclose?.();
   });
 
-  // A new narration starts with no citation open.
+  // A new text starts with no citation open.
   $effect(() => {
-    void narration;
+    void paragraphs;
     untrack(close);
   });
 
@@ -55,7 +64,10 @@
     peek = null;
     const mine = ++seq;
     hosted = oncite?.(c) === true;
-    if (hosted) return;
+    if (hosted) {
+      if (!onclose) open = null;
+      return;
+    }
     try {
       const start = Math.max(1, c.line - PEEK_CONTEXT);
       const s = await get("/api/source", { file: c.file, start, end: c.line + PEEK_CONTEXT });
@@ -66,9 +78,12 @@
   }
 </script>
 
-<p class="sentences">
-  {#each narration.sentences as s, i (i)}
-    <span class="sentence">{s.text}
+<!-- Every second piece lies between backticks: a name from the code. It is printed as text, never as HTML. -->
+{#snippet words(text: string)}{#each text.split(/`([^`]+)`/) as piece, i (i)}{#if i % 2}<code>{piece}</code>{:else}{piece}{/if}{/each}{/snippet}
+
+{#each paragraphs as p, k (k)}<p class="sentences">
+  {#each p.sentences as s, i (i)}
+    <span class="sentence">{@render words(s.text)}
       {#each s.citations as c, j (j)}
         <button
           type="button"
@@ -76,11 +91,11 @@
           class:active={open?.file === c.file && open?.line === c.line}
           aria-expanded={open?.file === c.file && open?.line === c.line}
           title="Open {c.file} at line {c.line}"
-          onclick={() => show(c)}>{c.file}:{c.line}</button>
+          onclick={() => show(c)}>{label(c)}</button>
       {/each}
-    </span>
+    </span>{SPACE}
   {/each}
-</p>
+</p>{/each}
 {#if open && !hosted}
   <div class="peek" role="region" aria-label="Code at {open.file}:{open.line}">
     <p class="where"><code>{open.file}</code>, line {open.line}</p>

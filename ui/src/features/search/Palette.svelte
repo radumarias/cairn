@@ -2,6 +2,7 @@
   import { where } from "../trace/where";
   import { tick } from "svelte";
   import { get, type Schemas } from "../../api/client";
+  import { ReplyText } from "../../lib/chat";
   import { openNode } from "./nav";
   import ModeSwitch from "./semantic/ModeSwitch.svelte";
   import { loadAvailability, type Availability } from "./semantic/agent";
@@ -32,25 +33,38 @@
   let notice = $state("");
   let busy = $state(false);
   let ranked = $state(0);
+  /** What the agent says about the results of a semantic search. */
+  let reply = $state.raw<Schemas["Reply"] | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let aborter: AbortController | undefined;
 
-  async function run() {
+  /** Drops an answer that is still on its way. */
+  function cancel() {
     clearTimeout(timer);
-    const term = q.trim();
-    const mine = ++seq;
+    seq++;
     aborter?.abort();
-    aborter = new AbortController();
-    const signal = aborter.signal;
     busy = false;
-    fetchedFor = `${kind}\u0000${term}`;
+  }
+
+  /** The question changed: what was said about the results goes too. */
+  function forget() {
+    cancel();
     searched = false;
     notice = "";
     ranked = 0;
+    reply = null;
+  }
+
+  async function run() {
+    forget();
+    const term = q.trim();
+    const mine = seq;
+    aborter = new AbortController();
+    const signal = aborter.signal;
+    fetchedFor = `${kind}\u0000${term}`;
     if (!term) {
       results = [];
       error = "";
-      busy = false;
       return;
     }
     try {
@@ -60,7 +74,7 @@
         try {
           const r = await semanticSearch(term, kind || undefined, signal);
           nodes = r.nodes;
-          if (mine === seq) ranked = r.ranked;
+          if (mine === seq) ({ ranked, reply } = r);
         } catch (e) {
           // The agent could not rank: show Cairn's own fuzzy results and say why.
           if (mine !== seq) return;
@@ -95,13 +109,9 @@
 
   function schedule() {
     clearTimeout(timer);
-    searched = false;
     // An agent call is slow and may count against a plan: semantic search runs on Enter.
-    if (mode === "semantic") {
-      notice = "";
-      ranked = 0;
-      return;
-    }
+    if (mode === "semantic") return forget();
+    searched = false;
     timer = setTimeout(run, 120);
   }
 
@@ -117,10 +127,7 @@
 
   function close() {
     open = false;
-    seq++;
-    aborter?.abort();
-    busy = false;
-    clearTimeout(timer);
+    cancel();
     opener?.focus();
   }
 
@@ -195,13 +202,13 @@
           placeholder="Search by name or path"
           autocomplete="off"
         />
-        <select bind:value={kind} onchange={() => { if (mode === "fuzzy") void run(); else { searched = false; notice = ""; ranked = 0; } input?.focus(); }} aria-label="Filter by kind">
+        <select bind:value={kind} onchange={() => { if (mode === "fuzzy") void run(); else forget(); input?.focus(); }} aria-label="Filter by kind">
           <option value="">All kinds</option>
           {#each Object.keys(kinds) as k (k)}<option value={k}>{k}</option>{/each}
         </select>
       </div>
       <div class="modes">
-        <ModeSwitch bind:mode {availability} onchange={() => { clearTimeout(timer); if (mode === "fuzzy") { if (q.trim()) void run(); } else { searched = false; notice = ""; ranked = 0; } input?.focus(); }} />
+        <ModeSwitch bind:mode {availability} onchange={() => { if (mode === "fuzzy" && q.trim()) void run(); else forget(); input?.focus(); }} />
         {#if mode === "semantic"}
           <span class="muted hint">Press Enter to rank by meaning</span>
         {/if}
@@ -215,7 +222,12 @@
       {#if error}
         <p class="error" role="alert">{error}</p>
       {/if}
-      {#if ranked > 0 && !notice}
+      {#if reply}
+        <div class="said" role="status">
+          <ReplyText {reply} />
+        </div>
+      {/if}
+      {#if ranked > 0}
         <p class="muted hint ranked" role="status">Ranked by meaning: the top {ranked} came from your agent.</p>
       {/if}
       <ul id="palette-results" role="listbox">
@@ -260,6 +272,7 @@
   .modes { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
   .hint { font-size: 0.8125rem; }
   .ranked { margin: 0.5rem 0 0; }
+  .said { margin: 0.75rem 0.5rem 0; }
   .notice { margin: 0.5rem 0 0; padding: 0.5rem 0.75rem; font-size: 0.8125rem; color: var(--warn); background: var(--warn-soft); border-radius: 0.5rem; }
   input { flex: 1; padding: 0.4rem; }
   ul { list-style: none; margin: 0.5rem 0 0; padding: 0; max-height: 50vh; overflow: auto; }

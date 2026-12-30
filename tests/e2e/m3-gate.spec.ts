@@ -355,6 +355,13 @@ test.describe("M3 gate on rust-notes, with fake-agent as Claude Code", () => {
     const at = (await cite.textContent())!;
     await cite.click();
     await expect(page.getByRole("region", { name: `Code at ${at}` })).toBeVisible();
+
+    // A follow-up is part of the same conversation: the first turn stays, and the agent is told of it.
+    await page.getByLabel("Ask about this repository").fill("And why?");
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(page.locator(".answer")).toHaveCount(2, { timeout: 30_000 });
+    expect(await expectCited(page, page.locator(".answer").last(), repo, shown())).toBeGreaterThan(0);
+    expect(calls().at(-1)!.stdin).toContain("> developer: How does a note get saved?");
     await expectNoKeyOnScreen(page);
   });
 
@@ -537,7 +544,8 @@ test.describe("M3 gate on rust-notes, with no agent: every screen works on its f
     expect(watched.offHost, "requests that left 127.0.0.1").toEqual([]);
     await expectNoKeyInRequests(watched.seen);
     // No agent, so nothing generated anywhere.
-    await expect(page.locator(".sentence")).toHaveCount(0);
+    // What Cairn itself says in Ask, from the graph, is marked as Cairn's.
+    await expect(page.locator('.sentence:not([data-author="cairn"] .sentence)')).toHaveCount(0);
   });
 
   /** A screen that opened: its marker is visible and no error is shown. */
@@ -592,12 +600,14 @@ test.describe("M3 gate on rust-notes, with no agent: every screen works on its f
     await expect(panel.getByRole("button", { name: "Explain with the agent" })).toHaveCount(0);
   });
 
-  test("Ask shows the matching part of the graph", async ({ page }) => {
+  test("Ask replies in words from the graph, and shows the matching part of it", async ({ page }) => {
     await page.goto(base + "#/ask");
     await page.getByLabel("Ask about this repository").fill("How does a note get saved?");
     await page.getByRole("button", { name: "Ask", exact: true }).click();
     await expect(page.getByText(/No local agent is ready/)).toBeVisible({ timeout: 30_000 });
-    await opened(page, page.getByRole("heading", { name: /Matching code/ }));
+    await opened(page, page.getByText(/The closest match is/));
+    await expect(page.locator(".answer")).toHaveAttribute("data-author", "cairn");
+    await expect(page.getByText(/Code this reply looked at/)).toBeVisible();
   });
 
   test("change prep and its reading list", async ({ page }) => {

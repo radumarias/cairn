@@ -216,7 +216,10 @@ async fn ask_says_why_there_is_no_answer() {
     assert_eq!(s, 200, "{v}");
     validate("Answer", &v);
     assert_eq!(v["outcome"], "no_agent");
-    assert!(v["answer"].is_null());
+    assert_eq!(v["reply"]["author"], "cairn");
+    let said = v["reply"].to_string();
+    assert!(said.contains("No local agent is ready"), "{said}");
+    assert!(said.contains("`dispatch"), "{said}");
     assert!(!v["subgraph"]["nodes"].as_array().unwrap().is_empty());
 
     let (_, v) = post(&f, "/api/ask", &json!({"question": "zzqxj wvvk"})).await;
@@ -227,6 +230,7 @@ async fn ask_says_why_there_is_no_answer() {
         json!({"question": "  "}),
         json!({}),
         json!({"question": "x", "key": "k"}),
+        json!({"question": "x", "history": [{"question": "a"}]}),
     ] {
         let (s, v) = post(&f, "/api/ask", &bad).await;
         assert_eq!(s, 400, "{bad}: {v}");
@@ -249,11 +253,17 @@ async fn ask_answers_from_the_retrieved_code_with_citations() {
     assert_eq!(s, 200, "{v}");
     validate("Answer", &v);
     assert_eq!(v["outcome"], "answered");
-    assert_eq!(v["answer"]["sentences"].as_array().unwrap().len(), 1);
+    let cited = v["cited"].as_array().unwrap();
+    let nodes = v["subgraph"]["nodes"].as_array().unwrap();
+    assert!(!cited.is_empty() && cited.iter().all(|id| nodes.iter().any(|n| n["id"] == *id)));
+    assert_eq!(v["reply"]["author"], "agent");
+    let paragraphs = v["reply"]["paragraphs"].as_array().unwrap();
+    assert_eq!(paragraphs.len(), 1);
+    assert_eq!(paragraphs[0]["sentences"].as_array().unwrap().len(), 1);
     assert_eq!(p.unwrap().requests().len(), 1);
 
     let (f, _) = with_agent(Some(vec![
-        json!({"verdict": "cannot_tell", "sentences": []}),
+        json!({"verdict": "cannot_tell", "sentences": [{"text": "It does not say.", "citations": []}]}),
     ]));
     let (_, v) = post(
         &f,
@@ -263,6 +273,42 @@ async fn ask_answers_from_the_retrieved_code_with_citations() {
     .await;
     validate("Answer", &v);
     assert_eq!(v["outcome"], "not_in_graph");
+    assert_eq!(
+        v["reply"]["paragraphs"][0]["sentences"][0]["text"],
+        "It does not say."
+    );
+}
+
+#[tokio::test]
+async fn ask_knows_what_is_on_screen_and_what_was_said_before() {
+    let reply = json!({"verdict": "answered", "sentences": [{"text": "Hello.", "citations": []}]});
+    let (f, p) = with_agent(Some(vec![reply]));
+    let (s, v) = post(
+        &f,
+        "/api/ask",
+        &json!({
+            "question": "What will it mean to implement this?",
+            "about": ["store_save", "no_such_node"],
+            "reading": "Where notes go",
+            "history": [{"question": "Who are you?", "reply": "Your guide.", "about": []}]
+        }),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    validate("Answer", &v);
+    assert_eq!(v["outcome"], "answered");
+    assert_eq!(v["subgraph"]["nodes"][0]["id"], "store_save");
+    let prompt = p.unwrap().requests()[0].prompt.clone();
+    assert!(prompt.contains("- title: Where notes go\n"), "{prompt}");
+    assert!(prompt.contains("> developer: Who are you?\n> you: Your guide.\n"));
+}
+
+#[tokio::test]
+async fn ask_reads_a_request_with_only_a_question() {
+    let (f, _) = with_agent(None);
+    let (s, v) = post(&f, "/api/ask", &json!({"question": "hi", "reading": null})).await;
+    assert_eq!(s, 200, "{v}");
+    validate("Answer", &v);
 }
 
 #[tokio::test]
@@ -361,12 +407,16 @@ async fn semantic_search_puts_the_agents_choice_first_and_adds_nothing() {
     assert!(ids.len() >= 2, "{ids:?}");
     let last = ids.last().unwrap().clone();
 
-    let reply = json!({"ids": [last, "invented_id"]});
+    assert!(plain["reply"].is_null());
+    let reply = json!({"reply": "Notes are saved by the store.", "ids": [last, "invented_id"]});
     let (f, _) = with_agent(Some(vec![reply]));
     let (s, v) = post(&f, "/api/search/semantic", &json!({"q": "save a note"})).await;
     assert_eq!(s, 200, "{v}");
     validate("SemanticResults", &v);
     assert_eq!(v["ranked"], 1);
+    assert_eq!(v["reply"]["author"], "agent");
+    let first = &v["reply"]["paragraphs"][0]["sentences"][0];
+    assert_eq!(first["text"], "Notes are saved by the store.");
     assert_eq!(v["nodes"][0]["id"], last.as_str());
     let got: Vec<&str> = v["nodes"]
         .as_array()
