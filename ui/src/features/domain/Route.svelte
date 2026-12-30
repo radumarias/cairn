@@ -2,7 +2,7 @@
   // The Domain view: the product's domains as cards, joined where a flow crosses
   // from one to the next, and the flows step by step. Every card and step cites
   // nodes of the graph; a chip opens the node. Text is plain and never HTML.
-  import { onMount, tick, untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { live } from "../../lib/live";
   import { Splitter, sizes } from "../../lib/split";
   import { viewKeyBlocked } from "../shortcuts/shortcuts";
@@ -93,12 +93,6 @@
     }
     showStep();
   }
-  // A new graph draws the view again and drops the focus: put it back on the step, if it was on the flow.
-  onMount(() => {
-    if (opened && domains.focused && document.activeElement === document.body) {
-      panel?.querySelector<HTMLElement>('.steps li[aria-current="step"] .text')?.focus({ preventScroll: true });
-    }
-  });
   const focusin = () => (domains.focused = true);
   function focusout(e: FocusEvent) {
     // An element that is removed may say so too; only one that is still there was left by the reader.
@@ -107,10 +101,16 @@
       if (left.isConnected && !document.activeElement?.closest(".flows, .dots")) domains.focused = false;
     });
   }
-  // The step stays in view when a new view comes, and its card when the cards are laid out for another size.
+  // A new graph draws the view again, and its answer can move the step: the step stays in view, and keeps the focus if the flow had it.
   $effect(() => {
-    if (ready) untrack(showStep);
+    if (ready) untrack(() => { refocus(); showStep(); });
   });
+  function refocus() {
+    const on = document.activeElement;
+    if (!opened || !domains.focused || (on !== document.body && !on?.matches(".steps .text"))) return;
+    panel?.querySelector<HTMLElement>('.steps li[aria-current="step"] .text')?.focus({ preventScroll: true });
+  }
+  // Its card stays in view when the cards are laid out for another size.
   $effect(() => {
     if (placed) untrack(showCard);
   });

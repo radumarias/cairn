@@ -70,21 +70,26 @@ class Domains {
    * it. A flow that is gone is closed, so that it does not open by itself later.
    */
   #follow(next: DomainView): void {
-    const flow = next.flows.find((f) => f.id === this.open);
-    if (!flow) {
+    const old = this.view?.flows.find((f) => f.id === this.open);
+    // Ids can be positions (`flow:4`), so a view that was built again may give this one to another flow.
+    const flow = next.flows.find((f) => f.id === this.open && f.name === old?.name);
+    if (!old || !flow) {
       this.open = null;
       this.step = 0;
       return;
     }
-    const old = this.view?.flows.find((f) => f.id === this.open)?.steps ?? [];
-    for (const was of [...old.slice(this.step), ...old.slice(0, this.step).reverse()]) {
-      const same = flow.steps.flatMap((s, i) => (s.text === was.text && s.within === was.within ? [i] : []));
-      if (same.length === 0) continue;
-      // The same words twice in a flow: the one nearest to where the reader is.
-      this.step = same.reduce((a, b) => (Math.abs(b - this.step) < Math.abs(a - this.step) ? b : a));
-      return;
-    }
-    this.step = Math.max(0, Math.min(this.step, flow.steps.length - 1));
+    // Where each old step is now. Steps keep their order, which tells the same words twice apart.
+    const now: (number | undefined)[] = [];
+    let from = 0;
+    flow.steps.forEach((s, i) => {
+      const k = old.steps.findIndex((o, k) => k >= from && o.text === s.text && o.within === s.within);
+      if (k < 0) return;
+      now[k] = i;
+      from = k + 1;
+    });
+    const after = now.slice(this.step).find((i) => i !== undefined);
+    const before = now.slice(0, this.step).reverse().find((i) => i !== undefined);
+    this.step = after ?? before ?? Math.max(0, Math.min(this.step, flow.steps.length - 1));
   }
 
   /** Forget everything, for tests. */

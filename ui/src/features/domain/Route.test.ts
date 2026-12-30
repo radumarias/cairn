@@ -174,6 +174,40 @@ describe("Domain view", () => {
     expect(await screen.findByText("Step 1 of 1")).toBeInTheDocument();
   });
 
+  it("keeps the focus on the step that is read when a new view moves it", async () => {
+    const first = render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    first.unmount();
+    // The view is drawn from the old answer first, and the new one comes after.
+    render(Route);
+    const current = () => document.querySelector<HTMLElement>('.steps li[aria-current="step"] .text');
+    await waitFor(() => expect(current()).toHaveFocus());
+    await refreshed((v) => read(v).steps.shift());
+    expect(await screen.findByText("Step 2 of 2")).toBeInTheDocument();
+    await waitFor(() => expect(current()).toHaveFocus());
+  });
+
+  it("tells the same words twice in a flow apart by their order", async () => {
+    const steps = ["p", "q", "x", "r", "x"].map((text) => ({ text, within: "domain:requests", cites: ["server_run"] }));
+    await refreshed((v) => (read(v).steps = steps));
+    render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    await fireEvent.click(screen.getAllByRole("button", { name: "x" })[0]!);
+    expect(screen.getByText("Step 3 of 5")).toBeInTheDocument();
+    await refreshed((v) => (read(v).steps = steps.slice(2)));
+    expect(await screen.findByText("Step 1 of 3")).toBeInTheDocument();
+  });
+
+  it("closes the flow when a view that was built again gives its id to another", async () => {
+    render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    await refreshed((v) => (read(v).name = "Another flow"));
+    expect(await screen.findByRole("button", { name: /Another flow/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "← Back to flows" })).toBeNull();
+  });
+
   it("takes the focus after a new graph only when the panel had it", async () => {
     const first = render(Route);
     await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
