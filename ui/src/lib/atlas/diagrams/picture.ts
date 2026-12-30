@@ -79,18 +79,18 @@ export function fitHeld(held: readonly Held[], width: number, most: number): { s
   let x = 0;
   for (const [i, h] of held.entries()) {
     const w = Math.min(width, widthOf(h.name));
-    if (x && x + w > width) {
-      line++;
-      x = 0;
-    }
     // The last line keeps room for the number of those that are not shown.
     const room = line === most && i < held.length - 1 ? width - more - SPACE : width;
-    if (line > most || (x && x + w > room)) {
-      line = Math.min(line, most);
-      break;
+    if (x && x + w > room) {
+      if (line === most) break;
+      line++;
+      x = 0;
     }
     shown.push(h);
     x += w + SPACE;
   }
-  return { shown, more: held.length - shown.length, lines: held.length ? line : 0 };
+  const left = held.length - shown.length;
+  // A long name can leave no room for the number of the others.
+  if (left && x + more > width) line++;
+  return { shown, more: left, lines: held.length ? line : 0 };
 }

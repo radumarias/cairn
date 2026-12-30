@@ -242,6 +242,9 @@ describe("what a box holds", () => {
     expect(few.shown.length).toBeGreaterThan(3);
     expect(few.shown.length + few.more).toBe(30);
     expect(fitHeld([], 400, 4)).toEqual({ shown: [], more: 0, lines: 0 });
+    // The number of the others has a line, too, when a long name fills the last one.
+    const long = [{ name: "a-very-long-name", path: "a", files: 1 }, ...list];
+    expect(fitHeld(long, 130, 1)).toMatchObject({ lines: 2, more: 30 });
     // One name that is wider than the box is still shown.
     expect(fitHeld([{ name: "x".repeat(90), path: "", files: 1 }], 100, 1).shown).toHaveLength(1);
   });
@@ -261,5 +264,7 @@ describe("scrolling to a box", () => {
     expect(scrollFor({ scrollTop: 0, clientHeight: 400 }, 100, 172)).toBeNull();
     expect(scrollFor({ scrollTop: 0, clientHeight: 400 }, 500, 572)).toBe(336);
     expect(scrollFor({ scrollTop: 300, clientHeight: 400 }, 20, 92)).toBe(0);
+    // What is taller than the pane is read from its top.
+    expect(scrollFor({ scrollTop: 0, clientHeight: 400 }, 500, 1500)).toBe(488);
   });
 });

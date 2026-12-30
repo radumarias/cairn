@@ -431,7 +431,8 @@ fn title(input: &DomainInput) -> String {
 ///
 /// A part that is too large for the agent is asked about in two halves, and one
 /// that got no answer once more at the end. One that then fails is skipped and
-/// named in [`Built::failed`]. At a usage limit nothing more is asked. When the
+/// named in [`Built::failed`]. At a usage limit, or when [`MAX_FAILED`] in a row got
+/// no answer, nothing more is asked. When the
 /// agent failed on something, the view's prompt version carries
 /// [`PARTIAL_SUFFIX`], so it is built again next time. Fails only when no part
 /// gave a domain. Nothing is saved.
@@ -452,16 +453,19 @@ pub async fn build_in_parts(
             again: false,
         })
         .collect();
-    let mut asked = queue.len();
+    // The parts there are, and the requests about them, of which some are made
+    // twice.
+    let (mut pieces, mut asked) = (queue.len(), queue.len());
     // With the request that brings the answers together.
-    let tell = |asked: usize| watch.known(asked + usize::from(asked > 1));
-    tell(asked);
+    let tell = |pieces: usize, asked: usize| watch.known(asked + usize::from(pieces > 1));
+    tell(pieces, asked);
     let mut answers: BTreeMap<Vec<usize>, Built> = BTreeMap::new();
     let mut failures: BTreeMap<Vec<usize>, (String, DomainError)> = BTreeMap::new();
-    let (mut partial, mut limited) = (false, false);
+    let (mut partial, mut stopped) = (false, false);
+    let mut in_a_row = 0;
     let mut running = FuturesUnordered::new();
     loop {
-        while !limited && running.len() < options.at_once() {
+        while !stopped && running.len() < options.at_once() {
             let Some(job) = queue.pop_front() else { break };
             watch.began(&title(&job.input));
             running.push(async move {
@@ -479,6 +483,7 @@ pub async fn build_in_parts(
                 let flows = count(built.kept.flows.len(), "flow");
                 watch.ended(&name, &format!("{domains}, {flows}"), &[]);
                 answers.insert(job.place, built);
+                in_a_row = 0;
                 continue;
             }
             Err(e) => e,
@@ -492,6 +497,7 @@ pub async fn build_in_parts(
                     "too large for the agent, so it is asked about in two halves",
                     &[],
                 );
+                pieces += 1;
                 asked += 2;
                 for (i, input) in halves.into_iter().enumerate().rev() {
                     let place = job.place.iter().copied().chain([i]).collect();
@@ -502,21 +508,22 @@ pub async fn build_in_parts(
                         again,
                     });
                 }
-                tell(asked);
+                tell(pieces, asked);
                 continue;
             }
-            limited |= matches!(e, AgentError::LimitReached { .. });
+            in_a_row += usize::from(e.may_pass());
+            stopped |= matches!(e, AgentError::LimitReached { .. }) || in_a_row >= MAX_FAILED;
             // The agent may answer next time; an answer that cited nothing, or a
             // prompt it cannot take, would most likely fail again.
             if may_answer_later(e) {
-                if !limited && !job.again && e.may_pass() {
+                if !stopped && !job.again && e.may_pass() {
                     watch.ended(
                         &name,
                         &format!("no answer ({e}), so it is asked again later"),
                         &[],
                     );
                     asked += 1;
-                    tell(asked);
+                    tell(pieces, asked);
                     queue.push_back(Job { again: true, ..job });
                     continue;
                 }
@@ -542,15 +549,12 @@ pub async fn build_in_parts(
             provider: provider.id().to_owned(),
         }));
     }
-    if !limited
-        && asked > 1
-        && found.domains.len() >= 2
-        && let Err(e) = found
-            .bring_together(provider, whole, parts, options, watch)
-            .await
-    {
-        partial |= may_answer_later(&e);
-        failed.push(format!("flows across parts: {e}"));
+    if !stopped && pieces > 1 && found.domains.len() >= 2 {
+        let together = found.bring_together(provider, whole, parts, options, watch);
+        for e in together.await {
+            partial |= may_answer_later(&e);
+            failed.push(format!("flows across parts: {e}"));
+        }
     }
     let mut seen = HashSet::new();
     found.unknown.retain(|id: &NodeId| seen.insert(id.clone()));
@@ -571,7 +575,7 @@ pub async fn build_in_parts(
         dropped: found.dropped,
         unknown: found.unknown,
         save_error: None,
-        parts: if asked > 1 { asked } else { 0 },
+        parts: if pieces > 1 { pieces } else { 0 },
         failed,
     })
 }
@@ -626,7 +630,7 @@ impl Found {
 
     /// Asks which domains are one and the same and for the flows across them.
     /// So many domains that one request cannot name them are first joined some
-    /// at a time.
+    /// at a time. Gives the requests that got no answer; what the others said counts.
     async fn bring_together(
         &mut self,
         provider: &dyn Provider,
@@ -634,15 +638,20 @@ impl Found {
         parts: &Parts<'_>,
         options: &BuildOptions,
         watch: &dyn Watch,
-    ) -> Result<(), AgentError> {
+    ) -> Vec<AgentError> {
         const NAME: &str = "Flows across the parts";
+        let mut failed = Vec::new();
         for _ in 0..MAX_ROUNDS {
             let before = self.domains.len();
             if before <= MAX_MERGED {
                 break;
             }
-            self.join_some(provider, whole, options, watch).await?;
-            if self.domains.len() == before {
+            failed = self.join_some(provider, whole, options, watch).await;
+            let limit = |e: &AgentError| matches!(e, AgentError::LimitReached { .. });
+            if failed.iter().any(limit) {
+                return failed;
+            }
+            if self.domains.len() == before || !failed.is_empty() {
                 break;
             }
         }
@@ -672,7 +681,8 @@ impl Found {
             Ok(answer) => answer,
             Err(e) => {
                 watch.ended(NAME, &format!("no answer: {e}"), &[]);
-                return Err(e);
+                failed.push(e);
+                return failed;
             }
         };
         let cite = |id: &NodeId| whole.citeable(id);
@@ -684,44 +694,55 @@ impl Found {
         let joined = self.join(&answer.output);
         let outcome = format!("{}, {joined} joined", count(across, "flow"));
         watch.ended(NAME, &outcome, &[]);
-        Ok(())
+        failed
     }
 
     /// Joins the domains that are the same, asking about some at a time. Those
-    /// with like names are asked about together.
+    /// with like names are asked about together. Gives the requests that got no
+    /// answer.
     async fn join_some(
         &mut self,
         provider: &dyn Provider,
         whole: &DomainInput,
         options: &BuildOptions,
         watch: &dyn Watch,
-    ) -> Result<(), AgentError> {
+    ) -> Vec<AgentError> {
         const NAME: &str = "Domains found twice";
         self.domains
             .sort_by_cached_key(|d| (d.name.to_lowercase(), d.id.clone()));
-        let ask = |some: &[Domain]| {
+        let ask = async |some: Vec<Domain>| {
             let merge = MergeInput {
                 repo: whole.repo.clone(),
                 domains: some.iter().map(|d| domain_line(d, &[])).collect(),
                 nodes: Vec::new(),
                 edges: Vec::new(),
             };
-            merge_request(&merge, options)
+            watch.began(NAME);
+            let answer = provider.complete(merge_request(&merge, options)).await;
+            watch.ended(NAME, if answer.is_ok() { "done" } else { "no answer" }, &[]);
+            (some, answer)
         };
-        let requests: Vec<_> = self.domains.chunks(MAX_MERGED).map(ask).collect();
-        let answers = futures_util::stream::iter(requests)
-            .map(async |request| {
-                watch.began(NAME);
-                let answer = provider.complete(request).await;
-                watch.ended(NAME, if answer.is_ok() { "done" } else { "no answer" }, &[]);
-                answer
-            })
-            .buffered(options.at_once());
-        let answers: Vec<_> = answers.collect().await;
-        for answer in answers {
-            self.join(&answer?.output);
+        let mut left: Vec<Vec<Domain>> =
+            self.domains.chunks(MAX_MERGED).map(<[_]>::to_vec).collect();
+        let mut failed = Vec::new();
+        while !left.is_empty() {
+            let answers = futures_util::stream::iter(std::mem::take(&mut left));
+            let answers = answers.map(&ask).buffered(options.at_once());
+            let answers: Vec<_> = answers.collect().await;
+            for (some, answer) in answers {
+                match answer {
+                    Ok(answer) => {
+                        self.join(&answer.output);
+                    }
+                    // Fewer of them, as long as there are two to compare.
+                    Err(AgentError::InputTooLarge { .. }) if some.len() > 3 => {
+                        left.extend(some.chunks(some.len().div_ceil(2)).map(<[_]>::to_vec));
+                    }
+                    Err(e) => failed.push(e),
+                }
+            }
         }
-        Ok(())
+        failed
     }
 
     /// Joins the domains that `answer` says are the same, and says how many are

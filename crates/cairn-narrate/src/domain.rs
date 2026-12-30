@@ -96,6 +96,9 @@ pub const MAX_VIEW_ENTITIES: usize = 200;
 pub const MAX_MERGED: usize = 250;
 /// Most times that domains are joined some at a time.
 const MAX_ROUNDS: usize = 3;
+
+/// How many requests can fail, one after the other, before no more are made.
+const MAX_FAILED: usize = 3;
 /// Most flows across parts that one answer holds.
 pub const MAX_CROSS_FLOWS: usize = 40;
 /// Most edges listed in the prompt.
@@ -1119,6 +1122,17 @@ impl Kept {
         self.graph_hash == graph_hash && self.prompt_version == PROMPT_VERSION
     }
 
+    /// Whether this view tells of clearly more code than `other`. The number of
+    /// domains does not say so, since those that are the same are joined, and two
+    /// answers about the same code never name quite the same of it.
+    fn is_fuller_than(&self, other: &Kept) -> bool {
+        let told = |k: &Kept| {
+            let ids = k.domains.iter().flat_map(|d| &d.entities);
+            ids.collect::<HashSet<_>>().len()
+        };
+        told(self) * 10 > told(other) * 11
+    }
+
     /// The view kept for the repository at `repo`, for the graph whose
     /// [`graph_hash`] is `graph_hash`: of the cache and the bundle, the one
     /// built for that graph with this [`PROMPT_VERSION`], else the one built
@@ -1467,7 +1481,7 @@ impl Ensured {
 /// prompt is asked about part by part ([`build_in_parts`]); a view that
 /// lacks a part the agent failed on is saved, but marked with
 /// [`PARTIAL_SUFFIX`], so the next call builds it again. Such a view never
-/// replaces one kept for this graph that holds more domains: that one is
+/// replaces one kept for this graph that is fuller: that one is
 /// returned in [`Built::kept`] instead, and not saved again. `watch` hears of
 /// the requests of a build with `parts`.
 pub async fn ensure(
@@ -1501,11 +1515,11 @@ pub async fn ensure(
         None => build(provider, input, &options).await?,
     };
     // A build cut short (a usage limit after a few parts, a timeout) does not
-    // replace a view for this graph that holds more domains, such as a fuller
-    // partial one an earlier run wrote: that view stays as it is.
+    // replace a fuller view for this graph, such as a partial one an earlier run
+    // wrote: that view stays as it is.
     if !built.kept.is_current(&input.graph_hash)
         && let Some(k) = kept
-        && k.domains.len() > built.kept.domains.len()
+        && k.is_fuller_than(&built.kept)
     {
         built.kept = k;
         return Ok(Ensured::Built(built));
@@ -2248,6 +2262,85 @@ mod tests {
             .unwrap();
         assert!(built.kept.domains.len() >= 2);
         assert_eq!(agent.listed().len(), g.node_count());
+    }
+
+    #[tokio::test]
+    async fn a_whole_that_is_asked_about_twice_is_still_one_part() {
+        let g = graph();
+        let nodes = enriched(&g);
+        let inp = input(&g);
+        let parts = two_parts(&g, &nodes);
+        let two = json!({"domains": [
+            {"key": "notes", "name": "Notes", "summary": "S.", "entities": ["src_service_noteservice_s"]},
+            {"key": "storage", "name": "Storage", "summary": "S.", "entities": ["src_store_store"]}
+        ], "flows": []});
+        let p = ScriptedProvider::new([Err(broke()), Ok(two)]);
+        let options = BuildOptions::default();
+        let one = std::slice::from_ref(&inp);
+        let built = build_in_parts(&p, &inp, one, &parts, &options, &Quiet).await;
+        let built = built.unwrap();
+        assert_eq!(p.requests().len(), 2, "nothing is brought together");
+        assert_eq!(built.parts, 0);
+        assert_eq!(built.kept.prompt_version, PROMPT_VERSION);
+    }
+
+    fn broke() -> AgentError {
+        AgentError::Failed {
+            provider: "scripted",
+            message: "it broke".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_only_fails_is_not_asked_about_every_part() {
+        let (g, list) = many_modules(100, 70);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, list);
+        let inputs = parts.inputs(&whole);
+        assert!(inputs.len() > 10);
+        let p = ScriptedProvider::new((0..40).map(|_| Err(broke())));
+        let options = BuildOptions::default();
+        let e = build_in_parts(&p, &whole, inputs, &parts, &options, &Quiet).await;
+        assert!(matches!(
+            e,
+            Err(DomainError::Agent(AgentError::Failed { .. }))
+        ));
+        assert_eq!(p.requests().len(), MAX_FAILED);
+    }
+
+    #[tokio::test]
+    async fn one_failure_while_domains_are_joined_loses_nothing_else() {
+        let (g, _) = many_modules(100, 70);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, Vec::new());
+        let ids: Vec<&NodeId> = g.nodes().map(|n| &n.id).collect();
+        // Thirty parts, whose domains come in twos.
+        let answer = |part: usize| {
+            let domain = |i: usize| {
+                let n = part * 100 + i;
+                json!({"key": format!("k{i}"), "name": format!("Area {:03} {}", n / 2, n % 2),
+                    "summary": "S.", "entities": [ids[n].as_str()]})
+            };
+            let all: Vec<Value> = (0..MAX_DOMAINS).map(domain).collect();
+            json!({"domains": all, "flows": []})
+        };
+        let inputs: Vec<DomainInput> = (0..30).map(|_| whole.clone()).collect();
+        let mut answers: Vec<Result<Value, AgentError>> = (0..30).map(|p| Ok(answer(p))).collect();
+        let joined = json!({"flows": [], "joined": [
+            {"keys": ["area-950-0", "area-950-1"], "name": "Area 950", "summary": "S."}]});
+        // Two requests to join, of which the first fails, and the last one.
+        answers.push(Err(broke()));
+        answers.push(Ok(joined));
+        answers.push(Ok(json!({"flows": [], "joined": []})));
+        let p = ScriptedProvider::new(answers);
+        let options = BuildOptions::default();
+        let built = build_in_parts(&p, &whole, &inputs, &parts, &options, &Quiet).await;
+        let built = built.unwrap();
+        assert_eq!(built.kept.domains.len(), 30 * MAX_DOMAINS - 1);
+        let last = p.requests().pop().unwrap();
+        assert!(last.prompt.contains("BEGIN EDGES"), "the last one is made");
+        assert!(built.kept.prompt_version.ends_with(PARTIAL_SUFFIX));
+        assert_eq!(built.failed.len(), 1);
     }
 
     #[tokio::test]
@@ -3023,6 +3116,18 @@ mod tests {
             Some(fuller),
             "and stays in the cache"
         );
+    }
+
+    #[test]
+    fn a_view_whose_domains_were_joined_is_as_full_as_before() {
+        let before = kept_for(&graph());
+        let mut joined = before.clone();
+        let mut last = joined.domains.pop().unwrap();
+        joined.domains[0].entities.append(&mut last.entities);
+        assert!(!before.is_fuller_than(&joined));
+        let mut less = before.clone();
+        less.domains.truncate(1);
+        assert!(before.is_fuller_than(&less));
     }
 
     #[test]

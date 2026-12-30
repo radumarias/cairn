@@ -632,6 +632,10 @@ impl<'a> Writer<'a> {
                         &[],
                     );
                 }
+                Err(TrailError::Agent(AgentError::InputTooLarge { .. })) if self.skip(task) => {
+                    watch.ended(&name, "too large for the agent, so it is left out", &[]);
+                    keep(self)?;
+                }
                 Err(TrailError::NothingHolds(why)) if task != Task::Outline => {
                     watch.ended(&name, "left out, too little of it holds", &why);
                     keep(self)?;
@@ -735,6 +739,15 @@ impl<'a> Writer<'a> {
         };
         self.batches[i] = a;
         self.batches.push(b);
+        true
+    }
+
+    /// Notes nothing of the file that `task` reads, which the agent cannot take.
+    /// `false` when `task` reads none.
+    fn skip(&mut self, task: Task) -> bool {
+        let Task::Survey(i) = task else { return false };
+        let key = self.batches[i].key.clone();
+        self.draft.notes.insert(key, SurveyText::default());
         true
     }
 
@@ -847,8 +860,8 @@ impl Ask<'_, '_> {
     }
 
     /// Sends the request, with the earlier answer and its faults when there is
-    /// one. An agent that takes less than [`ROOM`] is shown less, but for files that
-    /// are to be read: these go to it in two halves ([`Writer::halve`]).
+    /// one. An agent that takes less than [`ROOM`] is shown less, but for several files
+    /// that are to be read: these go to it in two halves ([`Writer::halve`]).
     async fn send(&self, back: Option<(&Value, &[String])>) -> Result<Value, AgentError> {
         let limits = self.ground.limits();
         let system = prompt::system(self.task, limits, &self.outline);
@@ -859,7 +872,7 @@ impl Ask<'_, '_> {
         });
         let send = |room: usize| {
             let (blocks, modules) = if let Task::Survey(_) = self.task {
-                let blocks = prompt::batch(&self.material, &self.ground, &self.files);
+                let blocks = prompt::batch(&self.material, &self.ground, &self.files, room);
                 (blocks, self.ground.modules_of(&self.files).len())
             } else {
                 let blocks = prompt::user(
@@ -883,7 +896,7 @@ impl Ask<'_, '_> {
         };
         let answer = match self.provider.complete(send(ROOM)).await {
             Err(AgentError::InputTooLarge { limit, .. })
-                if !matches!(self.task, Task::Survey(_)) =>
+                if !matches!(self.task, Task::Survey(_)) || self.files.len() == 1 =>
             {
                 let taken = system.len() + back.len();
                 let room = limit.saturating_sub(taken) / 10 * 8;

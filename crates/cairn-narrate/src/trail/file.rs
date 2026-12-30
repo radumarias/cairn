@@ -522,6 +522,8 @@ fn some(text: &str) -> Option<String> {
 fn starter(task: Task, outline: &Outline, chapter: &ChapterDef) -> Option<Starter> {
     let (question, shows, glyph) = match task {
         Task::Survey(_) | Task::Outline => return None,
+        // There can be hundreds of these.
+        Task::Flow(i) if outline.flows[i].further => return None,
         Task::Picture => (
             "What are the parts, and what is each one for?",
             "A picture in layers",

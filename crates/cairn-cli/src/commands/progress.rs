@@ -80,7 +80,7 @@ impl Progress {
 
     fn draw(&self) {
         if self.live {
-            print!("\r\x1b[K{}", self.state.borrow().line());
+            print!("{}", drawn(&self.state.borrow().line()));
             let _ = stdout().flush();
         }
     }
@@ -92,6 +92,12 @@ impl Progress {
             let _ = stdout().flush();
         }
     }
+}
+
+/// What puts `line` in the place of the one before. A terminal that is too narrow
+/// for it does not wrap it, since only one row can be taken back.
+fn drawn(line: &str) -> String {
+    format!("\r\x1b[K\x1b[?7l{line}\x1b[?7h")
 }
 
 impl State {
@@ -168,6 +174,12 @@ mod tests {
         assert_eq!(parallel("claude-code", None), 4);
         assert_eq!(parallel("claude-code", Some(0)), 1);
         assert_eq!(parallel("claude-code", Some(999)), MAX_PARALLEL);
+    }
+
+    #[test]
+    fn a_narrow_terminal_cuts_the_line_and_does_not_wrap_it() {
+        let drawn = drawn("  1 of 2 done");
+        assert_eq!(drawn, "\r\x1b[K\x1b[?7l  1 of 2 done\x1b[?7h");
     }
 
     #[test]

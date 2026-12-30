@@ -369,9 +369,14 @@ pub(super) fn user(
     b.finish()
 }
 
-/// The user prompt that shows a batch of `files`.
-pub(super) fn batch(material: &Material<'_>, ground: &Ground<'_>, files: &[usize]) -> String {
-    let mut b = Blocks::new(material, ground, super::ROOM);
+/// The user prompt that shows a batch of `files`, in `room` bytes.
+pub(super) fn batch(
+    material: &Material<'_>,
+    ground: &Ground<'_>,
+    files: &[usize],
+    room: usize,
+) -> String {
+    let mut b = Blocks::new(material, ground, room);
     b.repository();
     b.readme();
     b.modules_of(files);

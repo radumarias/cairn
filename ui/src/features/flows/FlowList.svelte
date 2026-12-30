@@ -12,7 +12,8 @@
   let text = $state("");
   let all = $state(false);
   const many = $derived(flows.length > FIRST);
-  const shown = $derived(text.trim() ? matching(flows, text) : all || !many ? flows : flows.filter((f, i) => i < FIRST || f === now));
+  const searched = $derived(many && text.trim() !== "");
+  const shown = $derived(searched ? matching(flows, text) : all || !many ? flows : flows.filter((f, i) => i < FIRST || f === now));
 </script>
 
 {#if many}
@@ -25,6 +26,6 @@
 </nav>
 {#if !shown.length}
   <p class="small">No flow matches.</p>
-{:else if many && !text.trim()}
+{:else if many && !searched}
   <button type="button" class="link" onclick={() => (all = !all)}>{all ? "Show fewer" : `Show all ${flows.length} flows`}</button>
 {/if}

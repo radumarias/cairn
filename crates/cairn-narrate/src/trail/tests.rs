@@ -1258,6 +1258,9 @@ mod many {
                 "with the code of those it stands for"
             );
             assert!(flows[1..].iter().all(|f| f.further));
+            // Only what was planned is a question to begin with.
+            let file = serde_json::to_value(file::file("x", &writer.draft)).unwrap();
+            assert_eq!(file["starters"].as_array().unwrap().len(), 5);
             let ids: std::collections::HashSet<&String> = flows.iter().map(|f| &f.id).collect();
             assert_eq!(ids.len(), flows.len());
             let tasks = Task::chapters(writer.draft.outline.as_ref().unwrap());
@@ -1356,6 +1359,33 @@ mod many {
             let files: std::collections::HashSet<&str> =
                 taken.flat_map(|p| block(p, "FILES")).collect();
             assert!(files.len() >= 4 * LARGE + 200, "{}", files.len());
+        });
+    }
+
+    #[test]
+    fn a_file_that_is_too_large_for_the_agent_does_not_stop_the_rest() {
+        let readme = "It keeps notes, and tells of them. ".repeat(400);
+        with(LARGE, |material| {
+            let material = Material {
+                readme: Some(&readme),
+                ..material
+            };
+            // With all that is around it no file fits. With less of it each does.
+            let reader = Reader {
+                limit: Some(11_000),
+                ..Reader::default()
+            };
+            let mut writer = Writer::new(material, None);
+            let (stopped, _) = all(&mut writer, &reader, 2, &Heard::default());
+            assert_eq!(stopped, None);
+            assert_eq!(writer.todo(), []);
+            // One that never does is left out.
+            let mut writer = Writer::new(material, None);
+            let file = writer.batches[0].files[0];
+            writer.batches[0].files = vec![file];
+            assert!(writer.skip(Task::Survey(0)));
+            assert!(!writer.todo().contains(&Task::Survey(0)));
+            assert!(!writer.skip(Task::Outline));
         });
     }
 

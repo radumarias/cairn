@@ -56,6 +56,11 @@ describe("Domain view", () => {
     expect([...list()].map((b) => b.getAttribute("data-flow"))).toEqual(["f7", "f17", "f27", "f37", "f47", "f57"]);
     await fireEvent.click(list()[0]!);
     expect(document.querySelectorAll("path.edge.on")).toHaveLength(1);
+    // With so few that there is no search any more, all are there.
+    await fireEvent.click(screen.getByRole("button", { name: "← Back to flows" }));
+    body = ready;
+    await domains.load();
+    await waitFor(() => expect(list()).toHaveLength(JSON.parse(ready).flows.length));
   });
 
   it("opens a flow in the panel, and Back to flows returns to it in the list", async () => {

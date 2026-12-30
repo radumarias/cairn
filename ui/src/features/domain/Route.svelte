@@ -42,8 +42,10 @@
   const MANY_FLOWS = 12;
   let wanted = $state("");
   const listed = $derived.by(() => {
-    const has = hasWords(wanted);
-    return (ready?.flows ?? []).filter((f) => has(`${f.name} ${routes.get(f.id)}`));
+    const flows = ready?.flows ?? [];
+    // With few flows there is no field to clear.
+    const has = hasWords(flows.length > MANY_FLOWS ? wanted : "");
+    return flows.filter((f) => has(`${f.name} ${routes.get(f.id)}`));
   });
 
   /** The flow under the pointer in the list. */

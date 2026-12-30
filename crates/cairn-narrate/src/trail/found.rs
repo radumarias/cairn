@@ -25,7 +25,7 @@ pub(super) struct Batch {
 
 impl Batch {
     fn new(material: &Material<'_>, ground: &Ground<'_>, files: Vec<usize>) -> Self {
-        let shown = prompt::batch(material, ground, &files);
+        let shown = prompt::batch(material, ground, &files, ROOM);
         let key = blake3::hash(shown.as_bytes()).to_hex().to_string();
         Self { files, key }
     }
