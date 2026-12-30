@@ -66,7 +66,7 @@ pub const TRAIL_DIR: &str = ".cairn/trail";
 pub const MAX_TRAIL_FILES: usize = 64;
 
 /// The most bytes of one trail file.
-pub const MAX_TRAIL_BYTES: u64 = 1024 * 1024;
+pub const MAX_TRAIL_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The most entries of any kind the folder may have.
 pub const MAX_TRAIL_ENTRIES: usize = 1024;

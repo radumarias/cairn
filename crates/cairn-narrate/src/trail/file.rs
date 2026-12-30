@@ -391,7 +391,7 @@ pub(super) fn chapter_id(task: Task) -> &'static str {
         Task::Ideas => "ideas",
         Task::Find => "find",
         Task::Change => "change",
-        Task::Outline | Task::Flow(_) => "",
+        Task::Survey(_) | Task::Outline | Task::Flow(_) => "",
     }
 }
 
@@ -403,7 +403,7 @@ pub(super) fn chapter_title(task: Task) -> &'static str {
         Task::Ideas => "Core ideas",
         Task::Find => "Find your way",
         Task::Change => "Your first change",
-        Task::Outline | Task::Flow(_) => "",
+        Task::Survey(_) | Task::Outline | Task::Flow(_) => "",
     }
 }
 
@@ -414,7 +414,7 @@ fn chapter(task: Task, l: &Lesson) -> ChapterDef {
         Task::Stack => StageKind::Stack,
         Task::Ideas => StageKind::Near,
         Task::Find | Task::Change => StageKind::Map,
-        Task::Outline | Task::Flow(_) => StageKind::Code,
+        Task::Survey(_) | Task::Outline | Task::Flow(_) => StageKind::Code,
     };
     let view = (task == Task::Change).then_some(StageView::Code);
     let ids = stop_ids(id, l);
@@ -521,7 +521,7 @@ fn some(text: &str) -> Option<String> {
 /// The question to begin a chapter with.
 fn starter(task: Task, outline: &Outline, chapter: &ChapterDef) -> Option<Starter> {
     let (question, shows, glyph) = match task {
-        Task::Outline => return None,
+        Task::Survey(_) | Task::Outline => return None,
         Task::Picture => (
             "What are the parts, and what is each one for?",
             "A picture in layers",

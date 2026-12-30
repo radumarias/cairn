@@ -479,7 +479,7 @@ pub async fn build_in_parts(
             Ok(built) => {
                 let domains = count(built.kept.domains.len(), "domain");
                 let flows = count(built.kept.flows.len(), "flow");
-                watch.ended(&name, &format!("{domains}, {flows}"));
+                watch.ended(&name, &format!("{domains}, {flows}"), &[]);
                 answers.insert(job.place, built);
                 continue;
             }
@@ -492,6 +492,7 @@ pub async fn build_in_parts(
                 watch.ended(
                     &name,
                     "too large for the agent, so it is asked about in two halves",
+                    &[],
                 );
                 asked += 2;
                 for (i, input) in halves.into_iter().enumerate().rev() {
@@ -514,6 +515,7 @@ pub async fn build_in_parts(
                     watch.ended(
                         &name,
                         &format!("no answer ({e}), so it is asked again later"),
+                        &[],
                     );
                     asked += 1;
                     tell(asked);
@@ -523,7 +525,7 @@ pub async fn build_in_parts(
                 partial = true;
             }
         }
-        watch.ended(&name, &format!("no answer: {error}"));
+        watch.ended(&name, &format!("no answer: {error}"), &[]);
         failures.insert(job.place, (name, error));
     }
     partial |= !queue.is_empty();
@@ -674,7 +676,7 @@ impl Found {
         let answer = match answer {
             Ok(answer) => answer,
             Err(e) => {
-                watch.ended(NAME, &format!("no answer: {e}"));
+                watch.ended(NAME, &format!("no answer: {e}"), &[]);
                 return Err(e);
             }
         };
@@ -686,7 +688,7 @@ impl Found {
         self.unknown.extend(v.unknown);
         let joined = self.join(&answer.output);
         let outcome = format!("{}, {joined} joined", count(across, "flow"));
-        watch.ended(NAME, &outcome);
+        watch.ended(NAME, &outcome, &[]);
         Ok(())
     }
 
@@ -721,7 +723,7 @@ impl Found {
             .map(async |request| {
                 watch.began(NAME);
                 let answer = provider.complete(request).await;
-                watch.ended(NAME, if answer.is_ok() { "done" } else { "no answer" });
+                watch.ended(NAME, if answer.is_ok() { "done" } else { "no answer" }, &[]);
                 answer
             })
             .buffered(options.parallel.max(1) as usize);

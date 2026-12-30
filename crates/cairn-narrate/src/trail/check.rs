@@ -6,10 +6,12 @@ use std::collections::HashSet;
 use cairn_core::trail::{Anchor, Pins};
 
 use super::answer::{
-    ArrowText, AskText, BoxText, ExplainText, FlowText, IdeaText, Kind, Lesson, Outline, Place,
-    QuestionText, SheetText, StopShape, StopText, TrapText,
+    ArrowText, AskText, BoxText, ExplainText, FlowText, IdeaText, Kind, Lesson, Outline, PartText,
+    Place, QuestionText, SheetText, StopShape, StopText, SurveyText, TrapText,
 };
+use super::blocks::shown_path;
 use super::file::chapter_id;
+use super::found::{Found, free_id};
 use super::ground::Ground;
 use super::{Material, Subject, Task, Use, slug};
 use crate::narration::cite::clean_text;
@@ -38,7 +40,11 @@ const LEFT_OUT_SHARE: usize = 10;
 /// than a few flows.
 const ALL_COVERED: usize = 10;
 
-/// The most modules named in one fault.
+/// Where a module goes that has links with no other.
+const REST: &str = "Everything else";
+const REST_SAYS: &str = "what stands on its own";
+
+/// The most modules named at once.
 const NAMED_MODULES: usize = 40;
 
 /// What is left of an answer.
@@ -48,6 +54,8 @@ pub(super) struct Checked<A> {
     pub kept: Option<A>,
     /// What does not, each with the reason.
     pub faults: Vec<String>,
+    /// What the agent is asked to do better. Nothing is left out for it.
+    pub wishes: Vec<String>,
     /// How much is left, to compare two answers.
     pub worth: usize,
 }
@@ -66,6 +74,11 @@ fn place_rows(boxes: &mut [BoxText]) {
     }
 }
 
+/// The paths of each of `list`.
+fn paths_of<T>(list: &[T], paths: impl Fn(&T) -> &Vec<String>) -> Vec<&[String]> {
+    list.iter().map(|t| paths(t).as_slice()).collect()
+}
+
 /// Checks one answer.
 pub(super) struct Check<'a> {
     material: &'a Material<'a>,
@@ -77,6 +90,7 @@ pub(super) struct Check<'a> {
     /// Where in the answer it is.
     at: String,
     faults: Vec<String>,
+    wishes: Vec<String>,
 }
 
 impl<'a> Check<'a> {
@@ -93,6 +107,7 @@ impl<'a> Check<'a> {
             uses,
             at: String::new(),
             faults: Vec::new(),
+            wishes: Vec::new(),
         }
     }
 
@@ -230,7 +245,8 @@ impl<'a> Check<'a> {
 
     // ---- the outline
 
-    pub fn outline(mut self, mut o: Outline) -> Checked<Outline> {
+    /// `found` is what was found before.
+    pub fn outline(mut self, mut o: Outline, found: &Found) -> Checked<Outline> {
         let limits = self.ground.limits();
         "the answer".clone_into(&mut self.at);
         o.blurb = self.text("blurb", &o.blurb, LINE);
@@ -255,6 +271,8 @@ impl<'a> Check<'a> {
             }
             self.has(&[("title", !b.title.is_empty())]) && self.is_new(&mut ids, &b.id)
         });
+        let covered = self.covered("boxes", &paths_of(&o.boxes, |b| &b.paths));
+        self.place_boxes(&mut o.boxes, &mut ids);
         place_rows(&mut o.boxes);
         let links = std::mem::take(&mut o.links);
         o.links = self.arrows(&o, links);
@@ -275,6 +293,8 @@ impl<'a> Check<'a> {
             ];
             self.has(&whole) && self.is_new(&mut ids, &p.id)
         });
+        let covered = covered + self.covered("parts", &paths_of(&o.parts, |p| &p.paths));
+        self.place_parts(&mut o.parts, &mut ids);
 
         let mut ids = HashSet::new();
         o.purposes.truncate(limits.purposes);
@@ -295,7 +315,7 @@ impl<'a> Check<'a> {
         });
 
         // The other chapters have these.
-        let mut ids: HashSet<String> = [
+        let reserved: HashSet<String> = [
             Task::Picture,
             Task::Stack,
             Task::Ideas,
@@ -304,6 +324,7 @@ impl<'a> Check<'a> {
         ]
         .map(|t| chapter_id(t).to_owned())
         .into();
+        let mut ids = reserved.clone();
         o.flows.truncate(limits.flows);
         o.flows.retain_mut(|f| {
             self.at = format!("flows, `{}`", f.id);
@@ -311,9 +332,12 @@ impl<'a> Check<'a> {
             f.title = self.text("title", &f.title, TITLE);
             f.ask = self.text("ask", &f.ask, LINE);
             f.key = self.places("key", &f.key, super::MAX_KEYS);
+            f.further = false;
             let whole = [("title", !f.title.is_empty()), ("key", !f.key.is_empty())];
             self.has(&whole) && self.is_new(&mut ids, &f.id)
         });
+        let planned = o.flows.len();
+        found.complete(&mut o.flows, reserved);
 
         o.ideas.truncate(limits.ideas);
         o.ideas.retain_mut(|i| {
@@ -325,59 +349,144 @@ impl<'a> Check<'a> {
             o.change = Subject::default();
         }
 
-        let worth = o.boxes.len() + o.links.len() + o.parts.len() + 4 * o.flows.len();
+        let worth = o.boxes.len() + o.links.len() + o.parts.len() + 4 * planned;
         let worth = worth + o.purposes.len() + 2 * o.ideas.len() + 2 * o.change.key.len().min(1);
-        let parts: Vec<&String> = o.parts.iter().flat_map(|p| &p.paths).collect();
-        let boxes: Vec<&String> = o.boxes.iter().flat_map(|b| &b.paths).collect();
-        let worth = worth + self.covered("parts", &parts) + self.covered("boxes", &boxes);
+        let worth = worth + covered;
         let enough = o.boxes.len() >= 2 || !o.flows.is_empty() || o.ideas.len() >= LEAST_STOPS;
         Checked {
             kept: enough.then_some(o),
             faults: self.faults,
+            wishes: self.wishes,
             worth,
         }
     }
 
+    /// Whether there are so many modules that each is to be in a box and in a part.
+    /// Nobody asks for that in a small codebase: there the files count, and the
+    /// agent has seen each of them.
+    fn has_many_modules(&self) -> bool {
+        self.ground.outside(&[]).len() >= MANY_MODULES
+    }
+
     /// How much it is worth that so many modules of the product are under one of
     /// `paths`, those of the boxes or of the parts: at most [`ALL_COVERED`]. When
-    /// too many are in none that is the first fault. The top folder is no module
-    /// here, since no path stands for it alone.
-    /// Nobody asks for all modules of a small codebase: there the files count,
-    /// and the agent has seen each of them.
-    fn covered(&mut self, name: &str, paths: &[&String]) -> usize {
-        let modules = self.ground.modules().iter();
-        let modules: Vec<_> = modules
-            .filter(|m| m.is_main() && !m.path.is_empty())
-            .collect();
-        if modules.len() < MANY_MODULES || paths.is_empty() {
+    /// too many are in none the agent is asked to place them.
+    fn covered(&mut self, name: &str, paths: &[&[String]]) -> usize {
+        if !self.has_many_modules() || paths.is_empty() {
             return 0;
         }
         let ground = self.ground;
-        let is_in = |f: &&usize| {
-            let file = &ground.file(**f).path;
-            paths.iter().any(|p| file.starts_with(p.as_str()))
-        };
-        let missing: Vec<&str> = modules
-            .iter()
-            .filter(|m| m.files.iter().filter(is_in).count() * 2 < m.files.len())
-            .map(|m| m.path.as_str())
-            .collect();
-        if missing.len() * LEFT_OUT_SHARE > modules.len() {
-            let named = missing.iter().take(NAMED_MODULES).copied();
+        let all = ground.outside(&[]).len();
+        let missing = ground.outside(paths);
+        if missing.len() * LEFT_OUT_SHARE > all {
+            let named = missing.iter().take(NAMED_MODULES);
+            let named = named.map(|&m| ground.modules()[m].path.as_str());
             let named = named.collect::<Vec<_>>().join("`, `");
             let more = if missing.len() > NAMED_MODULES {
                 " and more"
             } else {
                 ""
             };
-            let fault = format!(
+            self.wishes.push(format!(
                 "{name}: {} modules are in none: `{named}`{more}. Add each that belongs to the \
                  product to the `paths` of the one it goes with, or add one for it",
                 missing.len()
-            );
-            self.faults.insert(0, fault);
+            ));
         }
-        ALL_COVERED * (modules.len() - missing.len()) / modules.len()
+        ALL_COVERED * (all - missing.len()) / all
+    }
+
+    /// Puts each module that is in no box into the one that it has the most links
+    /// with, and those that have links with none into one more.
+    fn place_boxes(&self, boxes: &mut Vec<BoxText>, ids: &mut HashSet<String>) {
+        let paths = boxes.iter_mut().map(|b| &mut b.paths);
+        let rest = self.place_modules(paths.collect());
+        if !rest.is_empty() {
+            let lowest = boxes.iter().filter(|b| !b.outside).map(|b| b.row).max();
+            boxes.push(BoxText {
+                id: free_id("everything-else", ids),
+                title: REST.to_owned(),
+                summary: REST_SAYS.to_owned(),
+                row: lowest.unwrap_or(0),
+                paths: rest,
+                ..BoxText::default()
+            });
+        }
+    }
+
+    /// The same for the parts.
+    fn place_parts(&self, parts: &mut Vec<PartText>, ids: &mut HashSet<String>) {
+        let paths = parts.iter_mut().map(|p| &mut p.paths);
+        let rest = self.place_modules(paths.collect());
+        if !rest.is_empty() {
+            parts.push(PartText {
+                id: free_id("everything-else", ids),
+                title: REST.to_owned(),
+                summary: REST_SAYS.to_owned(),
+                paths: rest,
+                ..PartText::default()
+            });
+        }
+    }
+
+    /// Adds each module that is in none of `groups`, given by their paths, to the
+    /// nearest. The paths of those that are near to none.
+    fn place_modules(&self, mut groups: Vec<&mut Vec<String>>) -> Vec<String> {
+        if !self.has_many_modules() || groups.iter().all(|g| g.is_empty()) {
+            return Vec::new();
+        }
+        let paths: Vec<&[String]> = groups.iter().map(|g| g.as_slice()).collect();
+        let mut rest = Vec::new();
+        for (m, group) in self.ground.nearest(&paths) {
+            let path = self.ground.modules()[m].path.clone();
+            match group {
+                Some(g) => groups[g].push(path),
+                None => rest.push(path),
+            }
+        }
+        rest
+    }
+
+    // ---- the notes about a batch
+
+    /// `modules` are those that the batch has files of, by their paths.
+    pub fn survey(mut self, mut s: SurveyText, modules: &[&str]) -> Checked<SurveyText> {
+        let mut seen = HashSet::new();
+        s.modules.retain_mut(|m| {
+            self.at = format!("modules, `{}`", clean_text(&m.path));
+            let path = m.path.trim().trim_matches('`');
+            let named = modules.iter().find(|p| {
+                shown_path(p) == path || p.trim_end_matches('/') == path.trim_end_matches('/')
+            });
+            let Some(named) = named else {
+                self.fault("the MODULES block has no such module");
+                return false;
+            };
+            (*named).clone_into(&mut m.path);
+            m.title = self.text("title", &m.title, TITLE);
+            m.summary = self.text("summary", &m.summary, LINE);
+            self.has(&[("title", !m.title.is_empty())]) && seen.insert(m.path.clone())
+        });
+        s.flows.truncate(super::MAX_FOUND_FLOWS);
+        s.flows.retain_mut(|f| {
+            self.at = format!("flows, \"{}\"", clean_text(&f.title));
+            f.title = self.text("title", &f.title, TITLE);
+            f.ask = self.text("ask", &f.ask, LINE);
+            f.key = self.places("key", &f.key, super::MAX_KEYS);
+            self.has(&[("title", !f.title.is_empty()), ("key", !f.key.is_empty())])
+        });
+        s.ideas.truncate(super::MAX_FOUND_IDEAS);
+        s.ideas.retain_mut(|i| {
+            self.at = format!("ideas, \"{}\"", clean_text(&i.title));
+            self.subject(i)
+        });
+        let worth = s.modules.len() + 2 * s.flows.len() + s.ideas.len();
+        Checked {
+            kept: (worth > 0).then_some(s),
+            faults: self.faults,
+            wishes: self.wishes,
+            worth,
+        }
     }
 
     fn subject(&mut self, s: &mut Subject) -> bool {
@@ -459,6 +568,7 @@ impl<'a> Check<'a> {
         Checked {
             kept: (l.stops.len() >= LEAST_STOPS).then_some(l),
             faults: self.faults,
+            wishes: self.wishes,
             worth,
         }
     }
@@ -855,6 +965,7 @@ impl<'a> Check<'a> {
         Checked {
             kept: (!f.ways.is_empty()).then_some(f),
             faults: self.faults,
+            wishes: self.wishes,
             worth,
         }
     }

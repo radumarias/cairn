@@ -13,6 +13,7 @@ use cairn_core::trail::Trail;
 use cairn_core::{NodeKind, Span};
 
 use super::answer::{Outline, Place};
+use super::found::Found;
 use super::ground::Ground;
 use super::{Material, Use};
 use crate::narration::input::word;
@@ -34,6 +35,9 @@ const TOLD_BYTES: usize = 90;
 /// The most names shown of one module, and of the modules it uses.
 const MODULE_NAMES: usize = 5;
 const MODULE_USES: usize = 4;
+
+/// The most bytes of what was found out about one module.
+const MODULE_BYTES: usize = 300;
 
 /// How far above a symbol its comment is looked for.
 const COMMENT_LINES: usize = 15;
@@ -158,9 +162,9 @@ impl<'a> Blocks<'a> {
     }
 
     /// `path | files | names | the modules it uses`, for every module of the
-    /// product. Where there is no room for all of that the smallest have only
+    /// product, with what it is instead of the names where that was `found`. Where there is no room for all of that the smallest have only
     /// their path, and where there is none for that they are counted.
-    pub fn modules(&mut self, percent: usize) {
+    pub fn modules(&mut self, percent: usize, found: &Found) {
         let g = self.ground;
         if g.modules().len() < 2 {
             return;
@@ -168,7 +172,7 @@ impl<'a> Blocks<'a> {
         let path = |m: usize| Some(g.modules()[m].path.as_str()).filter(|p| !p.is_empty());
         let mut shown: Vec<(usize, String)> = (0..g.modules().len())
             .map(|m| {
-                let path = path(m).unwrap_or("(the top folder)");
+                let path = shown_path(&g.modules()[m].path);
                 (
                     m,
                     format!("{path} | {}", files_word(g.modules()[m].files.len())),
@@ -189,10 +193,14 @@ impl<'a> Blocks<'a> {
         let left_out = shown.split_off(named).len();
         let uses = g.module_uses();
         for (m, line) in &mut shown {
-            let names = g.names_of(&g.modules()[*m], MODULE_NAMES).join(", ");
+            let module = &g.modules()[*m];
+            let names = match found.modules.get(&module.path) {
+                Some(says) => cut(says, MODULE_BYTES),
+                None => g.names_of(module, MODULE_NAMES).join(", "),
+            };
             let used = uses[*m].iter().filter_map(|&u| path(u)).take(MODULE_USES);
             let used: Vec<&str> = used.collect();
-            let mut more = format!(" | {names}");
+            let mut more = format!(" | {}", one_line(&names));
             if !used.is_empty() {
                 let _ = write!(more, " | uses {}", used.join(", "));
             }
@@ -241,6 +249,45 @@ impl<'a> Blocks<'a> {
         self.list("FILES", usize::MAX, lines);
     }
 
+    /// The modules of a batch of `files`, with how many of their files it has.
+    pub fn modules_of(&mut self, files: &[usize]) {
+        let g = self.ground;
+        let modules = g.modules_of(files).into_iter().map(|m| {
+            let module = &g.modules()[m];
+            let here = module.files.iter().filter(|f| files.contains(f)).count();
+            format!("{} | {}", shown_path(&module.path), files_word(here))
+        });
+        let modules: Vec<String> = modules.collect();
+        self.list("MODULES", usize::MAX, modules);
+    }
+
+    /// A batch of `files`, each with all that is known of it.
+    pub fn batch(&mut self, files: &[usize]) {
+        let lines: Vec<String> = files.iter().map(|&f| self.file_line(f)).collect();
+        self.list("FILES", usize::MAX, lines);
+    }
+
+    /// How much room the line of a file takes.
+    pub fn file_bytes(&self, f: usize) -> usize {
+        self.file_line(f).len() + 3
+    }
+
+    /// The flows and the ideas that were found before.
+    pub fn found(&mut self, percent: usize, found: &Found) {
+        let key = |key: &[Place]| {
+            let names = key.iter().map(|p| format!("{} {}", p.f, p.s));
+            names.collect::<Vec<_>>().join(", ")
+        };
+        let flows = found.flows.iter();
+        let flows = flows.map(|f| format!("{} | {} | {} | {}", f.id, f.title, f.ask, key(&f.key)));
+        let flows: Vec<String> = flows.collect();
+        self.list("FLOWS FOUND", self.share(percent) / 3 * 2, flows);
+        let ideas = found.ideas.iter();
+        let ideas = ideas.map(|i| format!("{} | {} | {}", i.title, i.about, key(&i.key)));
+        let ideas: Vec<String> = ideas.collect();
+        self.list("IDEAS FOUND", self.share(percent) / 3, ideas);
+    }
+
     /// `path | summary | names`.
     fn file_line(&self, f: usize) -> String {
         let g = self.ground;
@@ -267,12 +314,15 @@ impl<'a> Blocks<'a> {
         cut(&one_line(&line), ENTRY_BYTES)
     }
 
-    /// Which file uses which, the strongest links first.
-    pub fn links(&mut self, percent: usize) {
+    /// Which file uses which, the strongest links first. Only those from or to
+    /// one of `files`, when there are any.
+    pub fn links(&mut self, percent: usize, files: &[usize]) {
         let g = self.ground;
         let links = g.links();
+        let files: HashSet<usize> = files.iter().copied().collect();
         let lines: Vec<String> = links
             .iter()
+            .filter(|(a, b, _)| files.is_empty() || files.contains(a) || files.contains(b))
             .take(400)
             .map(|&(a, b, n)| format!("{} uses {} ({n})", g.file(a).path, g.file(b).path))
             .collect();
@@ -522,6 +572,15 @@ fn is_comment(line: &str) -> bool {
     ["//", "/*", "*", "#", "@", "\"\"\""]
         .iter()
         .any(|mark| line.starts_with(mark))
+}
+
+/// The path of a module as a prompt has it.
+pub(super) fn shown_path(path: &str) -> &str {
+    if path.is_empty() {
+        "(the top folder)"
+    } else {
+        path
+    }
 }
 
 fn files_word(n: usize) -> String {

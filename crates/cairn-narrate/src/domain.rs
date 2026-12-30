@@ -2179,7 +2179,7 @@ mod tests {
             self.began.borrow_mut().push(name.to_owned());
         }
 
-        fn ended(&self, name: &str, outcome: &str) {
+        fn ended(&self, name: &str, outcome: &str, _: &[String]) {
             self.ended.borrow_mut().push(format!("{name}: {outcome}"));
         }
     }

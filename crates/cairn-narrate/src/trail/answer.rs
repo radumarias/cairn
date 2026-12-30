@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// A place in the code, named as a trail file names it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Place {
     /// The file.
@@ -115,6 +115,38 @@ pub struct FlowPlan {
     pub title: String,
     pub ask: String,
     pub key: Vec<Place>,
+    /// The ids of the flows found before ([`SurveyText`]) that it stands for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub found: Vec<String>,
+    /// Whether whoever planned the chapters did not name it: its chapter comes
+    /// after theirs.
+    #[serde(skip_serializing_if = "is_false")]
+    pub further: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
+}
+
+/// What the agent notes about one batch of the files, before the chapters are
+/// planned.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[allow(missing_docs)]
+pub struct SurveyText {
+    pub modules: Vec<ModuleText>,
+    pub flows: Vec<FlowPlan>,
+    pub ideas: Vec<Subject>,
+}
+
+/// What a module is for.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[allow(missing_docs)]
+pub struct ModuleText {
+    pub path: String,
+    pub title: String,
+    pub summary: String,
 }
 
 /// Something to teach, and the code to teach it with.
@@ -420,12 +452,23 @@ pub(super) fn outline_schema(limits: Limits) -> Value {
                     ("id", text()),
                     ("title", text()),
                     ("ask", text()),
+                    ("found", texts()),
                     ("key", keys()),
                 ]),
             ),
         ),
         ("ideas", list(limits.ideas, subject())),
         ("change", subject()),
+    ])
+}
+
+pub(super) fn survey_schema(modules: usize) -> Value {
+    let module = object([("path", text()), ("title", text()), ("summary", text())]);
+    let flow = object([("title", text()), ("ask", text()), ("key", keys())]);
+    object([
+        ("modules", list(modules, module)),
+        ("flows", list(super::MAX_FOUND_FLOWS, flow)),
+        ("ideas", list(super::MAX_FOUND_IDEAS, subject())),
     ])
 }
 

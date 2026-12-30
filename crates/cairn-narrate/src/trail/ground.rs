@@ -1,7 +1,8 @@
 //! What the atlas says about the code, looked up in advance: what is where, what
 //! matters most, and who uses what.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cairn_core::atlas::{Atlas, AtlasFile, AtlasSymbol};
 use cairn_core::trail::{Anchor, longest_match};
@@ -13,7 +14,11 @@ use crate::modules::{self, Module};
 /// How many files of each module are named before the rest of any.
 const FIRST_FILES: usize = 2;
 
+/// The most rounds in which modules are put to those they are linked with.
+const ROUNDS: usize = 8;
+
 /// An [`Atlas`] made easy to ask. Symbols and files go by their numbers.
+#[derive(Debug)]
 pub(super) struct Ground<'a> {
     pub atlas: &'a Atlas,
     symbols: Vec<(usize, &'a AtlasSymbol)>,
@@ -128,7 +133,7 @@ impl<'a> Ground<'a> {
         let mut files: Vec<usize> = (0..self.atlas.files.len())
             .filter(|&f| rank(f) < 2)
             .collect();
-        files.sort_by_key(|&f| (rank(f), std::cmp::Reverse(self.busy[f]), f));
+        files.sort_by_key(|&f| (rank(f), Reverse(self.busy[f]), f));
         files
     }
 
@@ -154,11 +159,80 @@ impl<'a> Ground<'a> {
         Limits::of(&self.modules)
     }
 
+    /// Whether a file is told of: code of the product, in no folder beside it.
+    pub fn is_told(&self, f: usize) -> bool {
+        modules::is_product(self.file(f).category)
+            && self.module_of[f].is_none_or(|m| !self.modules[m].aside)
+    }
+
+    /// The modules that some of `files` are in.
+    pub fn modules_of(&self, files: &[usize]) -> Vec<usize> {
+        let modules = files.iter().filter_map(|&f| self.module_of[f]);
+        modules.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// The modules of the product of which less than half is under one of
+    /// `paths`. The top folder is none of them, since no path stands for it alone.
+    pub fn outside(&self, paths: &[&[String]]) -> Vec<usize> {
+        let is_in = |f: &&usize| {
+            let file = &self.file(**f).path;
+            paths.iter().copied().flatten().any(|p| file.starts_with(p))
+        };
+        let modules = self.modules.iter().enumerate();
+        modules
+            .filter(|(_, m)| m.is_main() && !m.path.is_empty())
+            .filter(|(_, m)| m.files.iter().filter(is_in).count() * 2 < m.files.len())
+            .map(|(m, _)| m)
+            .collect()
+    }
+
+    /// Where each module that is outside of all `groups` belongs, by the paths of
+    /// the groups: in the one that it has the most links with, `None` when it has
+    /// links with none.
+    pub fn nearest(&self, groups: &[&[String]]) -> Vec<(usize, Option<usize>)> {
+        let mut outside = self.outside(groups);
+        let mut home = self.homes(groups);
+        let mut placed = Vec::new();
+        for _ in 0..ROUNDS {
+            let mut links: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+            for (&(a, b), &n) in &self.uses {
+                for (mine, other) in [(a, b), (b, a)] {
+                    if let (Some(m), Some(g)) = (self.module_of[mine], home[other]) {
+                        *links.entry((m, g)).or_insert(0) += n;
+                    }
+                }
+            }
+            let nearest = |m: usize| {
+                let of = links.range((m, 0)..=(m, usize::MAX));
+                let best = of.max_by_key(|&(&(_, g), &n)| (n, Reverse(g)));
+                best.map(|(&(_, g), _)| g)
+            };
+            let before = placed.len();
+            outside.retain(|&m| {
+                let group = nearest(m);
+                placed.extend(group.map(|g| (m, Some(g))));
+                group.is_none()
+            });
+            // What has to do only with these can be put to them next.
+            for &(m, g) in &placed[before..] {
+                for &f in &self.modules[m].files {
+                    home[f] = g;
+                }
+            }
+            if placed.len() == before {
+                break;
+            }
+        }
+        placed.extend(outside.into_iter().map(|m| (m, None)));
+        placed.sort_unstable();
+        placed
+    }
+
     /// The names of a module that other files use most, each once.
     pub fn names_of(&self, module: &Module, most: usize) -> Vec<String> {
         let symbols = module.files.iter().flat_map(|&f| self.symbols_of(f));
         let mut symbols: Vec<usize> = symbols.collect();
-        symbols.sort_by_key(|&s| (std::cmp::Reverse(self.weight[s]), s));
+        symbols.sort_by_key(|&s| (Reverse(self.weight[s]), s));
         let mut names = Vec::new();
         for name in symbols.into_iter().map(|s| self.name(s)) {
             if names.len() == most {
@@ -183,7 +257,7 @@ impl<'a> Ground<'a> {
         }
         let sorted = |uses: BTreeMap<usize, usize>| {
             let mut uses: Vec<(usize, usize)> = uses.into_iter().collect();
-            uses.sort_by_key(|&(m, n)| (std::cmp::Reverse(n), m));
+            uses.sort_by_key(|&(m, n)| (Reverse(n), m));
             uses.into_iter().map(|(m, _)| m).collect()
         };
         uses.into_iter().map(sorted).collect()
@@ -196,7 +270,7 @@ impl<'a> Ground<'a> {
         let mut pairs: Vec<_> = pairs
             .filter(|&(a, b, _)| !is_test(a) && !is_test(b))
             .collect();
-        pairs.sort_by_key(|&(a, b, n)| (std::cmp::Reverse(n), a, b));
+        pairs.sort_by_key(|&(a, b, n)| (Reverse(n), a, b));
         pairs
     }
 
@@ -215,13 +289,18 @@ impl<'a> Ground<'a> {
     /// files whose names begin with one of its paths, and the longest match
     /// decides.
     pub fn linked(&self, boxes: &[&[String]]) -> HashSet<(usize, usize)> {
-        let home = |f: &AtlasFile| longest_match(boxes.iter().copied(), &f.path);
-        let of: Vec<Option<usize>> = self.atlas.files.iter().map(home).collect();
+        let of = self.homes(boxes);
         let pairs = self.uses.keys();
         pairs
             .filter_map(|&(a, b)| Some((of[a]?, of[b]?)))
             .filter(|(a, b)| a != b)
             .collect()
+    }
+
+    /// The box that each file is in.
+    fn homes(&self, boxes: &[&[String]]) -> Vec<Option<usize>> {
+        let home = |f: &AtlasFile| longest_match(boxes.iter().copied(), &f.path);
+        self.atlas.files.iter().map(home).collect()
     }
 
     // ---- symbols
@@ -260,7 +339,7 @@ impl<'a> Ground<'a> {
                     && !matches!(symbol.kind, NodeKind::Test | NodeKind::Impl)
             })
             .collect();
-        symbols.sort_by_key(|&s| (std::cmp::Reverse(self.weight[s]), s));
+        symbols.sort_by_key(|&s| (Reverse(self.weight[s]), s));
         symbols
     }
 

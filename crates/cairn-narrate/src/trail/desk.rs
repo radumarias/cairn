@@ -13,9 +13,9 @@ use crate::kept;
 /// The notes about the work, in `.cairn/cache`.
 const NOTES_FILE: &str = "trail.json";
 
-/// The most bytes read of the notes. A trail file can have 1 MiB, and the notes
+/// The most bytes read of the notes. A trail file can have 16 MiB, and the notes
 /// hold what is in it once.
-const MAX_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Why the work cannot be kept.
 #[derive(Debug, thiserror::Error)]

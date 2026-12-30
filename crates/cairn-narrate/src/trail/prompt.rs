@@ -5,8 +5,12 @@ use serde_json::Value;
 
 use super::answer::{self, Kind, Lights, Outline, Place, StopShape};
 use super::blocks::Blocks;
+use super::found::{Found, PLAN_FILES};
 use super::ground::Ground;
-use super::{Limits, MAX_ACTORS, MAX_IN_ROW, MAX_STEPS, MAX_WAYS, Material, Task, Use, most_stops};
+use super::{
+    Limits, MAX_ACTORS, MAX_FOUND_FLOWS, MAX_FOUND_IDEAS, MAX_IN_ROW, MAX_STEPS, MAX_WAYS,
+    Material, Task, Use, most_stops,
+};
 
 /// The rules of every request.
 const RULES: &str = "\
@@ -121,7 +125,7 @@ const CHANGE: StopShape = StopShape {
 /// about stops.
 pub(super) fn shape(task: Task) -> Option<&'static StopShape> {
     match task {
-        Task::Outline | Task::Flow(_) => None,
+        Task::Survey(_) | Task::Outline | Task::Flow(_) => None,
         Task::Picture => Some(&PICTURE),
         Task::Stack => Some(&STACK),
         Task::Ideas => Some(&IDEAS),
@@ -130,9 +134,11 @@ pub(super) fn shape(task: Task) -> Option<&'static StopShape> {
     }
 }
 
-/// The schema of the answer.
-pub(super) fn schema(task: Task, limits: Limits, outline: &Outline) -> Value {
+/// The schema of the answer. `modules` is how many there are, or how many of them
+/// a batch has.
+pub(super) fn schema(task: Task, limits: Limits, outline: &Outline, modules: usize) -> Value {
     match (task, shape(task)) {
+        (Task::Survey(_), _) => answer::survey_schema(modules),
         (_, Some(shape)) => answer::lesson_schema(shape, most_stops(task, outline)),
         (Task::Outline, None) => answer::outline_schema(limits),
         (_, None) => answer::flow_schema(),
@@ -142,6 +148,7 @@ pub(super) fn schema(task: Task, limits: Limits, outline: &Outline) -> Value {
 /// The system prompt.
 pub(super) fn system(task: Task, limits: Limits, plan: &Outline) -> String {
     let what = match task {
+        Task::Survey(_) => survey(),
         Task::Outline => outline(limits),
         Task::Picture => format!(
             "Write the first chapter, \"The big picture\". The reader sees the boxes of the BOXES \
@@ -185,7 +192,7 @@ packages or folders, say which one does what.",
         out.push_str(RICH);
         out.push('\n');
     }
-    if task != Task::Outline {
+    if !matches!(task, Task::Survey(_) | Task::Outline) {
         out.push_str(ENDING);
         out.push_str("\n\n");
         out.push_str(&ways_to_answer(
@@ -194,6 +201,26 @@ packages or folders, say which one does what.",
     }
     out.push_str("\n\nAnswer with JSON that matches the given schema.");
     out
+}
+
+fn survey() -> String {
+    format!(
+        "Read one part of the codebase and note what is worth telling about it. The codebase is \
+too large to be shown at once, so it is read part by part. The lessons are planned afterwards by \
+someone who sees your notes and not these files. A `key` has only `f` and `s`, and names symbols \
+of the FILES block.
+- `modules`: an entry for each line of the MODULES block, with its `path` exactly as it is there. \
+`title` says in a few words what it is, and `summary` in one sentence what it does for the rest.
+- `flows`: up to {MAX_FOUND_FLOWS} things that somebody who uses the product, or another program that \
+calls it, sets off, and that begin in this part or happen mainly there. The simple things of every \
+day come first, such as sending a message, opening a page or running a command. Never leave one out \
+because it is simple. After them come jobs in the background. Each is about another job, and small \
+variants of one job are one flow. None when this code only serves other code. `title` is a few words \
+that begin with a verb, `ask` begins with \"What happens when\", and `key` lists one to six functions \
+that it goes through, the one that it begins with first.
+- `ideas`: up to {MAX_FOUND_IDEAS} types, traits or functions that much of the code is built from, or \
+promises that hold everywhere in it. `about` says in one or two sentences what to teach."
+    )
 }
 
 fn outline(limits: Limits) -> String {
@@ -237,10 +264,12 @@ running a command, told from what they do to what they see; the most ordinary on
 first. Never leave one out because it is simple. After them come the flows that nobody sees, such \
 as a job in the background or how a failure is handled. Each is about another job, and together \
 they go through as many of the boxes as they can. `ask` begins with \"What happens when\". `key` lists the functions it goes through, in \
-order.
+order. The FLOWS FOUND block, when there is one, lists flows that were found when the files were read: \
+in `found`, name the ids of all that this flow stands for, also of those that are a part of it or \
+another form of it. One that you name nowhere gets a chapter of its own after yours.
 - `ideas`: 3 to {ideas} types, traits or functions that the rest is built from, or \
 promises that hold everywhere, the one to know first at the top. `about` says in one or two \
-sentences what to teach.
+sentences what to teach. The IDEAS FOUND block, when there is one, has some to choose from.
 - `change`: a small and real first change that a newcomer could make, following an example that is \
 there already, such as one more of something the code has several of. `about` says what is to be \
 done. `key` names the example to copy, the place where it is registered and a test."
@@ -275,6 +304,7 @@ pub(super) fn user(
     ground: &Ground<'_>,
     outline: &Outline,
     uses: &[Use],
+    found: &Found,
     room: usize,
 ) -> String {
     let mut b = Blocks::new(material, ground, room);
@@ -283,9 +313,16 @@ pub(super) fn user(
         let made: Trail = material.code.trail("{}");
         b.readme();
         b.first_look(&made);
-        b.modules(12);
-        b.files(50);
-        b.links(12);
+        if *found == Found::default() {
+            b.modules(12, found);
+            b.files(PLAN_FILES);
+        } else {
+            // What was found says more than the names of the files.
+            b.modules(35, found);
+            b.found(24, found);
+            b.files(10);
+        }
+        b.links(8, &[]);
         return b.finish();
     }
     if task == Task::Stack {
@@ -296,7 +333,7 @@ pub(super) fn user(
     }
     b.boxes(outline);
     match task {
-        Task::Outline | Task::Stack => {}
+        Task::Survey(_) | Task::Outline | Task::Stack => {}
         Task::Picture => {
             let key = in_turns(outline.boxes.iter().map(|b| &b.key));
             b.code(&key, 50, 80, true, false);
@@ -320,7 +357,7 @@ pub(super) fn user(
         }
         Task::Find => {
             b.files(70);
-            b.links(12);
+            b.links(12, &[]);
         }
         Task::Change => {
             let change = &outline.change;
@@ -329,6 +366,17 @@ pub(super) fn user(
             b.tests(&change.key);
         }
     }
+    b.finish()
+}
+
+/// The user prompt that shows a batch of `files`.
+pub(super) fn batch(material: &Material<'_>, ground: &Ground<'_>, files: &[usize]) -> String {
+    let mut b = Blocks::new(material, ground, super::ROOM);
+    b.repository();
+    b.readme();
+    b.modules_of(files);
+    b.batch(files);
+    b.links(10, files);
     b.finish()
 }
 

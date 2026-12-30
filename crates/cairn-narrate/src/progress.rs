@@ -9,8 +9,9 @@ pub trait Watch {
     /// A request about `name` was sent.
     fn began(&self, _name: &str) {}
 
-    /// It ended, with what came of it.
-    fn ended(&self, _name: &str, _outcome: &str) {}
+    /// It ended, with what came of it in a few words, and what was left out of its
+    /// answer.
+    fn ended(&self, _name: &str, _outcome: &str, _left_out: &[String]) {}
 }
 
 /// Nobody hears.
