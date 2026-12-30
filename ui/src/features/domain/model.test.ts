@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import ready from "../../../../fixtures/api/getDomains.json";
-import { DOMAIN_CARD, crossings, domainsOf, place, stepCounts, type DomainView } from "./model";
+import { DOMAIN_CARD, crossings, domainsOf, hops, place, stepCounts, type DomainView } from "./model";
 
 const view = ready as DomainView;
 
@@ -57,5 +57,26 @@ describe("domain layout on a narrow stage", () => {
     expect(new Set(Object.values(narrow.positions).map((p) => p.y)).size).toBe(2);
     expect(narrow.width).toBeLessThanOrEqual(700);
     expect(narrow.edges).toHaveLength(3);
+  });
+});
+
+describe("a flow's moves between domains", () => {
+  const steps = (ks: string[]) => ks.map((k) => ({ text: k, within: `domain:${k}`, cites: ["n"] }));
+  it("lists each move with the step that lands in the next domain", () => {
+    const f = { id: "flow:f", name: "F", steps: steps(["a", "a", "b", "a"]) };
+    expect(hops(f)).toEqual([
+      { from: "domain:a", to: "domain:b", step: 2 },
+      { from: "domain:b", to: "domain:a", step: 3 },
+    ]);
+  });
+
+  it("draws a pair crossed both ways as two curves, not one over the other", () => {
+    const two: DomainView = {
+      ...view,
+      domains: ["a", "b"].map((k) => ({ id: `domain:${k}`, name: k, summary: { text: k, source: "agent" as const }, entities: ["n"] })),
+      flows: [{ id: "flow:f", name: "F", steps: steps(["a", "b", "a"]) }],
+    };
+    const [there, back] = place(two).edges;
+    expect(there!.mid.y).not.toBe(back!.mid.y);
   });
 });

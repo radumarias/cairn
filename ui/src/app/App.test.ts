@@ -94,6 +94,7 @@ describe("shell", () => {
     expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
     expect(screen.getByRole("main", { name: "Cards canvas" })).toBeInTheDocument();
     expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Tour", "Info", "Files"]);
+    expect(screen.getByRole("separator", { name: "Resize the side panel" })).toBeInTheDocument();
     expect(await screen.findByTestId("canvas-level")).toHaveTextContent("pebble");
     await fireEvent.click(screen.getByRole("tab", { name: "Info" }));
     expect(screen.getByText("Nothing selected")).toBeInTheDocument();
@@ -122,6 +123,7 @@ describe("shell", () => {
     expect(nav().getByRole("link", { name: "Learn" })).toHaveAttribute("aria-current", "page");
     // The panel, the breadcrumb and the canvas tools belong to the older views, and no welcome covers the first page.
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.queryByRole("separator", { name: "Resize the side panel" })).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).not.toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Canvas tools" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

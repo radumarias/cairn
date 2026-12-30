@@ -36,21 +36,75 @@ describe("Domain view", () => {
     expect(document.querySelector("text.count")?.textContent).toBe("2 flows");
   });
 
-  it("follows a flow step by step, marking where it crosses into another domain", async () => {
+  it("opens a flow in the panel, and Back to flows returns to it in the list", async () => {
     render(Route);
     const flow = await screen.findByRole("button", { name: /Answer a read/ });
     expect(flow).toHaveTextContent("Requests → Storage");
     await fireEvent.click(flow);
-    expect(flow).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /Store a value/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Answer a read" })).toBeInTheDocument();
     const steps = within(screen.getByRole("list", { name: "Steps of Answer a read" })).getAllByRole("listitem");
     expect(steps).toHaveLength(3);
     expect(steps[0]).toHaveTextContent("A line arrives on standard input");
     expect(steps[2]).toHaveTextContent("into Storage");
     expect(steps[1]).not.toHaveTextContent("into");
     expect(within(steps[2]!).getByRole("link")).toHaveAttribute("href", "#/node?id=store_memorystore_get");
-    expect(document.querySelector("path.edge.on")).not.toBeNull();
-    await fireEvent.click(flow);
+    const back = screen.getByRole("button", { name: "← Back to flows" });
+    await waitFor(() => expect(back).toHaveFocus());
+    await fireEvent.click(back);
     expect(screen.queryByRole("list", { name: /Steps of/ })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Answer a read/ })).toHaveFocus());
+  });
+
+  it("steps through the open flow, marking the step in the panel and its domain and move on the map", async () => {
+    render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    const list = screen.getByRole("list", { name: "Steps of Answer a read" });
+    const current = () => list.querySelector('li[aria-current="step"]');
+    const here = () => document.querySelector('article[aria-current="step"]')?.getAttribute("data-domain");
+    expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+    expect(current()).toHaveTextContent("A line arrives on standard input");
+    expect(here()).toBe("domain:requests");
+    expect(screen.getByRole("button", { name: "← Previous" })).toBeDisabled();
+    // The map numbers the flow's move between domains as the panel numbers its steps.
+    expect([...document.querySelectorAll(".hop text")].map((t) => t.textContent)).toEqual(["3"]);
+    expect(document.querySelector("path.edge.cur")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    await fireEvent.keyDown(screen.getByRole("button", { name: "Next →" }), { key: "ArrowRight" });
+    expect(screen.getByText("Step 3 of 3")).toBeInTheDocument();
+    expect(current()).toHaveTextContent("into Storage");
+    expect(here()).toBe("domain:storage");
+    expect(document.querySelector("article.from")?.getAttribute("data-domain")).toBe("domain:requests");
+    expect(document.querySelector("path.edge.cur")).not.toBeNull();
+    expect(document.querySelector(".hop.cur text")?.textContent).toBe("3");
+    expect(screen.getByRole("button", { name: "Next →" })).toBeDisabled();
+
+    // A step's number on a card, or a step in the panel, goes to it.
+    await fireEvent.click(within(screen.getByRole("group", { name: "Steps in Requests" })).getByRole("button", { name: "2" }));
+    expect(screen.getByText("Step 2 of 3")).toBeInTheDocument();
+    expect(document.querySelector("path.edge.cur")).toBeNull();
+    await fireEvent.click(within(list).getAllByRole("button")[0]!);
+    expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+    // A card's name goes to the flow's next step in that domain.
+    await fireEvent.click(screen.getByRole("button", { name: /^Storage/ }));
+    expect(here()).toBe("domain:storage");
+    await fireEvent.keyDown(screen.getByRole("button", { name: "← Previous" }), { key: "Escape" });
+    expect(screen.queryByRole("list", { name: /Steps of/ })).toBeNull();
+    expect(document.querySelector(".hop")).toBeNull();
+  });
+
+  it("keeps focus in the panel when Next is pressed to the end of the flow", async () => {
+    render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "← Back to flows" })).toHaveFocus());
+    const next = screen.getByRole("button", { name: "Next →" });
+    next.focus();
+    await fireEvent.keyDown(next, { key: "ArrowRight" });
+    await fireEvent.keyDown(next, { key: "ArrowRight" });
+    expect(screen.getByText("Step 3 of 3")).toBeInTheDocument();
+    expect(next).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "← Previous" })).toHaveFocus());
   });
 
   it("shows each step's citation as its file and line, without a hover", async () => {
