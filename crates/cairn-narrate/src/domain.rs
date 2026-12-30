@@ -1613,8 +1613,8 @@ impl<'a> Parts<'a> {
 
 /// How `graph` divides into the parts of a build in parts: the modules of
 /// `atlas`, which is its atlas, and as the last all the code beside the product,
-/// such as its examples. While there are fewer parts than requests, a module with
-/// more than a prompt can list is divided by `areas`.
+/// such as its examples. While that leaves requests to spare, a module with more
+/// than a prompt can list is divided by `areas`.
 pub fn module_parts(
     atlas: &Atlas,
     graph: &Graph,
@@ -1629,6 +1629,11 @@ pub fn module_parts(
         "" => atlas.name.clone(),
         path => path.to_owned(),
     };
+    // Code whose file is not in the atlas, such as one a trail file leaves out.
+    let mut other = Part {
+        name: "other files".to_owned(),
+        nodes: HashSet::new(),
+    };
     let mut parts: Vec<Part> = modules
         .iter()
         .map(|m| Part {
@@ -1639,14 +1644,16 @@ pub fn module_parts(
     // How many nodes of each a prompt could list.
     let mut sizes = vec![0; modules.len()];
     for node in graph.nodes() {
-        let file = node.file.as_deref();
-        let Some(m) = file.and_then(|f| module.get(f).copied().flatten()) else {
-            continue;
-        };
-        parts[m].nodes.insert(node.id.clone());
         let enriched = nodes.node(&node.id);
         let node = enriched.as_ref().unwrap_or(node);
-        sizes[m] += usize::from(is_citeable(node) && is_product_code(node));
+        let is_listed = is_citeable(node) && is_product_code(node);
+        let file = node.file.as_deref();
+        if let Some(m) = file.and_then(|f| module.get(f).copied().flatten()) {
+            parts[m].nodes.insert(node.id.clone());
+            sizes[m] += usize::from(is_listed);
+        } else if is_listed {
+            other.nodes.insert(node.id.clone());
+        }
     }
     let (mut product, mut beside) = (Vec::new(), Vec::new());
     for ((part, size), module) in parts.into_iter().zip(sizes).zip(&modules) {
@@ -1656,11 +1663,16 @@ pub fn module_parts(
             product.push((size, part));
         }
     }
-    // The largest first.
+    if !other.nodes.is_empty() {
+        beside.push(other);
+    }
+    // The largest first. The others share requests, as many as hold them all.
     let mut large: Vec<usize> = (0..product.len()).collect();
     large.retain(|&p| product[p].0 > MAX_PROMPT_NODES);
     large.sort_by_key(|&p| std::cmp::Reverse(product[p].0));
-    let mut count = product.len();
+    let small = product.iter().map(|(size, _)| *size);
+    let small: usize = small.filter(|size| *size <= MAX_PROMPT_NODES).sum();
+    let mut count = large.len() + small.div_ceil(MAX_PROMPT_NODES);
     let mut divided: BTreeMap<usize, Vec<Part>> = BTreeMap::new();
     for p in large {
         if count >= MAX_PARTS {
@@ -2750,6 +2762,13 @@ mod tests {
         let g = functions(&files, 20);
         let atlas = atlas_of(&g, &["mods/pay", "mods/ship"]);
         let parts = module_parts(&atlas, &g, &g, &[]);
+        // A file the map leaves out is still asked about.
+        let mut fewer = atlas.clone();
+        fewer.files.retain(|f| f.path != "mods/pay/a.ts");
+        assert_eq!(
+            names(&module_parts(&fewer, &g, &g, &[])),
+            [("mods/ship", 20), ("docs, examples, other files", 140)]
+        );
         assert_eq!(
             names(&parts),
             [("mods/pay", 20), ("mods/ship", 20), ("docs, examples", 120)]
@@ -2766,7 +2785,7 @@ mod tests {
         ];
         let g = functions(&files, 100);
         let atlas = atlas_of(&g, &["mods/big", "mods/pay"]);
-        let area = |name: &str, files: &[&str]| Part {
+        let area = |g: &Graph, name: &str, files: &[&str]| Part {
             name: name.to_owned(),
             nodes: g
                 .nodes()
@@ -2775,8 +2794,8 @@ mod tests {
                 .collect(),
         };
         let areas = [
-            area("Mail", &[files[0]]),
-            area("Pay", &[files[1], files[3]]),
+            area(&g, "Mail", &[files[0]]),
+            area(&g, "Pay", &[files[1], files[3]]),
         ];
         let parts = module_parts(&atlas, &g, &g, &areas);
         assert_eq!(
@@ -2788,7 +2807,27 @@ mod tests {
                 ("mods/pay", 100)
             ]
         );
-        // With as many modules as requests each stays whole.
+        // Many small modules leave room for it: they are asked about together.
+        let small: Vec<String> = (0..20).map(|i| format!("mods/s{i:02}")).collect();
+        let mut files: Vec<String> = small.iter().map(|p| format!("{p}/a.ts")).collect();
+        files.extend((0..60).map(|i| format!("mods/app/{i:02}.ts")));
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let mut packages: Vec<&str> = small.iter().map(String::as_str).collect();
+        packages.push("mods/app");
+        let g = functions(&files, 5);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let areas = [
+            area(&g, "One", &files[20..50]),
+            area(&g, "Two", &files[50..80]),
+        ];
+        let parts = module_parts(&atlas_of(&g, &packages), &g, &g, &areas);
+        assert_eq!(parts.len(), 22);
+        let parts = Parts::new(&g, &g, parts);
+        let inputs = parts.inputs(&whole);
+        assert!(inputs.len() <= MAX_PARTS);
+        let listed: usize = inputs.iter().map(|i| i.nodes.len()).sum();
+        assert_eq!(listed, g.node_count(), "no node is left out");
+        // With as many large modules as requests each stays whole.
         let packages: Vec<String> = (0..MAX_PARTS).map(|i| format!("mods/m{i:02}")).collect();
         let files: Vec<String> = packages.iter().map(|p| format!("{p}/a.ts")).collect();
         let files: Vec<&str> = files.iter().map(String::as_str).collect();

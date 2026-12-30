@@ -2,9 +2,9 @@
   import { tick } from "svelte";
   import type { Schemas } from "../../../api/client";
   import type { Stop } from "../codebase";
-  import { calm } from "../keys";
   import { paintLamp } from "../lamp.svelte";
-  import { stopOfBox } from "./picture";
+  import { arrowBetween, stopOfBox } from "./picture";
+  import { bringIntoView } from "./scroll";
 
   /** The big picture: boxes that rest on each other. A box leads to the stop that is about it. */
   interface Props {
@@ -43,9 +43,7 @@
       const a = byId.get(from);
       const b = byId.get(to);
       if (!a || !b) return [];
-      const left = Math.max(a.column, b.column);
-      const right = Math.min(a.column + a.width, b.column + b.width);
-      return [{ x: pad + ((left + right) / 2) * unit, y0: y(a.row) + row, y1: y(b.row), on: lit.has(from) && lit.has(to) }];
+      return [{ ...arrowBetween(a, b, { left: pad, unit, row, gap, y }), on: lit.has(from) && lit.has(to) }];
     }),
   );
 
@@ -68,10 +66,7 @@
     if (!b || !h || tall <= h) return;
     const from = y(b.row);
     const to = from + row;
-    const top = from - (h - row) / 2;
-    void tick().then(() => {
-      if (el && (from < el.scrollTop + 4 || to > el.scrollTop + el.clientHeight - 4)) el.scrollTo({ top, behavior: calm() ? "auto" : "smooth" });
-    });
+    void tick().then(() => el && bringIntoView(el, from, to));
   });
   $effect(() => {
     void [w, picture];
@@ -88,7 +83,7 @@
       {/if}
       <svg class="wires" width={w} height={tall} aria-hidden="true">
         {#each arrows as a, i (i)}
-          <g class:on={a.on}><path d="M{a.x} {a.y0}V{a.y1 - 2}" /><path class="tipp" d="M{a.x - 5} {a.y1 - 8}l5 6 5-6" /></g>
+          <g class:on={a.on}><path d={a.d} /><path class="tipp" d={a.tip} /></g>
         {/each}
       </svg>
       {#each picture.boxes as b (b.id)}

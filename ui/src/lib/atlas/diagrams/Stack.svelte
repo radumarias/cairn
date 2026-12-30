@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { Schemas } from "../../../api/client";
   import { paintLamp } from "../lamp.svelte";
+  import { bringIntoView } from "./scroll";
   import { placeStack, planStack, wireStack, wrapStack } from "./stack";
 
   /** The parts of the program, users above what they use. One part is selected, or one of them is the answer to a question. */
@@ -13,6 +15,7 @@
   }
   let { stack, selected, onpick, picking = false, result = null }: Props = $props();
 
+  let el = $state<HTMLElement>();
   let w = $state(0);
   let h = $state(0);
   const planned = $derived(planStack(stack));
@@ -33,13 +36,21 @@
   }
   /** Crates say what they use. Of other parts the graph can miss a link, or leave out the lesser of two. */
   const told = $derived(stack.noun === "crate");
+  // The selected part comes into view, once there is a drawing to scroll.
+  $effect(() => {
+    const box = selected && !picking ? layout.at.get(selected) : undefined;
+    if (!box || !h || layout.height <= h) return;
+    const { y } = box;
+    const to = y + layout.h;
+    void tick().then(() => el && bringIntoView(el, y, to));
+  });
   $effect(() => {
     void layout;
     paintLamp();
   });
 </script>
 
-<div class="dia stack" bind:clientWidth={w} bind:clientHeight={h}>
+<div class="dia stack" bind:this={el} bind:clientWidth={w} bind:clientHeight={h}>
   {#if w}
     <div class="canvas" style:height="{layout.height}px">
       <svg class="wires" width={w} height={layout.height} aria-hidden="true">

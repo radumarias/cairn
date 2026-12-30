@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { sample } from "../testing";
 import { HEAD, layoutFlow, phaseOf, stepsOf } from "./flow";
 import { besides } from "./near";
-import { stopOfBox } from "./picture";
+import { arrowBetween, stopOfBox } from "./picture";
+import { scrollFor } from "./scroll";
 import { placeStack, planStack, wireStack, wrapStack } from "./stack";
 
 const stack = (parts: string, uses: string) => ({
@@ -150,4 +151,32 @@ it("a box leads to the stop it opens, else to the first that tells it beside oth
   expect(stopOfBox(stops, "mail")).toBe(3);
   expect(stopOfBox(stops.slice(0, 3), "mail")).toBe(1);
   expect(stopOfBox(stops, "nobody")).toBe(-1);
+});
+
+describe("arrows of the big picture", () => {
+  const grid = { left: 0, unit: 100, row: 60, gap: 12, y: (r: number) => r * 72 };
+  const box = (row: number, column: number, width = 1.5) => ({ row, column, width });
+
+  it("go straight down between boxes that stand over each other", () => {
+    expect(arrowBetween(box(0, 0, 6), box(1, 1.5), grid)).toEqual({ d: "M225 60V70", tip: "M220 64l5 6 5-6" });
+  });
+
+  it("bend from their own box to the other, and touch no third one", () => {
+    // From the first of four to the third of four in the row below.
+    expect(arrowBetween(box(0, 0), box(1, 3), grid).d).toBe("M112.5 60V66H337.5V70");
+    expect(arrowBetween(box(0, 3), box(1, 0), grid).d).toBe("M337.5 60V66H112.5V70");
+  });
+
+  it("go up to a box above, and round to one in the same row", () => {
+    expect(arrowBetween(box(1, 0), box(0, 0), grid)).toEqual({ d: "M75 72V62", tip: "M70 68l5-6 5 6" });
+    expect(arrowBetween(box(0, 0), box(0, 1.5), grid)).toEqual({ d: "M112.5 60V66H187.5V62", tip: "M182.5 68l5-6 5 6" });
+  });
+});
+
+describe("scrolling to a box", () => {
+  it("leaves alone what is in view and centres what is not", () => {
+    expect(scrollFor({ scrollTop: 0, clientHeight: 400 }, 100, 172)).toBeNull();
+    expect(scrollFor({ scrollTop: 0, clientHeight: 400 }, 500, 572)).toBe(336);
+    expect(scrollFor({ scrollTop: 300, clientHeight: 400 }, 20, 92)).toBe(0);
+  });
 });
