@@ -22,6 +22,7 @@ use cairn_server::Snapshot;
 use cairn_store::{Store, bundle};
 
 use super::build::load;
+use super::plan::escape;
 use super::progress::{self, Progress};
 
 /// The bundle directory of the repository at `repo`.
@@ -438,7 +439,7 @@ fn built_line(b: &Built) -> String {
         ));
     }
     for f in &b.failed {
-        line.push_str(&format!("\ndomain view: no answer for {f}"));
+        line.push_str(&format!("\ndomain view: no answer for {}", escape(f)));
     }
     line
 }
