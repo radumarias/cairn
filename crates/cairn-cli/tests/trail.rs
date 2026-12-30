@@ -310,7 +310,7 @@ fn a_large_repository_is_read_in_batches_and_chapters_are_written_side_by_side()
     let (code, out) = fx.run(&["write"]);
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("4 at a time"), "{out}");
-    assert!(out.contains("requests to read all the code"), "{out}");
+    assert!(out.contains("requests to read every file"), "{out}");
     let calls = fx.calls();
     let read = |c: &&Value| {
         let system = c["system_prompt"].to_string();

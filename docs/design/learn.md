@@ -110,13 +110,17 @@ with the name of its repository.
 trail file, `.cairn/trail/agent.json`, for any repository. It is a trail file like
 every other: a person reads it, edits it and commits it.
 
-- **First all the code is read, in batches.** The outline is asked for with the
-  modules, the files, what is in them, who uses whom and the README. When that shows
-  every file, one request is enough. Else the modules are shared out over as many
-  requests as it takes to show each of them once, and every batch brings what its
-  modules are for, the flows that begin in them and the ideas to know. The outline is
-  then planned from these notes. There is no limit on the number of batches: a
-  larger repository takes longer.
+- **First every file is read, in batches.** The outline is asked for with the
+  modules, the files, every name in them, who uses whom and the README. When that
+  shows every file with all its names, one request is enough. Else the files are
+  shared out over as many requests as it takes to show each of them once, and every
+  batch brings what its modules are for, the flows that begin in them and the ideas
+  to know. The outline is then planned from these notes. A batch shows what a file
+  says of itself, the name and the kind of all that is in it and what the first
+  comments say, not the code itself: that is shown in full for the chapters. Only a
+  file with more names than fit a whole request, some thousands, is told in part,
+  with how many are left. There is no limit on the number of batches: a larger
+  repository takes longer.
 - **Then the outline, then one request for each chapter.** The outline says what the
   boxes, the parts, the flows, the ideas and the first change are, and names the code
   that tells the most about each. A chapter is asked for with that code in full, about

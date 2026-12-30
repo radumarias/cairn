@@ -187,7 +187,7 @@ fn said(refused: Refused) -> &'static str {
         Refused::DirUnreadable => "this folder cannot be read",
         Refused::DirTooLarge => "this folder holds more files than are read",
         Refused::NotAFile => "this is not a regular file",
-        Refused::TooLarge => "this file is larger than 1 MiB",
+        Refused::TooLarge => "this file is larger than 16 MiB",
         Refused::FileUnreadable => "this file cannot be read",
     }
 }

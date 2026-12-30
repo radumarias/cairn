@@ -193,8 +193,8 @@ async fn ask_all(
     } else {
         let read = left.iter().filter(|t| matches!(t, Task::Survey(_))).count();
         let read = match read {
-            0 => "all the code was read before".to_owned(),
-            n => format!("{} to read all the code", count(n, "request")),
+            0 => "every file was read before".to_owned(),
+            n => format!("{} to read every file", count(n, "request")),
         };
         format!(
             "{read}, one to plan the chapters, then one for each chapter: up to {chapters}, and one \
@@ -224,6 +224,18 @@ async fn ask_all(
     Ok(())
 }
 
+/// An error when Cairn does not read a trail file with this `text`.
+fn readable(text: &str) -> Result<()> {
+    if text.len() as u64 > files::MAX_TRAIL_BYTES {
+        bail!(
+            "{TRAIL_DIR}/{TRAIL_FILE} is larger than the {} MiB that Cairn reads of one file, so \
+             its chapters are not shown; move some of them to a second file in {TRAIL_DIR}",
+            files::MAX_TRAIL_BYTES >> 20
+        );
+    }
+    Ok(())
+}
+
 /// Saves the trail once nothing is left to ask for.
 fn finish(writer: &Writer<'_>, desk: &mut Desk) -> Result<()> {
     if !writer.draft().has_chapters() {
@@ -233,13 +245,15 @@ fn finish(writer: &Writer<'_>, desk: &mut Desk) -> Result<()> {
             "no chapter that the agent wrote holds; `cairn trail write` asks for all of them again"
         );
     }
-    match desk.finish(&writer.file()) {
+    let text = writer.file();
+    match desk.finish(&text) {
         Err(DeskError::Changed) => bail!(
             "somebody changed {TRAIL_DIR}/{TRAIL_FILE} meanwhile, so it is left as it is. What the \
              agent wrote is kept: `cairn trail write --replace` puts it there and asks for nothing"
         ),
         saved => saved?,
     }
+    readable(&text)?;
     println!(
         "{TRAIL_DIR}/{TRAIL_FILE}: {}. Your agent wrote this, so read it before you commit it",
         sum(&writer.trail())
@@ -267,6 +281,15 @@ fn line(problem: &TrailProblem) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trail_file_that_cairn_would_not_read_is_not_called_done() {
+        let most = usize::try_from(files::MAX_TRAIL_BYTES).unwrap();
+        assert!(readable(&" ".repeat(most)).is_ok());
+        let says = readable(&" ".repeat(most + 1)).unwrap_err().to_string();
+        assert!(says.contains("16 MiB"), "{says}");
+        assert!(says.contains(".cairn/trail/agent.json"), "{says}");
+    }
 
     #[test]
     fn a_problem_is_one_line_that_cannot_drive_the_terminal() {

@@ -9,10 +9,9 @@ use super::ground::Ground;
 use super::{MAX_KEYS, Material, ROOM, prompt, slug};
 use crate::modules;
 
-/// How many percent of the room of a request the files have: of the one that
-/// plans the chapters, and of one that reads a batch.
+/// How many percent of the room of the request that plans the chapters the files
+/// have.
 pub(super) const PLAN_FILES: usize = 50;
-const BATCH_FILES: usize = 70;
 
 /// Some of the files, that one request shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,12 +30,11 @@ impl Batch {
     }
 
     /// The code of the product in the order of its files, in as few batches as
-    /// can show each file with what is in it. None when the request that plans
+    /// can show each file with every name in it. None when the request that plans
     /// the chapters can show them all.
     pub fn all(material: &Material<'_>, ground: &Ground<'_>) -> Vec<Self> {
         let blocks = Blocks::new(material, ground, ROOM);
-        let files = (0..ground.atlas.files.len()).filter(|&f| ground.is_told(f));
-        let sized: Vec<(usize, usize)> = files.map(|f| (f, blocks.file_bytes(f))).collect();
+        let sized = blocks.sized();
         let bytes: usize = sized.iter().map(|(_, bytes)| bytes).sum();
         if bytes <= ROOM / 100 * PLAN_FILES {
             return Vec::new();
@@ -44,7 +42,7 @@ impl Batch {
         let mut batches: Vec<(usize, Vec<usize>)> = Vec::new();
         for (f, bytes) in sized {
             match batches.last_mut() {
-                Some((of, files)) if *of + bytes <= ROOM / 100 * BATCH_FILES => {
+                Some((of, files)) if *of + bytes <= blocks.batch_bytes() => {
                     *of += bytes;
                     files.push(f);
                 }

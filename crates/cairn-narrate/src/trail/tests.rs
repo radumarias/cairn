@@ -1435,13 +1435,94 @@ mod many {
         let told = (0..code.0.files.len()).filter(|&f| ground.is_told(f));
         // Room for these, and for hardly more.
         let blocks = blocks::Blocks::new(&material, &ground, ROOM);
-        let bytes: usize = told.clone().map(|f| blocks.file_bytes(f)).sum();
+        let bytes: usize = blocks.sized().iter().map(|(_, bytes)| bytes).sum();
         let mut blocks = blocks::Blocks::new(&material, &ground, bytes * 2 + 400);
         blocks.files(50);
         let shown = blocks.finish();
         let files = block(&shown, "FILES");
         let product = files.iter().filter(|f| f.starts_with("modules/")).count();
         assert_eq!(product, told.count());
+    }
+
+    /// The file `modules/m01/src/b.ts` with `names` functions of its own, and
+    /// without the many files of the first package when `small`.
+    fn with_names(small: bool, names: usize) -> Listed {
+        let mut atlas = atlas(if small { 2 } else { LARGE });
+        if small {
+            atlas.files.retain(|f| !f.path.contains("/x"));
+        }
+        let files = &mut atlas.files;
+        let file = files.iter_mut().find(|f| f.path == "modules/m01/src/b.ts");
+        let symbols = &mut file.unwrap().symbols;
+        let one = symbols[0].clone();
+        *symbols = (0..names)
+            .map(|i| AtlasSymbol {
+                id: NodeId::from(format!("b{i}").as_str()),
+                name: format!("does{i:05}"),
+                ..one.clone()
+            })
+            .collect();
+        // The numbers in the links are no longer right, and not needed.
+        atlas.links.source.clear();
+        atlas.links.target.clear();
+        atlas.links.relation.clear();
+        atlas.links.confidence.clear();
+        atlas.links.score.clear();
+        atlas.links.line.clear();
+        Listed(atlas)
+    }
+
+    /// The requests that show all of the code: the batches, or the outline.
+    fn requests(code: &Listed) -> Vec<String> {
+        let material = Material {
+            readme: None,
+            atlas: &code.0,
+            source: &Empty,
+            code,
+        };
+        let writer = Writer::new(material, None);
+        let batches = writer.batches.iter();
+        let mut all: Vec<String> = batches
+            .map(|b| prompt::batch(&material, &writer.ground, &b.files, ROOM))
+            .collect();
+        if all.is_empty() {
+            all.push(prompt::user(
+                Task::Outline,
+                &material,
+                &writer.ground,
+                &Outline::default(),
+                &[],
+                &Found::default(),
+                ROOM,
+            ));
+        }
+        all
+    }
+
+    #[test]
+    fn every_name_in_a_file_is_shown_once() {
+        for small in [true, false] {
+            let shown = requests(&with_names(small, 300));
+            assert_eq!(shown.len() == 1, small);
+            for i in 0..300 {
+                let name = format!("does{i:05} (");
+                let times: usize = shown.iter().map(|s| s.matches(&name).count()).sum();
+                assert_eq!(times, 1, "{name}, small: {small}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_with_more_names_than_a_request_can_show_says_how_many_are_left() {
+        let shown = requests(&with_names(false, 9000)).concat();
+        let named = shown.matches(" (function").count() - shown.matches("one (function").count();
+        assert!(named > 2000, "{named}");
+        assert!(shown.contains(&format!(", and {} more names", 9000 - named)));
+        let longest = requests(&with_names(false, 9000))
+            .iter()
+            .map(String::len)
+            .max();
+        assert!(longest.unwrap() <= ROOM);
     }
 
     #[test]
