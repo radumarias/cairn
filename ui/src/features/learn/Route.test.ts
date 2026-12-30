@@ -80,6 +80,22 @@ describe("the start page", () => {
     expect(screen.getAllByText("The big picture").length).toBeGreaterThan(0);
   });
 
+  it("shows the first of many chapters, and all when asked", async () => {
+    const many = structuredClone(trail);
+    const [first] = many.chapters;
+    for (let i = 0; i < 60; i++) many.chapters.push({ ...structuredClone(first!), id: `more-${i}`, title: `More ${i}`, stops: first!.stops.map((s) => ({ ...s, id: `more-${i}-${s.id}` })) });
+    const before = answer;
+    answer = (path, u) => (path.endsWith("/trail") ? many : before(path, u));
+    await open("#/learn");
+    const cards = () => document.querySelectorAll(".chapter").length;
+    const main = many.chapters.filter((c) => !c.aside).length;
+    expect(cards()).toBe(15);
+    // The hill has room for a few of them only.
+    expect(document.querySelectorAll(".summit")).toHaveLength(26);
+    await fireEvent.click(screen.getByRole("button", { name: `Show all ${main} chapters` }));
+    expect(cards()).toBe(main);
+  });
+
   it("goes on where the reader stopped", async () => {
     progress.markRead("start-line");
     progress.setLast("start-store");

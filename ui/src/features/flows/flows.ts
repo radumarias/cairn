@@ -6,6 +6,15 @@ import { plural } from "../../lib/atlas/labels";
 /** "What happens when a request arrives?" under the heading "What happens when…" */
 export const askOf = (flow: TrailFlow): string => flow.ask.replace(/^What happens when /, "").replace(/^./, (c) => c.toUpperCase());
 
+/** The flows whose title or question has all of these words. */
+export function matching(flows: readonly TrailFlow[], text: string): TrailFlow[] {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  return flows.filter((f) => {
+    const name = `${f.title} ${f.ask}`.toLowerCase();
+    return words.every((w) => name.includes(w));
+  });
+}
+
 /** How long a flow is, and where it comes from. */
 export function sizeOf(flow: TrailFlow): string {
   const ways = flow.ways.length > 1 ? `, ${flow.ways.length} ways it can go` : "";

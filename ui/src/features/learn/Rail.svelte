@@ -1,6 +1,7 @@
 <script lang="ts">
   import { endHref, homeHref, sheetHref, stopHref } from "../../lib/atlas/address";
   import type { Chapter } from "../../lib/atlas/codebase";
+  import { bringIntoView } from "../../lib/atlas/diagrams/scroll";
   import { progress } from "../../lib/atlas/progress.svelte";
   import { session } from "../../lib/atlas/session.svelte";
   import Icon from "../../lib/atlas/ui/Icon.svelte";
@@ -11,9 +12,17 @@
   /** The chapters at the side, with the stops of the one that is open. */
   let { chapters, chapter, stop }: { chapters: readonly Chapter[]; chapter: Chapter; stop: string } = $props();
   const close = () => (session.rail = false);
+
+  let el = $state<HTMLElement>();
+  // Of many chapters, the one that is open can be far down.
+  $effect(() => {
+    void chapter;
+    const on = el?.querySelector<HTMLElement>(".rc.on > a");
+    if (el && on) bringIntoView(el, on.offsetTop, on.offsetTop + on.offsetHeight);
+  });
 </script>
 
-<nav class="rail" aria-label="Chapters">
+<nav class="rail" aria-label="Chapters" bind:this={el}>
   <a class="up" href={homeHref} onclick={close}><Icon n="left" s={14} />All chapters</a>
   {#each chapters as c (c.id)}
     {@const on = c === chapter}

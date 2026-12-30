@@ -313,7 +313,7 @@ fn a_large_repository_is_read_in_batches_and_chapters_are_written_side_by_side()
     assert!(out.contains("requests to read all the code"), "{out}");
     let calls = fx.calls();
     let read = |c: &&Value| {
-        let system = c["argv"].to_string();
+        let system = c["system_prompt"].to_string();
         system.contains("Read one part of the codebase")
             && !c["stdin"].as_str().unwrap().contains("BEGIN PROBLEMS")
     };

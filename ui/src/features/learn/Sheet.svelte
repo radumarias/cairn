@@ -68,7 +68,7 @@
   </header>
 
   {#if chapter.stage === "picture" && cb.trail.picture}
-    <section class="draw p"><Picture picture={cb.trail.picture} {stops} at={0} read={progress.read} onstop={(i) => toStop(stops[i])} /></section>
+    <section class="draw p"><Picture {cb} picture={cb.trail.picture} {stops} at={0} read={progress.read} onstop={(i) => toStop(stops[i])} /></section>
   {:else if walk}
     <section class="draw f"><Flow flow={walk.flow} steps={walk.steps} at={-1} all onstep={(i) => toStop(stopFrom(chapter, walk.steps, i))} /></section>
   {:else if chapter.stage === "stack" && cb.trail.stack}

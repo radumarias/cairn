@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { sample } from "../testing";
 import { HEAD, layoutFlow, phaseOf, stepsOf } from "./flow";
 import { besides } from "./near";
-import { arrowBetween, stopOfBox } from "./picture";
+import { fitHeld, heldBy } from "./packages";
+import { arrowBetween, boxHeight, slimHeight, stopOfBox } from "./picture";
 import { scrollFor } from "./scroll";
 import { placeStack, planStack, wireStack, wrapStack } from "./stack";
 
@@ -154,7 +155,7 @@ it("a box leads to the stop it opens, else to the first that tells it beside oth
 });
 
 describe("arrows of the big picture", () => {
-  const grid = { left: 0, unit: 100, row: 60, gap: 12, y: (r: number) => r * 72 };
+  const grid = { left: 0, unit: 100, row: () => 60, gap: 12, y: (r: number) => r * 72 };
   const box = (row: number, column: number, width = 1.5) => ({ row, column, width });
 
   it("go straight down between boxes that stand over each other", () => {
@@ -170,6 +171,88 @@ describe("arrows of the big picture", () => {
   it("go up to a box above, and round to one in the same row", () => {
     expect(arrowBetween(box(1, 0), box(0, 0), grid)).toEqual({ d: "M75 72V62", tip: "M70 68l5-6 5 6" });
     expect(arrowBetween(box(0, 0), box(0, 1.5), grid)).toEqual({ d: "M112.5 60V66H187.5V62", tip: "M182.5 68l5-6 5 6" });
+  });
+});
+
+describe("the height of a box", () => {
+  it("has room for the lines of its title, its summary and its names", () => {
+    const one = boxHeight("Chat", "", 200, 0);
+    expect(boxHeight("Coding and Dashboards", "", 165, 0)).toBeGreaterThan(one);
+    expect(boxHeight("Chat", "what it is good for", 200, 0)).toBeGreaterThan(one);
+    expect(boxHeight("Chat", "", 200, 2) - boxHeight("Chat", "", 200, 1)).toBe(23);
+  });
+
+  it("is that of the title alone on a phone", () => {
+    expect(slimHeight("Agents and Auth", 86)).toBe(4 + 3 * 17);
+    expect(slimHeight("Main", 86)).toBe(4 + 17);
+  });
+});
+
+describe("what a box holds", () => {
+  const files = (...paths: string[]) => paths.map((path) => ({ path, category: path.endsWith(".json") ? ("config" as const) : path.includes("test") ? ("test" as const) : ("code" as const) }));
+  const names = (held: Map<string, { name: string }[]>, id: string) => held.get(id)?.map((h) => h.name);
+
+  it("is its packages, the larger first", () => {
+    const held = heldBy(
+      files("pkg/a/package.json", "pkg/a/one.ts", "pkg/b/package.json", "pkg/b/one.ts", "pkg/b/sub/two.ts", "pkg/c/package.json", "pkg/c/x.ts", "pkg/b/one.test.ts"),
+      [
+        { id: "left", paths: ["pkg/a/", "pkg/b/"] },
+        { id: "right", paths: ["pkg/c/"] },
+        { id: "you", paths: [] },
+      ],
+    );
+    expect(held.get("left")).toEqual([
+      { name: "b", path: "pkg/b/", files: 2 },
+      { name: "a", path: "pkg/a/", files: 1 },
+    ]);
+    // One package is shown by what is in it.
+    expect(names(held, "right")).toEqual(["x"]);
+    expect(names(held, "you")).toEqual([]);
+  });
+
+  it("is the folders of a single package, and its files when it has none", () => {
+    const paths = ["app/package.json", "app/src/main.ts", "app/src/chat/a.ts", "app/src/chat/b.ts", "app/src/auth/deep/c.ts", "lib/one.rs", "lib/two.rs"];
+    const held = heldBy(files(...paths), [
+      { id: "app", paths: ["app/"] },
+      { id: "lib", paths: ["lib/"] },
+    ]);
+    expect(held.get("app")).toEqual([
+      { name: "chat", path: "app/src/chat/", files: 2 },
+      { name: "auth", path: "app/src/auth/", files: 1 },
+    ]);
+    expect(names(held, "lib")).toEqual(["one", "two"]);
+  });
+
+  it("goes to the box whose path fits best, and tells two of the same name apart", () => {
+    const held = heldBy(files("a/core/package.json", "a/core/x.ts", "b/core/package.json", "b/core/y.ts", "b/web/package.json", "b/web/z.ts"), [
+      { id: "all", paths: ["a/", "b/"] },
+      { id: "web", paths: ["b/web/"] },
+    ]);
+    expect(names(held, "all")).toEqual(["a/core", "b/core"]);
+    expect(names(held, "web")).toEqual(["z"]);
+  });
+
+  it("is cut to the lines there is room for, and says how many more there are", () => {
+    const list = Array.from({ length: 30 }, (_, i) => ({ name: `package-${i}`, path: `p/${i}/`, files: 1 }));
+    const all = fitHeld(list, 400, 99);
+    expect(all.shown).toHaveLength(30);
+    expect(all.more).toBe(0);
+    const few = fitHeld(list, 400, 2);
+    expect(few.lines).toBe(2);
+    expect(few.shown.length).toBeGreaterThan(3);
+    expect(few.shown.length + few.more).toBe(30);
+    expect(fitHeld([], 400, 4)).toEqual({ shown: [], more: 0, lines: 0 });
+    // One name that is wider than the box is still shown.
+    expect(fitHeld([{ name: "x".repeat(90), path: "", files: 1 }], 100, 1).shown).toHaveLength(1);
+  });
+});
+
+describe("rows of different heights", () => {
+  it("let an arrow leave and arrive at the edge of its box", () => {
+    const tall = { left: 0, unit: 50, gap: 10, row: (r: number) => (r ? 100 : 40), y: (r: number) => (r ? 60 : 10) };
+    const box = (row: number) => ({ row, column: 0, width: 2 });
+    expect(arrowBetween(box(0), box(1), tall).d).toBe("M50 50V58");
+    expect(arrowBetween(box(1), box(0), tall).d).toBe("M50 60V52");
   });
 });
 

@@ -158,7 +158,7 @@
           <Drawing {cb} {chapter} drawing={stop.drawing} {onshow} />
         {/key}
       {:else if diagram === "picture" && cb.trail.picture}
-        <Picture picture={cb.trail.picture} stops={chapter.stops} {at} read={progress.read} onstop={(i) => goStop(chapter.stops[i])} />
+        <Picture {cb} picture={cb.trail.picture} stops={chapter.stops} {at} read={progress.read} onstop={(i) => goStop(chapter.stops[i])} />
       {:else if diagram === "flow" && walk && drawn}
         {#if when.length}<p class="when"><span>This way when</span>{#each when as t, i (i)}<em>{t}</em>{/each}</p>{/if}
         <div class="under"><Flow flow={walk.flow} steps={drawn.steps} at={drawn.at} all={drawn.at < 0} onstep={goStep} /></div>

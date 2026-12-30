@@ -7,11 +7,11 @@ export function stopOfBox(stops: readonly { boxes: readonly string[] }[], id: st
   return own >= 0 ? own : stops.findIndex((s) => s.boxes.includes(id));
 }
 
-/** Where the boxes stand: the left edge, the width of a column, and the top of a row. */
+/** Where the boxes stand: the left edge, the width of a column, the space between two rows, and the height and the top of a row. */
 export interface Grid {
   left: number;
   unit: number;
-  row: number;
+  row: (row: number) => number;
   gap: number;
   y: (row: number) => number;
 }
@@ -29,9 +29,38 @@ export function arrowBetween(a: Place, b: Place, { left, unit, row, gap, y }: Gr
   const x1 = left + unit * (apart ? near(b, b.column < a.column) : (from + to) / 2);
   // An arrow leaves on the side of the row it goes to, and one along a row below it.
   const down = b.row > a.row;
-  const y0 = b.row < a.row ? y(a.row) : y(a.row) + row;
-  const y1 = down ? y(b.row) - 2 : y(b.row) + row + 2;
+  const y0 = b.row < a.row ? y(a.row) : y(a.row) + row(a.row);
+  const y1 = down ? y(b.row) - 2 : y(b.row) + row(b.row) + 2;
   const bend = b.row < a.row ? y0 - gap / 2 : y0 + gap / 2;
   const d = apart ? `M${x0} ${y0}V${bend}H${x1}V${y1}` : `M${x0} ${y0}V${y1}`;
   return { d, tip: down ? `M${x1 - 5} ${y1 - 6}l5 6 5-6` : `M${x1 - 5} ${y1 + 6}l5-6 5 6` };
+}
+
+/** How many lines a text takes that breaks between its words. */
+function linesOf(text: string, width: number, letter: number): number {
+  let lines = 1;
+  let x = 0;
+  for (const word of text.split(" ")) {
+    if (x && x + word.length * letter > width) {
+      lines++;
+      x = 0;
+    }
+    x += (word.length + 1) * letter;
+  }
+  return lines;
+}
+
+/** The height that a box needs on a phone, where it has only its title. */
+export const slimHeight = (title: string, width: number): number => 4 + 17 * linesOf(title, width - 35, 7.4);
+
+/** A line of the names in a box, with the space below it. */
+const NAMES = 23;
+
+/** The height that a box of this width needs for its title, its summary (up to two lines) and `lines` lines of names. */
+export function boxHeight(title: string, summary: string, width: number, lines: number): number {
+  const room = width - 48;
+  // A narrow box has its title on one line, and one line of the summary.
+  const head = width < 160 ? 18 : 20 * linesOf(title, room, 8.2);
+  const said = summary ? 18 * Math.min(width < 220 ? 1 : 2, linesOf(summary, room, 6.6)) : 0;
+  return 16 + head + said + (lines ? 6 + lines * NAMES : 0);
 }

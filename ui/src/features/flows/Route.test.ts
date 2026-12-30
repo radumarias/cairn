@@ -66,12 +66,34 @@ const step = () => document.querySelector(".card h1")!.textContent;
 const code = () => document.querySelector(".codebox");
 
 describe("Flows", () => {
+  it("shows the first of many flows, and finds the others by their words", async () => {
+    const [first] = trail.flows;
+    for (let i = 0; i < 40; i++) trail.flows.push({ ...structuredClone(first!), id: `more-${i}`, title: `Flow ${i}`, ask: `What happens when message ${i} is sent?` });
+    await open("#/flows/more-30");
+    const flows = () => within(screen.getByRole("navigation", { name: "Flows" })).queryAllByRole("link");
+    // The one that is open is among them, wherever it stands.
+    expect(flows()).toHaveLength(13);
+    expect(flows().at(-1)).toHaveAttribute("aria-current", "true");
+    const find = screen.getByRole("searchbox", { name: "Find a flow" });
+    await fireEvent.input(find, { target: { value: "sent MESSAGE 2" } });
+    expect(flows()).toHaveLength(13);
+    await fireEvent.input(find, { target: { value: "nothing like it" } });
+    expect(flows()).toHaveLength(0);
+    expect(screen.getByText("No flow matches.")).toBeInTheDocument();
+    await fireEvent.input(find, { target: { value: "" } });
+    await fireEvent.click(button("Show all 42 flows"));
+    expect(flows()).toHaveLength(42);
+    await fireEvent.click(button("Show fewer"));
+    expect(flows()).toHaveLength(13);
+  });
+
   it("lists what the program does and where each flow comes from", async () => {
     await open();
     expect(screen.getByText("One thing pebble does, told from start to end, and one read from the calls in the graph.")).toBeInTheDocument();
     const flows = within(screen.getByRole("navigation", { name: "Flows" })).getAllByRole("link");
     expect(flows.map((a) => a.textContent)).toEqual(["Somebody asks for a value?3 steps, 2 ways it can go", "main runs?5 steps, from the graph"]);
     expect(flows[0]).toHaveAttribute("aria-current", "true");
+    expect(screen.queryByRole("searchbox", { name: "Find a flow" })).not.toBeInTheDocument();
     history.replaceState(null, "", flows[1]!.getAttribute("href"));
     await follow();
     // Nobody divided this one: its stretches are the layers it passes.
