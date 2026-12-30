@@ -42,8 +42,8 @@
   /** The flow drawn on the map: the open one, or the one under the pointer in the list. */
   const flow = $derived(opened ?? ready?.flows.find((f) => f.id === hovered) ?? null);
   const flowDomains = $derived(new Set(flow ? domainsOf(flow) : []));
-  /** The step the reader is on, kept inside the flow if a reload shortened it. */
-  const at = $derived(opened ? Math.min(domains.step, opened.steps.length - 1) : 0);
+  /** The step the reader is on. */
+  const at = $derived(opened ? domains.step : 0);
   const current = $derived(opened?.steps[at] ?? null);
   const flowHops = $derived(opened ? hops(opened) : []);
   /** The move into another domain that the current step makes, if it makes one. */
@@ -60,11 +60,9 @@
 
   let panel = $state<HTMLElement>();
   let stageEl = $state<HTMLElement>();
-  /** Where the list was scrolled when a flow was opened, to go back to it. */
-  let listScroll = 0;
 
   async function openFlow(id: string) {
-    listScroll = panel?.scrollTop ?? 0;
+    domains.listScroll = panel?.scrollTop ?? 0;
     hovered = null;
     focusDomain = null;
     domains.open = id;
@@ -79,7 +77,7 @@
     domains.open = null;
     await tick();
     if (!panel) return;
-    panel.scrollTop = listScroll;
+    panel.scrollTop = domains.listScroll;
     [...panel.querySelectorAll<HTMLElement>("[data-flow]")].find((b) => b.dataset.flow === id)?.focus({ preventScroll: true });
   }
   async function goTo(i: number) {
@@ -93,15 +91,33 @@
     }
     showStep();
   }
-  // A flow that was open before a new graph drew the view again: back to its step, with the focus the old view took along.
+  // A new graph draws the view again and drops the focus: put it back on the step, if it was on the flow.
   onMount(() => {
-    if (!opened) return;
-    if (document.activeElement === document.body) panel?.querySelector<HTMLElement>('.steps li[aria-current="step"] .text')?.focus({ preventScroll: true });
-    showStep();
+    if (opened && domains.focused && document.activeElement === document.body) {
+      panel?.querySelector<HTMLElement>('.steps li[aria-current="step"] .text')?.focus({ preventScroll: true });
+    }
   });
-  /** Scrolls the current step and its domain card into view where they are not. */
+  const focusin = () => (domains.focused = true);
+  function focusout(e: FocusEvent) {
+    // An element that is removed may say so too; only one that is still there was left by the reader.
+    const left = e.target as HTMLElement;
+    queueMicrotask(() => {
+      if (left.isConnected && !document.activeElement?.closest(".flows, .dots")) domains.focused = false;
+    });
+  }
+  // The step stays in view when a new view comes, and its card when the cards are laid out for another size.
+  $effect(() => {
+    if (ready) untrack(showStep);
+  });
+  $effect(() => {
+    if (placed) untrack(showCard);
+  });
+  /** Scrolls the current step and its domain card into view where they are not; `showCard` only the card. */
   function showStep() {
     panel?.querySelector<HTMLElement>('.steps li[aria-current="step"]')?.scrollIntoView?.({ block: "nearest" });
+    showCard();
+  }
+  function showCard() {
     const card = [...(stageEl?.querySelectorAll<HTMLElement>("[data-domain]") ?? [])].find((c) => c.dataset.domain === current?.within);
     card?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }
@@ -244,7 +260,7 @@
             </article>
             {#if opened && stepsAt.has(d.id)}
               <!-- The open flow's steps in this domain, on the card's top edge. -->
-              <div class="dots" role="group" aria-label="Steps in {d.name}" style:left="{p.x + 12}px" style:top="{p.y - 12}px" style:max-width="{DOMAIN_CARD.width - 24}px">
+              <div class="dots" role="group" onfocusin={focusin} onfocusout={focusout} aria-label="Steps in {d.name}" style:left="{p.x + 12}px" style:top="{p.y - 12}px" style:max-width="{DOMAIN_CARD.width - 24}px">
                 {#each stepsAt.get(d.id)! as i (i)}
                   <button type="button" class:cur={i === at} class:done={i < at} aria-current={i === at ? "step" : undefined} onclick={() => goTo(i)} onkeydown={keys} title={opened.steps[i]!.text}>
                     {i + 1}
@@ -267,7 +283,7 @@
       </div>
 
       <Splitter size={sizes.flows} label="Resize the flows panel" />
-      <aside class="flows" aria-label="Flows" bind:this={panel}>
+      <aside class="flows" aria-label="Flows" bind:this={panel} onfocusin={focusin} onfocusout={focusout}>
         {#if opened}
           <div class="detail">
             <button type="button" class="back" onclick={back} onkeydown={keys}>← Back to flows</button>

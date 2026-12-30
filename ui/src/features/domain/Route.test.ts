@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ready from "../../../../fixtures/api/getDomains.json?raw";
 import noAgent from "../../../../fixtures/api/getDomains.no-agent.json?raw";
@@ -6,6 +7,7 @@ import stale from "../../../../fixtures/api/getDomains.stale.json?raw";
 import repo from "../../../../fixtures/api/getRepo.json?raw";
 import { Workspace } from "../../lib/workspace";
 import { domains } from "./domains.svelte";
+import type { DomainView } from "./model";
 import Route from "./Route.svelte";
 import Harness from "./Switch.harness.svelte";
 
@@ -122,17 +124,82 @@ describe("Domain view", () => {
     expect(screen.getByRole("button", { name: /Store a value/ })).toBeInTheDocument();
   });
 
-  it("shows the list when the open flow is gone from the new view", async () => {
+  /** The kept view as a new graph would give it, changed by `edit`. */
+  async function refreshed(edit: (v: DomainView) => void) {
+    const v = JSON.parse(ready) as DomainView;
+    edit(v);
+    body = JSON.stringify(v);
+    await domains.load();
+  }
+  const read = (v: DomainView) => v.flows.find((f) => f.name === "Answer a read")!;
+
+  it("shows the list when the open flow is gone, and does not open it again when it comes back", async () => {
     const first = render(Route);
     await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
     first.unmount();
-    const view = JSON.parse(ready);
-    view.flows = view.flows.filter((f: { name: string }) => f.name !== "Answer a read");
-    body = JSON.stringify(view);
-    await domains.load();
     render(Route);
+    await refreshed((v) => (v.flows = v.flows.filter((f) => f.name !== "Answer a read")));
     expect(await screen.findByRole("button", { name: /Store a value/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "← Back to flows" })).toBeNull();
+    await refreshed(() => {});
+    expect(await screen.findByRole("button", { name: /Answer a read/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "← Back to flows" })).toBeNull();
+  });
+
+  it("stays on the step that is read when a step before it is dropped", async () => {
+    render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    const text = () => document.querySelector('.steps li[aria-current="step"] .text')?.textContent;
+    const reading = text();
+    await refreshed((v) => read(v).steps.shift());
+    expect(await screen.findByText("Step 1 of 2")).toBeInTheDocument();
+    expect(text()).toBe(reading);
+    // The step itself is dropped: the one that took its place, inside the flow.
+    await refreshed((v) => read(v).steps.splice(1));
+    expect(await screen.findByText("Step 1 of 1")).toBeInTheDocument();
+  });
+
+  it("takes the focus after a new graph only when the panel had it", async () => {
+    const first = render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+    const back = screen.getByRole("button", { name: "← Back to flows" });
+    await waitFor(() => expect(back).toHaveFocus());
+    back.blur();
+    await tick();
+    first.unmount();
+    render(Route);
+    expect(await screen.findByText("Step 1 of 3")).toBeInTheDocument();
+    await tick();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("goes back to the place in the list after a new graph", async () => {
+    const first = render(Route);
+    const flow = await screen.findByRole("button", { name: /Answer a read/ });
+    screen.getByRole("complementary", { name: "Flows" }).scrollTop = 240;
+    await fireEvent.click(flow);
+    first.unmount();
+    render(Route);
+    await fireEvent.click(await screen.findByRole("button", { name: "← Back to flows" }));
+    await waitFor(() => expect(screen.getByRole("complementary", { name: "Flows" }).scrollTop).toBe(240));
+  });
+
+  it("brings the current step's card into view again when the cards are laid out anew", async () => {
+    const shown: (string | null)[] = [];
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      shown.push(this.getAttribute("data-domain"));
+    });
+    try {
+      render(Route);
+      await fireEvent.click(await screen.findByRole("button", { name: /Answer a read/ }));
+      await waitFor(() => expect(shown).toContain("domain:requests"));
+      shown.length = 0;
+      await refreshed((v) => v.domains.reverse());
+      await waitFor(() => expect(shown).toContain("domain:requests"));
+    } finally {
+      scroll.mockRestore();
+    }
   });
 
   it("shows each step's citation as its file and line, without a hover", async () => {

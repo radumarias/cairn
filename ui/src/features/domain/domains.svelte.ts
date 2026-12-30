@@ -12,9 +12,14 @@ class Domains {
   view = $state.raw<DomainView | null>(null);
   error = $state<string | null>(null);
   loading = $state(false);
-  /** The flow open in the panel and the step the reader is on: kept here, because a new graph draws the view again. */
+  // Where the reader is, kept here because a new graph draws the view again.
+  /** The flow open in the panel, and the step the reader is on. */
   open = $state<string | null>(null);
   step = $state(0);
+  /** Where the list of flows was scrolled when the flow was opened, to go back to it. */
+  listScroll = 0;
+  /** Whether the keyboard is on the open flow. */
+  focused = false;
   #run = 0;
   #loadedFor: number | null = null;
 
@@ -49,6 +54,7 @@ class Domains {
     try {
       const v = await get("/api/domains");
       if (run !== this.#run) return;
+      this.#follow(v);
       this.view = v;
     } catch (e) {
       if (run !== this.#run) return;
@@ -56,6 +62,23 @@ class Domains {
     } finally {
       if (run === this.#run) this.loading = false;
     }
+  }
+
+  /**
+   * Stay on the step that is read when a new view comes: steps before it may be
+   * gone. A flow that is gone is closed, so that it does not open by itself later.
+   */
+  #follow(next: DomainView): void {
+    const flow = next.flows.find((f) => f.id === this.open);
+    if (!flow) {
+      this.open = null;
+      this.step = 0;
+      return;
+    }
+    const was = this.view?.flows.find((f) => f.id === this.open)?.steps[this.step];
+    const same = flow.steps.flatMap((s, i) => (s.text === was?.text && s.within === was.within ? [i] : []));
+    same.sort((a, b) => Math.abs(a - this.step) - Math.abs(b - this.step));
+    this.step = same[0] ?? Math.max(0, Math.min(this.step, flow.steps.length - 1));
   }
 
   /** Forget everything, for tests. */
@@ -67,6 +90,8 @@ class Domains {
     this.loading = false;
     this.open = null;
     this.step = 0;
+    this.listScroll = 0;
+    this.focused = false;
   }
 }
 
