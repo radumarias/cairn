@@ -5,37 +5,27 @@
 //! Everything printed from a trail file or from an answer goes through
 //! [`escape`] first: the repository may be a stranger's.
 
-use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use cairn_agent::{AgentError, Provider};
+use cairn_agent::Provider;
 use cairn_core::trail::{Anchor, Trail, TrailAuthor, TrailProblem};
 use cairn_graph::engine::Engine;
 use cairn_narrate::domain::BuildOptions;
 use cairn_narrate::narration::RepoFiles;
 use cairn_narrate::trail::{
-    Code, Desk, DeskError, Material, Place, Standing, TRAIL_FILE, Task, TrailError, Writer,
+    Code, Desk, DeskError, Material, Place, Standing, TRAIL_FILE, Task, Writer,
 };
 use cairn_paths::trail::files::{self, Places, TRAIL_DIR};
 use cairn_server::Snapshot;
 
 use super::build::load;
 use super::plan::escape;
-
-/// The most things listed of what was left out of one answer.
-const MAX_LISTED: usize = 5;
-
-/// The most characters printed of each.
-const MAX_WIDTH: usize = 240;
+use super::progress::{self, Progress};
 
 /// The most characters of the README that are read.
 const README_CHARS: usize = 8 * 1024;
-
-/// How many requests in a row can fail before no more are made.
-const MAX_FAILED: usize = 2;
 
 /// `cairn trail check`. Prints the problems; an error when the exit code is 1.
 pub fn check(engine: &Engine, repo: &Path) -> Result<()> {
@@ -100,10 +90,10 @@ impl Code for Lookup<'_> {
     }
 }
 
-/// `cairn trail write`. Asks the agent for one chapter after the other and saves
-/// what holds. `replace` lets the new file take the place of one that somebody
-/// changed.
-pub fn write(engine: &Engine, repo: &Path, replace: bool) -> Result<()> {
+/// `cairn trail write`. Asks the agent for the chapters, `jobs` at a time, and
+/// saves what holds. `replace` lets the new file take the place of one that
+/// somebody changed.
+pub fn write(engine: &Engine, repo: &Path, replace: bool, jobs: Option<u32>) -> Result<()> {
     let served = load(engine, repo)?.into_served()?;
     let mut desk = Desk::open(&served.repo, replace)?;
     may_write(&served.repo, &desk, replace)?;
@@ -146,6 +136,7 @@ pub fn write(engine: &Engine, repo: &Path, replace: bool) -> Result<()> {
             effort: choice.effort,
             timeout: served.config.domain_timeout(),
             repos,
+            parallel: progress::parallel(provider.id(), jobs),
         };
         ask_all(&mut writer, &mut desk, provider.as_ref(), &options).await?;
         finish(&writer, &mut desk)
@@ -189,67 +180,38 @@ async fn ask_all(
     options: &BuildOptions,
 ) -> Result<()> {
     let left = writer.todo();
-    let how_many = if left == [Task::Outline] {
-        format!(
-            "one request for an outline, then at most {} for the chapters",
-            writer.most_requests() - 1
-        )
-    } else {
+    let chapters = writer.most_requests() - 1;
+    let begins = matches!(left[..], [Task::Outline | Task::Survey(_), ..]);
+    let how_many = if !begins {
         format!(
             "going on with what is not finished: {}",
             count(left.len(), "request")
         )
+    } else if writer.batches() == 0 {
+        format!("one request to plan the chapters, then at most {chapters} for them")
+    } else {
+        let read = left.iter().filter(|t| matches!(t, Task::Survey(_))).count();
+        let read = match read {
+            0 => "all the code was read before".to_owned(),
+            n => format!("{} to read all the code", count(n, "request")),
+        };
+        format!(
+            "{read}, one to plan the chapters, then one for each chapter: up to {chapters}, and one \
+             more for each other flow that is found"
+        )
     };
     println!(
-        "trail: asking {}, one request after the other: {how_many}. An answer with something in it \
-         that is not in the code is sent back once, so there can be twice as many. Each can take up \
-         to {} s ([agent] domain_timeout_secs). Ctrl-C keeps what is finished",
+        "trail: asking {}, {}: {how_many}. An answer with something in it that is not in the code \
+         is sent back once, so there can be twice as many. Each can take up to {} s ([agent] \
+         domain_timeout_secs). Ctrl-C keeps what is finished",
         provider.id(),
+        progress::at_a_time(options.parallel),
         options.timeout.as_secs()
     );
-    let mut failed = 0;
-    let mut tried: Vec<Task> = Vec::new();
-    let mut stop = None;
-    while let Some(task) = writer.todo().into_iter().find(|t| !tried.contains(t)) {
-        tried.push(task);
-        let begun = Instant::now();
-        say(&format!("  {}: ", escape(&writer.title(task))));
-        let mut sent_back = |problems: &[String]| {
-            say(&format!("{} sent back, ", count(problems.len(), "thing")));
-        };
-        let wrote = writer.write(provider, options, task, &mut sent_back).await;
-        let seconds = begun.elapsed().as_secs();
-        match wrote {
-            Ok(wrote) => {
-                failed = 0;
-                println!("{} ({seconds} s)", writer.count(task));
-                list(&wrote.left_out);
-                desk.keep(writer.draft(), &writer.file())?;
-                if task == Task::Outline {
-                    println!("  {} follow", count(writer.todo().len(), "request"));
-                }
-                if let Some(e @ AgentError::LimitReached { .. }) = wrote.not_mended {
-                    stop = Some(e.to_string());
-                    break;
-                }
-            }
-            Err(TrailError::NothingHolds(why)) if task != Task::Outline => {
-                println!("left out, too little of it holds ({seconds} s)");
-                list(&why);
-                desk.keep(writer.draft(), &writer.file())?;
-            }
-            Err(e) => {
-                println!("no answer ({seconds} s)");
-                failed += 1;
-                let limit = matches!(e, TrailError::Agent(AgentError::LimitReached { .. }));
-                if limit || failed == MAX_FAILED || task == Task::Outline {
-                    stop = Some(e.to_string());
-                    break;
-                }
-                println!("    {}", escape(&e.to_string()));
-            }
-        }
-    }
+    let shown = Progress::new();
+    let mut keep = |writer: &Writer<'_>| desk.keep(writer.draft(), &writer.file()).map(|_| ());
+    let work = writer.write_all(provider, options, &shown, &mut keep);
+    let stop = shown.during(work).await?;
     let left = writer.todo().len();
     if left > 0 {
         let why = stop.map_or_else(String::new, |s| format!(": {}", escape(&s)));
@@ -282,26 +244,6 @@ fn finish(writer: &Writer<'_>, desk: &mut Desk) -> Result<()> {
         sum(&writer.trail())
     );
     Ok(())
-}
-
-/// Prints `text` at once, without ending the line.
-fn say(text: &str) {
-    print!("{text}");
-    let _ = std::io::stdout().flush();
-}
-
-fn list(left_out: &[String]) {
-    for what in left_out.iter().take(MAX_LISTED) {
-        let mut what = escape(what);
-        if let Some((end, _)) = what.char_indices().nth(MAX_WIDTH) {
-            what.truncate(end);
-            what.push('…');
-        }
-        println!("    left out: {what}");
-    }
-    if left_out.len() > MAX_LISTED {
-        println!("    and {} more", left_out.len() - MAX_LISTED);
-    }
 }
 
 /// A problem on one line, with its file as a path from the repository's root.

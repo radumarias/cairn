@@ -5,6 +5,7 @@ pub mod bake;
 pub mod build;
 pub mod doctor;
 pub mod plan;
+mod progress;
 pub mod serve;
 pub mod trail;
 

@@ -86,6 +86,10 @@ enum Command {
         /// limits), stopping at the first limit.
         #[arg(long)]
         narrate_plans: bool,
+        /// How many requests for the domain view run at once: 4 unless you say so,
+        /// and always one with Ollama.
+        #[arg(long)]
+        jobs: Option<u32>,
     },
     /// Start, check and pin onboarding plans (`.cairn/plans/<name>.toml`).
     Plan {
@@ -113,6 +117,10 @@ enum TrailCommand {
         /// Put the new file in place of one that somebody has changed.
         #[arg(long)]
         replace: bool,
+        /// How many requests run at once: 4 unless you say so, and always one with
+        /// Ollama.
+        #[arg(long)]
+        jobs: Option<u32>,
     },
     /// Check every chapter against the code. Exit 1 when a place, a name or a
     /// question in it no longer holds; Cairn leaves such a thing out.
@@ -206,7 +214,8 @@ fn run(cli: Cli) -> Result<()> {
         Command::Bake {
             path,
             narrate_plans,
-        } => commands::bake::run(&engine, &path, narrate_plans),
+            jobs,
+        } => commands::bake::run(&engine, &path, narrate_plans, jobs),
         Command::Plan { command } => match command {
             PlanCommand::New { name, repo } => commands::plan::new(&engine, &repo, &name),
             PlanCommand::Check { repo, strict } => commands::plan::check(&engine, &repo, strict),
@@ -222,9 +231,11 @@ fn run(cli: Cli) -> Result<()> {
             ),
         },
         Command::Trail { command } => match command {
-            TrailCommand::Write { repo, replace } => {
-                commands::trail::write(&engine, &repo, replace)
-            }
+            TrailCommand::Write {
+                repo,
+                replace,
+                jobs,
+            } => commands::trail::write(&engine, &repo, replace, jobs),
             TrailCommand::Check { repo } => commands::trail::check(&engine, &repo),
         },
     }

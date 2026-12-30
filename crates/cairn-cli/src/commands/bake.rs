@@ -10,6 +10,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use cairn_agent::{Choice, Provider, Task};
 use cairn_graph::engine::Engine;
+use cairn_narrate::answers::Remembering;
 use cairn_narrate::domain::{
     self, BuildOptions, Built, DomainError, DomainInput, Ensured, Kept, Part, Parts,
 };
@@ -21,6 +22,7 @@ use cairn_server::Snapshot;
 use cairn_store::{Store, bundle};
 
 use super::build::load;
+use super::progress::{self, Progress};
 
 /// The bundle directory of the repository at `repo`.
 pub fn bundle_dir(repo: &Path) -> PathBuf {
@@ -177,7 +179,8 @@ pub async fn narrate_plans(
 /// agent is asked to build a domain view that is not yet kept for this graph,
 /// and with `narrate` for the missing lesson of each plan step; without one,
 /// everything else is still baked.
-pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
+/// `jobs` is how many requests for the domain view run at once.
+pub fn run(engine: &Engine, path: &Path, narrate: bool, jobs: Option<u32>) -> Result<()> {
     let prepared = load(engine, path)?.into_served()?;
     let snapshot = &Arc::new(prepared.snapshot);
     let tuning = prepared.config.agent.tuning();
@@ -216,10 +219,13 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
             agent,
             choice.unwrap_or_default(),
             prepared.config.domain_timeout(),
+            jobs,
         )
         .await
     };
-    let baked = super::agent::run(work, || {})??;
+    let baked = super::agent::run(work, || {
+        println!("\nbake: stopped. The next `cairn bake` goes on with what is not finished");
+    })??;
     println!(
         "baked {} narrations ({} left out: absolute path or email), {} areas",
         baked.narrations, baked.skipped, baked.areas
@@ -245,6 +251,7 @@ pub async fn bake(
     provider: Option<&dyn Provider>,
     choice: Choice,
     domain_timeout: Duration,
+    jobs: Option<u32>,
 ) -> Result<Baked> {
     let repo = &repo
         .canonicalize()
@@ -301,20 +308,47 @@ pub async fn bake(
         model: choice.model,
         effort: choice.effort,
         timeout: domain_timeout,
+        parallel: provider.map_or(1, |p| progress::parallel(p.id(), jobs)),
     };
-    // The agent may take many minutes and prints nothing meanwhile: say so.
+    // It may take many minutes: say so.
     if let Some(p) = asked {
         let calls = match parts.inputs(&input).len() {
-            0 => "once".to_owned(),
-            n => format!("about {n} parts one by one, then once for the flows across them"),
+            1 => "once".to_owned(),
+            n => format!(
+                "in {n} requests that show all the code, {}, then once for the flows across them",
+                progress::at_a_time(options.parallel)
+            ),
         };
         println!(
-            "domain view: asking {} {calls}; each call can take up to {} s ([agent] domain_timeout_secs)",
+            "domain view: asking {} {calls}; each call can take up to {} s ([agent] \
+             domain_timeout_secs). Ctrl-C keeps what is finished",
             p.id(),
             domain_timeout.as_secs()
         );
     }
-    let ensured = domain::ensure(repo, &input, provider, &options, Some(&parts)).await;
+    // What the agent answered is kept until the view is whole, so that a bake that
+    // was stopped goes on where it was.
+    let remembering = asked.map(|p| Remembering::new(p, repo));
+    let agent = remembering.as_ref().map(|p| p as &dyn Provider);
+    let shown = Progress::new();
+    let ensured = shown
+        .during(domain::ensure(
+            repo,
+            &input,
+            agent,
+            &options,
+            Some(&parts),
+            &shown,
+        ))
+        .await;
+    let is_whole = match &ensured {
+        Ok(Ensured::Built(b)) => b.kept.prompt_version == domain::PROMPT_VERSION,
+        Err(DomainError::NothingCited { .. }) => true,
+        _ => false,
+    };
+    if is_whole {
+        Remembering::forget(repo);
+    }
     let (domains, domain_note) = match ensured {
         Ok(ensured) => {
             if let Ensured::Built(b) = &ensured {
@@ -519,6 +553,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();
@@ -573,6 +608,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();
@@ -598,6 +634,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();
@@ -625,6 +662,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();
@@ -653,6 +691,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();
@@ -672,6 +711,7 @@ mod tests {
             None,
             Choice::default(),
             crate::config::DEFAULT_DOMAIN_TIMEOUT,
+            None,
         )
         .await
         .unwrap();

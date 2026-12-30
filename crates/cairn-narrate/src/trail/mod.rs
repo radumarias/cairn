@@ -594,7 +594,9 @@ impl<'a> Writer<'a> {
                 left.clear();
             }
             // The outline comes after those that read the files.
-            let more = usize::from(matches!(left.first(), Some(Task::Survey(_))));
+            let plans = |t: &Task| *t == Task::Outline;
+            let planned = self.draft.outline.is_some() || asked.iter().chain(&left).any(plans);
+            let more = usize::from(!planned);
             let known = ended + running.len() + left.len() + more;
             if known != told && stop.is_none() {
                 watch.known(known);

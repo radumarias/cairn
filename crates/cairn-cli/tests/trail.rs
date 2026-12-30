@@ -62,10 +62,7 @@ impl Fx {
         copy_dir(&fixtures().join("repos/rust-notes"), repo.path());
         let tools = tempfile::tempdir().unwrap();
         let graph = fixtures().join("graphs/rust-notes/0.9.128/graph.json");
-        let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\n  --version) echo graphify 0.9.128;;\n  *) PATH=/usr/bin:/bin; mkdir -p graphify-out && cp '{}' graphify-out/graph.json;;\nesac\n",
-            graph.display()
-        );
+        let script = graphify(&graph);
         let graphify = write_script(tools.path(), "graphify", &script);
         std::fs::create_dir(tools.path().join("agent")).unwrap();
         std::fs::create_dir(tools.path().join("empty")).unwrap();
@@ -98,6 +95,55 @@ impl Fx {
         calls.map(|l| serde_json::from_str(l).unwrap()).collect()
     }
 
+    /// Puts a repository of `packages` packages of eight files in place of the
+    /// sample, too large for one request to show.
+    fn grow(&self, packages: usize) {
+        std::fs::remove_dir_all(self.repo.path().join("src")).unwrap();
+        let (mut nodes, mut links) = (Vec::new(), Vec::new());
+        for p in 0..packages {
+            let dir = format!("packages/p{p:02}");
+            std::fs::create_dir_all(self.repo.path().join(&dir)).unwrap();
+            let write = |name: &str, text: &str| {
+                std::fs::write(self.repo.path().join(&dir).join(name), text).unwrap();
+            };
+            write("package.json", &format!("{{\"name\": \"p{p:02}\"}}\n"));
+            for f in 0..8 {
+                let mut text = String::new();
+                for i in 0..12 {
+                    let name = format!("package{p:02}File{f}Function{i:02}");
+                    text.push_str(&format!(
+                        "/** Does the part of the work of this package that has number {i} here. */\n\
+                         export function {name}() {{\n  return {i};\n}}\n"
+                    ));
+                    nodes.push(json!({"id": name, "label": format!("{name}()"),
+                        "file_type": "code", "source_file": format!("{dir}/f{f}.ts"),
+                        "source_location": format!("L{}", i * 4 + 2)}));
+                }
+                write(&format!("f{f}.ts"), &text);
+                // Each file uses the next, and each package the one before it.
+                let name = |p: usize, f: usize| format!("package{p:02}File{f}Function00");
+                let to = if f == 0 {
+                    name(p.saturating_sub(1), 1)
+                } else {
+                    name(p, f - 1)
+                };
+                links.push(
+                    json!({"source": name(p, f), "target": to, "relation": "calls",
+                    "confidence": "EXTRACTED"}),
+                );
+            }
+        }
+        let graph = json!({"directed": true, "multigraph": false,
+            "graph": {"schema_version": 1}, "nodes": nodes, "links": links});
+        let file = self.tools.path().join("graph.json");
+        std::fs::write(&file, graph.to_string()).unwrap();
+        self.graphify_writes(&file);
+    }
+
+    fn graphify_writes(&self, graph: &Path) {
+        write_script(self.tools.path(), "graphify", &graphify(graph));
+    }
+
     fn command(&self, args: &[&str]) -> std::process::Command {
         let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin("cairn"));
         cmd.env_remove("GRAPHIFY_OUT")
@@ -126,6 +172,14 @@ impl Fx {
     fn trail(&self) -> Value {
         serde_json::from_slice(&std::fs::read(self.trail_file()).unwrap()).unwrap()
     }
+}
+
+/// A `graphify` that writes `graph`.
+fn graphify(graph: &Path) -> String {
+    format!(
+        "#!/bin/sh\ncase \"$1\" in\n  --version) echo graphify 0.9.128;;\n  *) PATH=/usr/bin:/bin; mkdir -p graphify-out && cp '{}' graphify-out/graph.json;;\nesac\n",
+        graph.display()
+    )
 }
 
 fn claude(tools: &Path) -> PathBuf {
@@ -170,13 +224,18 @@ fn write_script(dir: &Path, name: &str, script: &str) -> PathBuf {
 #[test]
 fn every_chapter_is_asked_for_checked_and_saved() {
     let fx = Fx::new();
-    let (code, out) = fx.run(&["write"]);
+    let (code, out) = fx.run(&["write", "--jobs", "1"]);
     assert_eq!(code, Some(0), "{out}");
     assert!(
-        out.contains("one request for an outline, then at most 8 for the chapters"),
+        out.contains("one request to plan the chapters, then at most 10 for them"),
         "{out}"
     );
-    assert!(out.contains("6 requests follow"), "{out}");
+    assert!(out.contains("one at a time"), "{out}");
+    assert!(
+        out.contains("  [1/1] Outline: 5 boxes, 4 parts, 1 flow"),
+        "{out}"
+    );
+    assert!(out.contains("  [7/7] Your first change: "), "{out}");
 
     // Seven requests, and each answer had something in it to send back.
     let calls = fx.calls();
@@ -226,7 +285,7 @@ fn every_chapter_is_asked_for_checked_and_saved() {
 fn what_is_finished_is_kept_and_gone_on_with() {
     let fx = Fx::new();
     fx.agent(json!({"limit_after": 5}));
-    let (code, out) = fx.run(&["write"]);
+    let (code, out) = fx.run(&["write", "--jobs", "1"]);
     assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("reached a usage limit"), "{out}");
     assert!(out.contains("goes on from here"), "{out}");
@@ -241,6 +300,45 @@ fn what_is_finished_is_kept_and_gone_on_with() {
     assert!(out.contains("not finished: 4 requests"), "{out}");
     assert_eq!(fx.calls().len(), 8);
     assert_eq!(fx.trail()["chapters"].as_array().unwrap().len(), 6);
+}
+
+/// All code is read first, in batches, and every flow found gets a chapter.
+#[test]
+fn a_large_repository_is_read_in_batches_and_chapters_are_written_side_by_side() {
+    let fx = Fx::new();
+    fx.grow(40);
+    let (code, out) = fx.run(&["write"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("4 at a time"), "{out}");
+    assert!(out.contains("requests to read all the code"), "{out}");
+    let calls = fx.calls();
+    let read = |c: &&Value| {
+        let system = c["argv"].to_string();
+        system.contains("Read one part of the codebase")
+            && !c["stdin"].as_str().unwrap().contains("BEGIN PROBLEMS")
+    };
+    let batches: Vec<&Value> = calls.iter().filter(read).collect();
+    assert!(batches.len() > 1, "{out}");
+    for p in 0..40 {
+        let line = format!("- packages/p{p:02}/f7.ts | ");
+        let shown = batches
+            .iter()
+            .filter(|c| c["stdin"].as_str().unwrap().contains(&line));
+        assert_eq!(shown.count(), 1, "{line}");
+    }
+    let trail = fx.trail();
+    let flows = trail["flows"].as_array().unwrap().len();
+    assert_eq!(flows, 1 + batches.len(), "{out}");
+    // Every package is in a box.
+    let boxes = trail["picture"]["boxes"].to_string();
+    for p in 0..40 {
+        assert!(
+            boxes.contains(&format!("packages/p{p:02}/")),
+            "{p}: {boxes}"
+        );
+    }
+    let (code, out) = fx.run(&["check"]);
+    assert_eq!(code, Some(0), "{out}");
 }
 
 #[test]
@@ -278,7 +376,7 @@ fn when_no_chapter_holds_the_next_run_begins_anew() {
 fn what_is_only_left_to_save_needs_no_agent() {
     let fx = Fx::new();
     fx.agent(json!({"limit_after": 5}));
-    let (code, out) = fx.run(&["write"]);
+    let (code, out) = fx.run(&["write", "--jobs", "1"]);
     assert_eq!(code, Some(1), "{out}");
     let notes = fx.repo.path().join(".cairn/cache/trail.json");
     let mut kept: Value = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
