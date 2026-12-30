@@ -112,17 +112,19 @@ fn graph(r: &Retrieval) -> Vec<Sentence> {
         }
     }
     for (way, sure, says) in [
-        (Direction::Out, Confidence::Extracted, "It calls"),
-        (Direction::Out, Confidence::Inferred, "It probably calls"),
-        (Direction::In, Confidence::Extracted, "It is called by"),
+        (Direction::Out, Confidence::Extracted, "it calls"),
+        (Direction::Out, Confidence::Inferred, "it probably calls"),
+        (Direction::In, Confidence::Extracted, "it is called by"),
         (
             Direction::In,
             Confidence::Inferred,
-            "It is probably called by",
+            "it is probably called by",
         ),
     ] {
         if let Some(list) = names(&linked(r, &first.id, way, sure)) {
-            out.push(sentence(format!("{says} {list}.")));
+            // The subgraph is a part of the graph: there can be more.
+            let text = format!("In the code looked at here, {says} {list}.");
+            out.push(sentence(text));
         }
     }
     if let Some(list) = names(&others) {

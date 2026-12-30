@@ -333,6 +333,7 @@ describe("asking", () => {
     await waitFor(() => expect(posted.some((p) => p.path.endsWith("/ask"))).toBe(true));
     expect(JSON.stringify(posted.find((p) => p.path.endsWith("/ask"))!.body)).toContain("Why one line at a time?");
     expect(await screen.findByText(/no such thing/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("Why one line at a time?"));
   });
 
   it("talks about the stop: the reply has text, and a follow-up knows what was said", async () => {
@@ -356,6 +357,8 @@ describe("asking", () => {
     await open("#/learn/start-line");
     vi.stubGlobal("fetch", vi.fn((_: URL, init?: RequestInit) => new Promise((_ok, no) => init?.signal?.addEventListener("abort", () => no(new DOMException("stopped", "AbortError"))))));
     await say("Why so?");
+    // Ask keeps its place, so a second click on it does not stop the question.
+    expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
     await fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
     expect(await screen.findByText("You stopped this one.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ask" })).toBeInTheDocument();

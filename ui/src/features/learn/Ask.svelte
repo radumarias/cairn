@@ -63,11 +63,12 @@
     e.preventDefault();
     if (text.trim().length < 3 || chat.busy) return;
     const about = [...new Set(basis.flatMap((p) => p.node ?? cb.file(p.file)?.node ?? []))];
-    const reply = chat.ask(text, { about, reading: bare(stop.title) });
+    const asked = text;
+    const reply = chat.ask(asked, { about, reading: bare(stop.title) });
     text = "";
     open = null;
     void log?.showLast();
-    await reply;
+    if ((await reply) && !text) text = asked;
     void log?.showLast();
   }
   const cited = (c: Schemas["Citation"]): Place => ({ file: c.file, span: { start: c.line, end: c.line } });
@@ -101,11 +102,9 @@
   </div>
   <form onsubmit={send}>
     <input type="text" bind:value={text} maxlength="200" placeholder={chat.turns.length ? "Ask a follow-up" : "Ask in your own words"} aria-label="Your question about this stop" />
-    {#if chat.busy}
-      <button type="button" class="ghost" onclick={() => chat.stop()}>Stop</button>
-    {:else}
-      <button type="submit" class="ghost sq" aria-label="Ask" disabled={text.trim().length < 3}><Icon n="send" /></button>
-    {/if}
+    <!-- Ask keeps its place: a second click on it must not land on Stop. -->
+    {#if chat.busy}<button type="button" class="ghost" onclick={() => chat.stop()}>Stop</button>{/if}
+    <button type="submit" class="ghost sq" aria-label="Ask" disabled={text.trim().length < 3 || chat.busy}><Icon n="send" /></button>
   </form>
   <div bind:this={box} aria-live="polite">
     {#if open !== null}

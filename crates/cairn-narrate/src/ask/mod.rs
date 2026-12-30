@@ -36,7 +36,7 @@ use cairn_core::{NodeId, Sentence};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::narration::cite::{DropReason, clean_cut, sentence};
+use crate::narration::cite::{clean_cut, sentence};
 
 pub use prompt::{
     ANSWERED, CANNOT_TELL, MAX_SENTENCES, PROMPT_VERSION, schema, system_prompt, user_prompt,
@@ -368,12 +368,10 @@ fn read(output: &Value, retrieval: &Retrieval) -> (Option<Reply>, bool) {
             break;
         }
         opens |= entry.get("new_paragraph").and_then(Value::as_bool) == Some(true);
-        let s = match sentence(entry, &sources, true) {
-            Ok(s) => s,
-            Err(why) => {
-                dropped |= matches!(why, DropReason::OutsideSource(_) | DropReason::BadCitation);
-                continue;
-            }
+        let Ok(s) = sentence(entry, &sources, true) else {
+            let citations = entry.get("citations").and_then(Value::as_array);
+            dropped |= citations.is_some_and(|c| !c.is_empty());
+            continue;
         };
         match paragraphs.last_mut() {
             Some(p) if !opens => p.sentences.push(s),

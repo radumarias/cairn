@@ -1020,7 +1020,7 @@ fn free_part(taken: &[RetrievedSlice], file: &str, mut span: Span) -> Option<Spa
 
 /// Source slices for `nodes`, seeds first, within the budget. A file's own
 /// slice (its top lines) is taken only for a file the question named.
-fn pack(
+pub(super) fn pack(
     cx: &Context,
     nodes: &[Node],
     seeds: &[(NodeId, f64)],
@@ -1051,7 +1051,9 @@ fn pack(
         .iter()
         .filter(|n| n.kind != NodeKind::File && !is_seed(&n.id));
     for node in named.chain(others) {
-        if out.len() >= budget.max_slices || left < MIN_SLICE_BYTES {
+        // What is kept for a short seed can be less than that.
+        let too_little = left < MIN_SLICE_BYTES && !is_seed(&node.id);
+        if out.len() >= budget.max_slices || too_little {
             break;
         }
         kept.remove(&node.id);

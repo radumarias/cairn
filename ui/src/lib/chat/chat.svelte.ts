@@ -34,10 +34,10 @@ export class Chat {
     return this.#sending !== null;
   }
 
-  /** Asks, one question at a time. Resolves when the turn has its reply, an error or was stopped. */
-  async ask(text: string, open: Open = {}): Promise<void> {
+  /** Asks, one question at a time. Resolves when the turn has its reply, an error or was stopped, and tells whether the text is to be asked again: it could not be sent. */
+  async ask(text: string, open: Open = {}): Promise<boolean> {
     const question = text.trim();
-    if (!question || this.busy) return;
+    if (!question || this.busy) return false;
     // What Cairn said in the agent's place is not the agent's to go on from.
     const history = this.turns
       .flatMap(({ question, answer: a }) => (a ? [{ question, reply: a.reply.author === "agent" ? replyText(a.reply) : "", about: a.cited }] : []))
@@ -51,8 +51,10 @@ export class Chat {
     try {
       const body = { question, about: open.about ?? [], reading: open.reading ?? null, history };
       settle({ answer: await post("/api/ask", body, { signal: mine.signal }) });
+      return false;
     } catch (e) {
       settle(mine.signal.aborted ? { stopped: true } : { error: e instanceof Error ? e.message : "The question could not be sent." });
+      return !mine.signal.aborted;
     } finally {
       if (this.#sending === mine) this.#sending = null;
     }

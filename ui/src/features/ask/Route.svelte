@@ -34,10 +34,12 @@
 
   async function send() {
     if (!question.trim() || chat.busy) return;
-    const reply = chat.ask(question, { about: open ? [open.id] : [] });
+    const asked = question;
+    const reply = chat.ask(asked, { about: open ? [open.id] : [] });
     question = "";
     void log?.showLast();
-    await reply;
+    // What could not be sent is back in the box, unless the reader is writing something else.
+    if ((await reply) && !question) question = asked;
     void log?.showLast();
   }
 
@@ -94,11 +96,9 @@
     <textarea id="ask-q" rows="2" bind:value={question} {onkeydown} placeholder={chat.turns.length ? "Ask a follow-up" : "Where does a put request end up?"}></textarea>
     <div class="send">
       <span class="muted">Enter sends, Shift+Enter starts a new line.</span>
-      {#if chat.busy}
-        <button type="button" onclick={() => chat.stop()}>Stop</button>
-      {:else}
-        <button type="submit" class="primary" disabled={!question.trim()}>Ask</button>
-      {/if}
+      <!-- Ask keeps its place: a second click on it must not land on Stop. -->
+      {#if chat.busy}<button type="button" class="stop" onclick={() => chat.stop()}>Stop</button>{/if}
+      <button type="submit" class="primary" disabled={!question.trim() || chat.busy}>Ask</button>
     </div>
   </form>
 </section>
@@ -114,6 +114,7 @@
   .about { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--muted, inherit); font-size: var(--text-sm, 0.9em); }
   .drop { padding: 0 6px; background: transparent; border: 0; color: inherit; cursor: pointer; }
   .send { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2, 8px); font-size: var(--text-sm, 0.9em); }
+  .stop { margin-left: auto; }
   details { margin-top: var(--space-2, 8px); }
   summary { cursor: pointer; color: var(--muted, inherit); }
   .link { background: none; border: 0; padding: 4px 0; color: var(--accent, inherit); cursor: pointer; font: inherit; text-decoration: underline; }

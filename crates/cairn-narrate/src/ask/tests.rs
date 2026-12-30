@@ -585,6 +585,31 @@ fn many_long_functions_all_get_a_part_of_the_source() {
 }
 
 #[test]
+fn a_short_function_after_long_ones_is_shown_too() {
+    let mut spans: Vec<Span> = (0..7)
+        .map(|i| Span {
+            start: 1 + 1000 * i,
+            end: 301 + 1000 * i,
+        })
+        .collect();
+    spans.push(Span {
+        start: 9000,
+        end: 9000,
+    });
+    let (f, ids) = respanned(&spans);
+    let cx = Context {
+        graph: &f.graph,
+        nodes: &f.nodes,
+        areas: &[],
+        source: &LongFiles,
+    };
+    let known: Vec<(NodeId, f64)> = ids.iter().map(|id| (id.clone(), 1.0)).collect();
+    let nodes: Vec<Node> = ids.iter().map(|id| f.nodes[id].clone()).collect();
+    let slices = super::retrieve::pack(&cx, &nodes, &known, &Budget::default());
+    assert_eq!(slices.len(), 8);
+}
+
+#[test]
 fn a_long_function_among_short_ones_is_shown_whole() {
     let mut spans = vec![Span { start: 1, end: 78 }];
     spans.extend((1..8).map(|i| Span {
@@ -853,8 +878,11 @@ fn cairn_says_which_calls_are_a_guess_and_that_there_are_more() {
     r.subgraph.edges.clear();
     let label = r.node(&edge.target).unwrap().label.clone();
     for (confidence, says) in [
-        (Confidence::Extracted, Some("It calls")),
-        (Confidence::Inferred, Some("It probably calls")),
+        (
+            Confidence::Extracted,
+            Some("In the code looked at here, it calls"),
+        ),
+        (Confidence::Inferred, Some("it probably calls")),
         (Confidence::Ambiguous, None),
     ] {
         let mut e = edge.clone();
@@ -878,7 +906,7 @@ fn cairn_says_which_calls_are_a_guess_and_that_there_are_more() {
         })
         .collect();
     let said = cairn_says(&r, &Outcome::NoAgent);
-    let list = said.split("It is called by ").nth(1).unwrap();
+    let list = said.split("it is called by ").nth(1).unwrap();
     assert!(list.split('.').any(|s| s.ends_with(" and more")), "{said}");
 }
 
@@ -1115,10 +1143,16 @@ async fn an_answer_that_lost_all_it_said_about_the_code_is_no_answer() {
         {"text": "Good question.", "citations": []},
         {"text": "Made up.", "citations": [cite("src/audit.rs", 1)]}
     ]);
+    let too_long = json!([
+        {"text": "Good question.", "citations": []},
+        {"text": "x".repeat(5000), "citations": [cite("src/handler.rs", 6)]}
+    ]);
     let (_, asker) = scripted(vec![
+        Ok(json!({"verdict": "answered", "sentences": too_long})),
         Ok(json!({"verdict": "answered", "sentences": left})),
         Ok(json!({"verdict": "cannot_tell", "sentences": left})),
     ]);
+    assert_eq!(asker.answer(&r).await.name(), "no_cited_sentence");
     assert_eq!(asker.answer(&r).await.name(), "no_cited_sentence");
     // That it cannot tell is still worth saying in its own words.
     let outcome = asker.answer(&r).await;

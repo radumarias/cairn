@@ -136,6 +136,26 @@ it("brings the last turn into view, not the end of the page", async () => {
   spy.mockRestore();
 });
 
+it("a second click on Ask does not stop the question", async () => {
+  vi.stubGlobal("fetch", vi.fn((_: URL, init?: RequestInit) => new Promise((_ok, no) => init?.signal?.addEventListener("abort", () => no(new DOMException("stopped", "AbortError"))))));
+  render(Route);
+  const button = screen.getByRole("button", { name: "Ask" });
+  await submit();
+  // The same button is still there, with Stop beside it.
+  expect(button).toBeInTheDocument();
+  expect(button).toBeDisabled();
+  await fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(await screen.findByText("You stopped this one.")).toBeInTheDocument();
+});
+
+it("a question that could not be sent is back in the box", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "invalid_request", message: "too long" }), { status: 400 })));
+  render(Route);
+  await submit("A long one");
+  expect(await screen.findByText(/too long/)).toBeInTheDocument();
+  await waitFor(() => expect(box()).toHaveValue("A long one"));
+});
+
 it("without an agent Cairn replies from the graph and lists the matching code", async () => {
   ask = noAgent;
   render(Route);
