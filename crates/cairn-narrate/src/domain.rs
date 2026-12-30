@@ -88,7 +88,7 @@ pub const MAX_VIEW_FLOWS: usize = MAX_PARTS * MAX_WANTED + MAX_CROSS_FLOWS;
 /// Most requests of a build in parts, without the merge call. More parts than
 /// that are put together.
 pub const MAX_PARTS: usize = 16;
-/// Fewest nodes a request about parts lists, when there are more than two.
+/// Fewest nodes a request about parts lists.
 pub const MIN_PART_NODES: usize = 12;
 /// Most flows the merge call adds across parts.
 pub const MAX_CROSS_FLOWS: usize = 12;
@@ -285,9 +285,12 @@ fn wanted(modules: usize) -> usize {
 
 /// Whether a prompt may list `node`: product code that a claim can cite.
 fn is_listed(node: &Node, citeable: &HashSet<NodeId>) -> bool {
-    citeable.contains(&node.id)
-        && PROMPT_KINDS.contains(&node.kind)
-        && crate::modules::is_product(node.category)
+    citeable.contains(&node.id) && is_product_code(node)
+}
+
+/// Whether `node` is of a kind and a category that a prompt lists.
+fn is_product_code(node: &Node) -> bool {
+    PROMPT_KINDS.contains(&node.kind) && crate::modules::is_product(node.category)
 }
 
 /// The node and edge lines of a prompt, and how many nodes could be listed.
@@ -314,10 +317,7 @@ fn listing(
         let (da, db) = (degree.get(&a.id), degree.get(&b.id));
         db.cmp(&da).then_with(|| a.id.cmp(&b.id))
     });
-    let turns = crate::modules::turns(ranked.iter().map(|n| Some(module(&n.id))));
-    let mut in_turns: Vec<(usize, &Node)> = turns.into_iter().zip(ranked).collect();
-    in_turns.sort_by_key(|(turn, _)| *turn);
-    let mut ranked: Vec<&Node> = in_turns.into_iter().map(|(_, n)| n).collect();
+    let mut ranked = crate::modules::take_turns(ranked, |n| module(&n.id));
     ranked.truncate(MAX_PROMPT_NODES);
     let rank: HashMap<&NodeId, usize> =
         ranked.iter().enumerate().map(|(i, n)| (&n.id, i)).collect();
@@ -1565,7 +1565,7 @@ impl<'a> Parts<'a> {
             }
         }
         let mut group_of: Vec<usize> = (0..order.len()).collect();
-        while nodes.len() > 2 {
+        while nodes.len() > 1 {
             let smallest = nodes.iter().min_by_key(|(g, n)| (**n, **g));
             let Some((&small, &size)) = smallest else {
                 break;
@@ -1611,30 +1611,94 @@ impl<'a> Parts<'a> {
     }
 }
 
-/// The modules of a codebase as the parts of a build in parts, without those
-/// beside the product, such as its examples. `atlas` is that of `graph`.
-pub fn module_parts(atlas: &Atlas, graph: &Graph) -> Vec<Part> {
-    let mut modules = crate::modules::of(atlas);
-    modules.retain(|m| !m.is_aside());
+/// How `graph` divides into the parts of a build in parts: the modules of
+/// `atlas`, which is its atlas, and as the last all the code beside the product,
+/// such as its examples. While there are fewer parts than requests, a module with
+/// more than a prompt can list is divided by `areas`.
+pub fn module_parts(
+    atlas: &Atlas,
+    graph: &Graph,
+    nodes: &dyn EnrichedNodes,
+    areas: &[Part],
+) -> Vec<Part> {
+    let modules = crate::modules::of(atlas);
     let paths = atlas.files.iter().map(|f| f.path.as_str());
     let of_files = crate::modules::of_files(&modules, atlas.files.len());
     let module: HashMap<&str, Option<usize>> = paths.zip(of_files).collect();
-    let mut nodes = vec![HashSet::new(); modules.len()];
+    let name = |path: &str| match path.trim_end_matches('/') {
+        "" => atlas.name.clone(),
+        path => path.to_owned(),
+    };
+    let mut parts: Vec<Part> = modules
+        .iter()
+        .map(|m| Part {
+            name: name(&m.path),
+            nodes: HashSet::new(),
+        })
+        .collect();
+    // How many nodes of each a prompt could list.
+    let mut sizes = vec![0; modules.len()];
     for node in graph.nodes() {
         let file = node.file.as_deref();
-        if let Some(m) = file.and_then(|f| module.get(f).copied().flatten()) {
-            nodes[m].insert(node.id.clone());
+        let Some(m) = file.and_then(|f| module.get(f).copied().flatten()) else {
+            continue;
+        };
+        parts[m].nodes.insert(node.id.clone());
+        let enriched = nodes.node(&node.id);
+        let node = enriched.as_ref().unwrap_or(node);
+        sizes[m] += usize::from(is_citeable(node) && is_product_code(node));
+    }
+    let (mut product, mut beside) = (Vec::new(), Vec::new());
+    for ((part, size), module) in parts.into_iter().zip(sizes).zip(&modules) {
+        if size > 0 && module.aside {
+            beside.push(part);
+        } else if size > 0 {
+            product.push((size, part));
         }
     }
-    let parts = modules.into_iter().zip(nodes);
-    let parts = parts.map(|(m, nodes)| Part {
-        name: match m.path.trim_end_matches('/') {
-            "" => atlas.name.clone(),
-            path => path.to_owned(),
-        },
-        nodes,
-    });
-    parts.filter(|p| !p.nodes.is_empty()).collect()
+    // The largest first.
+    let mut large: Vec<usize> = (0..product.len()).collect();
+    large.retain(|&p| product[p].0 > MAX_PROMPT_NODES);
+    large.sort_by_key(|&p| std::cmp::Reverse(product[p].0));
+    let mut count = product.len();
+    let mut divided: BTreeMap<usize, Vec<Part>> = BTreeMap::new();
+    for p in large {
+        if count >= MAX_PARTS {
+            break;
+        }
+        let pieces = by_area(&product[p].1, areas);
+        count += pieces.len() - 1;
+        divided.insert(p, pieces);
+    }
+    let whole = product.into_iter().enumerate();
+    let mut parts: Vec<Part> = whole
+        .flat_map(|(p, (_, part))| divided.remove(&p).unwrap_or_else(|| vec![part]))
+        .collect();
+    if !beside.is_empty() {
+        let names: Vec<&str> = beside.iter().take(5).map(|p| p.name.as_str()).collect();
+        parts.push(Part {
+            name: names.join(", "),
+            nodes: beside.iter().flat_map(|p| p.nodes.clone()).collect(),
+        });
+    }
+    parts
+}
+
+/// The nodes of `part` in each of `areas`, and as the last those in none.
+fn by_area(part: &Part, areas: &[Part]) -> Vec<Part> {
+    let mut rest = part.clone();
+    let mut pieces = Vec::new();
+    for area in areas {
+        let (both, left) = rest.nodes.into_iter().partition(|n| area.nodes.contains(n));
+        rest.nodes = left;
+        pieces.push(Part {
+            name: format!("{} ({})", part.name, area.name),
+            nodes: both,
+        });
+    }
+    pieces.push(rest);
+    pieces.retain(|p| !p.nodes.is_empty());
+    pieces
 }
 
 /// What the merge call is shown: the domains found part by part, the nodes
@@ -1660,21 +1724,8 @@ impl MergeInput {
                 owner.entry(id).or_insert(&d.id);
             }
         }
-        let domain_lines = domains
-            .iter()
-            .map(|d| {
-                let ids: Vec<&str> = d.entities.iter().map(NodeId::as_str).collect();
-                clean_text(&format!(
-                    "{} | {} | {} | {}",
-                    key_of(&d.id),
-                    d.name,
-                    d.summary.text,
-                    ids.join(", ")
-                ))
-            })
-            .collect();
-        // As in any prompt, at most MAX_PROMPT_NODES nodes, the most connected,
-        // and past the cap of edges, those between the most connected nodes,
+        // As in any prompt, at most MAX_PROMPT_NODES nodes, the most connected
+        // of each domain in turn, and past the cap of edges, those between the most connected nodes,
         // not the first ones in id order.
         let mut by_degree: Vec<&NodeId> = owner.keys().copied().collect();
         by_degree.sort_by(|a, b| {
@@ -1684,11 +1735,27 @@ impl MergeInput {
                 .cmp(&whole.degree.get(*a))
                 .then_with(|| a.cmp(b))
         });
+        let number: HashMap<&DomainId, usize> = domains.iter().map(|d| &d.id).zip(0..).collect();
+        let mut by_degree = crate::modules::take_turns(by_degree, |id| number[owner[id]]);
         by_degree.truncate(MAX_PROMPT_NODES);
         let rank: HashMap<&NodeId, usize> = by_degree
             .iter()
             .enumerate()
             .map(|(i, id)| (*id, i))
+            .collect();
+        let domain_lines = domains
+            .iter()
+            .map(|d| {
+                let ids = d.entities.iter().filter(|id| rank.contains_key(id));
+                let ids: Vec<&str> = ids.map(NodeId::as_str).collect();
+                clean_text(&format!(
+                    "{} | {} | {} | {}",
+                    key_of(&d.id),
+                    d.name,
+                    d.summary.text,
+                    ids.join(", ")
+                ))
+            })
             .collect();
         let mut listed = by_degree;
         listed.sort();
@@ -2503,36 +2570,31 @@ mod tests {
 
     #[test]
     fn parts_that_are_too_small_are_asked_about_together() {
-        let g = graph();
-        let nodes = enriched(&g);
-        let mut inp = input(&g);
-        // As if the repository were too large for one prompt.
-        inp.candidates = MAX_PROMPT_NODES + 1;
-        // One part large enough on its own, and one per node of the store
-        // and the service, each too small.
-        let small = |id: &NodeId| {
-            id.as_str().starts_with("src_store") || id.as_str().starts_with("src_service")
-        };
-        let mut list = vec![Part {
-            name: "main".into(),
+        // One part large enough on its own, and one for each of some files, too
+        // small.
+        let files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"];
+        let main: Vec<String> = (0..100).map(|i| format!("main/{i}.ts")).collect();
+        let all: Vec<&str> = main.iter().map(String::as_str).chain(files).collect();
+        let g = functions(&all, 4);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let part = |start: &str| Part {
+            name: start.to_owned(),
             nodes: g
                 .nodes()
                 .map(|n| n.id.clone())
-                .filter(|id| !small(id))
+                .filter(|id| id.as_str().starts_with(start))
                 .collect(),
-        }];
-        list.extend(g.nodes().filter(|n| small(&n.id)).map(|n| Part {
-            name: n.id.to_string(),
-            nodes: HashSet::from([n.id.clone()]),
-        }));
-        let parts = Parts::new(&g, &nodes, list);
-        let together: HashSet<NodeId> = g.nodes().map(|n| n.id.clone()).filter(small).collect();
-        let rest = DomainInput::part(&inp, &g, &nodes, "rest", &together);
+        };
+        let list = ["main"].into_iter().chain(files).map(part).collect();
+        let parts = Parts::new(&g, &g, list);
 
-        let inputs = parts.inputs(&inp);
-        assert_eq!(inputs.len(), 2, "{inputs:?}");
-        let listed: HashSet<&String> = inputs.iter().flat_map(|i| &i.nodes).collect();
-        assert!(rest.nodes.iter().all(|l| listed.contains(l)));
+        let inputs = parts.inputs(&whole);
+        let names = inputs.iter().map(|i| i.part.as_deref().unwrap());
+        assert_eq!(
+            names.collect::<Vec<_>>(),
+            ["main", "a.ts, b.ts, c.ts, d.ts, e.ts"]
+        );
+        assert_eq!(inputs[1].nodes.len(), 20);
     }
 
     /// `modules` modules of `size` functions each. `m0` is called by all, and
@@ -2607,6 +2669,183 @@ mod tests {
         let one = DomainInput::part(&whole, &g, &g, "one", &parts.parts[0].nodes);
         assert!(more.wanted() > one.wanted());
         assert!(prompt::system_prompt_for(more).contains(&format!("{} modules", more.modules)));
+    }
+
+    /// The atlas of the files of `g`, with a manifest in each of `packages`.
+    fn atlas_of(g: &Graph, packages: &[&str]) -> Atlas {
+        let file = |path: String, category: NodeCategory| cairn_core::atlas::AtlasFile {
+            path,
+            category,
+            layer: 0,
+            group: 0,
+            lines: 1,
+            complexity: None,
+            summary: None,
+            node: None,
+            in_graph: true,
+            changed_days: None,
+            symbols: Vec::new(),
+        };
+        let paths: std::collections::BTreeSet<String> =
+            g.nodes().filter_map(|n| n.file.clone()).collect();
+        let code = paths.into_iter().map(|p| file(p, NodeCategory::Code));
+        let manifests = packages.iter().map(|p| format!("{p}/package.json"));
+        let manifests = manifests.chain(["package.json".to_owned()]);
+        let mut files: Vec<_> = code
+            .chain(manifests.map(|p| file(p, NodeCategory::Config)))
+            .collect();
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Atlas {
+            name: "x".into(),
+            commit: None,
+            layers: Vec::new(),
+            groups: Vec::new(),
+            files,
+            links: cairn_core::atlas::AtlasLinks {
+                relations: Vec::new(),
+                confidences: Vec::new(),
+                source: Vec::new(),
+                target: Vec::new(),
+                relation: Vec::new(),
+                confidence: Vec::new(),
+                score: Vec::new(),
+                line: Vec::new(),
+            },
+            entry_points: Vec::new(),
+        }
+    }
+
+    /// `n` functions in each of `files`.
+    fn functions(files: &[&str], n: usize) -> Graph {
+        let of = |f: &&str| {
+            let f = (*f).to_owned();
+            (0..n).map(move |i| {
+                json!({"id": format!("{f}#{i:03}"), "label": format!("f{i}()"),
+                    "file_type": "code", "source_file": f, "source_location": "L1"})
+            })
+        };
+        let nodes: Vec<Value> = files.iter().flat_map(of).collect();
+        let raw = json!({"directed": true, "multigraph": false, "graph": {"schema_version": 1},
+                         "nodes": nodes, "links": []});
+        parse_graph(raw.to_string().as_bytes()).unwrap()
+    }
+
+    fn names(parts: &[Part]) -> Vec<(&str, usize)> {
+        let one = |p: &'_ Part| p.nodes.len();
+        parts.iter().map(|p| (p.name.as_str(), one(p))).collect()
+    }
+
+    #[test]
+    fn code_beside_the_product_is_one_part() {
+        let files = [
+            "docs/one/a.ts",
+            "docs/two/a.ts",
+            "docs/two/b.ts",
+            "examples/a.ts",
+            "examples/b.ts",
+            "examples/c.ts",
+            "mods/pay/a.ts",
+            "mods/ship/a.ts",
+        ];
+        let g = functions(&files, 20);
+        let atlas = atlas_of(&g, &["mods/pay", "mods/ship"]);
+        let parts = module_parts(&atlas, &g, &g, &[]);
+        assert_eq!(
+            names(&parts),
+            [("mods/pay", 20), ("mods/ship", 20), ("docs, examples", 120)]
+        );
+    }
+
+    #[test]
+    fn a_module_too_large_for_a_prompt_is_divided_by_its_areas() {
+        let files = [
+            "mods/big/a.ts",
+            "mods/big/b.ts",
+            "mods/big/c.ts",
+            "mods/pay/a.ts",
+        ];
+        let g = functions(&files, 100);
+        let atlas = atlas_of(&g, &["mods/big", "mods/pay"]);
+        let area = |name: &str, files: &[&str]| Part {
+            name: name.to_owned(),
+            nodes: g
+                .nodes()
+                .filter(|n| files.contains(&n.file.as_deref().unwrap()))
+                .map(|n| n.id.clone())
+                .collect(),
+        };
+        let areas = [
+            area("Mail", &[files[0]]),
+            area("Pay", &[files[1], files[3]]),
+        ];
+        let parts = module_parts(&atlas, &g, &g, &areas);
+        assert_eq!(
+            names(&parts),
+            [
+                ("mods/big (Mail)", 100),
+                ("mods/big (Pay)", 100),
+                ("mods/big", 100),
+                ("mods/pay", 100)
+            ]
+        );
+        // With as many modules as requests each stays whole.
+        let packages: Vec<String> = (0..MAX_PARTS).map(|i| format!("mods/m{i:02}")).collect();
+        let files: Vec<String> = packages.iter().map(|p| format!("{p}/a.ts")).collect();
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let packages: Vec<&str> = packages.iter().map(String::as_str).collect();
+        let g = functions(&files, MAX_PROMPT_NODES + 1);
+        let areas = [Part {
+            name: "All".into(),
+            nodes: g.nodes().map(|n| n.id.clone()).take(100).collect(),
+        }];
+        let parts = module_parts(&atlas_of(&g, &packages), &g, &g, &areas);
+        assert_eq!(parts.len(), MAX_PARTS);
+    }
+
+    #[test]
+    fn one_large_module_and_a_tiny_one_are_asked_about_at_once() {
+        let g = functions(&["a.ts"], MAX_PROMPT_NODES + 50);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let mut ids: Vec<NodeId> = g.nodes().map(|n| n.id.clone()).collect();
+        let tiny = ids.split_off(ids.len() - 1);
+        let part = |name: &str, ids: Vec<NodeId>| Part {
+            name: name.to_owned(),
+            nodes: ids.into_iter().collect(),
+        };
+        let parts = Parts::new(&g, &g, vec![part("large", ids), part("tiny", tiny)]);
+        assert!(parts.inputs(&whole).is_empty());
+    }
+
+    #[test]
+    fn the_merge_call_names_each_domain_with_ids_it_describes() {
+        let files: Vec<String> = (0..MAX_VIEW_DOMAINS)
+            .map(|i| format!("m{i:03}.ts"))
+            .collect();
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let g = functions(&files, MAX_ENTITIES);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, Vec::new());
+        let domain = |f: &&str| Domain {
+            id: DomainId::from(format!("domain:{f}")),
+            name: (*f).to_owned(),
+            summary: Summary {
+                text: "S.".into(),
+                source: SummarySource::Agent,
+            },
+            entities: (0..MAX_ENTITIES)
+                .map(|i| NodeId::from(format!("{f}#{i:03}")))
+                .collect(),
+        };
+        let domains: Vec<Domain> = files.iter().map(domain).collect();
+        let merge = MergeInput::build(&whole, &parts, &domains);
+        assert_eq!(merge.nodes.len(), MAX_PROMPT_NODES);
+        let mut ids = 0;
+        for (line, f) in merge.domains.iter().zip(&files) {
+            let of = line.matches(&format!("{f}#")).count();
+            assert!(of >= 1, "{line}");
+            ids += of;
+        }
+        assert_eq!(ids, MAX_PROMPT_NODES);
     }
 
     #[tokio::test]

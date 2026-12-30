@@ -34,6 +34,10 @@ const LEAST_STEPS: usize = 3;
 const MANY_MODULES: usize = 8;
 const LEFT_OUT_SHARE: usize = 10;
 
+/// What it is worth when they hold all of them, to compare two outlines: no more
+/// than a few flows.
+const ALL_COVERED: usize = 10;
+
 /// The most modules named in one fault.
 const NAMED_MODULES: usize = 40;
 
@@ -321,7 +325,7 @@ impl<'a> Check<'a> {
             o.change = Subject::default();
         }
 
-        let worth = o.boxes.len() + o.links.len() + o.parts.len() + 3 * o.flows.len();
+        let worth = o.boxes.len() + o.links.len() + o.parts.len() + 4 * o.flows.len();
         let worth = worth + o.purposes.len() + 2 * o.ideas.len() + 2 * o.change.key.len().min(1);
         let parts: Vec<&String> = o.parts.iter().flat_map(|p| &p.paths).collect();
         let boxes: Vec<&String> = o.boxes.iter().flat_map(|b| &b.paths).collect();
@@ -334,13 +338,17 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// How many modules of the product are under one of `paths`, those of the
-    /// boxes or of the parts. When too many are in none that is the first fault.
+    /// How much it is worth that so many modules of the product are under one of
+    /// `paths`, those of the boxes or of the parts: at most [`ALL_COVERED`]. When
+    /// too many are in none that is the first fault. The top folder is no module
+    /// here, since no path stands for it alone.
     /// Nobody asks for all modules of a small codebase: there the files count,
     /// and the agent has seen each of them.
     fn covered(&mut self, name: &str, paths: &[&String]) -> usize {
         let modules = self.ground.modules().iter();
-        let modules: Vec<_> = modules.filter(|m| m.is_main()).collect();
+        let modules: Vec<_> = modules
+            .filter(|m| m.is_main() && !m.path.is_empty())
+            .collect();
         if modules.len() < MANY_MODULES || paths.is_empty() {
             return 0;
         }
@@ -369,7 +377,7 @@ impl<'a> Check<'a> {
             );
             self.faults.insert(0, fault);
         }
-        modules.len() - missing.len()
+        ALL_COVERED * (modules.len() - missing.len()) / modules.len()
     }
 
     fn subject(&mut self, s: &mut Subject) -> bool {

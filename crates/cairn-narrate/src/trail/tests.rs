@@ -918,6 +918,52 @@ mod many {
         });
     }
 
+    /// The lines of the MODULES block for `packages` packages.
+    fn listed(packages: usize) -> Vec<String> {
+        with(packages, |material| {
+            let mut writer = Writer::new(material, None);
+            let (_, prompts, _) = ask(&mut writer, Task::Outline, vec![Ok(plan(16, 18, 40))]);
+            let modules = prompts[0].split("BEGIN MODULES\n").nth(1).unwrap();
+            let modules = modules.split("END MODULES").next().unwrap();
+            modules.lines().map(str::to_owned).collect()
+        })
+    }
+
+    #[test]
+    fn a_module_there_is_no_room_to_describe_is_still_named() {
+        let lines = listed(350);
+        assert_eq!(lines.len(), 350);
+        assert!(lines[0].contains(" | one"), "{}", lines[0]);
+        assert!(lines.contains(&"- modules/m349/ | 4 files".to_owned()));
+        let lines = listed(900);
+        let named = lines.len() - 1;
+        let more = format!("- and {} more", 900 - named);
+        assert!(lines[named].starts_with(&more), "{}", lines[named]);
+    }
+
+    #[test]
+    fn files_at_the_top_are_no_module_to_be_covered() {
+        let mut atlas = atlas(8);
+        for i in 0..4 {
+            let mut file = atlas.files[0].clone();
+            file.path = format!("top{i}.ts");
+            file.symbols.clear();
+            atlas.files.push(file);
+        }
+        atlas.files.sort_by(|a, b| a.path.cmp(&b.path));
+        let code = Listed(atlas);
+        let material = Material {
+            readme: None,
+            atlas: &code.0,
+            source: &Empty,
+            code: &code,
+        };
+        let mut writer = Writer::new(material, None);
+        let (_, _, back) = ask(&mut writer, Task::Outline, vec![Ok(plan(8, 8, 8))]);
+        let missing = back.iter().filter(|b| b.contains("in none"));
+        assert_eq!(missing.count(), 0, "{back:?}");
+    }
+
     #[test]
     fn an_outline_that_leaves_modules_out_goes_back() {
         with(PACKAGES, |material| {
@@ -944,6 +990,15 @@ mod many {
             let mut writer = Writer::new(material, None);
             let (wrote, ..) = ask(&mut writer, Task::Outline, vec![Ok(thin), Ok(better)]);
             assert_eq!(wrote.unwrap().left_out.len(), 1);
+
+            // One that covers more but tells of less does not.
+            let mut poorer = plan(16, 18, 40);
+            poorer["flows"] = json!([]);
+            let mut writer = Writer::new(material, None);
+            let first = plan(16, 18, 12);
+            let (wrote, ..) = ask(&mut writer, Task::Outline, vec![Ok(first), Ok(poorer)]);
+            wrote.unwrap();
+            assert!(writer.count(Task::Outline).contains("8 flows"));
 
             // A few that are missing are no reason to ask again.
             let mut writer = Writer::new(material, None);

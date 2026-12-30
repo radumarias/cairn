@@ -290,7 +290,8 @@ pub async fn bake(
     });
     // A repository too large for one prompt is asked about part by part.
     let parts = if asked.is_some() && input.candidates > domain::MAX_PROMPT_NODES {
-        parts_of(repo, snapshot)
+        let atlas = cairn_server::atlas_of(repo, snapshot);
+        domain::module_parts(&atlas, snapshot.graph(), &enriched, &area_parts(snapshot))
     } else {
         Vec::new()
     };
@@ -362,20 +363,7 @@ pub async fn bake(
     })
 }
 
-/// How a domain build in parts divides `snapshot`: by its modules, or by its
-/// areas when these are more, as in one package with little in its folders.
-fn parts_of(repo: &Path, snapshot: &Arc<Snapshot>) -> Vec<Part> {
-    let areas = area_parts(snapshot);
-    let atlas = cairn_server::atlas_of(repo, snapshot);
-    let modules = domain::module_parts(&atlas, snapshot.graph());
-    if modules.len() >= areas.len() {
-        modules
-    } else {
-        areas
-    }
-}
-
-/// Each area of `snapshot` as a part of a domain build in parts.
+/// Each area of `snapshot`, by which a module too large for one prompt is divided.
 fn area_parts(snapshot: &Snapshot) -> Vec<Part> {
     let areas = snapshot.areas();
     let mut by_area: std::collections::HashMap<&cairn_core::AreaId, HashSet<cairn_core::NodeId>> =

@@ -71,17 +71,14 @@ pub(crate) struct Module {
     pub path: String,
     /// Its files, as positions in the list that was divided.
     pub files: Vec<usize>,
+    /// Whether it is examples, tests, documents or the like: beside the product.
+    pub aside: bool,
 }
 
 impl Module {
-    /// Whether it is examples, tests, documents or the like: beside the product.
-    pub fn is_aside(&self) -> bool {
-        is_aside(&self.path)
-    }
-
     /// Whether it belongs to the product and is more than a file or two.
     pub fn is_main(&self) -> bool {
-        self.files.len() >= LEAST_FILES && !self.is_aside()
+        self.files.len() >= LEAST_FILES && !self.aside
     }
 }
 
@@ -112,6 +109,14 @@ pub(crate) fn turns(groups: impl IntoIterator<Item = Option<usize>>) -> Vec<usiz
     groups.into_iter().map(&mut turn).collect()
 }
 
+/// `items` with the first of each group before the second of any.
+pub(crate) fn take_turns<T>(items: Vec<T>, group: impl Fn(&T) -> usize) -> Vec<T> {
+    let turns = turns(items.iter().map(|i| Some(group(i))));
+    let mut items: Vec<(usize, T)> = turns.into_iter().zip(items).collect();
+    items.sort_by_key(|(turn, _)| *turn);
+    items.into_iter().map(|(_, item)| item).collect()
+}
+
 /// For each of `files` files, the position of its module in `modules`.
 pub(crate) fn of_files(modules: &[Module], files: usize) -> Vec<Option<usize>> {
     let mut of = vec![None; files];
@@ -128,9 +133,11 @@ pub(crate) fn of_files(modules: &[Module], files: usize) -> Vec<Option<usize>> {
 /// packages are.
 fn modules<'a>(files: impl IntoIterator<Item = (&'a str, bool)>) -> Vec<Module> {
     let mut packages = BTreeSet::new();
+    let mut top = false;
     let mut product = Vec::new();
     for (i, (path, is_product)) in files.into_iter().enumerate() {
         let (dir, name) = split(path);
+        top |= dir.is_empty();
         if MANIFESTS.contains(&name) {
             packages.insert(dir);
         }
@@ -140,6 +147,7 @@ fn modules<'a>(files: impl IntoIterator<Item = (&'a str, bool)>) -> Vec<Module> 
     }
     let mut cut = Cut {
         packages,
+        is_system: !top,
         most: MOST_FILES.max(product.len() / MOST_SHARE),
         out: Vec::new(),
     };
@@ -153,16 +161,12 @@ fn split(path: &str) -> (&str, &str) {
     path.split_at(path.rfind('/').map_or(0, |i| i + 1))
 }
 
-/// Whether the last folder of `dir` is one beside the product. No folder below
-/// such a one is looked at.
-fn is_aside(dir: &str) -> bool {
-    let name = dir.trim_end_matches('/').rsplit('/').next();
-    name.is_some_and(|name| ASIDE.contains(&name))
-}
-
 struct Cut<'a> {
     /// The folders with a manifest.
     packages: BTreeSet<&'a str>,
+    /// Whether no file at all is at the top, as in a system: its folders are
+    /// repositories, each with a name of its own.
+    is_system: bool,
     /// The most files of a folder that stays whole.
     most: usize,
     out: Vec<Module>,
@@ -174,6 +178,15 @@ impl<'a> Cut<'a> {
         let below = self.packages.range(dir..);
         let mut below = below.take_while(|p| p.starts_with(dir));
         below.any(|p| *p != dir)
+    }
+
+    /// Whether the last folder of `dir` is one beside the product. No folder
+    /// below such a one is looked at.
+    fn is_aside(&self, dir: &str) -> bool {
+        let path = dir.trim_end_matches('/');
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let is_repository = self.is_system && name == path && self.packages.contains(dir);
+        ASIDE.contains(&name) && !is_repository
     }
 
     fn folder(&mut self, dir: &'a str, files: &[(usize, &'a str)]) {
@@ -190,7 +203,7 @@ impl<'a> Cut<'a> {
         }
         let only_folders = own.is_empty() && !self.packages.contains(dir);
         let is_wide = only_folders || files.len() > self.most || self.holds_packages(dir);
-        let opened = dir.is_empty() || (is_wide && !is_aside(dir));
+        let opened = dir.is_empty() || (is_wide && !self.is_aside(dir));
         if !opened {
             return self.module(dir, files.iter().map(|f| f.0).collect());
         }
@@ -211,6 +224,7 @@ impl<'a> Cut<'a> {
     fn module(&mut self, dir: &str, files: Vec<usize>) {
         self.out.push(Module {
             path: dir.to_owned(),
+            aside: self.is_aside(dir),
             files,
         });
     }
@@ -278,6 +292,22 @@ mod tests {
                 m("modules/tiny/", 1, false),
             ]
         );
+    }
+
+    #[test]
+    fn a_repository_of_a_system_is_not_beside_the_product_for_its_name() {
+        let member = |dir: &str| vec![(format!("{dir}/package.json"), false)];
+        let system = [
+            member("api"),
+            code("api/src", 3),
+            member("demo"),
+            code("demo/src", 5),
+            code("demo/examples", 3),
+        ];
+        assert_eq!(found(&system), [m("api/", 3, true), m("demo/", 8, true),]);
+        // With a file at the top it is one repository.
+        let one = [&system[..], &[vec![("README.md".to_owned(), false)]]].concat();
+        assert_eq!(found(&one)[1], m("demo/", 8, false));
     }
 
     #[test]

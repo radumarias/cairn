@@ -124,7 +124,8 @@ every other: a person reads it, edits it and commits it.
   the first files of each, since the best linked files of a large codebase are mostly
   in one place. From eight modules on, an outline whose boxes or parts leave more than
   a tenth of them out goes back once with their names. Folders of examples, tests,
-  scripts and documents do not count.
+  scripts and documents do not count. The chapters made with no agent, from the graph
+  alone, keep their own smaller limits.
 - **Nothing an answer says about the code is taken on trust.** Every place is
   looked up the way Cairn looks it up when it reads the file. An arrow of the big
   picture needs a link of the graph, or a reason why the code cannot show it. The

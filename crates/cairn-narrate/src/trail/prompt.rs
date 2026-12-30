@@ -217,7 +217,7 @@ something outside that it talks to, such as the user, a database or another prog
 `row` is how far down it stands, from 0: who asks stands above who is asked, and at most {MAX_IN_ROW} \
 boxes share a row. `summary` is a few words. `paths` are the beginnings of the names of its files; \
 together the boxes cover the code that matters, and no file is in two. \
-The MODULES block, when there is one, lists all modules: put each that belongs to the product into \
+The MODULES block, when there is one, lists the modules: put each that belongs to the product into \
 a box, the related ones together in one with several `paths`, so that none is forgotten. A box outside has no paths. \
 `words` are two or three phrases that a text would use for it.
 - `links`: the arrows of the big picture, from who asks to who is asked. Leave `why` empty when a \

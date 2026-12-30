@@ -158,45 +158,55 @@ impl<'a> Blocks<'a> {
     }
 
     /// `path | files | names | the modules it uses`, for every module of the
-    /// product. When there is no room for all, the smallest are left out.
+    /// product. Where there is no room for all of that the smallest have only
+    /// their path, and where there is none for that they are counted.
     pub fn modules(&mut self, percent: usize) {
         let g = self.ground;
         if g.modules().len() < 2 {
             return;
         }
-        let uses = g.module_uses();
-        let max = self.share(percent);
-        let mut order: Vec<usize> = (0..g.modules().len()).collect();
-        order.sort_by_key(|&m| {
-            (
-                !g.modules()[m].is_main(),
-                Reverse(g.modules()[m].files.len()),
-                m,
-            )
-        });
-        let (mut shown, mut bytes) = (Vec::new(), 0);
-        for m in order {
+        let path = |m: usize| Some(g.modules()[m].path.as_str()).filter(|p| !p.is_empty());
+        let mut shown: Vec<(usize, String)> = (0..g.modules().len())
+            .map(|m| {
+                let path = path(m).unwrap_or("(the top folder)");
+                (
+                    m,
+                    format!("{path} | {}", files_word(g.modules()[m].files.len())),
+                )
+            })
+            .collect();
+        shown.sort_by_key(|&(m, _)| {
             let module = &g.modules()[m];
-            let path = |m: usize| Some(g.modules()[m].path.as_str()).filter(|p| !p.is_empty());
-            let mut line = format!(
-                "{} | {} | {}",
-                path(m).unwrap_or("(the top folder)"),
-                files_word(module.files.len()),
-                g.names_of(module, MODULE_NAMES).join(", ")
-            );
-            let used = uses[m].iter().filter_map(|&u| path(u)).take(MODULE_USES);
+            (!module.is_main(), Reverse(module.files.len()), m)
+        });
+        let mut room = self.share(percent);
+        let fits = |(_, line): &&(usize, String)| {
+            let left = room.checked_sub(line.len() + 3);
+            room = left.unwrap_or(room);
+            left.is_some()
+        };
+        let named = shown.iter().take_while(fits).count();
+        let left_out = shown.split_off(named).len();
+        let uses = g.module_uses();
+        for (m, line) in &mut shown {
+            let names = g.names_of(&g.modules()[*m], MODULE_NAMES).join(", ");
+            let used = uses[*m].iter().filter_map(|&u| path(u)).take(MODULE_USES);
             let used: Vec<&str> = used.collect();
+            let mut more = format!(" | {names}");
             if !used.is_empty() {
-                let _ = write!(line, " | uses {}", used.join(", "));
+                let _ = write!(more, " | uses {}", used.join(", "));
             }
-            bytes += line.len() + 3;
-            if bytes > max {
+            let Some(left) = room.checked_sub(more.len()) else {
                 break;
-            }
-            shown.push((m, line));
+            };
+            room = left;
+            line.push_str(&more);
         }
         shown.sort_unstable_by_key(|(m, _)| *m);
-        let lines: Vec<String> = shown.into_iter().map(|(_, line)| line).collect();
+        let mut lines: Vec<String> = shown.into_iter().map(|(_, line)| line).collect();
+        if left_out > 0 {
+            lines.push(format!("and {left_out} more, smaller ones"));
+        }
         self.list("MODULES", usize::MAX, lines);
     }
 
