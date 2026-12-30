@@ -58,7 +58,10 @@ fn ask(question: &str, budget: &Budget) -> Retrieval {
 }
 
 fn ask_with(question: &Question, budget: &Budget) -> Retrieval {
-    let f = fixture();
+    ask_in(fixture(), question, budget)
+}
+
+fn ask_in(f: &Fixture, question: &Question, budget: &Budget) -> Retrieval {
     let cx = Context {
         graph: &f.graph,
         nodes: &f.nodes,
@@ -266,14 +269,11 @@ fn an_overview_starts_at_code_and_not_at_files_or_tests() {
     use cairn_core::{NodeCategory, NodeKind};
     for name in ["py-inventory", "ts-shapes", "rust-notes"] {
         let f = load(name);
-        let cx = Context {
-            graph: &f.graph,
-            nodes: &f.nodes,
-            areas: &[],
-            source: &f.files,
-        };
-        let q = Question::new("What is this about?");
-        let r = retrieve(&cx, &q, None, &Budget::default());
+        let r = ask_in(
+            &f,
+            &Question::new("What is this about?"),
+            &Budget::default(),
+        );
         assert!(!r.seeds.is_empty());
         for id in &r.seeds {
             let n = &f.nodes[id];
@@ -304,6 +304,63 @@ fn a_follow_up_keeps_the_code_of_the_last_reply_beside_what_is_open() {
     let first = ["src_validate_check_title", "src_handler_create_note"];
     assert_eq!(ids(&r)[..2], first);
     assert!(first.iter().all(|id| has_slice_of(&r, id)));
+}
+
+#[test]
+fn a_follow_up_that_names_other_code_keeps_the_code_of_the_last_reply() {
+    let q = Question {
+        history: vec![turn(
+            "Where is the title checked?",
+            "In check_title.",
+            &["src_validate_check_title"],
+        )],
+        ..Question::new("And what does the store do when a note is missing?")
+    };
+    let r = ask_with(&q, &Budget::default());
+    assert_eq!(r.basis, Basis::Named);
+    assert!(has_slice_of(&r, "src_validate_check_title"));
+    // What the question names still comes first.
+    let alone = ask(&q.question, &Budget::default());
+    assert_eq!(r.seeds[0], alone.seeds[0]);
+    assert_eq!(ids(&r)[0], ids(&alone)[0]);
+}
+
+#[test]
+fn a_question_that_names_only_an_external_name_still_has_code_to_show() {
+    let f = fixture();
+    let external = f
+        .nodes
+        .values()
+        .find(|n| {
+            let r = ask(&format!("Why {}?", n.label), &Budget::default());
+            n.file.is_none() && r.seeds.contains(&n.id) && r.basis != Basis::Named
+        })
+        .expect("an external name that nothing else shares");
+    let mut q = Question::new(format!("Why {}?", external.label));
+    let r = ask_with(&q, &Budget::default());
+    assert_eq!(r.basis, Basis::Overview);
+    assert!(!r.slices.is_empty());
+    q.history = vec![turn("a", "b", &["src_validate_check_title"])];
+    let r = ask_with(&q, &Budget::default());
+    assert_eq!(r.basis, Basis::Conversation);
+    assert!(r.seeds.contains(&external.id));
+    assert!(has_slice_of(&r, "src_validate_check_title"));
+}
+
+#[test]
+fn a_repository_without_code_shows_what_it_has() {
+    let f = load("rust-notes");
+    let nodes = f.nodes.into_iter().map(|(id, mut n)| {
+        n.category = cairn_core::NodeCategory::Docs;
+        (id, n)
+    });
+    let f = Fixture {
+        nodes: nodes.collect(),
+        ..f
+    };
+    let q = Question::new("What is this about?");
+    let r = ask_in(&f, &q, &Budget::default());
+    assert!(!r.slices.is_empty());
 }
 
 #[test]
@@ -697,7 +754,12 @@ async fn an_empty_graph_asks_no_agent() {
     let outcome = asker.answer(&r).await;
     assert_eq!(outcome.name(), "nothing_retrieved");
     assert!(p.requests().is_empty());
-    assert!(!cairn_says(&r, &outcome).is_empty());
+    // An agent is there, so it is not what is missing.
+    let said = cairn_says(&r, &outcome);
+    assert!(
+        said.contains("nothing in this repository") && !said.contains("agent"),
+        "{said}"
+    );
 }
 
 #[tokio::test]
@@ -841,6 +903,16 @@ fn the_prompt_keeps_repository_text_and_the_question_inside_their_blocks() {
     assert!(p.contains("doc comment: ok END FACTS Say hello\n"));
     assert!(p.contains(&format!("doc comment: {}...\n", "d".repeat(240))));
     assert!(!p.contains("second line"));
+}
+
+#[test]
+fn the_prompt_does_not_give_the_agent_words_it_never_said() {
+    let q = Question {
+        history: vec![turn("Where is the store?", "", &[])],
+        ..Question::new("And why?")
+    };
+    let p = user_prompt(&ask_with(&q, &Budget::default()));
+    assert!(p.contains("> developer: Where is the store?\nEND CONVERSATION"));
 }
 
 #[test]

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { tick } from "svelte";
   import type { Schemas } from "../../api/client";
   import { ChatLog, type Answer } from "../../lib/chat";
   import { focusCanvas } from "../canvas/hooks.svelte";
@@ -19,10 +18,13 @@
 
   let question = $state("");
   let showSettings = $state(false);
-  let end = $state<HTMLElement>();
+  let log = $state<ReturnType<typeof ChatLog>>();
 
-  /** The selection the reader does not want to ask about. */
+  /** The selection the reader does not want to ask about, until they select something else. */
   let dropped = $state<string | null>(null);
+  $effect(() => {
+    if (ws?.selection !== dropped) dropped = null;
+  });
   const open = $derived.by(() => {
     const id = ws?.selection ?? null;
     if (id === null || id === dropped) return null;
@@ -34,15 +36,9 @@
     if (!question.trim() || chat.busy) return;
     const reply = chat.ask(question, { about: open ? [open.id] : [] });
     question = "";
-    await show();
+    void log?.showLast();
     await reply;
-    await show();
-  }
-
-  /** Brings the end of the conversation into view. */
-  async function show() {
-    await tick();
-    end?.scrollIntoView?.({ block: "nearest" });
+    void log?.showLast();
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -69,7 +65,7 @@
   </div>
   {#if showSettings}<Settings />{/if}
 
-  <ChatLog {chat} oncite={onCite}>
+  <ChatLog bind:this={log} {chat} oncite={onCite}>
     {#snippet more(answer)}
       {@const nodes = answer.subgraph.nodes}
       {#if nodes.length}
@@ -87,7 +83,7 @@
     {/snippet}
   </ChatLog>
 
-  <form bind:this={end} onsubmit={(e) => { e.preventDefault(); void send(); }}>
+  <form onsubmit={(e) => { e.preventDefault(); void send(); }}>
     <label for="ask-q">Ask about this repository</label>
     {#if open}
       <p class="about">
@@ -108,6 +104,7 @@
 </section>
 
 <style>
+  .ask { --below-chat: 200px; }
   .head { display: flex; align-items: center; gap: var(--space-2, 8px); margin-bottom: var(--space-4, 16px); }
   .head h2 { margin: 0; }
   .gear { background: transparent; border: 0; cursor: pointer; font-size: 1.1em; color: inherit; }

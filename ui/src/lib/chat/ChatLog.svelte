@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import type { Schemas } from "../../api/client";
+  import { calm } from "../atlas/keys";
   import type { Answer, Chat } from "./chat.svelte";
   import ReplyText from "./ReplyText.svelte";
 
@@ -15,10 +16,18 @@
     more?: Snippet<[Answer]>;
   }
   let { chat, oncite, label, more }: Props = $props();
+
+  let log = $state<HTMLElement>();
+  /** Brings the last turn into view: all of it, or its beginning where it is longer than that. */
+  export async function showLast() {
+    await tick();
+    log?.lastElementChild?.scrollIntoView?.({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+  }
 </script>
 
-<div class="talk" role="log" aria-label="Conversation">
+<div class="talk" bind:this={log} role="log" aria-label="Conversation">
   {#each chat.turns as t, i (i)}
+    <div class="turn">
     <p class="asked">{t.question}</p>
     {#if t.answer}
       {@const answer = t.answer}
@@ -33,12 +42,15 @@
     {:else}
       <p class="muted" role="status">Reading the code. This can take a while.</p>
     {/if}
+    </div>
   {/each}
 </div>
 
 <style>
-  .talk { display: grid; gap: 12px; justify-items: start; width: 100%; min-width: 0; }
-  .talk > * { max-width: 100%; min-width: 0; margin: 0; }
+  .talk { display: grid; gap: 12px; width: 100%; min-width: 0; }
+  /* A host with its form below keeps room for it. */
+  .turn { display: grid; gap: 12px; justify-items: start; min-width: 0; scroll-margin-bottom: var(--below-chat, 0px); }
+  .turn > * { max-width: 100%; min-width: 0; margin: 0; }
   .asked {
     justify-self: end;
     max-width: 85%;

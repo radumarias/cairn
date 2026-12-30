@@ -264,26 +264,28 @@ pub fn retrieve(
         })
         .collect();
     let about = known(cx, &asked.about);
-    let mut seeds = seeds(cx, &question, budget.max_seeds);
-    // An external name that is open has no code to start at.
-    let readable = |id: &NodeId| cx.graph.node(id).is_some_and(|n| !outside(n));
-    let open = about.iter().any(readable);
-    let mut basis = Basis::Named;
-    if seeds.is_empty() {
-        // The code of the last reply stays in sight, also beside what is open.
-        basis = Basis::Conversation;
-        seeds = earlier(cx, &history, budget.max_seeds);
+    let named = seeds(cx, &question, budget.max_seeds);
+    // What was talked about stays in sight, whatever a follow-up names.
+    let talked = earlier(cx, &history);
+    // Where to start: at the first of these that has code to show.
+    let has_code = |id: &NodeId| cx.graph.node(id).is_some_and(|n| !outside(n));
+    let (basis, overview) = if about.iter().any(has_code) {
+        (Basis::Open, Vec::new())
+    } else if named.iter().any(|(id, _)| has_code(id)) {
+        (Basis::Named, Vec::new())
+    } else if talked.iter().any(has_code) {
+        (Basis::Conversation, Vec::new())
+    } else {
+        (Basis::Overview, most_connected(cx, budget.max_seeds))
+    };
+    // Best first, each group before the next one.
+    let all = |ids: &[NodeId], score| ids.iter().map(|id| (id.clone(), score)).collect();
+    let mut seeds: Vec<(NodeId, f64)> = all(&about, 1.5);
+    for (id, score) in [named, all(&talked, WEAKEST), all(&overview, WEAKEST)].concat() {
+        if !seeds.iter().any(|(s, _)| *s == id) {
+            seeds.push((id, score));
+        }
     }
-    if open {
-        basis = Basis::Open;
-    } else if seeds.is_empty() {
-        basis = Basis::Overview;
-        seeds = most_connected(cx, budget.max_seeds);
-    }
-    // What is open leads, whatever the words of the question match.
-    let lead = seeds.first().map_or(1.0, |(_, s)| s.max(1.0)) * 1.5;
-    seeds.retain(|(id, _)| !about.contains(id));
-    seeds.splice(0..0, about.iter().map(|id| (id.clone(), lead)));
     let nodes: Vec<Node> = walk(cx, &seeds, budget)
         .iter()
         .filter_map(|id| enriched(cx, id))
@@ -309,20 +311,29 @@ pub fn retrieve(
     }
 }
 
-/// The seeds of a question that names nothing: what the last reply that cites
-/// something cited, or else what the last question names.
-fn earlier(cx: &Context, history: &[Turn], max: usize) -> Vec<(NodeId, f64)> {
-    if let Some(t) = history.iter().rev().find(|t| !t.about.is_empty()) {
-        return t.about.iter().map(|id| (id.clone(), 1.0)).collect();
-    }
+/// What was talked about last: what the reply of the last turn cited or, where
+/// it cited nothing, what its question names. A turn with neither ("thanks")
+/// leaves it to the one before.
+fn earlier(cx: &Context, history: &[Turn]) -> Vec<NodeId> {
+    let of = |t: &Turn| match t.about.as_slice() {
+        [] => {
+            let named = seeds(cx, &t.question, MAX_ABOUT);
+            named.into_iter().map(|(id, _)| id).collect()
+        }
+        cited => cited.to_vec(),
+    };
     history
-        .last()
-        .map_or_else(Vec::new, |t| seeds(cx, &t.question, max))
+        .iter()
+        .rev()
+        .map(of)
+        .find(|ids| !ids.is_empty())
+        .unwrap_or_default()
 }
 
 /// The symbols with the most links, one from each file, so that a question
-/// about the whole repository sees more than one corner of it.
-fn most_connected(cx: &Context, max: usize) -> Vec<(NodeId, f64)> {
+/// about the whole repository sees more than one corner of it. Where there is
+/// no code, whatever has text.
+fn most_connected(cx: &Context, max: usize) -> Vec<NodeId> {
     let links = degree(cx.graph);
     let mut nodes: Vec<(&Node, usize)> = cx
         .graph
@@ -331,20 +342,27 @@ fn most_connected(cx: &Context, max: usize) -> Vec<(NodeId, f64)> {
         .map(|n| (n, links.get(&n.id).copied().unwrap_or(0)))
         .collect();
     nodes.sort_by(|(a, la), (b, lb)| lb.cmp(la).then_with(|| a.id.as_str().cmp(b.id.as_str())));
-    let mut files = HashSet::new();
-    nodes
-        .into_iter()
-        // Only an enriched node says what it is.
-        .filter(|(n, _)| {
-            enriched(cx, &n.id).is_some_and(|n| {
-                n.category == NodeCategory::Code
-                    && !matches!(n.kind, NodeKind::File | NodeKind::Test)
-            })
+    // Only an enriched node says what it is.
+    let is_code = |n: &Node| {
+        enriched(cx, &n.id).is_some_and(|n| {
+            n.category == NodeCategory::Code && !matches!(n.kind, NodeKind::File | NodeKind::Test)
         })
-        .filter(|(n, _)| files.insert(n.file.as_deref()))
-        .take(max)
-        .map(|(n, _)| (n.id.clone(), 1.0))
-        .collect()
+    };
+    let pick = |keep: &dyn Fn(&Node) -> bool| -> Vec<NodeId> {
+        let mut files = HashSet::new();
+        nodes
+            .iter()
+            .filter(|(n, _)| keep(n) && files.insert(n.file.as_deref()))
+            .take(max)
+            .map(|(n, _)| n.id.clone())
+            .collect()
+    };
+    let code = pick(&is_code);
+    if code.is_empty() {
+        pick(&|_| true)
+    } else {
+        code
+    }
 }
 
 /// Most lines of the README in the background.
@@ -708,7 +726,10 @@ const HITS_PER_TERM: usize = 16;
 /// Matches of one term read from the search index to judge how rare it is.
 const HITS_COUNTED: usize = 256;
 
-/// The seeds of `question`, best first, with their scores.
+/// The least a seed scores beside the best one.
+const WEAKEST: f64 = 0.25;
+
+/// The seeds of `question`, best first, with their scores: 1 for the best.
 fn seeds(cx: &Context, question: &str, max: usize) -> Vec<(NodeId, f64)> {
     let mut score: HashMap<NodeId, f64> = HashMap::new();
     for term in terms(question) {
@@ -733,8 +754,9 @@ fn seeds(cx: &Context, question: &str, max: usize) -> Vec<(NodeId, f64)> {
     let mut ranked: Vec<(NodeId, f64)> = score.into_iter().collect();
     sort_ranked(&mut ranked);
     let best = ranked.first().map_or(0.0, |(_, s)| *s);
-    ranked.retain(|(_, s)| *s > best * 0.25 || *s >= best);
+    ranked.retain(|(_, s)| *s > best * WEAKEST || *s >= best);
     ranked.truncate(max);
+    ranked.iter_mut().for_each(|(_, s)| *s /= best);
     ranked
 }
 

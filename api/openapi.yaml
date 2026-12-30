@@ -3292,7 +3292,7 @@ components:
           description: What the reader asked.
           type: string
         reply:
-          description: The text of the reply, without its citations.
+          description: The text of the reply, without its citations. Empty where the agent gave none.
           type: string
         about:
           description: The nodes the reply cited, so that a follow-up finds them again.

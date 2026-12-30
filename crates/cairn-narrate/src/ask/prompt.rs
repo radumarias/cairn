@@ -140,10 +140,8 @@ pub fn user_prompt(r: &Retrieval) -> String {
         "CONVERSATION",
         '>',
         r.history.iter().flat_map(|t| {
-            [
-                format!("developer: {}", t.question),
-                format!("you: {}", t.reply),
-            ]
+            let said = (!t.reply.is_empty()).then(|| format!("you: {}", t.reply));
+            std::iter::once(format!("developer: {}", t.question)).chain(said)
         }),
     ));
     out.push_str(&block("QUESTION", '>', [r.question.clone()]));

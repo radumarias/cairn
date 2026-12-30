@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import answered from "../../../../fixtures/api/askQuestion.json";
+import noAgent from "../../../../fixtures/api/askQuestion.no-agent.json";
 import notInGraph from "../../../../fixtures/api/askQuestion.not-in-graph.json";
 import type { Schemas } from "../../api/client";
 import { Chat, HISTORY_TURNS, replyText } from "./chat.svelte";
@@ -49,6 +50,14 @@ it("sends what was said before, with the nodes the reply cited", async () => {
   for (let i = 0; i < 9; i++) await chat.ask(`q${i}`);
   expect(sent.at(-1)!.history).toHaveLength(HISTORY_TURNS);
   expect(sent.at(-1)!.history.at(-1)!.question).toBe("q7");
+});
+
+it("does not tell the agent that it said what Cairn said in its place", async () => {
+  const chat = new Chat();
+  reply = () => new Response(JSON.stringify(noAgent));
+  await chat.ask("Where does a put go?");
+  await chat.ask("And why?");
+  expect(sent[1]!.history).toEqual([{ question: "Where does a put go?", reply: "", about: [] }]);
 });
 
 it("asks one thing at a time, and nothing when there is nothing to ask", async () => {

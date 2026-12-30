@@ -2453,7 +2453,7 @@ export interface components {
         ChatTurn: {
             /** @description What the reader asked. */
             question: string;
-            /** @description The text of the reply, without its citations. */
+            /** @description The text of the reply, without its citations. Empty where the agent gave none. */
             reply: string;
             /** @description The nodes the reply cited, so that a follow-up finds them again. */
             about: components["schemas"]["NodeId"][];

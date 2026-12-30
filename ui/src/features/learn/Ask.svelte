@@ -25,11 +25,12 @@
   }
   let { cb, chapter, stop, onshow }: Props = $props();
 
-  type Topic = "short" | "deep" | "used" | "from" | "free" | number;
+  type Topic = "short" | "deep" | "used" | "from" | number;
   // It is kept outside this view, so a new graph does not end the conversation. The view is made again for another stop.
   // svelte-ignore state_referenced_locally
   const chat = session.chatAbout(stop.id);
-  let open = $state<Topic | null>(chat.turns.length ? "free" : null);
+  let log = $state<ReturnType<typeof ChatLog>>();
+  let open = $state<Topic | null>(null);
   let text = $state("");
   let box = $state<HTMLElement>();
 
@@ -64,10 +65,10 @@
     const about = [...new Set(basis.flatMap((p) => p.node ?? cb.file(p.file)?.node ?? []))];
     const reply = chat.ask(text, { about, reading: bare(stop.title) });
     text = "";
-    open = "free";
-    void showAnswer();
+    open = null;
+    void log?.showLast();
     await reply;
-    void showAnswer();
+    void log?.showLast();
   }
   const cited = (c: Schemas["Citation"]): Place => ({ file: c.file, span: { start: c.line, end: c.line } });
 </script>
@@ -139,10 +140,11 @@
           <p>{chapter.author === "graph" ? "It was made from the graph, with no agent:" : "It rests on"} {plural(basis.length, "place")} in the code, {plural(lines, "line")} in all.</p>
           <ul>{#each basis as p, i (i)}<li>{@render place(p)}</li>{/each}</ul>
           {#if chapter.author === "written"}<p class="small">The text is in <code>.cairn/trail/</code> of this repository.</p>{/if}
-        {:else if open === "free"}
-          <ChatLog {chat} label={(c) => cb.spot(cited(c))} oncite={(c) => { onshow(cited(c)); return true; }} />
         {/if}
       </div>
     {/if}
+  </div>
+  <div class="ans" class:none={!chat.turns.length}>
+    <ChatLog bind:this={log} {chat} label={(c) => cb.spot(cited(c))} oncite={(c) => { onshow(cited(c)); return true; }} />
   </div>
 </section>

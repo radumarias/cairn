@@ -106,6 +106,38 @@ it("asks about the selected code until the reader says otherwise", async () => {
   await waitFor(() => expect(sent[1]).toMatchObject({ about: [] }));
 });
 
+it("asks about code again when the reader comes back to it", async () => {
+  const to = (id: string) => ({ selection: id, trail: [{ id: `sym:${id}`, level: "symbol" as const, label: id, node: id }] });
+  const ws = new Workspace(to("one"));
+  render(Host, { ws });
+  await fireEvent.click(screen.getByRole("button", { name: "Do not ask about one" }));
+  expect(screen.queryByRole("button", { name: /Do not ask about/ })).not.toBeInTheDocument();
+  ws.select("two");
+  await screen.findByRole("button", { name: /Do not ask about/ });
+  ws.select("one");
+  await submit("What does this do?");
+  await waitFor(() => expect(sent[0]).toMatchObject({ about: ["one"] }));
+});
+
+it("brings the last turn into view, not the end of the page", async () => {
+  const seen: string[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    seen.push(this.textContent ?? "");
+  };
+  try {
+    render(Route);
+    await submit("First?");
+    await screen.findByText(/passes a put/);
+    await submit("Second?");
+    await waitFor(() => expect(screen.getAllByText(/passes a put/)).toHaveLength(2));
+    await waitFor(() => expect(seen.at(-1)).toMatch(/^\s*Second\?.*passes a put/s));
+    expect(seen.some((t) => t.includes("Ask about this repository"))).toBe(false);
+  } finally {
+    // @ts-expect-error jsdom has none
+    delete Element.prototype.scrollIntoView;
+  }
+});
+
 it("without an agent Cairn replies from the graph and lists the matching code", async () => {
   ask = noAgent;
   render(Route);

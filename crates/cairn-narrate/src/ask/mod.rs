@@ -122,7 +122,7 @@ impl Reply {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CannotTell {
     /// Nothing in the graph matched the question, and there is no agent to
-    /// make sense of it.
+    /// make sense of it; or the graph holds nothing to ask about.
     NothingRetrieved,
     /// Nodes matched, but none has source that could be read (external
     /// names, or files gone since the graph was built); no agent was asked.

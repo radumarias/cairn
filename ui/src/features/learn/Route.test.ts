@@ -310,6 +310,16 @@ describe("questions", () => {
 });
 
 describe("asking", () => {
+  /** An agent answers. */
+  const replies = () => {
+    const good = answer;
+    answer = (p, u) => (p.endsWith("/ask") ? replied : good(p, u));
+  };
+  const say = async (text: string) => {
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: text } });
+    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+  };
+
   it("answers a prepared question from the trail, with its proof", async () => {
     await open("#/learn/start-line");
     await fireEvent.click(screen.getByRole("button", { name: "Can two lines be read at once?" }));
@@ -319,21 +329,15 @@ describe("asking", () => {
 
   it("gives a free question to the reader's agent, and says so when there is none", async () => {
     await open("#/learn/start-line");
-    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Why one line at a time?" } });
-    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    await say("Why one line at a time?");
     await waitFor(() => expect(posted.some((p) => p.path.endsWith("/ask"))).toBe(true));
     expect(JSON.stringify(posted.find((p) => p.path.endsWith("/ask"))!.body)).toContain("Why one line at a time?");
     expect(await screen.findByText(/no such thing/)).toBeInTheDocument();
   });
 
   it("talks about the stop: the reply has text, and a follow-up knows what was said", async () => {
-    const good = answer;
-    answer = (p, u) => (p.endsWith("/ask") ? replied : good(p, u));
+    replies();
     await open("#/learn/start-line");
-    const say = async (text: string) => {
-      await fireEvent.input(screen.getByRole("textbox"), { target: { value: text } });
-      await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
-    };
     await say("Why one line at a time?");
     expect(await screen.findByText(/A put request ends up in/)).toBeInTheDocument();
     // The first question stays on the page, and the second one is sent with it.
@@ -351,19 +355,16 @@ describe("asking", () => {
   it("stops waiting for a reply when the reader says so", async () => {
     await open("#/learn/start-line");
     vi.stubGlobal("fetch", vi.fn((_: URL, init?: RequestInit) => new Promise((_ok, no) => init?.signal?.addEventListener("abort", () => no(new DOMException("stopped", "AbortError"))))));
-    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Why so?" } });
-    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    await say("Why so?");
     await fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
     expect(await screen.findByText("You stopped this one.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ask" })).toBeInTheDocument();
   });
 
   it("keeps the conversation when a new graph makes the view load again, and ends it with the stop", async () => {
-    const good = answer;
-    answer = (p, u) => (p.endsWith("/ask") ? replied : good(p, u));
+    replies();
     await open("#/learn/start-line");
-    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Why one line at a time?" } });
-    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    await say("Why one line at a time?");
     // The view goes while the reply is on its way.
     cleanup();
     await open("#/learn/start-line");
@@ -374,12 +375,24 @@ describe("asking", () => {
     expect(screen.queryByText("Why one line at a time?")).not.toBeInTheDocument();
   });
 
-  it("a citation shows its line again after the stage has moved on", async () => {
-    const good = answer;
-    answer = (p, u) => (p.endsWith("/ask") ? replied : good(p, u));
+  it("the conversation stays beside the answers of the lesson", async () => {
+    replies();
     await open("#/learn/start-line");
-    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Why?" } });
-    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    await say("Why one line at a time?");
+    await screen.findByText(/A put request ends up in/);
+    const shorter = screen.getByRole("button", { name: "Say it shorter" });
+    await fireEvent.click(shorter);
+    expect(shorter).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/A put request ends up in/)).toBeInTheDocument();
+    // A new question is about the conversation again.
+    await say("And then?");
+    expect(shorter).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("a citation shows its line again after the stage has moved on", async () => {
+    replies();
+    await open("#/learn/start-line");
+    await say("Why?");
     await screen.findByText(/A put request ends up in/);
     const cite = document.querySelector<HTMLElement>(".cite")!;
     await fireEvent.click(cite);
@@ -391,11 +404,9 @@ describe("asking", () => {
   });
 
   it("a citation of a reply shows its line on the stage", async () => {
-    const good = answer;
-    answer = (p, u) => (p.endsWith("/ask") ? replied : good(p, u));
+    replies();
     await open("#/learn/start-line");
-    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Why?" } });
-    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    await say("Why?");
     await fireEvent.click(await screen.findByRole("button", { name: /router\.rs.*17/ }));
     await line(17);
     expect(screen.queryByRole("region", { name: /Code at/ })).not.toBeInTheDocument();

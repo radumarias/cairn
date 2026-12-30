@@ -45,8 +45,9 @@ export class Chat {
   async ask(text: string, open: Open = {}): Promise<void> {
     const question = text.trim();
     if (!question || this.busy) return;
+    // What Cairn said in the agent's place is not the agent's to go on from.
     const history = this.turns
-      .flatMap((t) => (t.answer ? [{ question: t.question, reply: replyText(t.answer.reply), about: citedNodes(t.answer) }] : []))
+      .flatMap(({ question, answer: a }) => (a ? [a.reply.author === "agent" ? { question, reply: replyText(a.reply), about: citedNodes(a) } : { question, reply: "", about: [] }] : []))
       .slice(-HISTORY_TURNS);
     const mine = (this.#sending = new AbortController());
     const turn: Turn = { question, answer: null, error: null, stopped: false };

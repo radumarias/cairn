@@ -20,6 +20,9 @@ pub(super) fn reply(r: &Retrieval, outcome: &Outcome) -> Reply {
             "Choose an agent or sign in to one under Settings, then ask again for a full answer."
                 .to_owned(),
         ],
+        Outcome::CannotTell(CannotTell::NothingRetrieved) if r.is_empty() => {
+            vec!["There is nothing in this repository that can be shown or asked about.".to_owned()]
+        }
         Outcome::CannotTell(CannotTell::NothingRetrieved) => vec![
             "Nothing in the code has a name like the words you used, and no local agent is ready \
              to work out what you mean."
@@ -88,7 +91,7 @@ fn graph(r: &Retrieval) -> Vec<Sentence> {
         Basis::Open | Basis::Named => format!("The closest match is {what}."),
         Basis::Conversation => format!("We were talking about {what}."),
         Basis::Overview => {
-            format!("A good place to start is {what}: much of the code is linked to it.")
+            format!("A good place to start is {what}: it is one of the best connected places.")
         }
     })];
     if let Some(s) = &first.summary {

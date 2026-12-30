@@ -57,6 +57,7 @@
   .ask input { flex: 1; min-width: 0; min-height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); }
   .ask .sq { min-height: 38px; }
   .ask .ans { display: grid; gap: 7px; justify-items: start; padding: 13px 15px; border-radius: 10px; background: var(--surface-2); }
+  .ask .ans.none { display: none; }
   .ask .ans ul { display: grid; gap: 5px; }
   .ask .ans em { color: var(--warn); font-size: 13px; }
   .ask .ans .link span { color: var(--muted); font-size: 14px; }

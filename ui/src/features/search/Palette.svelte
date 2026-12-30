@@ -38,12 +38,17 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let aborter: AbortController | undefined;
 
-  /** The question changed: drop what was said about the results, and an answer still on its way. */
-  function forget() {
+  /** Drops an answer that is still on its way. */
+  function cancel() {
     clearTimeout(timer);
     seq++;
     aborter?.abort();
     busy = false;
+  }
+
+  /** The question changed: what was said about the results goes too. */
+  function forget() {
+    cancel();
     searched = false;
     notice = "";
     ranked = 0;
@@ -122,10 +127,7 @@
 
   function close() {
     open = false;
-    seq++;
-    aborter?.abort();
-    busy = false;
-    clearTimeout(timer);
+    cancel();
     opener?.focus();
   }
 
@@ -206,7 +208,7 @@
         </select>
       </div>
       <div class="modes">
-        <ModeSwitch bind:mode {availability} onchange={() => { clearTimeout(timer); if (mode === "fuzzy") { if (q.trim()) void run(); } else forget(); input?.focus(); }} />
+        <ModeSwitch bind:mode {availability} onchange={() => { if (mode === "fuzzy" && q.trim()) void run(); else forget(); input?.focus(); }} />
         {#if mode === "semantic"}
           <span class="muted hint">Press Enter to rank by meaning</span>
         {/if}
