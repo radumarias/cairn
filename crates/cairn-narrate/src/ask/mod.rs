@@ -36,7 +36,7 @@ use cairn_core::{NodeId, Sentence};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::narration::cite::{clean_cut, sentence};
+use crate::narration::cite::{DropReason, clean_cut, sentence};
 
 pub use prompt::{
     ANSWERED, CANNOT_TELL, MAX_SENTENCES, PROMPT_VERSION, schema, system_prompt, user_prompt,
@@ -278,12 +278,10 @@ impl Asker {
             return Outcome::CannotTell(CannotTell::NoSource);
         }
         let Some(provider) = self.provider.clone() else {
-            return if retrieval.only_outside() {
-                Outcome::CannotTell(CannotTell::NoSource)
-            } else if retrieval.basis == Basis::Overview {
-                Outcome::CannotTell(CannotTell::NothingRetrieved)
-            } else {
-                Outcome::NoAgent
+            return match retrieval.basis {
+                Basis::Outside => Outcome::CannotTell(CannotTell::NoSource),
+                Basis::Overview => Outcome::CannotTell(CannotTell::NothingRetrieved),
+                _ => Outcome::NoAgent,
             };
         };
         let o = &self.options;
@@ -342,31 +340,40 @@ fn reason(e: &AgentError) -> String {
 
 /// What the agent's `output` comes to. With no verdict it is an answer.
 fn judge(output: &Value, retrieval: &Retrieval, provider: String) -> Outcome {
-    let reply = read(output, retrieval);
+    let (reply, dropped) = read(output, retrieval);
     if output.get("verdict").and_then(Value::as_str) == Some(CANNOT_TELL) {
         return Outcome::CannotTell(CannotTell::NotInGraph { provider, reply });
     }
     match reply {
-        Some(reply) => Outcome::Answered { reply, provider },
-        None => Outcome::NoCitedSentence { provider },
+        // "Good question." is no answer when all it said about the code is gone.
+        Some(reply) if !dropped || reply.sentences().any(|s| !s.citations.is_empty()) => {
+            Outcome::Answered { reply, provider }
+        }
+        _ => Outcome::NoCitedSentence { provider },
     }
 }
 
-/// The sentences of `output` that can be shown, in paragraphs. `None` when
-/// there is none.
-fn read(output: &Value, retrieval: &Retrieval) -> Option<Reply> {
+/// The sentences of `output` that can be shown, in paragraphs, or `None` when
+/// there is none; and whether one with a citation was dropped.
+fn read(output: &Value, retrieval: &Retrieval) -> (Option<Reply>, bool) {
     let sources = retrieval.sources();
     let mut paragraphs: Vec<Paragraph> = Vec::new();
     // A dropped sentence that opened a paragraph leaves that to the next one.
     let mut opens = true;
     let mut left = MAX_SENTENCES;
-    for entry in output.get("sentences")?.as_array()? {
+    let mut dropped = false;
+    let entries = output.get("sentences").and_then(Value::as_array);
+    for entry in entries.into_iter().flatten() {
         if left == 0 {
             break;
         }
         opens |= entry.get("new_paragraph").and_then(Value::as_bool) == Some(true);
-        let Ok(s) = sentence(entry, &sources, true) else {
-            continue;
+        let s = match sentence(entry, &sources, true) {
+            Ok(s) => s,
+            Err(why) => {
+                dropped |= matches!(why, DropReason::OutsideSource(_) | DropReason::BadCitation);
+                continue;
+            }
         };
         match paragraphs.last_mut() {
             Some(p) if !opens => p.sentences.push(s),
@@ -375,10 +382,11 @@ fn read(output: &Value, retrieval: &Retrieval) -> Option<Reply> {
         opens = false;
         left -= 1;
     }
-    (!paragraphs.is_empty()).then_some(Reply {
+    let reply = (!paragraphs.is_empty()).then_some(Reply {
         author: Author::Agent,
         paragraphs,
-    })
+    });
+    (reply, dropped)
 }
 
 #[cfg(test)]

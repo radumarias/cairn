@@ -73,8 +73,7 @@ pub struct Budget {
     pub max_edges: usize,
     /// Most source slices.
     pub max_slices: usize,
-    /// Most lines of a seed's slice. Less when there are more than
-    /// [`Budget::max_seeds`] of them.
+    /// Most lines of a seed's slice.
     pub seed_lines: u32,
     /// Most lines of any other node's slice.
     pub other_lines: u32,
@@ -160,6 +159,9 @@ pub enum Basis {
     Conversation,
     /// At the most connected code: nothing else gave a place to start.
     Overview,
+    /// The same, although the graph knows what the question names or what is
+    /// open: it has no source in the repository.
+    Outside,
 }
 
 /// What was retrieved for one question.
@@ -198,12 +200,6 @@ impl Retrieval {
     /// The node of the subgraph with this id.
     pub fn node(&self, id: &NodeId) -> Option<&Node> {
         self.subgraph.nodes.iter().find(|n| n.id == *id)
-    }
-
-    /// Whether the graph has a name for what was asked, but no source for it.
-    pub(super) fn only_outside(&self) -> bool {
-        let known = |id: &NodeId| self.node(id).is_some_and(outside);
-        self.basis == Basis::Overview && self.seeds.iter().any(known)
     }
 
     /// Whether nothing was found for the question.
@@ -293,7 +289,13 @@ pub fn retrieve(
     } else if talked.iter().any(|(id, _)| has_code(id)) {
         (Basis::Conversation, Vec::new())
     } else {
-        (Basis::Overview, most_connected(cx, budget.max_seeds))
+        let known = !named.is_empty() || !about.is_empty();
+        let basis = if known {
+            Basis::Outside
+        } else {
+            Basis::Overview
+        };
+        (basis, most_connected(cx, budget.max_seeds))
     };
     // Best first, each group before the next one.
     let all = |ids: &[NodeId], score| ids.iter().map(|id| (id.clone(), score)).collect();
@@ -995,19 +997,25 @@ fn header(nodes: &[Node], file: &str, span: Span) -> Option<Span> {
     }
 }
 
-/// The part of `span` of `file` from its start up to the first slice already
-/// taken, or `None` when a slice already holds its first line. A file's top
-/// lines stop where a symbol's slice begins.
+/// The first part of `span` of `file` that no slice has taken yet, or `None`
+/// when they hold all of it. A file's top lines stop where a symbol's slice
+/// begins, and a method goes on where the slice of its class ends.
 fn free_part(taken: &[RetrievedSlice], file: &str, mut span: Span) -> Option<Span> {
-    for s in taken.iter().map(|s| &s.slice).filter(|s| s.file == file) {
-        if s.covers(span.start) {
-            return None;
-        }
-        if span.start < s.span.start && s.span.start <= span.end {
-            span.end = s.span.start - 1;
+    let mut of_file: Vec<Span> = taken
+        .iter()
+        .filter(|s| s.slice.file == file)
+        .map(|s| s.slice.span)
+        .collect();
+    of_file.sort_by_key(|s| s.start);
+    for s in of_file {
+        if s.start <= span.start {
+            span.start = span.start.max(s.end.saturating_add(1));
+        } else if s.start <= span.end {
+            span.end = s.start - 1;
+            break;
         }
     }
-    Some(span)
+    (span.start <= span.end).then_some(span)
 }
 
 /// Source slices for `nodes`, seeds first, within the budget. A file's own
@@ -1019,12 +1027,20 @@ fn pack(
     budget: &Budget,
 ) -> Vec<RetrievedSlice> {
     let is_seed = |id: &NodeId| seeds.iter().any(|(s, _)| s == id);
-    // What is open and what was talked about come on top of the seeds of the
-    // question: then each is shown shorter, so that the last one is shown too.
-    let shares = u32::try_from(seeds.len().max(budget.max_seeds).max(1)).unwrap_or(u32::MAX);
-    let whole = u32::try_from(budget.max_seeds.max(1)).unwrap_or(u32::MAX);
-    let seed_lines = (budget.seed_lines.saturating_mul(whole) / shares).max(1);
     let mut left = budget.max_source_tokens.saturating_mul(BYTES_PER_TOKEN);
+    // Every seed has a fair share of the bytes: what it needs of its share is
+    // kept for it while the ones before it are shown, and no more than that.
+    let mut kept: HashMap<&NodeId, usize> = nodes
+        .iter()
+        .filter(|n| is_seed(&n.id))
+        .filter_map(|n| {
+            let span = span_to_show(n, budget.seed_lines)?;
+            let file = n.file.as_deref()?;
+            Some((&n.id, slice_cost(file, &cx.source.lines(file, span)?)))
+        })
+        .collect();
+    let share = left / kept.len().max(1);
+    kept.values_mut().for_each(|cost| *cost = share.min(*cost));
     let mut out: Vec<RetrievedSlice> = Vec::new();
     // Seeds first, in rank order, so a node the question named is never left
     // without source; a named file shows its top, up to the first symbol of
@@ -1038,8 +1054,10 @@ fn pack(
         if out.len() >= budget.max_slices || left < MIN_SLICE_BYTES {
             break;
         }
+        kept.remove(&node.id);
+        let may_use = left.saturating_sub(kept.values().sum());
         let lines = if is_seed(&node.id) {
-            seed_lines
+            budget.seed_lines
         } else {
             budget.other_lines
         };
@@ -1060,7 +1078,7 @@ fn pack(
         let Some(text) = cx.source.lines(file, span) else {
             continue;
         };
-        let Some(text) = fit(file, &text, left) else {
+        let Some(text) = fit(file, &text, may_use) else {
             continue;
         };
         if let Some(slice) = SourceSlice::new(file, span.start, text) {
@@ -1177,7 +1195,9 @@ mod tests {
         }];
         let span = |start, end| Span { start, end };
         assert_eq!(free_part(&taken, "a.rs", span(1, 40)), Some(span(1, 9)));
-        assert_eq!(free_part(&taken, "a.rs", span(11, 40)), None);
+        assert_eq!(free_part(&taken, "a.rs", span(11, 12)), None);
+        // A method that goes on after the part of its class that is shown.
+        assert_eq!(free_part(&taken, "a.rs", span(11, 40)), Some(span(13, 40)));
         assert_eq!(free_part(&taken, "a.rs", span(13, 40)), Some(span(13, 40)));
         assert_eq!(free_part(&taken, "b.rs", span(1, 40)), Some(span(1, 40)));
     }

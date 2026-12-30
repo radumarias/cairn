@@ -42,8 +42,8 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
-    // Enter also ends a word that is being composed (Japanese, Chinese).
-    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    // Enter also ends a word that is being composed (Japanese, Chinese). Safari tells so only by the code 229.
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
     void send();
   }

@@ -391,12 +391,12 @@ async fn a_question_that_names_only_an_external_name_still_has_code_to_show() {
         .values()
         .find(|n| {
             let r = ask(&format!("Why {}?", n.label), &Budget::default());
-            n.file.is_none() && r.seeds.contains(&n.id) && r.basis == Basis::Overview
+            n.file.is_none() && r.seeds.contains(&n.id) && r.basis == Basis::Outside
         })
         .expect("an external name that nothing else shares");
     let mut q = Question::new(format!("Why {}?", external.label));
     let r = ask_with(&q, &Budget::default());
-    assert_eq!(r.basis, Basis::Overview);
+    assert_eq!(r.basis, Basis::Outside);
     assert!(!r.slices.is_empty());
     // With no agent Cairn does not say that the name is unknown.
     assert_eq!(unanswered(&r).await.name(), "no_source");
@@ -406,6 +406,13 @@ async fn a_question_that_names_only_an_external_name_still_has_code_to_show() {
             .name(),
         "nothing_retrieved"
     );
+    // What was asked before does not make a later question name anything.
+    let later = Question {
+        history: vec![turn(&q.question, "", &[])],
+        ..Question::new("zzqxj wvvk")
+    };
+    let r = ask_with(&later, &Budget::default());
+    assert_eq!(unanswered(&r).await.name(), "nothing_retrieved");
     q.history = vec![turn("a", "b", &["src_validate_check_title"])];
     let r = ask_with(&q, &Budget::default());
     assert_eq!(r.basis, Basis::Conversation);
@@ -438,7 +445,7 @@ fn a_general_question_beside_an_external_name_still_has_code_to_show() {
         ..Question::new("What is this about?")
     };
     let r = ask_with(&q, &Budget::default());
-    assert_eq!(r.basis, Basis::Overview);
+    assert_eq!(r.basis, Basis::Outside);
     assert!(r.about.contains(&external.id));
     assert!(!r.slices.is_empty());
 }
@@ -522,20 +529,28 @@ impl crate::narration::SourceText for LongFiles {
     }
 }
 
-#[test]
-fn many_long_functions_all_get_a_part_of_the_source() {
+/// The rust-notes graph with the spans of its first symbols, in order of id,
+/// as `spans` says, and their ids.
+fn respanned(spans: &[Span]) -> (Fixture, Vec<NodeId>) {
     let mut f = load("rust-notes");
-    let mut long = Vec::new();
-    let mut nodes: Vec<&mut Node> = f.nodes.values_mut().collect();
+    let mut nodes: Vec<&mut Node> = f
+        .nodes
+        .values_mut()
+        .filter(|n| n.file.is_some() && n.kind != cairn_core::NodeKind::File)
+        .collect();
     nodes.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-    for n in nodes {
-        if n.file.is_some() && n.kind != cairn_core::NodeKind::File && long.len() < 8 {
-            let start = 1 + 1000 * long.len() as u32;
-            let end = start + 300;
-            n.span = Some(Span { start, end });
-            long.push(n.id.clone());
-        }
+    let mut ids = Vec::new();
+    for (n, span) in nodes.into_iter().zip(spans) {
+        n.span = Some(*span);
+        n.content_hash = Some("x".into());
+        ids.push(n.id.clone());
     }
+    assert_eq!(ids.len(), spans.len());
+    (f, ids)
+}
+
+/// "And why?" in `f`, with `open` on screen after a reply that cited `cited`.
+fn and_why(f: &Fixture, open: &[NodeId], cited: &[NodeId]) -> Retrieval {
     let cx = Context {
         graph: &f.graph,
         nodes: &f.nodes,
@@ -543,19 +558,42 @@ fn many_long_functions_all_get_a_part_of_the_source() {
         source: &LongFiles,
     };
     let q = Question {
-        about: long[..4].to_vec(),
+        about: open.to_vec(),
         history: vec![Turn {
-            about: long[4..].to_vec(),
+            about: cited.to_vec(),
             ..turn("a", "b", &[])
         }],
         ..Question::new("And why?")
     };
-    let r = retrieve(&cx, &q, None, &Budget::default());
-    assert_eq!(long.len(), 8);
+    retrieve(&cx, &q, None, &Budget::default())
+}
+
+#[test]
+fn many_long_functions_all_get_a_part_of_the_source() {
+    let spans: Vec<Span> = (0..8)
+        .map(|i| Span {
+            start: 1 + 1000 * i,
+            end: 301 + 1000 * i,
+        })
+        .collect();
+    let (f, long) = respanned(&spans);
+    let r = and_why(&f, &long[..4], &long[4..]);
     for id in &long {
         assert!(has_slice_of(&r, id.as_str()), "{id:?}");
     }
     assert!(r.source_tokens() <= Budget::default().max_source_tokens);
+}
+
+#[test]
+fn a_long_function_among_short_ones_is_shown_whole() {
+    let mut spans = vec![Span { start: 1, end: 78 }];
+    spans.extend((1..8).map(|i| Span {
+        start: 1000 * i,
+        end: 1000 * i,
+    }));
+    let (f, ids) = respanned(&spans);
+    let r = and_why(&f, &ids[..4], &ids[4..]);
+    assert_eq!(slice_of(&r, ids[0].as_str()).span, spans[0]);
 }
 
 #[test]
@@ -1071,10 +1109,27 @@ fn the_facts_say_what_the_repository_is() {
 }
 
 #[tokio::test]
+async fn an_answer_that_lost_all_it_said_about_the_code_is_no_answer() {
+    let r = ask(QUESTION, &Budget::default());
+    let left = json!([
+        {"text": "Good question.", "citations": []},
+        {"text": "Made up.", "citations": [cite("src/audit.rs", 1)]}
+    ]);
+    let (_, asker) = scripted(vec![
+        Ok(json!({"verdict": "answered", "sentences": left})),
+        Ok(json!({"verdict": "cannot_tell", "sentences": left})),
+    ]);
+    assert_eq!(asker.answer(&r).await.name(), "no_cited_sentence");
+    // That it cannot tell is still worth saying in its own words.
+    let outcome = asker.answer(&r).await;
+    assert_eq!(texts(outcome.reply().unwrap()), ["Good question."]);
+}
+
+#[tokio::test]
 async fn dropped_sentences_leave_their_place_to_the_ones_after_them() {
     let r = ask(QUESTION, &Budget::default());
     let bad = json!({"text": "Made up.", "citations": [cite("src/audit.rs", 1)]});
-    let good = json!({"text": "Fine.", "citations": []});
+    let good = json!({"text": "Fine.", "citations": [cite("src/handler.rs", 6)]});
     let mut all = vec![bad; 3];
     all.extend(vec![good; MAX_SENTENCES + 2]);
     let (_, asker) = scripted(vec![Ok(json!({"verdict": "answered", "sentences": all}))]);

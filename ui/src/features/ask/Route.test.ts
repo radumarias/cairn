@@ -86,6 +86,8 @@ it("Enter sends, Shift+Enter does not", async () => {
   await fireEvent.input(box(), { target: { value: "Where?" } });
   await fireEvent.keyDown(box(), { key: "Enter", shiftKey: true });
   await fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+  // Safari says so with the code alone.
+  await fireEvent.keyDown(box(), { key: "Enter", keyCode: 229 });
   expect(sent).toHaveLength(0);
   await fireEvent.keyDown(box(), { key: "Enter" });
   await waitFor(() => expect(sent).toHaveLength(1));

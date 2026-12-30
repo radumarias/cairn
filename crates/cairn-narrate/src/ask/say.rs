@@ -97,7 +97,7 @@ fn graph(r: &Retrieval) -> Vec<Sentence> {
         Basis::Open if r.about.contains(&first.id) => format!("You have {what} open."),
         Basis::Open | Basis::Named(_) => format!("The closest match is {what}."),
         Basis::Conversation => format!("We were talking about {what}."),
-        Basis::Overview => {
+        Basis::Overview | Basis::Outside => {
             format!("A good place to start is {what}: it is one of the best connected places.")
         }
     })];

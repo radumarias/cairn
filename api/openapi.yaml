@@ -3401,7 +3401,8 @@ components:
             `no_agent`: code matches the question, and no agent is ready to
             read it. `nothing_retrieved`: no node matched the question and no
             agent is ready; the subgraph holds places to start. `no_source`:
-            nodes matched but none has source that can be read.
+            nodes matched but none has source that can be read; without an
+            agent the subgraph then holds places to start as well.
             `agent_failed`: the agent could not be run or did not answer.
             `no_cited_sentence`: the agent answered, but every sentence cited
             code it was not shown.
