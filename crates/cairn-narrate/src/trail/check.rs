@@ -365,7 +365,7 @@ impl<'a> Check<'a> {
     /// Nobody asks for that in a small codebase: there the files count, and the
     /// agent has seen each of them.
     fn has_many_modules(&self) -> bool {
-        self.ground.outside(&[]).len() >= MANY_MODULES
+        self.ground.main_modules().count() >= MANY_MODULES
     }
 
     /// How much it is worth that so many modules of the product are under one of
@@ -376,7 +376,7 @@ impl<'a> Check<'a> {
             return 0;
         }
         let ground = self.ground;
-        let all = ground.outside(&[]).len();
+        let all = ground.main_modules().count();
         let missing = ground.outside(paths);
         if missing.len() * LEFT_OUT_SHARE > all {
             let named = missing.iter().take(NAMED_MODULES);

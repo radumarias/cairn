@@ -91,8 +91,7 @@ export const LEAST_SCALE = 0.75;
 /** The domains flow by flow, so that those of one flow stand together. */
 function alongFlows(view: Pick<DomainView, "domains" | "flows">): string[] {
   const known = new Set(view.domains.map((d) => d.id));
-  const order = new Set(view.flows.flatMap(domainsOf).filter((id) => known.has(id)));
-  return [...order, ...[...known].filter((id) => !order.has(id))];
+  return [...new Set([...view.flows.flatMap(domainsOf).filter((id) => known.has(id)), ...known])];
 }
 
 /**
@@ -101,28 +100,32 @@ function alongFlows(view: Pick<DomainView, "domains" | "flows">): string[] {
  * or with no stage).
  */
 export function place(view: Pick<DomainView, "domains" | "flows">, stage?: { width: number; height: number }): Placed {
-  if (view.domains.length > MOST.domains || crossings(view).length > MOST.crossings) {
+  const crossed = crossings(view);
+  if (view.domains.length > MOST.domains || crossed.length > MOST.crossings) {
     const wide = (stage?.width ?? 1200) / LEAST_SCALE - 2 * GAP.margin;
-    return { ...placeRows(view, alongFlows(view), Math.max(1, Math.floor((wide + ROWS.x) / (DOMAIN_CARD.width + ROWS.x)))), many: true };
+    const cols = Math.max(1, Math.floor((wide + ROWS.x) / (DOMAIN_CARD.width + ROWS.x)));
+    return { ...placeRows(crossed, alongFlows(view), cols), many: true };
   }
-  const lr = placeDir(view, "LR");
-  if (!stage) return lr;
+  const lr = placeDir(view.domains, crossed, "LR");
+  if (!stage) return { ...lr, many: false };
   // Left to right reads best, then top to bottom, then rows: each must fit clearly better to win.
   let best = lr;
   const order = Object.entries(lr.positions)
     .sort(([, a], [, b]) => a.x - b.x || a.y - b.y)
     .map(([id]) => id);
-  for (const c of [placeDir(view, "TB"), ...[2, 3, 4].filter((n) => n < order.length).map((n) => placeRows(view, order, n))]) {
+  for (const c of [placeDir(view.domains, crossed, "TB"), ...[2, 3, 4].filter((n) => n < order.length).map((n) => placeRows(crossed, order, n))]) {
     if (fitScale(c, stage.width, stage.height) > fitScale(best, stage.width, stage.height) * 1.05) best = c;
   }
-  return best;
+  return { ...best, many: false };
 }
+
+type Laid = Omit<Placed, "many">;
 
 /** The space between cards in rows. */
 const ROWS = { x: 80, y: GAP.node * 1.2 } as const;
 
 /** Cards in rows of `cols`, in `order` (the left-to-right order along the flows). */
-function placeRows(view: Pick<DomainView, "domains" | "flows">, order: string[], cols: number): Placed {
+function placeRows(crossed: readonly Crossing[], order: string[], cols: number): Laid {
   const { width: W, height: H } = DOMAIN_CARD;
   const positions: Placed["positions"] = {};
   order.forEach((id, i) => {
@@ -131,31 +134,31 @@ function placeRows(view: Pick<DomainView, "domains" | "flows">, order: string[],
   const rows = Math.ceil(order.length / cols);
   const width = GAP.margin * 2 + cols * W + (cols - 1) * ROWS.x;
   const height = GAP.margin * 2 + rows * H + (rows - 1) * ROWS.y;
-  return { positions, edges: edgesFor(view, positions), width, height, many: false };
+  return { positions, edges: edgesFor(crossed, positions), width, height };
 }
 
 /** The crossings between placed cards, routed. */
-function edgesFor(view: Pick<DomainView, "flows">, positions: Placed["positions"]): Placed["edges"] {
-  const all = crossings(view).filter((c) => positions[c.from] && positions[c.to]);
+function edgesFor(crossed: readonly Crossing[], positions: Placed["positions"]): Placed["edges"] {
+  const all = crossed.filter((c) => positions[c.from] && positions[c.to]);
   const pairs = new Set(all.map((c) => `${c.from}\u0000${c.to}`));
   // A pair crossed both ways gets two curves side by side, not one drawn twice.
   return all.map((c) => ({ ...c, ...route(positions[c.from]!, positions[c.to]!, pairs.has(`${c.to}\u0000${c.from}`)) }));
 }
 
-function placeDir(view: Pick<DomainView, "domains" | "flows">, rankdir: "LR" | "TB"): Placed {
+function placeDir(domains: readonly Domain[], crossed: readonly Crossing[], rankdir: "LR" | "TB"): Laid {
   const { width: W, height: H } = DOMAIN_CARD;
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir, ranksep: rankdir === "LR" ? GAP.rank : GAP.rank * 0.6, nodesep: GAP.node, marginx: GAP.margin, marginy: GAP.margin });
   g.setDefaultEdgeLabel(() => ({}));
-  const ids = new Set(view.domains.map((d) => d.id));
-  for (const d of view.domains) g.setNode(d.id, { width: W, height: H });
-  for (const c of crossings(view)) if (ids.has(c.from) && ids.has(c.to)) g.setEdge(c.from, c.to);
+  const ids = new Set(domains.map((d) => d.id));
+  for (const d of domains) g.setNode(d.id, { width: W, height: H });
+  for (const c of crossed) if (ids.has(c.from) && ids.has(c.to)) g.setEdge(c.from, c.to);
   dagre.layout(g);
 
   const positions: Placed["positions"] = {};
   let width = 0;
   let height = 0;
-  for (const d of view.domains) {
+  for (const d of domains) {
     const n = g.node(d.id);
     const x = Math.round(n.x - W / 2);
     const y = Math.round(n.y - H / 2);
@@ -164,8 +167,8 @@ function placeDir(view: Pick<DomainView, "domains" | "flows">, rankdir: "LR" | "
     height = Math.max(height, y + H + GAP.margin);
   }
 
-  const edges = edgesFor(view, positions);
-  return { positions, edges, width, height, many: false };
+  const edges = edgesFor(crossed, positions);
+  return { positions, edges, width, height };
 }
 
 /** A curve between two cards: the points of the Bézier curve, the same as an SVG path, and its middle. */

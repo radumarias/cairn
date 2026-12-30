@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use cairn_agent::{AgentError, Provider};
+use cairn_agent::{AgentError, Provider, Request};
 use cairn_core::atlas::Atlas;
 use cairn_core::{Domain, DomainFlow, DomainId, FlowId, Node, NodeId};
 use cairn_graph::load::Graph;
@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::*;
 use crate::modules;
 use crate::narration::cite::clean_text;
-use crate::progress::{Watch, count};
+use crate::progress::{Watch, count, some_of};
 
 /// One part of a repository, such as a module: a name and its nodes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,19 +254,25 @@ pub fn module_parts(
 
 /// The nodes of `part` in each of `areas`, and as the last those in none.
 fn by_area(part: &Part, areas: &[Part]) -> Vec<Part> {
-    let mut rest = part.clone();
-    let mut pieces = Vec::new();
-    for area in areas {
-        let (both, left) = rest.nodes.into_iter().partition(|n| area.nodes.contains(n));
-        rest.nodes = left;
-        pieces.push(Part {
-            name: format!("{} ({})", part.name, area.name),
-            nodes: both,
-        });
+    let mut area_of: HashMap<&NodeId, usize> = HashMap::new();
+    for (i, area) in areas.iter().enumerate() {
+        for id in area.nodes.iter().filter(|id| part.nodes.contains(id)) {
+            area_of.entry(id).or_insert(i);
+        }
     }
-    pieces.push(rest);
-    pieces.retain(|p| !p.nodes.is_empty());
-    pieces
+    let mut pieces: BTreeMap<usize, HashSet<NodeId>> = BTreeMap::new();
+    for id in &part.nodes {
+        let area = area_of.get(id).copied().unwrap_or(areas.len());
+        pieces.entry(area).or_default().insert(id.clone());
+    }
+    let named = pieces.into_iter().map(|(area, nodes)| Part {
+        name: match areas.get(area) {
+            Some(area) => format!("{} ({})", part.name, area.name),
+            None => part.name.clone(),
+        },
+        nodes,
+    });
+    named.collect()
 }
 
 /// What the merge call is shown: the domains found part by part, the nodes
@@ -336,11 +342,7 @@ impl MergeInput {
             })
             .map(|n| node_line(&n))
             .collect();
-        let edges = edge_lines(
-            parts.graph,
-            |s, t| rank.contains_key(s) && rank.contains_key(t) && owner.get(s) != owner.get(t),
-            |s, t| rank[s].max(rank[t]),
-        );
+        let edges = edge_lines(parts.graph, &rank, |s, t| owner.get(s) != owner.get(t));
         MergeInput {
             repo: whole.repo.clone(),
             domains: domain_lines,
@@ -348,6 +350,15 @@ impl MergeInput {
             edges,
         }
     }
+}
+
+fn merge_request(merge: &MergeInput, options: &BuildOptions) -> Request {
+    request(
+        prompt::merge_user_prompt(merge),
+        prompt::merge_schema(),
+        prompt::merge_system_prompt(),
+        options,
+    )
 }
 
 /// The line of a domain in the merge call.
@@ -397,14 +408,6 @@ fn may_answer_later(e: &AgentError) -> bool {
     !matches!(e, AgentError::InputTooLarge { .. })
 }
 
-/// Whether it may even answer now.
-fn may_answer_now(e: &AgentError) -> bool {
-    matches!(
-        e,
-        AgentError::Timeout { .. } | AgentError::BadOutput { .. } | AgentError::Failed { .. }
-    )
-}
-
 /// One request about a part.
 struct Job {
     /// Where its answer goes among the others. Half a part comes after what it
@@ -418,12 +421,7 @@ struct Job {
 /// What a person is told a part is called.
 fn title(input: &DomainInput) -> String {
     let name = input.part.as_deref().unwrap_or("the whole codebase");
-    let mut names = name.split(", ");
-    let first: Vec<&str> = names.by_ref().take(3).collect();
-    match names.count() {
-        0 => first.join(", "),
-        more => format!("{} and {more} more", first.join(", ")),
-    }
+    some_of(name.split(", "))
 }
 
 /// Asks `provider` about each of `inputs` (parts of `whole`, see
@@ -463,7 +461,7 @@ pub async fn build_in_parts(
     let (mut partial, mut limited) = (false, false);
     let mut running = FuturesUnordered::new();
     loop {
-        while !limited && running.len() < options.parallel.max(1) as usize {
+        while !limited && running.len() < options.at_once() {
             let Some(job) = queue.pop_front() else { break };
             watch.began(&title(&job.input));
             running.push(async move {
@@ -511,7 +509,7 @@ pub async fn build_in_parts(
             // The agent may answer next time; an answer that cited nothing, or a
             // prompt it cannot take, would most likely fail again.
             if may_answer_later(e) {
-                if !limited && !job.again && may_answer_now(e) {
+                if !limited && !job.again && e.may_pass() {
                     watch.ended(
                         &name,
                         &format!("no answer ({e}), so it is asked again later"),
@@ -583,6 +581,8 @@ pub async fn build_in_parts(
 struct Found {
     ids: Minter,
     domains: Vec<Domain>,
+    /// Where the domain of each name is, in lower case, while parts are added.
+    by_name: HashMap<String, usize>,
     flows: Vec<DomainFlow>,
     dropped: Vec<Dropped>,
     unknown: Vec<NodeId>,
@@ -594,9 +594,9 @@ impl Found {
     fn add(&mut self, built: Built) {
         let mut renamed: HashMap<DomainId, DomainId> = HashMap::new();
         for mut d in built.kept.domains {
-            let same = self.domains.iter_mut();
-            let mut same = same.filter(|s| s.name.to_lowercase() == d.name.to_lowercase());
-            if let Some(same) = same.next() {
+            let name = d.name.to_lowercase();
+            if let Some(&same) = self.by_name.get(&name) {
+                let same = &mut self.domains[same];
                 renamed.insert(d.id, same.id.clone());
                 d.entities.retain(|e| !same.entities.contains(e));
                 same.entities.extend(d.entities);
@@ -604,6 +604,7 @@ impl Found {
             }
             let id = DomainId::from(self.ids.mint("domain", &d.name));
             renamed.insert(std::mem::replace(&mut d.id, id.clone()), id);
+            self.by_name.insert(name, self.domains.len());
             self.domains.push(d);
         }
         for mut f in built.kept.flows {
@@ -659,13 +660,7 @@ impl Found {
         let mut most = MAX_PROMPT_NODES;
         let answer = loop {
             let merge = MergeInput::of(whole, parts, &some, most);
-            let req = request(
-                prompt::merge_user_prompt(&merge),
-                prompt::merge_schema(),
-                prompt::merge_system_prompt(),
-                options,
-            );
-            match provider.complete(req).await {
+            match provider.complete(merge_request(&merge, options)).await {
                 Err(AgentError::InputTooLarge { .. }) if most > 1 => {
                     most /= 2;
                     some.truncate(most.max(2));
@@ -711,12 +706,7 @@ impl Found {
                 nodes: Vec::new(),
                 edges: Vec::new(),
             };
-            request(
-                prompt::merge_user_prompt(&merge),
-                prompt::merge_schema(),
-                prompt::merge_system_prompt(),
-                options,
-            )
+            merge_request(&merge, options)
         };
         let requests: Vec<_> = self.domains.chunks(MAX_MERGED).map(ask).collect();
         let answers = futures_util::stream::iter(requests)
@@ -726,7 +716,7 @@ impl Found {
                 watch.ended(NAME, if answer.is_ok() { "done" } else { "no answer" }, &[]);
                 answer
             })
-            .buffered(options.parallel.max(1) as usize);
+            .buffered(options.at_once());
         let answers: Vec<_> = answers.collect().await;
         for answer in answers {
             self.join(&answer?.output);

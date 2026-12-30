@@ -18,6 +18,7 @@ use super::ground::Ground;
 use super::{Material, Use};
 use crate::narration::input::word;
 use crate::narration::prompt::one_line;
+use crate::progress::count;
 
 /// The most lines of the README that are shown.
 const README_LINES: usize = 60;
@@ -117,7 +118,7 @@ impl<'a> Blocks<'a> {
         }
         let layers = atlas.layers.iter().zip(files);
         let layers: Vec<String> = layers
-            .map(|(l, n)| format!("{} | {} | {}", l.title, l.summary, files_word(n)))
+            .map(|(l, n)| format!("{} | {} | {}", l.title, l.summary, count(n, "file")))
             .collect();
         self.list("AREAS", self.share(6), layers);
         if let Some(stack) = &made.stack {
@@ -175,7 +176,7 @@ impl<'a> Blocks<'a> {
                 let path = shown_path(&g.modules()[m].path);
                 (
                     m,
-                    format!("{path} | {}", files_word(g.modules()[m].files.len())),
+                    format!("{path} | {}", count(g.modules()[m].files.len(), "file")),
                 )
             })
             .collect();
@@ -239,12 +240,12 @@ impl<'a> Blocks<'a> {
         if left > 0 {
             lines.push(format!(
                 "and {} more that little else uses",
-                files_word(left)
+                count(left, "file")
             ));
         }
         let tests = g.atlas.files.len() - g.ranked().len();
         if tests > 0 {
-            lines.push(format!("and {} of tests", files_word(tests)));
+            lines.push(format!("and {} of tests", count(tests, "file")));
         }
         self.list("FILES", usize::MAX, lines);
     }
@@ -255,7 +256,7 @@ impl<'a> Blocks<'a> {
         let modules = g.modules_of(files).into_iter().map(|m| {
             let module = &g.modules()[m];
             let here = module.files.iter().filter(|f| files.contains(f)).count();
-            format!("{} | {}", shown_path(&module.path), files_word(here))
+            format!("{} | {}", shown_path(&module.path), count(here, "file"))
         });
         let modules: Vec<String> = modules.collect();
         self.list("MODULES", usize::MAX, modules);
@@ -318,9 +319,9 @@ impl<'a> Blocks<'a> {
     /// one of `files`, when there are any.
     pub fn links(&mut self, percent: usize, files: &[usize]) {
         let g = self.ground;
-        let links = g.links();
         let files: HashSet<usize> = files.iter().copied().collect();
-        let lines: Vec<String> = links
+        let lines: Vec<String> = g
+            .links()
             .iter()
             .filter(|(a, b, _)| files.is_empty() || files.contains(a) || files.contains(b))
             .take(400)
@@ -581,10 +582,6 @@ pub(super) fn shown_path(path: &str) -> &str {
     } else {
         path
     }
-}
-
-fn files_word(n: usize) -> String {
-    format!("{n} file{}", if n == 1 { "" } else { "s" })
 }
 
 fn or_none(names: &[&str]) -> String {

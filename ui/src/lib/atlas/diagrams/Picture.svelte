@@ -4,8 +4,8 @@
   import type { Codebase, Stop } from "../codebase";
   import { paintLamp } from "../lamp.svelte";
   import { plural } from "../labels";
-  import { fitHeld, heldBy } from "./packages";
-  import { arrowBetween, boxHeight, slimHeight, stopOfBox } from "./picture";
+  import { heldIn } from "./packages";
+  import { arrowBetween, boxHeight, fitHeld, slimHeight, stopOfBox } from "./picture";
   import { bringIntoView } from "./scroll";
 
   /** The big picture: boxes that rest on each other, with the packages in them. A box leads to the stop that is about it. */
@@ -39,7 +39,7 @@
   const said = (b: { width: number; summary: string }) => (!slim && widthOf(b) > 128 ? b.summary : "");
 
   /** The packages or folders in each box: all of them in the box of the stop, a few lines in the others. */
-  const held = $derived(heldBy(cb.files, picture.boxes));
+  const held = $derived(heldIn(cb));
   const names = $derived(new Map(picture.boxes.map((b) => [b.id, fitHeld(slim ? [] : held.get(b.id)!, widthOf(b) - 28, b.id === main ? Infinity : 4)])));
   const heights = $derived.by(() => {
     const most = Array.from({ length: rows }, () => plain);
@@ -112,6 +112,7 @@
         {@const i = stopOf(b.id)}
         {@const bw = widthOf(b)}
         {@const inside = names.get(b.id)!}
+        {@const all = holds(b.id)}
         <button
           type="button"
           class="box"
@@ -126,8 +127,8 @@
           style:width="{bw}px"
           style:height="{row(b.row)}px"
           disabled={i < 0}
-          title={inside.more ? holds(b.id) : undefined}
-          aria-label="{b.title}. {b.summary}.{holds(b.id) ? ` Holds ${holds(b.id)}.` : ''}{i >= 0 ? ` Stop ${i + 1}.` : ''}"
+          title={inside.more ? all : undefined}
+          aria-label="{b.title}. {b.summary}.{all ? ` Holds ${all}.` : ''}{i >= 0 ? ` Stop ${i + 1}.` : ''}"
           onclick={() => onstop(i)}
           ><strong>{b.title}</strong>{#if said(b)}<span>{b.summary}</span>{/if}{#if inside.lines}<span class="held">{#each inside.shown as p (p.path)}<i title="{p.path}: {plural(p.files, 'file')}">{p.name}</i>{/each}{#if inside.more}<i class="more">+{inside.more}</i>{/if}</span>{/if}{#if i >= 0}<em class:done={read.has(stops[i]!.id)}>{i + 1}</em>{/if}</button
         >

@@ -1,5 +1,6 @@
 /** What a click on the big picture leads to, and how its arrows run. */
 import type { Schemas } from "../../../api/client";
+import type { Held } from "./packages";
 
 /** The stop that is about a box: the one it stands first in, else the first that tells it beside others. -1 when none does. */
 export function stopOfBox(stops: readonly { boxes: readonly string[] }[], id: string): number {
@@ -53,8 +54,10 @@ function linesOf(text: string, width: number, letter: number): number {
 /** The height that a box needs on a phone, where it has only its title. */
 export const slimHeight = (title: string, width: number): number => 4 + 17 * linesOf(title, width - 35, 7.4);
 
+/** The space around a name in a box. This, the height of a line and the width of a name are those of `.box .held i` in drawings.css. */
+const SPACE = 4;
 /** A line of the names in a box, with the space below it. */
-const NAMES = 23;
+const NAMES = 19 + SPACE;
 
 /** The height that a box of this width needs for its title, its summary (up to two lines) and `lines` lines of names. */
 export function boxHeight(title: string, summary: string, width: number, lines: number): number {
@@ -63,4 +66,31 @@ export function boxHeight(title: string, summary: string, width: number, lines: 
   const head = width < 160 ? 18 : 20 * linesOf(title, room, 8.2);
   const said = summary ? 18 * Math.min(width < 220 ? 1 : 2, linesOf(summary, room, 6.6)) : 0;
   return 16 + head + said + (lines ? 6 + lines * NAMES : 0);
+}
+
+/** The width of a name in a box. */
+const widthOf = (name: string) => name.length * 6.8 + 14;
+
+/** As many names as fit into `most` lines of this width, and how many there are beside them. */
+export function fitHeld(held: readonly Held[], width: number, most: number): { shown: Held[]; more: number; lines: number } {
+  const more = widthOf("+999");
+  const shown: Held[] = [];
+  let line = 1;
+  let x = 0;
+  for (const [i, h] of held.entries()) {
+    const w = Math.min(width, widthOf(h.name));
+    if (x && x + w > width) {
+      line++;
+      x = 0;
+    }
+    // The last line keeps room for the number of those that are not shown.
+    const room = line === most && i < held.length - 1 ? width - more - SPACE : width;
+    if (line > most || (x && x + w > room)) {
+      line = Math.min(line, most);
+      break;
+    }
+    shown.push(h);
+    x += w + SPACE;
+  }
+  return { shown, more: held.length - shown.length, lines: held.length ? line : 0 };
 }

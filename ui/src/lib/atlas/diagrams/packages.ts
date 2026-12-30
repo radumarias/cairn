@@ -1,4 +1,5 @@
 /** Which packages or folders the boxes of the big picture hold, worked out from the files. */
+import type { Codebase } from "../codebase";
 import type { Category } from "../labels";
 
 export interface Held {
@@ -75,30 +76,11 @@ export function heldBy(files: readonly { path: string; category: Category }[], b
   return new Map([...mine].map(([id, paths]) => [id, inside(paths, packageOf)]));
 }
 
-/** The width of a name in the drawing, with what is around it, and the space after it. */
-const widthOf = (name: string) => name.length * 6.8 + 14;
-const SPACE = 4;
+const kept = new WeakMap<Codebase, Map<string, Held[]>>();
 
-/** As many names as fit into `most` lines of this width, and how many there are beside them. */
-export function fitHeld(held: readonly Held[], width: number, most: number): { shown: Held[]; more: number; lines: number } {
-  const more = widthOf("+999");
-  const shown: Held[] = [];
-  let line = 1;
-  let x = 0;
-  for (const [i, h] of held.entries()) {
-    const w = Math.min(width, widthOf(h.name));
-    if (x && x + w > width) {
-      line++;
-      x = 0;
-    }
-    // The last line keeps room for the number of those that are not shown.
-    const room = line === most && i < held.length - 1 ? width - more - SPACE : width;
-    if (line > most || (x && x + w > room)) {
-      line = Math.min(line, most);
-      break;
-    }
-    shown.push(h);
-    x += w + SPACE;
-  }
-  return { shown, more: held.length - shown.length, lines: held.length ? line : 0 };
+/** What each box of the big picture holds, worked out once for a codebase. */
+export function heldIn(cb: Codebase): ReadonlyMap<string, Held[]> {
+  let held = kept.get(cb);
+  if (!held) kept.set(cb, (held = heldBy(cb.files, cb.trail.picture?.boxes ?? [])));
+  return held;
 }

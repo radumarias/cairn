@@ -338,11 +338,7 @@ fn listing(
 
     // Past the cap, keep the edges between the most connected nodes, so a
     // node late in the alphabet does not lose all of its edges.
-    let edges = edge_lines(
-        graph,
-        |s, t| rank.contains_key(s) && rank.contains_key(t),
-        |s, t| rank[s].max(rank[t]),
-    );
+    let edges = edge_lines(graph, &rank, |_, _| true);
     Listing {
         listed: ranked.iter().map(|n| n.id.clone()).collect(),
         nodes,
@@ -369,24 +365,28 @@ fn degree(graph: &Graph) -> HashMap<NodeId, usize> {
     degree
 }
 
-/// `source -> target | relation` for each edge of `graph` that is not
-/// containment or a loop and that `keep` takes, once each, sorted; past
-/// [`MAX_PROMPT_EDGES`], the ones with the lowest `priority`.
+/// `source -> target | relation` for each edge of `graph` between two nodes of
+/// `rank` that is not containment or a loop and that `keep` takes, once each,
+/// sorted; past [`MAX_PROMPT_EDGES`], those whose ends both rank low.
 fn edge_lines(
     graph: &Graph,
+    rank: &HashMap<&NodeId, usize>,
     keep: impl Fn(&NodeId, &NodeId) -> bool,
-    priority: impl Fn(&NodeId, &NodeId) -> usize,
 ) -> Vec<String> {
-    let mut edges: Vec<(&NodeId, &NodeId, &str)> = graph
-        .edges()
+    // Only what leaves these nodes: a large graph is listed many times, in parts.
+    let mut edges: Vec<(&NodeId, &NodeId, &str)> = rank
+        .keys()
+        .filter_map(|id| graph.index_of(id))
+        .flat_map(|index| graph.graph().edges(index))
+        .map(|e| e.weight())
         .filter(|e| !e.relation.is_containment() && e.source != e.target)
-        .filter(|e| keep(&e.source, &e.target))
+        .filter(|e| rank.contains_key(&e.target) && keep(&e.source, &e.target))
         .map(|e| (&e.source, &e.target, e.relation.as_str()))
         .collect();
     edges.sort();
     edges.dedup();
     if edges.len() > MAX_PROMPT_EDGES {
-        edges.sort_by_key(|(s, t, _)| priority(s, t));
+        edges.sort_by_key(|(s, t, _)| rank[s].max(rank[t]));
         edges.truncate(MAX_PROMPT_EDGES);
         edges.sort();
     }
@@ -1113,6 +1113,12 @@ impl Kept {
         repo.join(".cairn").join("bundle").join(KEPT_FILE)
     }
 
+    /// Whether this is the whole view of the graph whose [`graph_hash`] is
+    /// `graph_hash`, as this build asks for it.
+    pub fn is_current(&self, graph_hash: &str) -> bool {
+        self.graph_hash == graph_hash && self.prompt_version == PROMPT_VERSION
+    }
+
     /// The view kept for the repository at `repo`, for the graph whose
     /// [`graph_hash`] is `graph_hash`: of the cache and the bundle, the one
     /// built for that graph with this [`PROMPT_VERSION`], else the one built
@@ -1120,8 +1126,7 @@ impl Kept {
     /// missing, unreadable, oversized or unknown-format file counts as none.
     pub fn load(repo: &Path, graph_hash: &str) -> Option<Kept> {
         let score = |k: &Kept| {
-            u8::from(k.graph_hash == graph_hash) * 2
-                + u8::from(k.graph_hash == graph_hash && k.prompt_version == PROMPT_VERSION)
+            u8::from(k.graph_hash == graph_hash) * 2 + u8::from(k.is_current(graph_hash))
         };
         let cache = Self::read(&Self::cache_path(repo));
         let bundle = Self::read(&Self::bundle_path(repo));
@@ -1332,6 +1337,12 @@ pub struct BuildOptions {
     pub parallel: u32,
 }
 
+impl BuildOptions {
+    pub(crate) fn at_once(&self) -> usize {
+        self.parallel.max(1) as usize
+    }
+}
+
 impl Default for BuildOptions {
     fn default() -> Self {
         BuildOptions {
@@ -1475,9 +1486,7 @@ pub async fn ensure(
     // What is left is a view for this graph that is to be built again (an
     // older prompt's, or a partial one), if any.
     let kept = match kept {
-        Some(k) if k.graph_hash == input.graph_hash && k.prompt_version == PROMPT_VERSION => {
-            return Ok(Ensured::Current(k));
-        }
+        Some(k) if k.is_current(&input.graph_hash) => return Ok(Ensured::Current(k)),
         k => k.filter(|k| k.graph_hash == input.graph_hash),
     };
     let provider = provider.ok_or(DomainError::NoAgent)?;
@@ -1494,7 +1503,7 @@ pub async fn ensure(
     // A build cut short (a usage limit after a few parts, a timeout) does not
     // replace a view for this graph that holds more domains, such as a fuller
     // partial one an earlier run wrote: that view stays as it is.
-    if built.kept.prompt_version != PROMPT_VERSION
+    if !built.kept.is_current(&input.graph_hash)
         && let Some(k) = kept
         && k.domains.len() > built.kept.domains.len()
     {

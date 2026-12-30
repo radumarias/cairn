@@ -14,6 +14,7 @@ use cairn_core::trail::{Anchor, Trail, TrailAuthor, TrailProblem};
 use cairn_graph::engine::Engine;
 use cairn_narrate::domain::BuildOptions;
 use cairn_narrate::narration::RepoFiles;
+use cairn_narrate::progress::count;
 use cairn_narrate::trail::{
     Code, Desk, DeskError, Material, Place, Standing, TRAIL_FILE, Task, Writer,
 };
@@ -261,11 +262,6 @@ fn line(problem: &TrailProblem) -> String {
     out.push_str(": ");
     out.push_str(&escape(&problem.message));
     out
-}
-
-fn count(n: usize, noun: &str) -> String {
-    let s = if n == 1 { "" } else { "s" };
-    format!("{n} {noun}{s}")
 }
 
 #[cfg(test)]

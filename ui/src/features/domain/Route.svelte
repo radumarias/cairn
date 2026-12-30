@@ -3,13 +3,15 @@
   // from one to the next, and the flows step by step. Every card and step cites
   // nodes of the graph; a chip opens the node. Text is plain and never HTML.
   import { tick, untrack } from "svelte";
+  import { plural } from "../../lib/atlas/labels";
+  import { hasWords } from "../../lib/atlas/text";
   import { live } from "../../lib/live";
   import { Splitter, sizes } from "../../lib/split";
   import { viewKeyBlocked } from "../shortcuts/shortcuts";
   import { nodeHash, type CanvasProps } from "../../lib/workspace";
   import { domains } from "./domains.svelte";
   import GraphOnly from "./GraphOnly.svelte";
-  import { BADGE, DOMAIN_CARD, badges, domainsOf, LEAST_SCALE, fitScale, flowCounts, hops, place, stepCounts, type DomainFlow, type Node } from "./model";
+  import { BADGE, DOMAIN_CARD, badges, domainsOf, LEAST_SCALE, fitScale, flowCounts, hops, place, stepCounts, type Crossing, type DomainFlow, type Node } from "./model";
 
   // Optional so tests can render the view alone; the shell always passes it.
   let { workspace }: Partial<CanvasProps> = $props();
@@ -40,11 +42,8 @@
   const MANY_FLOWS = 12;
   let wanted = $state("");
   const listed = $derived.by(() => {
-    const words = wanted.toLowerCase().split(/\s+/).filter(Boolean);
-    return (ready?.flows ?? []).filter((f) => {
-      const text = `${f.name} ${routeOf(f)}`.toLowerCase();
-      return words.every((w) => text.includes(w));
-    });
+    const has = hasWords(wanted);
+    return (ready?.flows ?? []).filter((f) => has(`${f.name} ${routes.get(f.id)}`));
   });
 
   /** The flow under the pointer in the list. */
@@ -69,7 +68,11 @@
     new Map((opened ? domainsOf(opened) : []).map((d) => [d, opened!.steps.flatMap((s, i) => (s.within === d ? [i] : []))])),
   );
   const throughFocus = (f: DomainFlow) => focusDomain !== null && f.steps.some((s) => s.within === focusDomain);
-  const routeOf = (f: DomainFlow) => domainsOf(f).map((id) => nameOf.get(id) ?? id).join(" → ");
+  /** The names of the domains that each flow passes through. */
+  const routes = $derived(new Map((ready?.flows ?? []).map((f) => [f.id, domainsOf(f).map((id) => nameOf.get(id) ?? id).join(" → ")])));
+  const isOn = (e: Crossing) => (flow ? e.flows.includes(flow.id) : focusDomain !== null && (e.from === focusDomain || e.to === focusDomain));
+  /** With very many arrows, only those of what is looked at. */
+  const drawn = $derived(placed ? (placed.many ? placed.edges.filter(isOn) : placed.edges) : []);
 
   let panel = $state<HTMLElement>();
   let stageEl = $state<HTMLElement>();
@@ -220,11 +223,11 @@
                 <path d="M0,1 L9,5 L0,9 z" />
               </marker>
             </defs>
-            {#each placed.edges as e (`${e.from}\u0000${e.to}`)}
-              {@const on = flow ? e.flows.includes(flow.id) : focusDomain ? e.from === focusDomain || e.to === focusDomain : false}
+            {#each drawn as e (`${e.from}\u0000${e.to}`)}
+              {@const on = isOn(e)}
               {@const off = (flow || focusDomain) && !on}
               {@const cur = landing !== null && landing.from === e.from && landing.to === e.to}
-              {#if on || !placed.many}<path class="edge" class:on class:off class:cur d={e.path} marker-end={on ? "url(#domain-arrow-on)" : "url(#domain-arrow)"} />{/if}
+              <path class="edge" class:on class:off class:cur d={e.path} marker-end={on ? "url(#domain-arrow-on)" : "url(#domain-arrow)"} />
               {#if !(opened && on) && !placed.many && e.flows.length > 1}
                 <text class="count" class:off x={e.mid.x} y={e.mid.y - 6}>{e.flows.length} flows</text>
               {/if}
@@ -268,7 +271,7 @@
                 {#if d.entities.length > 4}<li class="more">+{d.entities.length - 4}</li>{/if}
               </ul>
               <footer>
-                {counts.get(d.id) ?? 0} {counts.get(d.id) === 1 ? "step" : "steps"} · {passing.get(d.id) ?? 0} {passing.get(d.id) === 1 ? "flow" : "flows"}
+                {plural(counts.get(d.id) ?? 0, "step")} · {plural(passing.get(d.id) ?? 0, "flow")}
               </footer>
             </article>
             {#if opened && stepsAt.has(d.id)}
@@ -301,7 +304,7 @@
           <div class="detail">
             <button type="button" class="back" onclick={back} onkeydown={keys}>← Back to flows</button>
             <h3 class="title">{opened.name}</h3>
-            <p class="route">{routeOf(opened)}</p>
+            <p class="route">{routes.get(opened.id)}</p>
             <div class="nav">
               <button type="button" onclick={() => goTo(at - 1)} onkeydown={keys} disabled={at === 0}>← Previous</button>
               <span class="where" aria-live="polite">Step {at + 1} of {opened.steps.length}</span>
@@ -348,7 +351,7 @@
                   onpointerleave={() => (hovered = null)}
                 >
                   <span class="fname">{f.name}</span>
-                  <span class="route">{routeOf(f)}</span>
+                  <span class="route">{routes.get(f.id)}</span>
                 </button>
               </li>
             {/each}

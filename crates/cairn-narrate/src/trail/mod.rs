@@ -64,7 +64,7 @@ use ground::Ground;
 use crate::domain::{BuildOptions, request};
 use crate::modules::Module;
 use crate::narration::SourceText;
-use crate::progress::{Watch, count};
+use crate::progress::{Watch, count, some_of};
 
 /// The version of the requests. Work that an older one began is not gone on
 /// with.
@@ -477,13 +477,9 @@ impl<'a> Writer<'a> {
             Task::Survey(i) => {
                 let files = self.batches.get(i).map_or(&[][..], |b| &b.files);
                 let modules = self.ground.modules_of(files);
-                let names = modules.iter().take(3);
+                let names = modules.iter();
                 let names = names.map(|&m| blocks::shown_path(&self.ground.modules()[m].path));
-                let names = names.collect::<Vec<_>>().join(", ");
-                match modules.len().saturating_sub(3) {
-                    0 => format!("Reading {names}"),
-                    more => format!("Reading {names} and {more} more"),
-                }
+                format!("Reading {}", some_of(names))
             }
             Task::Outline => "Outline".to_owned(),
             Task::Flow(i) => {
@@ -602,7 +598,7 @@ impl<'a> Writer<'a> {
                 watch.known(known);
                 told = known;
             }
-            let room = (options.parallel.max(1) as usize).saturating_sub(running.len());
+            let room = options.at_once().saturating_sub(running.len());
             for task in left.into_iter().take(room) {
                 watch.began(&self.title(task));
                 asked.push(task);
@@ -642,14 +638,7 @@ impl<'a> Writer<'a> {
                 }
                 Err(e) => {
                     in_a_row += 1;
-                    let may_pass = matches!(
-                        &e,
-                        TrailError::Agent(
-                            AgentError::Failed { .. }
-                                | AgentError::Timeout { .. }
-                                | AgentError::BadOutput { .. }
-                        )
-                    );
+                    let may_pass = matches!(&e, TrailError::Agent(e) if e.may_pass());
                     let too_large =
                         matches!(&e, TrailError::Agent(AgentError::InputTooLarge { .. }));
                     let n = tries.entry(task).or_insert(0);

@@ -26,6 +26,8 @@ pub(super) struct Ground<'a> {
     by_id: HashMap<&'a NodeId, usize>,
     /// How many links go from one file to another.
     uses: BTreeMap<(usize, usize), usize>,
+    /// The same without those of tests, the pair with the most links first.
+    links: Vec<(usize, usize, usize)>,
     calls: Vec<Vec<usize>>,
     callers: Vec<Vec<usize>>,
     /// How often other files use a symbol.
@@ -50,6 +52,7 @@ impl<'a> Ground<'a> {
             atlas,
             by_id: symbols.iter().map(|(_, s)| &s.id).zip(0..).collect(),
             uses: BTreeMap::new(),
+            links: Vec::new(),
             calls: vec![Vec::new(); symbols.len()],
             callers: vec![Vec::new(); symbols.len()],
             weight: vec![0; symbols.len()],
@@ -60,6 +63,7 @@ impl<'a> Ground<'a> {
             first,
         };
         ground.link();
+        ground.links = ground.sorted_links();
         ground
     }
 
@@ -171,16 +175,21 @@ impl<'a> Ground<'a> {
         modules.collect::<BTreeSet<_>>().into_iter().collect()
     }
 
+    /// The modules of the product. The top folder is none of them, since no path
+    /// stands for it alone.
+    pub fn main_modules(&self) -> impl Iterator<Item = (usize, &Module)> {
+        let modules = self.modules.iter().enumerate();
+        modules.filter(|(_, m)| m.is_main() && !m.path.is_empty())
+    }
+
     /// The modules of the product of which less than half is under one of
-    /// `paths`. The top folder is none of them, since no path stands for it alone.
+    /// `paths`.
     pub fn outside(&self, paths: &[&[String]]) -> Vec<usize> {
         let is_in = |f: &&usize| {
             let file = &self.file(**f).path;
             paths.iter().copied().flatten().any(|p| file.starts_with(p))
         };
-        let modules = self.modules.iter().enumerate();
-        modules
-            .filter(|(_, m)| m.is_main() && !m.path.is_empty())
+        self.main_modules()
             .filter(|(_, m)| m.files.iter().filter(is_in).count() * 2 < m.files.len())
             .map(|(m, _)| m)
             .collect()
@@ -264,7 +273,11 @@ impl<'a> Ground<'a> {
     }
 
     /// The links between two files, the pair with the most first.
-    pub fn links(&self) -> Vec<(usize, usize, usize)> {
+    pub fn links(&self) -> &[(usize, usize, usize)] {
+        &self.links
+    }
+
+    fn sorted_links(&self) -> Vec<(usize, usize, usize)> {
         let is_test = |f: usize| self.file(f).category == NodeCategory::Test;
         let pairs = self.uses.iter().map(|(&(a, b), &n)| (a, b, n));
         let mut pairs: Vec<_> = pairs

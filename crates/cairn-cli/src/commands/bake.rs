@@ -291,9 +291,7 @@ pub async fn bake(
     let input = DomainInput::build(snapshot.graph(), &enriched, &name, readme.as_deref());
     // An agent is asked when no view for this graph and prompt is kept.
     let asked = provider.filter(|_| {
-        Kept::load(repo, &input.graph_hash).is_none_or(|k| {
-            k.graph_hash != input.graph_hash || k.prompt_version != domain::PROMPT_VERSION
-        })
+        Kept::load(repo, &input.graph_hash).is_none_or(|k| !k.is_current(&input.graph_hash))
     });
     // A repository too large for one prompt is asked about part by part.
     let parts = if asked.is_some() && input.candidates > domain::MAX_PROMPT_NODES {
@@ -342,7 +340,7 @@ pub async fn bake(
         ))
         .await;
     let is_whole = match &ensured {
-        Ok(Ensured::Built(b)) => b.kept.prompt_version == domain::PROMPT_VERSION,
+        Ok(Ensured::Built(b)) => b.kept.is_current(&input.graph_hash),
         Err(DomainError::NothingCited { .. }) => true,
         _ => false,
     };

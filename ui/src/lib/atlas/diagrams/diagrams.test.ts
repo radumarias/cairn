@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { sample } from "../testing";
 import { HEAD, layoutFlow, phaseOf, stepsOf } from "./flow";
 import { besides } from "./near";
-import { fitHeld, heldBy } from "./packages";
-import { arrowBetween, boxHeight, slimHeight, stopOfBox } from "./picture";
+import { heldBy } from "./packages";
+import { arrowBetween, boxHeight, fitHeld, slimHeight, stopOfBox } from "./picture";
 import { scrollFor } from "./scroll";
 import { placeStack, planStack, wireStack, wrapStack } from "./stack";
 
