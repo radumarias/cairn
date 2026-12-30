@@ -1107,6 +1107,8 @@ fn sketch_fixtures_keep_the_promises_of_the_spec() {
                     .iter()
                     .flat_map(|edge| [&edge.source, &edge.target]);
                 assert_nodes_resolve(&subgraph.nodes, ends, &what);
+                let cited: Vec<NodeId> = read(&body["cited"]);
+                assert_nodes_resolve(&subgraph.nodes, cited.iter(), &what);
                 let paragraphs = body["reply"]["paragraphs"].as_array().unwrap();
                 for paragraph in paragraphs {
                     let sentences: Vec<Sentence> = read(&paragraph["sentences"]);

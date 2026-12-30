@@ -247,7 +247,8 @@ fn a_question_that_names_nothing_gets_the_most_connected_code() {
             .collect();
         assert_eq!(files.len(), r.seeds.len(), "one node from each file");
     }
-    assert_eq!(ask(QUESTION, &Budget::default()).basis, Basis::Named);
+    let r = ask(QUESTION, &Budget::default());
+    assert_eq!(r.basis, Basis::Named(r.seeds[0].clone()));
     // What a type contains does not make it well connected.
     let links = |id: &NodeId| {
         let edges = fixture().graph.edges();
@@ -307,6 +308,55 @@ fn a_follow_up_keeps_the_code_of_the_last_reply_beside_what_is_open() {
 }
 
 #[test]
+fn cairn_answers_about_the_name_in_the_question_and_not_about_what_is_open() {
+    let mut q = Question {
+        about: vec![NodeId::new("src_validate_check_title")],
+        ..Question::new("What does create_note do?")
+    };
+    let said = cairn_says(&ask_with(&q, &Budget::default()), &Outcome::NoAgent);
+    assert!(
+        said.contains("The closest match is `create_note()`"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Also worth a look: `check_title()`"),
+        "{said}"
+    );
+    // A word that only resembles a name does not take the place of what is open.
+    q.question = "What title does this want?".into();
+    let said = cairn_says(&ask_with(&q, &Budget::default()), &Outcome::NoAgent);
+    assert!(said.contains("You have `check_title()`"), "{said}");
+}
+
+#[test]
+fn the_body_names_the_nodes_the_agent_cited() {
+    let r = ask(QUESTION, &Budget::default());
+    let at = slice_of(&r, "src_handler_create_note").span.start;
+    let reply = |paragraphs| Outcome::Answered {
+        reply: Reply {
+            author: Author::Agent,
+            paragraphs,
+        },
+        provider: "scripted".into(),
+    };
+    let s = |citations| Paragraph {
+        sentences: vec![Sentence {
+            text: "S.".into(),
+            citations,
+        }],
+    };
+    let outcome = reply(vec![
+        s(vec![citation("src/handler.rs", at)]),
+        s(vec![]),
+        s(vec![citation("src/handler.rs", at)]),
+    ]);
+    let body = AnswerBody::new(&r, &outcome);
+    assert_eq!(body.cited, [NodeId::new("src_handler_create_note")]);
+    // What Cairn says cites its own guesses: they are nothing to go on from.
+    assert!(AnswerBody::new(&r, &Outcome::NoAgent).cited.is_empty());
+}
+
+#[test]
 fn a_follow_up_that_names_other_code_keeps_the_code_of_the_last_reply() {
     let q = Question {
         history: vec![turn(
@@ -317,7 +367,7 @@ fn a_follow_up_that_names_other_code_keeps_the_code_of_the_last_reply() {
         ..Question::new("And what does the store do when a note is missing?")
     };
     let r = ask_with(&q, &Budget::default());
-    assert_eq!(r.basis, Basis::Named);
+    assert!(matches!(r.basis, Basis::Named(_)));
     assert!(has_slice_of(&r, "src_validate_check_title"));
     // What the question names still comes first.
     let alone = ask(&q.question, &Budget::default());
@@ -333,7 +383,7 @@ fn a_question_that_names_only_an_external_name_still_has_code_to_show() {
         .values()
         .find(|n| {
             let r = ask(&format!("Why {}?", n.label), &Budget::default());
-            n.file.is_none() && r.seeds.contains(&n.id) && r.basis != Basis::Named
+            n.file.is_none() && r.seeds.contains(&n.id) && r.basis == Basis::Overview
         })
         .expect("an external name that nothing else shares");
     let mut q = Question::new(format!("Why {}?", external.label));
@@ -639,7 +689,7 @@ async fn with_no_provider_the_result_is_the_retrieval_and_a_no_agent_state() {
     let body = serde_json::to_value(AnswerBody::new(&r, &outcome)).unwrap();
     assert_eq!(
         body.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["outcome", "reply", "subgraph"]
+        ["cited", "outcome", "reply", "subgraph"]
     );
     assert_eq!(body["outcome"], "no_agent");
     let said = cairn_says(&r, &outcome);

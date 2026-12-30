@@ -3,9 +3,9 @@
 //!
 //! 1. Seeds: what the reader has open, then what the question names: its
 //!    identifier-like terms go through [`cairn_graph::query::search`], and a
-//!    node scores the matches it collects. A question that names nothing
-//!    ("and why?") falls back on what the replies before it cited, then on the
-//!    words of the last question, then on the most connected code of the graph.
+//!    node scores the matches it collects. What was talked about before comes
+//!    after them, so that a follow-up ("and why?") still has its code. Where
+//!    none of these has code, the most connected code of the graph stands in.
 //!    [`Basis`] says which it was.
 //! 2. Walk: a bounded breadth-first walk from the seeds over every edge,
 //!    in both directions, scoring each node reached by its parent's score,
@@ -148,12 +148,13 @@ pub struct Turn {
 }
 
 /// Where a retrieval starts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Basis {
     /// At what the reader has open.
     Open,
-    /// At code the question names.
-    Named,
+    /// At this node, which the question names. Beside something open it does
+    /// so by its exact name.
+    Named(NodeId),
     /// At what was talked about before.
     Conversation,
     /// At the most connected code: nothing else gave a place to start.
@@ -246,7 +247,7 @@ fn known(cx: &Context, ids: &[NodeId]) -> Vec<NodeId> {
 
 /// Retrieves the part of the graph that bears on `asked`, within `budget`.
 /// `readme` is the text of the repository's README, if it has one. Never calls
-/// an agent. Only a graph with no code gives an empty retrieval.
+/// an agent. Only a graph in which nothing has text gives an empty retrieval.
 pub fn retrieve(
     cx: &Context,
     asked: &Question,
@@ -269,10 +270,21 @@ pub fn retrieve(
     let talked = earlier(cx, &history);
     // Where to start: at the first of these that has code to show.
     let has_code = |id: &NodeId| cx.graph.node(id).is_some_and(|n| !outside(n));
-    let (basis, overview) = if about.iter().any(has_code) {
+    let open = about.iter().any(has_code);
+    let words = terms(&question);
+    let by_name = |id: &NodeId| {
+        let label = |n| bare_label(n).to_lowercase();
+        let label = cx.graph.node(id).map(label);
+        words.iter().any(|t| Some(&t.text) == label.as_ref())
+    };
+    let first = named
+        .iter()
+        .map(|(id, _)| id)
+        .find(|id| has_code(id) && (!open || by_name(id)));
+    let (basis, overview) = if let Some(id) = first {
+        (Basis::Named(id.clone()), Vec::new())
+    } else if open {
         (Basis::Open, Vec::new())
-    } else if named.iter().any(|(id, _)| has_code(id)) {
-        (Basis::Named, Vec::new())
     } else if talked.iter().any(has_code) {
         (Basis::Conversation, Vec::new())
     } else {
@@ -663,11 +675,15 @@ fn stem(w: &str) -> Option<String> {
     None
 }
 
+/// `.route()` as people write it: `route`.
+fn bare_label(node: &Node) -> &str {
+    node.label.trim_start_matches('.').trim_end_matches("()")
+}
+
 /// How well `term` names `node`: 0 when only its letters appear in order,
 /// which [`search`] accepts but is noise for free text.
 fn match_quality(term: &str, node: &Node) -> f64 {
-    let label = node.label.to_lowercase();
-    let label = label.trim_start_matches('.').trim_end_matches("()");
+    let label = bare_label(node).to_lowercase();
     if label == term {
         return 1.0;
     }
@@ -707,7 +723,10 @@ fn within_words(label: &str, term: &str) -> bool {
     let starts = |i: usize| {
         i == 0
             || !c[i - 1].is_ascii_alphanumeric()
-            || (c[i].is_ascii_uppercase() && !c[i - 1].is_ascii_uppercase())
+            || (c[i].is_ascii_uppercase()
+                // The `H` of `XMLHttp` starts a word too.
+                && (!c[i - 1].is_ascii_uppercase()
+                    || c.get(i + 1).is_some_and(u8::is_ascii_lowercase)))
     };
     lower
         .match_indices(term)
@@ -1124,6 +1143,14 @@ mod tests {
             ..node()
         };
         assert_eq!(match_quality("mean", &named("nameAndExtra()")), 0.0);
+        // The word after an acronym is a word too.
+        for (term, label) in [
+            ("httprequest", "XMLHttpRequest"),
+            ("serverconfig", "HTTPServerConfig"),
+            ("connectionpool", "DBConnectionPool"),
+        ] {
+            assert_eq!(match_quality(term, &named(label)), 0.6, "{label}");
+        }
         assert_eq!(match_quality("mean", &named("LEVEL_MEANINGS")), 0.6);
         assert_eq!(match_quality("base", &named("openDatabase()")), 0.6);
         assert_eq!(match_quality("title", &named("checkTitle()")), 0.6);

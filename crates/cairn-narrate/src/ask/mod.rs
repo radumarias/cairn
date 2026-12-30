@@ -31,8 +31,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cairn_agent::{AgentError, DEFAULT_TIMEOUT, Effort, Provider, Request};
-use cairn_core::Sentence;
 use cairn_core::api::Subgraph;
+use cairn_core::{NodeId, Sentence};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -199,6 +199,9 @@ pub struct AnswerBody {
     pub reply: Reply,
     /// [`Outcome::name`].
     pub outcome: &'static str,
+    /// The nodes the agent's reply cites, in reading order. Empty where Cairn
+    /// wrote it.
+    pub cited: Vec<NodeId>,
     /// The part of the graph retrieved for the question.
     pub subgraph: Subgraph,
 }
@@ -206,12 +209,23 @@ pub struct AnswerBody {
 impl AnswerBody {
     /// The body for `retrieval` and what came of it.
     pub fn new(retrieval: &Retrieval, outcome: &Outcome) -> Self {
+        let mut cited: Vec<NodeId> = Vec::new();
+        let sentences = outcome.reply().into_iter().flat_map(Reply::sentences);
+        for n in sentences
+            .flat_map(|s| &s.citations)
+            .filter_map(|c| retrieval.node_at(c))
+        {
+            if !cited.contains(&n.id) {
+                cited.push(n.id.clone());
+            }
+        }
         AnswerBody {
             reply: outcome
                 .reply()
                 .cloned()
                 .unwrap_or_else(|| say::reply(retrieval, outcome)),
             outcome: outcome.name(),
+            cited,
             subgraph: retrieval.subgraph.clone(),
         }
     }

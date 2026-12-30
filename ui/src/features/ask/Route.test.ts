@@ -121,21 +121,17 @@ it("asks about code again when the reader comes back to it", async () => {
 
 it("brings the last turn into view, not the end of the page", async () => {
   const seen: string[] = [];
-  Element.prototype.scrollIntoView = function (this: Element) {
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
     seen.push(this.textContent ?? "");
-  };
-  try {
-    render(Route);
-    await submit("First?");
-    await screen.findByText(/passes a put/);
-    await submit("Second?");
-    await waitFor(() => expect(screen.getAllByText(/passes a put/)).toHaveLength(2));
-    await waitFor(() => expect(seen.at(-1)).toMatch(/^\s*Second\?.*passes a put/s));
-    expect(seen.some((t) => t.includes("Ask about this repository"))).toBe(false);
-  } finally {
-    // @ts-expect-error jsdom has none
-    delete Element.prototype.scrollIntoView;
-  }
+  });
+  render(Route);
+  await submit("First?");
+  await screen.findByText(/passes a put/);
+  await submit("Second?");
+  await waitFor(() => expect(screen.getAllByText(/passes a put/)).toHaveLength(2));
+  await waitFor(() => expect(seen.at(-1)).toMatch(/^\s*Second\?.*passes a put/s));
+  expect(seen.some((t) => t.includes("Ask about this repository"))).toBe(false);
+  spy.mockRestore();
 });
 
 it("without an agent Cairn replies from the graph and lists the matching code", async () => {

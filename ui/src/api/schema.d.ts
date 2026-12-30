@@ -2455,7 +2455,7 @@ export interface components {
             question: string;
             /** @description The text of the reply, without its citations. Empty where the agent gave none. */
             reply: string;
-            /** @description The nodes the reply cited, so that a follow-up finds them again. */
+            /** @description The nodes the reply cited (`Answer.cited`), so that a follow-up finds them again. */
             about: components["schemas"]["NodeId"][];
         };
         /**
@@ -2555,6 +2555,12 @@ export interface components {
              *     code it was not shown.
              */
             outcome: components["schemas"]["AnswerOutcome"];
+            /**
+             * @description The nodes of `subgraph` the agent's reply cites, in reading order.
+             *     Send them as `ChatTurn.about` with the next question. Empty where
+             *     Cairn wrote the reply.
+             */
+            cited: components["schemas"]["NodeId"][];
             /**
              * @description The part of the graph retrieved for the question, or the most
              *     connected code when no node matched it.

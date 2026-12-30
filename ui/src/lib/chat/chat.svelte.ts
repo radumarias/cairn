@@ -1,5 +1,4 @@
 import { post, type Schemas } from "../../api/client";
-import { nodeAt } from "../narration";
 
 export type Answer = Schemas["Answer"];
 
@@ -23,12 +22,6 @@ export interface Open {
 /** The text of a reply, without its citations. */
 export const replyText = (r: Schemas["Reply"]): string => r.paragraphs.map((p) => p.sentences.map((s) => s.text).join(" ")).join(" ");
 
-/** The nodes whose lines the reply cites, each once. */
-function citedNodes({ reply, subgraph }: Answer): string[] {
-  const at = reply.paragraphs.flatMap((p) => p.sentences.flatMap((s) => s.citations));
-  return [...new Set(at.flatMap((c) => nodeAt(subgraph.nodes, c.file, c.line)?.id ?? []))];
-}
-
 /**
  * A conversation with the reader's agent, kept on this page only: the server
  * remembers nothing, so each question takes the last turns along.
@@ -47,7 +40,7 @@ export class Chat {
     if (!question || this.busy) return;
     // What Cairn said in the agent's place is not the agent's to go on from.
     const history = this.turns
-      .flatMap(({ question, answer: a }) => (a ? [a.reply.author === "agent" ? { question, reply: replyText(a.reply), about: citedNodes(a) } : { question, reply: "", about: [] }] : []))
+      .flatMap(({ question, answer: a }) => (a ? [{ question, reply: a.reply.author === "agent" ? replyText(a.reply) : "", about: a.cited }] : []))
       .slice(-HISTORY_TURNS);
     const mine = (this.#sending = new AbortController());
     const turn: Turn = { question, answer: null, error: null, stopped: false };

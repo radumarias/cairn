@@ -253,6 +253,9 @@ async fn ask_answers_from_the_retrieved_code_with_citations() {
     assert_eq!(s, 200, "{v}");
     validate("Answer", &v);
     assert_eq!(v["outcome"], "answered");
+    let cited = v["cited"].as_array().unwrap();
+    let nodes = v["subgraph"]["nodes"].as_array().unwrap();
+    assert!(!cited.is_empty() && cited.iter().all(|id| nodes.iter().any(|n| n["id"] == *id)));
     assert_eq!(v["reply"]["author"], "agent");
     let paragraphs = v["reply"]["paragraphs"].as_array().unwrap();
     assert_eq!(paragraphs.len(), 1);

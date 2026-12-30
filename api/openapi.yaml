@@ -3295,7 +3295,7 @@ components:
           description: The text of the reply, without its citations. Empty where the agent gave none.
           type: string
         about:
-          description: The nodes the reply cited, so that a follow-up finds them again.
+          description: The nodes the reply cited (`Answer.cited`), so that a follow-up finds them again.
           type: array
           items:
             $ref: "#/components/schemas/NodeId"
@@ -3385,7 +3385,7 @@ components:
       description: The reply to a question, and the code it was looked for in.
       type: object
       additionalProperties: false
-      required: [reply, outcome, subgraph]
+      required: [reply, outcome, cited, subgraph]
       properties:
         reply:
           description: |
@@ -3406,6 +3406,14 @@ components:
             `no_cited_sentence`: the agent answered, but every sentence cited
             code it was not shown.
           $ref: "#/components/schemas/AnswerOutcome"
+        cited:
+          description: |
+            The nodes of `subgraph` the agent's reply cites, in reading order.
+            Send them as `ChatTurn.about` with the next question. Empty where
+            Cairn wrote the reply.
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeId"
         subgraph:
           description: |
             The part of the graph retrieved for the question, or the most

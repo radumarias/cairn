@@ -39,6 +39,7 @@
     ]
   },
   "outcome": "no_agent",
+  "cited": [],
   "subgraph": {
     "nodes": [
       {

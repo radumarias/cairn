@@ -77,18 +77,25 @@ fn graph(r: &Retrieval) -> Vec<Sentence> {
         .filter_map(|id| r.node(id))
         .filter(|n| n.file.is_some())
         .collect();
-    let Some((first, others)) = seeds.split_first() else {
-        return Vec::new();
+    // The answer is about what the question names, also when something else is open.
+    let named = match &r.basis {
+        Basis::Named(id) => seeds.iter().position(|n| n.id == *id),
+        _ => None,
     };
+    let mut others = seeds;
+    if others.is_empty() {
+        return Vec::new();
+    }
+    let first = others.remove(named.unwrap_or(0));
     let at = cite(first);
     let sentence = |text: String| Sentence {
         text,
         citations: at.clone(),
     };
     let what = format!("{}, {} in {}", name(first), kind(first), file(first));
-    let mut out = vec![sentence(match r.basis {
+    let mut out = vec![sentence(match &r.basis {
         Basis::Open if r.about.contains(&first.id) => format!("You have {what} open."),
-        Basis::Open | Basis::Named => format!("The closest match is {what}."),
+        Basis::Open | Basis::Named(_) => format!("The closest match is {what}."),
         Basis::Conversation => format!("We were talking about {what}."),
         Basis::Overview => {
             format!("A good place to start is {what}: it is one of the best connected places.")
@@ -114,11 +121,11 @@ fn graph(r: &Retrieval) -> Vec<Sentence> {
             "It is probably called by",
         ),
     ] {
-        if let Some(list) = named(&linked(r, &first.id, way, sure)) {
+        if let Some(list) = names(&linked(r, &first.id, way, sure)) {
             out.push(sentence(format!("{says} {list}.")));
         }
     }
-    if let Some(list) = named(others) {
+    if let Some(list) = names(&others) {
         out.push(Sentence {
             text: format!("Also worth a look: {list}."),
             citations: others
@@ -155,7 +162,7 @@ fn linked<'r>(r: &'r Retrieval, id: &NodeId, way: Direction, sure: Confidence) -
 
 /// `` `a`, `b` and `c` ``, at most [`MAX_NAMED`] and then "and more"; `None`
 /// for an empty list.
-fn named(nodes: &[&Node]) -> Option<String> {
+fn names(nodes: &[&Node]) -> Option<String> {
     let names: Vec<String> = nodes.iter().take(MAX_NAMED).map(|n| name(n)).collect();
     let (last, rest) = names.split_last()?;
     Some(if nodes.len() > MAX_NAMED {
