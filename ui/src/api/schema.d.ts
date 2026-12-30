@@ -594,8 +594,9 @@ export interface paths {
         put?: never;
         /**
          * Ask a question
-         * @description Retrieves the part of the graph that bears on a question and, when a
-         *     local agent is available, answers from it with citations.
+         * @description Retrieves the part of the graph that bears on a question and replies
+         *     to it in sentences, as in a chat. A local agent writes the reply from
+         *     that code, with citations; without one Cairn says what the graph holds.
          */
         post: operations["askQuestion"];
         delete?: never;
@@ -2400,31 +2401,164 @@ export interface components {
             /** @description Who the narration is written for. `null` is `intermediate`. */
             level: components["schemas"]["ReaderLevel"] | null;
         };
-        /** @description A free-form question about the repository. */
+        /**
+         * @description One message to the local agent, with what the reader sees and what was said before.
+         * @example {
+         *       "question": "And what happens when the key is missing?",
+         *       "about": [
+         *         "router_router_route"
+         *       ],
+         *       "reading": null,
+         *       "history": [
+         *         {
+         *           "question": "Where does a read end up?",
+         *           "reply": "The router asks the store for the key.",
+         *           "about": [
+         *             "router_router_route"
+         *           ]
+         *         }
+         *       ]
+         *     }
+         */
         Question: {
             /** @description The question, as the reader typed it. */
             question: string;
+            /**
+             * @description The code the reader has open: the selected node, or the code of the
+             *     lesson being read. It is retrieved first, so that "this" in the
+             *     question means it. An id the graph does not have is ignored.
+             */
+            about: components["schemas"]["NodeId"][];
+            /**
+             * @description What the reader has open, in words, such as the title of a lesson.
+             *     `null` when nothing more than `about` is known.
+             */
+            reading: string | null;
+            /**
+             * @description The conversation so far, oldest turn first. The server keeps no
+             *     conversation; it reads the last six turns of this list.
+             */
+            history: components["schemas"]["ChatTurn"][];
         };
-        /** @description What Cairn found for a question, and what a local agent made of it. */
+        /**
+         * @description One question of a conversation and the reply it got.
+         * @example {
+         *       "question": "Where does a read end up?",
+         *       "reply": "The router asks the store for the key.",
+         *       "about": [
+         *         "router_router_route"
+         *       ]
+         *     }
+         */
+        ChatTurn: {
+            /** @description What the reader asked. */
+            question: string;
+            /** @description The text of the reply, without its citations. */
+            reply: string;
+            /** @description The nodes the reply cited, so that a follow-up finds them again. */
+            about: components["schemas"]["NodeId"][];
+        };
+        /**
+         * @description What is said back to a reader, in sentences, as in a chat. Show it as
+         *     text, never as HTML.
+         * @example {
+         *       "author": "agent",
+         *       "paragraphs": [
+         *         {
+         *           "sentences": [
+         *             {
+         *               "text": "Yes, `route` answers a read.",
+         *               "citations": [
+         *                 {
+         *                   "file": "src/router.rs",
+         *                   "line": 15
+         *                 }
+         *               ]
+         *             },
+         *             {
+         *               "text": "A map behind a trait like this is a common way to keep tests simple.",
+         *               "citations": []
+         *             }
+         *           ]
+         *         }
+         *       ]
+         *     }
+         */
+        Reply: {
+            /** @description Who wrote it. */
+            author: components["schemas"]["ReplyAuthor"];
+            /** @description The paragraphs, in reading order. Never empty. */
+            paragraphs: components["schemas"]["ReplyParagraph"][];
+        };
+        /**
+         * @description `agent`: the developer's local agent. `cairn`: Cairn itself, from the
+         *     graph alone, because no agent gave words that can be shown.
+         * @example agent
+         * @enum {string}
+         */
+        ReplyAuthor: "agent" | "cairn";
+        /**
+         * @description A paragraph of a reply.
+         * @example {
+         *       "sentences": [
+         *         {
+         *           "text": "Yes, `route` answers a read.",
+         *           "citations": [
+         *             {
+         *               "file": "src/router.rs",
+         *               "line": 15
+         *             }
+         *           ]
+         *         }
+         *       ]
+         *     }
+         */
+        ReplyParagraph: {
+            /** @description The sentences, in reading order. Never empty. */
+            sentences: components["schemas"]["ReplySentence"][];
+        };
+        /**
+         * @description One sentence of a reply.
+         * @example {
+         *       "text": "A map behind a trait like this is a common way to keep tests simple.",
+         *       "citations": []
+         *     }
+         */
+        ReplySentence: {
+            /** @description The sentence, as plain text. A name between backticks is code. */
+            text: string;
+            /**
+             * @description The lines that support the sentence. Cairn checked that each lies
+             *     in the code the agent was shown. Empty for what is not read from a
+             *     line: general knowledge, a suggestion, or what could not be found.
+             */
+            citations: components["schemas"]["Citation"][];
+        };
+        /** @description The reply to a question, and the code it was looked for in. */
         Answer: {
             /**
-             * @description The answer, citing only code inside `subgraph`. `null` unless
-             *     `outcome` is `answered`.
+             * @description What is said back. There always is one: with no agent, or when its
+             *     words cannot be shown, Cairn says why and what the graph holds.
+             *     Every citation lies inside `subgraph`.
              */
-            answer: components["schemas"]["Narration"] | null;
+            reply: components["schemas"]["Reply"];
             /**
-             * @description Why `answer` is what it is. `answered`: an agent answered and every
-             *     sentence cites the retrieved code. `no_agent`: nothing could answer
-             *     without an agent, and none is ready; the subgraph is all there is.
-             *     `nothing_retrieved`: no node matched the question. `no_source`:
-             *     nodes matched but none has source that can be read. `not_in_graph`:
-             *     the agent read the retrieved code and said it does not hold the
-             *     answer. `agent_failed`: the agent could not be run or did not
-             *     answer. `no_cited_sentence`: the agent answered, but no sentence
-             *     cited the code it was shown.
+             * @description What came of the question. `answered`: the agent answered.
+             *     `not_in_graph`: the agent read the retrieved code, which does not
+             *     hold the answer, and `reply` is what it says about that.
+             *     `no_agent`: code matches the question, and no agent is ready to
+             *     read it. `nothing_retrieved`: no node matched the question and no
+             *     agent is ready; the subgraph holds places to start. `no_source`:
+             *     nodes matched but none has source that can be read.
+             *     `agent_failed`: the agent could not be run or did not answer.
+             *     `no_cited_sentence`: the agent answered, but every sentence cited
+             *     code it was not shown.
              */
             outcome: components["schemas"]["AnswerOutcome"];
-            /** @description The part of the graph retrieved for the question. */
+            /**
+             * @description The part of the graph retrieved for the question, or the most
+             *     connected code when no node matched it.
+             */
             subgraph: components["schemas"]["Subgraph"];
         };
         /**
@@ -2443,13 +2577,19 @@ export interface components {
             limit: number | null;
         };
         /**
-         * @description Candidates for a question, in the agent's order.
+         * @description Candidates for a question, in the agent's order, and what the agent says about them.
          * @example {
+         *       "reply": null,
          *       "nodes": [],
          *       "ranked": 0
          *     }
          */
         SemanticResults: {
+            /**
+             * @description The agent's answer in a few sentences, from the names, signatures
+             *     and comments of the candidates. `null` when no agent ranked them.
+             */
+            reply: components["schemas"]["Reply"] | null;
             /** @description The candidates, the agent's choices first, then the rest in Cairn's order. */
             nodes: components["schemas"]["Node"][];
             /** @description How many leading nodes the agent chose. 0 when no agent ranked them. */
@@ -5476,7 +5616,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The retrieved subgraph, and the answer when an agent gave one. */
+            /** @description The reply, and the retrieved subgraph. */
             200: {
                 headers: {
                     [name: string]: unknown;

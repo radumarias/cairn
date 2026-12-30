@@ -26,6 +26,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+const said = (text: string) => ({ author: "agent", paragraphs: [{ sentences: [{ text, citations: [] }] }] });
+
 async function openSemantic(text: string) {
   render(Palette);
   await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
@@ -65,14 +67,28 @@ it("falls back to fuzzy search with a reason when the agent route is missing", a
 
 it("shows the agent's order and says it was ranked", async () => {
   const reversed = [...nodes].reverse();
-  route({ "/api/search/semantic": () => new Response(JSON.stringify({ nodes: reversed, ranked: 2 })) });
+  route({ "/api/search/semantic": () => new Response(JSON.stringify({ reply: said("Start with `save`."), nodes: reversed, ranked: 2 })) });
   const box = await openSemantic("where are notes stored");
   await waitFor(() => expect(screen.getByRole("button", { name: "Semantic" })).not.toHaveAttribute("aria-disabled", "true"));
   await fireEvent.click(screen.getByRole("button", { name: "Semantic" }));
   await fireEvent.keyDown(box, { key: "Enter" });
   await waitFor(() => expect(screen.getByText(/Ranked by meaning: the top 2/)).toBeInTheDocument());
+  expect(screen.getByText(/Start with/)).toHaveTextContent("Start with save.");
   const first = (await within(screen.getByRole("listbox")).findAllByRole("option"))[0];
   expect(first).toHaveTextContent(reversed[0].label);
   await fireEvent.keyDown(box, { key: "Enter" });
   await waitFor(() => expect(location.hash).toBe(`#/node?id=${encodeURIComponent(reversed[0].id)}`));
+});
+
+it("shows what the agent says when none of the candidates fits", async () => {
+  route({ "/api/search/semantic": () => new Response(JSON.stringify({ reply: said("None of these does that."), nodes, ranked: 0 })) });
+  const box = await openSemantic("where is the billing");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Semantic" })).not.toHaveAttribute("aria-disabled", "true"));
+  await fireEvent.click(screen.getByRole("button", { name: "Semantic" }));
+  await fireEvent.keyDown(box, { key: "Enter" });
+  expect(await screen.findByText("None of these does that.")).toBeInTheDocument();
+  expect(screen.queryByText(/Ranked by meaning/)).not.toBeInTheDocument();
+  // The words belong to what was asked: they go when the question changes.
+  await fireEvent.input(box, { target: { value: "something else" } });
+  expect(screen.queryByText("None of these does that.")).not.toBeInTheDocument();
 });

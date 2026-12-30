@@ -1,3 +1,16 @@
 {
-  "question": "Where does a put request end up?"
+  "question": "Where does a put request end up?",
+  "about": [
+    "router_router_route"
+  ],
+  "reading": null,
+  "history": [
+    {
+      "question": "What does the router do?",
+      "reply": "It picks the store call that answers a request.",
+      "about": [
+        "router_router_route"
+      ]
+    }
+  ]
 }

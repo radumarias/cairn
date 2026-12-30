@@ -1,21 +1,43 @@
 {
-  "answer": {
-    "sentences": [
+  "reply": {
+    "author": "agent",
+    "paragraphs": [
       {
-        "text": "The router passes a put to the store it was built with.",
-        "citations": [
+        "sentences": [
           {
-            "file": "src/router.rs",
-            "line": 17
+            "text": "A put request ends up in `MemoryStore`.",
+            "citations": [
+              {
+                "file": "src/store.rs",
+                "line": 12
+              }
+            ]
+          },
+          {
+            "text": "The router passes a put to the store it was built with.",
+            "citations": [
+              {
+                "file": "src/router.rs",
+                "line": 17
+              }
+            ]
+          },
+          {
+            "text": "In this repository that store is MemoryStore, which keeps the value in its map.",
+            "citations": [
+              {
+                "file": "src/store.rs",
+                "line": 21
+              }
+            ]
           }
         ]
       },
       {
-        "text": "In this repository that store is MemoryStore, which keeps the value in its map.",
-        "citations": [
+        "sentences": [
           {
-            "file": "src/store.rs",
-            "line": 21
+            "text": "Keeping the store behind a trait is a common way to swap it for a database later.",
+            "citations": []
           }
         ]
       }

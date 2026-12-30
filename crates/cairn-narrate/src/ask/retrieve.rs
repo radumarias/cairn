@@ -1,8 +1,11 @@
 //! Retrieval: the part of the graph that bears on a question, and the source
 //! that is shown to the model. Needs no agent (R4).
 //!
-//! 1. Seeds: the question's identifier-like terms go through
-//!    [`cairn_graph::query::search`]; a node scores the matches it collects.
+//! 1. Seeds: what the reader has open, then what the question names: its
+//!    identifier-like terms go through [`cairn_graph::query::search`], and a
+//!    node scores the matches it collects. A question that names nothing
+//!    ("and why?") falls back on what the last reply cited, then on the words
+//!    of the last question, then on the most connected code of the graph.
 //! 2. Walk: a bounded breadth-first walk from the seeds over every edge,
 //!    in both directions, scoring each node reached by its parent's score,
 //!    the hop and the relation.
@@ -17,12 +20,25 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use cairn_core::api::{Direction, Subgraph};
 use cairn_core::{Citation, Confidence, Edge, Node, NodeId, NodeKind, Relation, Span};
 use cairn_graph::query::{neighbours, search};
+use serde::Deserialize;
 
 use crate::narration::cite::clean_text;
 use crate::narration::{Context, SourceSlice};
 
 /// Longest question kept, in characters. The rest is cut.
 pub const MAX_QUESTION_CHARS: usize = 1000;
+
+/// Most turns of a conversation kept, the last ones.
+pub const MAX_TURNS: usize = 6;
+
+/// Longest earlier reply kept, in characters.
+pub const MAX_REPLY_CHARS: usize = 1500;
+
+/// Longest name of what the reader has open, in characters.
+const MAX_READING_CHARS: usize = 200;
+
+/// Most nodes the reader has open, or an earlier reply cited, that are used.
+const MAX_ABOUT: usize = 4;
 
 /// Rough size of one token, in bytes, for the source budget.
 pub const BYTES_PER_TOKEN: usize = 4;
@@ -87,12 +103,66 @@ pub struct RetrievedSlice {
     pub slice: SourceSlice,
 }
 
+/// The `Question` body of `askQuestion` in `api/openapi.yaml`: one message
+/// of the reader, what they have open, and what was said before.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Question {
+    /// The question, as the reader typed it.
+    pub question: String,
+    /// The code the reader has open. An id the graph does not have is ignored.
+    #[serde(default)]
+    pub about: Vec<NodeId>,
+    /// What the reader has open, in words, such as the title of a lesson.
+    #[serde(default)]
+    pub reading: Option<String>,
+    /// The conversation so far, oldest turn first.
+    #[serde(default)]
+    pub history: Vec<Turn>,
+}
+
+impl Question {
+    /// A question on its own: nothing open and nothing said before.
+    pub fn new(question: impl Into<String>) -> Self {
+        Question {
+            question: question.into(),
+            ..Question::default()
+        }
+    }
+}
+
+/// One earlier question and the reply it got.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Turn {
+    /// What the reader asked.
+    pub question: String,
+    /// The text of the reply.
+    pub reply: String,
+    /// The nodes the reply cited.
+    pub about: Vec<NodeId>,
+}
+
 /// What was retrieved for one question.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Retrieval {
     /// The question on one line, cleaned and cut to [`MAX_QUESTION_CHARS`].
     pub question: String,
-    /// The nodes the question named, best first. All are in the subgraph.
+    /// The nodes the reader has open that the graph knows. All are in the
+    /// subgraph.
+    pub about: Vec<NodeId>,
+    /// What the reader has open, in words, on one line.
+    pub reading: Option<String>,
+    /// The last [`MAX_TURNS`] turns of the conversation, each text on one line.
+    pub history: Vec<Turn>,
+    /// Whether anything in the graph matches the question, what the reader
+    /// has open or the conversation. Without a match the seeds are the most
+    /// connected code.
+    pub matched: bool,
+    /// What the repository is, one fact per line: the top of its README and
+    /// its largest areas. Text of the repository: data, never instructions.
+    pub background: Vec<String>,
+    /// The nodes the walk started from, best first. All are in the subgraph.
     pub seeds: Vec<NodeId>,
     /// The nodes, best first (enriched where possible), and every edge of the
     /// graph between two of them.
@@ -106,6 +176,11 @@ impl Retrieval {
     /// The slices, as the citation validator takes them.
     pub fn sources(&self) -> Vec<SourceSlice> {
         self.slices.iter().map(|s| s.slice.clone()).collect()
+    }
+
+    /// The node of the subgraph with this id.
+    pub fn node(&self, id: &NodeId) -> Option<&Node> {
+        self.subgraph.nodes.iter().find(|n| n.id == *id)
     }
 
     /// Whether nothing was found for the question.
@@ -143,14 +218,51 @@ impl Retrieval {
     }
 }
 
-/// Retrieves the part of the graph that bears on `question`, within
-/// `budget`. Never calls an agent. A question with no term that names
-/// anything in the graph gives an empty retrieval.
-pub fn retrieve(cx: &Context, question: &str, budget: &Budget) -> Retrieval {
+/// `text` on one line, cleaned and cut to `max` characters.
+fn cut(text: &str, max: usize) -> String {
     // Cut before cleaning too, so a pasted essay costs no more than a question.
-    let raw: String = question.chars().take(MAX_QUESTION_CHARS * 4).collect();
-    let question: String = clean_text(&raw).chars().take(MAX_QUESTION_CHARS).collect();
-    let seeds = seeds(cx, &question, budget.max_seeds);
+    let raw: String = text.chars().take(max * 4).collect();
+    clean_text(&raw).chars().take(max).collect()
+}
+
+/// The first [`MAX_ABOUT`] of `ids` that the graph has, each once.
+fn known(cx: &Context, ids: &[NodeId]) -> Vec<NodeId> {
+    let mut out: Vec<NodeId> = Vec::new();
+    for id in ids {
+        if out.len() < MAX_ABOUT && !out.contains(id) && cx.graph.node(id).is_some() {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// Retrieves the part of the graph that bears on `asked`, within `budget`.
+/// Never calls an agent. Only a graph with no code gives an empty retrieval;
+/// [`Retrieval::matched`] says whether anything was matched.
+pub fn retrieve(cx: &Context, asked: &Question, budget: &Budget) -> Retrieval {
+    let question = cut(&asked.question, MAX_QUESTION_CHARS);
+    let skipped = asked.history.len().saturating_sub(MAX_TURNS);
+    let history: Vec<Turn> = asked.history[skipped..]
+        .iter()
+        .map(|t| Turn {
+            question: cut(&t.question, MAX_QUESTION_CHARS),
+            reply: cut(&t.reply, MAX_REPLY_CHARS),
+            about: known(cx, &t.about),
+        })
+        .collect();
+    let about = known(cx, &asked.about);
+    let mut seeds = seeds(cx, &question, budget.max_seeds);
+    if seeds.is_empty() && about.is_empty() {
+        seeds = earlier(cx, &history, budget.max_seeds);
+    }
+    // What is open leads, whatever the words of the question match.
+    let lead = seeds.first().map_or(1.0, |(_, s)| s.max(1.0)) * 1.5;
+    seeds.retain(|(id, _)| !about.contains(id));
+    seeds.splice(0..0, about.iter().map(|id| (id.clone(), lead)));
+    let matched = !seeds.is_empty();
+    if !matched {
+        seeds = most_connected(cx, budget.max_seeds);
+    }
     let nodes: Vec<Node> = walk(cx, &seeds, budget)
         .iter()
         .filter_map(|id| enriched(cx, id))
@@ -158,16 +270,90 @@ pub fn retrieve(cx: &Context, question: &str, budget: &Budget) -> Retrieval {
     let ranked: Vec<NodeId> = nodes.iter().map(|n| n.id.clone()).collect();
     let edges = edges_between(cx, &ranked, budget.max_edges);
     let slices = pack(cx, &nodes, &seeds, budget);
+    let kept = |id: &NodeId| ranked.contains(id);
     Retrieval {
         question,
-        seeds: seeds
-            .into_iter()
-            .map(|(id, _)| id)
-            .filter(|id| ranked.contains(id))
-            .collect(),
+        about: about.into_iter().filter(kept).collect(),
+        reading: asked
+            .reading
+            .as_deref()
+            .map(|r| cut(r, MAX_READING_CHARS))
+            .filter(|r| !r.is_empty()),
+        history,
+        matched,
+        background: background(cx),
+        seeds: seeds.into_iter().map(|(id, _)| id).filter(kept).collect(),
         subgraph: Subgraph { nodes, edges },
         slices,
     }
+}
+
+/// The seeds of a question that names nothing: what the last reply cited, or
+/// else what the last question that names something names.
+fn earlier(cx: &Context, history: &[Turn], max: usize) -> Vec<(NodeId, f64)> {
+    let cited = history.last().map_or(&[][..], |t| &t.about);
+    if !cited.is_empty() {
+        return cited.iter().map(|id| (id.clone(), 1.0)).collect();
+    }
+    history
+        .iter()
+        .rev()
+        .map(|t| seeds(cx, &t.question, max))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+/// The symbols with the most links, one from each file, so that a question
+/// about the whole repository sees more than one corner of it.
+fn most_connected(cx: &Context, max: usize) -> Vec<(NodeId, f64)> {
+    let mut links: HashMap<&NodeId, usize> = HashMap::new();
+    for e in cx.graph.edges() {
+        *links.entry(&e.source).or_default() += 1;
+        *links.entry(&e.target).or_default() += 1;
+    }
+    let mut nodes: Vec<(&Node, usize)> = cx
+        .graph
+        .nodes()
+        .filter(|n| !outside(n) && !matches!(n.kind, NodeKind::File | NodeKind::Test))
+        .map(|n| (n, links.get(&n.id).copied().unwrap_or(0)))
+        .collect();
+    nodes.sort_by(|(a, la), (b, lb)| lb.cmp(la).then_with(|| a.id.as_str().cmp(b.id.as_str())));
+    let mut files = HashSet::new();
+    nodes
+        .into_iter()
+        .filter(|(n, _)| files.insert(n.file.as_deref()))
+        .take(max)
+        .map(|(n, _)| (n.id.clone(), 1.0))
+        .collect()
+}
+
+/// Most lines of the README read for the background.
+const README_LINES: u32 = 40;
+
+/// Most areas named in the background.
+const MAX_AREAS: usize = 12;
+
+/// What the repository is: see [`Retrieval::background`].
+fn background(cx: &Context) -> Vec<String> {
+    let top = Span {
+        start: 1,
+        end: README_LINES,
+    };
+    let readme = cx.source.lines("README.md", top).unwrap_or_default();
+    let mut out: Vec<String> = readme
+        .lines()
+        .map(|l| cut(l, MAX_READING_CHARS))
+        .filter(|l| !l.is_empty())
+        .map(|l| format!("readme: {l}"))
+        .collect();
+    let mut areas: Vec<_> = cx.areas.iter().collect();
+    areas.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
+    out.extend(areas.into_iter().take(MAX_AREAS).map(|a| {
+        let about = a.summary.as_ref().map(|s| cut(&s.text, MAX_READING_CHARS));
+        let about = about.map(|s| format!(": {s}")).unwrap_or_default();
+        format!("area: {} ({} symbols){about}", a.name, a.size)
+    }));
+    out
 }
 
 fn enriched(cx: &Context, id: &NodeId) -> Option<Node> {
@@ -453,7 +639,7 @@ fn match_quality(term: &str, node: &Node) -> f64 {
     if label.starts_with(term) {
         return 0.8;
     }
-    if label.contains(term) {
+    if within_words(&node.label, term) {
         return 0.6;
     }
     let Some(file) = node.file.as_deref().map(str::to_lowercase) else {
@@ -471,6 +657,26 @@ fn match_quality(term: &str, node: &Node) -> f64 {
         _ if file.contains(term) => 0.35,
         _ => 0.0,
     }
+}
+
+/// Whether `label` holds `term` (in lower case) as people read it: from the
+/// start of a word of the name, or inside one word. `mean` is in
+/// `LEVEL_MEANINGS`, but in `nameAndExtra` only the letters are.
+fn within_words(label: &str, term: &str) -> bool {
+    let lower = label.to_lowercase();
+    // The positions in `label` are those in `lower` for ASCII only.
+    if !label.is_ascii() {
+        return lower.contains(term);
+    }
+    let c = label.as_bytes();
+    let starts = |i: usize| {
+        i == 0
+            || !c[i - 1].is_ascii_alphanumeric()
+            || (c[i].is_ascii_uppercase() && !c[i - 1].is_ascii_uppercase())
+    };
+    lower
+        .match_indices(term)
+        .any(|(at, m)| starts(at) || term.contains('_') || !(at + 1..at + m.len()).any(starts))
 }
 
 /// Whether a node can be neither cited nor walked from: it has no source in
@@ -803,6 +1009,26 @@ fn pack(
 mod tests {
     use super::*;
 
+    fn node() -> Node {
+        Node {
+            id: NodeId::new("a"),
+            label: "a".into(),
+            kind: NodeKind::Function,
+            file: Some("src/a.rs".into()),
+            span: Some(Span {
+                start: 10,
+                end: 200,
+            }),
+            signature: None,
+            doc: None,
+            community: None,
+            content_hash: None,
+            category: Default::default(),
+            complexity: None,
+            summary: None,
+        }
+    }
+
     #[test]
     fn terms_drop_question_words_and_join_neighbours() {
         let t = terms("How does NoteService::create save notes?");
@@ -852,6 +1078,21 @@ mod tests {
     }
 
     #[test]
+    fn a_word_does_not_match_across_the_words_of_a_name() {
+        let named = |label: &str| Node {
+            label: label.into(),
+            file: Some("src/zip.ts".into()),
+            ..node()
+        };
+        assert_eq!(match_quality("mean", &named("nameAndExtra()")), 0.0);
+        assert_eq!(match_quality("mean", &named("LEVEL_MEANINGS")), 0.6);
+        assert_eq!(match_quality("base", &named("openDatabase()")), 0.6);
+        assert_eq!(match_quality("title", &named("checkTitle()")), 0.6);
+        assert_eq!(match_quality("eck_ti", &named("check_title()")), 0.6);
+        assert_eq!(match_quality("zip", &named("other()")), 0.5);
+    }
+
+    #[test]
     fn free_part_stops_before_a_slice_already_taken() {
         let taken = vec![RetrievedSlice {
             node: NodeId::new("n"),
@@ -889,23 +1130,7 @@ mod tests {
 
     #[test]
     fn span_to_show_caps_lines_and_reads_unenriched_nodes_from_their_line() {
-        let mut n = Node {
-            id: NodeId::new("a"),
-            label: "a".into(),
-            kind: NodeKind::Function,
-            file: Some("src/a.rs".into()),
-            span: Some(Span {
-                start: 10,
-                end: 200,
-            }),
-            signature: None,
-            doc: None,
-            community: None,
-            content_hash: None,
-            category: Default::default(),
-            complexity: None,
-            summary: None,
-        };
+        let mut n = node();
         assert_eq!(span_to_show(&n, 40), Some(Span { start: 10, end: 49 }));
         n.span = Some(Span { start: 10, end: 12 });
         assert_eq!(span_to_show(&n, 40), Some(Span { start: 10, end: 12 }));

@@ -1,41 +1,49 @@
-//! Ask: a free-form question answered from a retrieved piece of the graph,
-//! with citations the UI can follow.
+//! Ask: a conversation about the code, each reply written from a retrieved
+//! piece of the graph, with citations the UI can follow.
 //!
 //! 1. [`retrieve`] finds the part of the graph that bears on the question
 //!    and the source shown to the model, within a [`Budget`]. It needs no
 //!    agent (R4) and is synchronous, so a server can run it and hold only the
-//!    owned [`Retrieval`] across an await.
-//! 2. [`Asker::answer`] asks the provider, if there is one, and keeps only
-//!    the sentences whose every citation is inside the retrieval's slices
-//!    (narration's [`validate`](crate::narration::validate)). Every slice
-//!    belongs to a node of the subgraph, so an answer cites only retrieved
-//!    nodes; [`Retrieval::node_at`] names the node a citation points at.
-//! 3. The [`Outcome`] says what came of it: an answer, an explicit "the graph
-//!    does not tell", no agent, or why the agent's answer was not kept. It
-//!    never fails.
+//!    owned [`Retrieval`] across an await. The caller sends the conversation
+//!    along; nothing is kept between two questions.
+//! 2. [`Asker::answer`] asks the provider, if there is one. A sentence of its
+//!    reply may cite nothing (a greeting, general knowledge, what could not be
+//!    found), and the client shows which ones do not. A sentence with a
+//!    citation outside the retrieval's slices is dropped, as in narration.
+//!    Every slice belongs to a node of the subgraph, so a reply cites only
+//!    retrieved nodes; [`Retrieval::node_at`] names the node a citation
+//!    points at.
+//! 3. The [`Outcome`] says what came of it: a reply, "the code does not tell"
+//!    in the agent's words, no agent, or why the agent's reply was not kept.
+//!    It never fails.
 //! 4. [`AnswerBody`] is the `Answer` body of `askQuestion` in
-//!    `api/openapi.yaml`.
+//!    `api/openapi.yaml`. It always holds a [`Reply`]: where the agent gave
+//!    none, Cairn says why and what the graph knows.
 //!
 //! Sentences are plain text. A client must never render them as HTML.
 
 mod prompt;
 mod retrieve;
+mod say;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cairn_agent::{DEFAULT_TIMEOUT, Effort, Provider, Request};
+use cairn_agent::{AgentError, DEFAULT_TIMEOUT, Effort, Provider, Request};
+use cairn_core::Sentence;
 use cairn_core::api::Subgraph;
-use cairn_core::{Narration, Sentence};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::narration::validate;
+use crate::narration::cite::{clean_text, sentence};
 
-pub use prompt::{ANSWERED, CANNOT_TELL, PROMPT_VERSION, schema, system_prompt, user_prompt};
+pub use prompt::{
+    ANSWERED, CANNOT_TELL, MAX_SENTENCES, PROMPT_VERSION, schema, system_prompt, user_prompt,
+};
 pub use retrieve::{
-    BYTES_PER_TOKEN, Budget, MAX_QUESTION_CHARS, Retrieval, RetrievedSlice, retrieve,
+    BYTES_PER_TOKEN, Budget, MAX_QUESTION_CHARS, MAX_REPLY_CHARS, MAX_TURNS, Question, Retrieval,
+    RetrievedSlice, Turn, retrieve,
 };
 
 /// How an [`Asker`] asks.
@@ -66,10 +74,55 @@ impl Default for AskOptions {
     }
 }
 
+/// Who wrote a [`Reply`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Author {
+    /// The developer's local agent.
+    Agent,
+    /// Cairn itself, from the graph alone.
+    Cairn,
+}
+
+/// What is said back to the reader.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Reply {
+    /// Who wrote it.
+    pub author: Author,
+    /// The paragraphs. Never empty.
+    pub paragraphs: Vec<Paragraph>,
+}
+
+/// A paragraph of a [`Reply`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Paragraph {
+    /// The sentences. Never empty. Unlike in a narration, one may cite nothing.
+    pub sentences: Vec<Sentence>,
+}
+
+impl Reply {
+    /// A reply of one sentence, `text`, that cites nothing.
+    pub fn plain(author: Author, text: String) -> Self {
+        let citations = Vec::new();
+        Reply {
+            author,
+            paragraphs: vec![Paragraph {
+                sentences: vec![Sentence { text, citations }],
+            }],
+        }
+    }
+
+    /// The sentences of every paragraph, in reading order.
+    pub fn sentences(&self) -> impl Iterator<Item = &Sentence> {
+        self.paragraphs.iter().flat_map(|p| &p.sentences)
+    }
+}
+
 /// Why there is no answer although nothing went wrong.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CannotTell {
-    /// Nothing in the graph matched the question; no agent was asked.
+    /// Nothing in the graph matched the question, and there is no agent to
+    /// make sense of it.
     NothingRetrieved,
     /// Nodes matched, but none has source that could be read (external
     /// names, or files gone since the graph was built); no agent was asked.
@@ -79,16 +132,18 @@ pub enum CannotTell {
     NotInGraph {
         /// Provider id.
         provider: String,
+        /// What it said about that, if anything.
+        reply: Option<Reply>,
     },
 }
 
 /// What came of a question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// An answer whose every sentence cites a slice of the retrieval.
+    /// The agent's reply. Every citation in it is of a slice of the retrieval.
     Answered {
-        /// The answer.
-        narration: Narration,
+        /// The reply.
+        reply: Reply,
         /// Provider id.
         provider: String,
     },
@@ -97,14 +152,18 @@ pub enum Outcome {
     /// No provider is configured or ready, and the retrieval has source an
     /// agent could have answered from. The retrieval is all there is.
     NoAgent,
-    /// The provider call failed; the provider's own words.
+    /// The provider call failed.
     AgentFailed {
         /// Provider id.
         provider: String,
-        /// What went wrong.
+        /// What went wrong, in the provider's own words. They can name a
+        /// directory of this machine: for a log, not for a client.
         message: String,
+        /// What went wrong, for the reader: the end of a sentence that starts
+        /// with "Your agent could not answer".
+        reason: String,
     },
-    /// The provider answered, but no sentence had valid citations.
+    /// The provider answered, but no sentence was left to show.
     NoCitedSentence {
         /// Provider id.
         provider: String,
@@ -112,26 +171,37 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// The answer, if there is one.
-    pub fn narration(&self) -> Option<&Narration> {
+    /// The agent's reply, if there is one.
+    pub fn reply(&self) -> Option<&Reply> {
         match self {
-            Outcome::Answered { narration, .. } => Some(narration),
+            Outcome::Answered { reply, .. } => Some(reply),
+            Outcome::CannotTell(CannotTell::NotInGraph { reply, .. }) => reply.as_ref(),
             _ => None,
+        }
+    }
+
+    /// The `AnswerOutcome` of `api/openapi.yaml`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Outcome::Answered { .. } => "answered",
+            Outcome::NoAgent => "no_agent",
+            Outcome::CannotTell(CannotTell::NothingRetrieved) => "nothing_retrieved",
+            Outcome::CannotTell(CannotTell::NoSource) => "no_source",
+            Outcome::CannotTell(CannotTell::NotInGraph { .. }) => "not_in_graph",
+            Outcome::NoCitedSentence { .. } => "no_cited_sentence",
+            Outcome::AgentFailed { .. } => "agent_failed",
         }
     }
 }
 
-/// The `Answer` body of `askQuestion`: the answer, `null` without one, and
-/// the retrieved subgraph.
-///
-/// The body as the contract has it today cannot say why `answer` is `null`:
-/// no agent, the graph does not tell, or a failed call all look the same.
-/// [`Outcome`] says which; carrying it to the client needs a field in the
-/// `Answer` schema, which is a contract change.
+/// The `Answer` body of `askQuestion`: the reply, what came of the question,
+/// and the retrieved subgraph.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AnswerBody {
-    /// The answer, citing only code inside `subgraph`.
-    pub answer: Option<Narration>,
+    /// The agent's reply, or Cairn's own where the agent gave none.
+    pub reply: Reply,
+    /// [`Outcome::name`].
+    pub outcome: &'static str,
     /// The part of the graph retrieved for the question.
     pub subgraph: Subgraph,
 }
@@ -140,7 +210,11 @@ impl AnswerBody {
     /// The body for `retrieval` and what came of it.
     pub fn new(retrieval: &Retrieval, outcome: &Outcome) -> Self {
         AnswerBody {
-            answer: outcome.narration().cloned(),
+            reply: outcome
+                .reply()
+                .cloned()
+                .unwrap_or_else(|| say::reply(retrieval, outcome)),
+            outcome: outcome.name(),
             subgraph: retrieval.subgraph.clone(),
         }
     }
@@ -193,7 +267,11 @@ impl Asker {
             return Outcome::CannotTell(CannotTell::NoSource);
         }
         let Some(provider) = self.provider.clone() else {
-            return Outcome::NoAgent;
+            return if retrieval.matched {
+                Outcome::NoAgent
+            } else {
+                Outcome::CannotTell(CannotTell::NothingRetrieved)
+            };
         };
         let o = &self.options;
         let mut req = Request::new(user_prompt(retrieval), schema())
@@ -212,31 +290,81 @@ impl Asker {
                 return Outcome::AgentFailed {
                     provider: e.provider().to_owned(),
                     message: e.to_string(),
+                    reason: reason(&e),
                 };
             }
         };
         let id = provider.id().to_owned();
         let outcome = judge(&output, retrieval, id);
-        if let Some(n) = outcome.narration() {
-            n.sentences.iter().for_each(&mut on_sentence);
+        if let Some(r) = outcome.reply() {
+            r.sentences().for_each(&mut on_sentence);
         }
         outcome
     }
 }
 
-/// What the agent's `output` comes to. A `cannot_tell` verdict wins over any
-/// sentences sent with it; with no verdict, the sentences decide.
-fn judge(output: &Value, retrieval: &Retrieval, provider: String) -> Outcome {
-    if output.get("verdict").and_then(Value::as_str) == Some(CANNOT_TELL) {
-        return Outcome::CannotTell(CannotTell::NotInGraph { provider });
+/// Why `e` happened, for the reader. A CLI's own words are kept only where
+/// they say when a limit resets: others can name a directory of this machine.
+fn reason(e: &AgentError) -> String {
+    match e {
+        AgentError::NotInstalled { .. } | AgentError::NotImplemented { .. } => {
+            "it is not installed".to_owned()
+        }
+        AgentError::NotSignedIn { .. } => "it is not signed in".to_owned(),
+        AgentError::LimitReached { message, .. } => {
+            let message: String = clean_text(message).chars().take(200).collect();
+            format!("your plan reached a usage limit ({message})")
+        }
+        AgentError::Timeout { after, .. } => {
+            format!("it took longer than {} seconds", after.as_secs())
+        }
+        AgentError::InputTooLarge { .. } => {
+            "the question and its code are more than it accepts".to_owned()
+        }
+        AgentError::BadOutput { .. } => "it replied in a form Cairn cannot read".to_owned(),
+        _ => "the call failed".to_owned(),
     }
-    match validate(output, &retrieval.sources()).narration {
-        Some(narration) => Outcome::Answered {
-            narration,
-            provider,
-        },
+}
+
+/// What the agent's `output` comes to. With no verdict it is an answer.
+fn judge(output: &Value, retrieval: &Retrieval, provider: String) -> Outcome {
+    let reply = read(output, retrieval);
+    if output.get("verdict").and_then(Value::as_str) == Some(CANNOT_TELL) {
+        return Outcome::CannotTell(CannotTell::NotInGraph { provider, reply });
+    }
+    match reply {
+        Some(reply) => Outcome::Answered { reply, provider },
         None => Outcome::NoCitedSentence { provider },
     }
+}
+
+/// The sentences of `output` that can be shown, in paragraphs. `None` when
+/// there is none.
+fn read(output: &Value, retrieval: &Retrieval) -> Option<Reply> {
+    let sources = retrieval.sources();
+    let mut paragraphs: Vec<Paragraph> = Vec::new();
+    // A dropped sentence that opened a paragraph leaves that to the next one.
+    let mut opens = true;
+    for entry in output
+        .get("sentences")?
+        .as_array()?
+        .iter()
+        .take(MAX_SENTENCES)
+    {
+        opens |= entry.get("new_paragraph").and_then(Value::as_bool) == Some(true);
+        let Ok(s) = sentence(entry, &sources, true) else {
+            continue;
+        };
+        match paragraphs.last_mut() {
+            Some(p) if !opens => p.sentences.push(s),
+            _ => paragraphs.push(Paragraph { sentences: vec![s] }),
+        }
+        opens = false;
+    }
+    (!paragraphs.is_empty()).then_some(Reply {
+        author: Author::Agent,
+        paragraphs,
+    })
 }
 
 #[cfg(test)]

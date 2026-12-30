@@ -2,6 +2,7 @@
   import { where } from "../trace/where";
   import { tick } from "svelte";
   import { get, type Schemas } from "../../api/client";
+  import { CitedSentences } from "../../lib/narration";
   import { openNode } from "./nav";
   import ModeSwitch from "./semantic/ModeSwitch.svelte";
   import { loadAvailability, type Availability } from "./semantic/agent";
@@ -32,6 +33,8 @@
   let notice = $state("");
   let busy = $state(false);
   let ranked = $state(0);
+  /** What the agent says about the results of a semantic search. */
+  let reply = $state.raw<Schemas["Reply"] | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let aborter: AbortController | undefined;
 
@@ -47,6 +50,7 @@
     searched = false;
     notice = "";
     ranked = 0;
+    reply = null;
     if (!term) {
       results = [];
       error = "";
@@ -60,7 +64,7 @@
         try {
           const r = await semanticSearch(term, kind || undefined, signal);
           nodes = r.nodes;
-          if (mine === seq) ranked = r.ranked;
+          if (mine === seq) ({ ranked, reply } = r);
         } catch (e) {
           // The agent could not rank: show Cairn's own fuzzy results and say why.
           if (mine !== seq) return;
@@ -100,6 +104,7 @@
     if (mode === "semantic") {
       notice = "";
       ranked = 0;
+      reply = null;
       return;
     }
     timer = setTimeout(run, 120);
@@ -195,13 +200,13 @@
           placeholder="Search by name or path"
           autocomplete="off"
         />
-        <select bind:value={kind} onchange={() => { if (mode === "fuzzy") void run(); else { searched = false; notice = ""; ranked = 0; } input?.focus(); }} aria-label="Filter by kind">
+        <select bind:value={kind} onchange={() => { if (mode === "fuzzy") void run(); else { searched = false; notice = ""; ranked = 0; reply = null; } input?.focus(); }} aria-label="Filter by kind">
           <option value="">All kinds</option>
           {#each Object.keys(kinds) as k (k)}<option value={k}>{k}</option>{/each}
         </select>
       </div>
       <div class="modes">
-        <ModeSwitch bind:mode {availability} onchange={() => { clearTimeout(timer); if (mode === "fuzzy") { if (q.trim()) void run(); } else { searched = false; notice = ""; ranked = 0; } input?.focus(); }} />
+        <ModeSwitch bind:mode {availability} onchange={() => { clearTimeout(timer); if (mode === "fuzzy") { if (q.trim()) void run(); } else { searched = false; notice = ""; ranked = 0; reply = null; } input?.focus(); }} />
         {#if mode === "semantic"}
           <span class="muted hint">Press Enter to rank by meaning</span>
         {/if}
@@ -214,6 +219,11 @@
       {/if}
       {#if error}
         <p class="error" role="alert">{error}</p>
+      {/if}
+      {#if reply && !notice}
+        <div class="said" role="status">
+          {#each reply.paragraphs as p, i (i)}<CitedSentences narration={p} />{/each}
+        </div>
       {/if}
       {#if ranked > 0 && !notice}
         <p class="muted hint ranked" role="status">Ranked by meaning: the top {ranked} came from your agent.</p>
@@ -260,6 +270,7 @@
   .modes { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
   .hint { font-size: 0.8125rem; }
   .ranked { margin: 0.5rem 0 0; }
+  .said { margin: 0.75rem 0.5rem 0; }
   .notice { margin: 0.5rem 0 0; padding: 0.5rem 0.75rem; font-size: 0.8125rem; color: var(--warn); background: var(--warn-soft); border-radius: 0.5rem; }
   input { flex: 1; padding: 0.4rem; }
   ul { list-style: none; margin: 0.5rem 0 0; padding: 0; max-height: 50vh; overflow: auto; }

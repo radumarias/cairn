@@ -8,8 +8,10 @@
     narration,
     oncite,
     onclose,
+    label = (c) => `${c.file}:${c.line}`,
   }: {
-    narration: Schemas["Narration"];
+    /** Sentences of a narration, or a paragraph of a reply, where one may cite nothing. */
+    narration: Schemas["Narration"] | Schemas["ReplyParagraph"];
     /**
      * Called when the reader opens a citation. Return true when the host shows
      * the cited code itself (its own code view), so no second peek opens here.
@@ -17,6 +19,8 @@
     oncite?: (c: Schemas["Citation"]) => boolean | void;
     /** Called when the open citation is closed, so a host that showed its code can stop. */
     onclose?: () => void;
+    /** How a citation reads. */
+    label?: (c: Schemas["Citation"]) => string;
   } = $props();
 
   let open = $state<Schemas["Citation"] | null>(null);
@@ -66,9 +70,12 @@
   }
 </script>
 
+<!-- Every second piece lies between backticks: a name from the code. It is printed as text, never as HTML. -->
+{#snippet words(text: string)}{#each text.split(/`([^`]+)`/) as piece, i (i)}{#if i % 2}<code>{piece}</code>{:else}{piece}{/if}{/each}{/snippet}
+
 <p class="sentences">
   {#each narration.sentences as s, i (i)}
-    <span class="sentence">{s.text}
+    <span class="sentence">{@render words(s.text)}
       {#each s.citations as c, j (j)}
         <button
           type="button"
@@ -76,9 +83,9 @@
           class:active={open?.file === c.file && open?.line === c.line}
           aria-expanded={open?.file === c.file && open?.line === c.line}
           title="Open {c.file} at line {c.line}"
-          onclick={() => show(c)}>{c.file}:{c.line}</button>
+          onclick={() => show(c)}>{label(c)}</button>
       {/each}
-    </span>
+    </span>{" "}
   {/each}
 </p>
 {#if open && !hosted}

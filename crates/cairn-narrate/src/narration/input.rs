@@ -387,7 +387,7 @@ pub(crate) fn word<T: serde::Serialize>(v: &T) -> String {
 }
 
 /// `kind`'s word, such as `function`.
-fn kind_word(kind: NodeKind) -> &'static str {
+pub(crate) fn kind_word(kind: NodeKind) -> &'static str {
     match kind {
         NodeKind::File => "file",
         NodeKind::Module => "module",
