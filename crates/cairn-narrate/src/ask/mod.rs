@@ -278,7 +278,9 @@ impl Asker {
             return Outcome::CannotTell(CannotTell::NoSource);
         }
         let Some(provider) = self.provider.clone() else {
-            return if retrieval.basis == Basis::Overview {
+            return if retrieval.only_outside() {
+                Outcome::CannotTell(CannotTell::NoSource)
+            } else if retrieval.basis == Basis::Overview {
                 Outcome::CannotTell(CannotTell::NothingRetrieved)
             } else {
                 Outcome::NoAgent

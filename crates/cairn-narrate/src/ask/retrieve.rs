@@ -73,7 +73,8 @@ pub struct Budget {
     pub max_edges: usize,
     /// Most source slices.
     pub max_slices: usize,
-    /// Most lines of a seed's slice.
+    /// Most lines of a seed's slice. Less when there are more than
+    /// [`Budget::max_seeds`] of them.
     pub seed_lines: u32,
     /// Most lines of any other node's slice.
     pub other_lines: u32,
@@ -199,6 +200,12 @@ impl Retrieval {
         self.subgraph.nodes.iter().find(|n| n.id == *id)
     }
 
+    /// Whether the graph has a name for what was asked, but no source for it.
+    pub(super) fn only_outside(&self) -> bool {
+        let known = |id: &NodeId| self.node(id).is_some_and(outside);
+        self.basis == Basis::Overview && self.seeds.iter().any(known)
+    }
+
     /// Whether nothing was found for the question.
     pub fn is_empty(&self) -> bool {
         self.subgraph.nodes.is_empty()
@@ -273,9 +280,7 @@ pub fn retrieve(
     let open = about.iter().any(has_code);
     let words = terms(&question);
     let by_name = |id: &NodeId| {
-        let label = |n| bare_label(n).to_lowercase();
-        let label = cx.graph.node(id).map(label);
-        words.iter().any(|t| Some(&t.text) == label.as_ref())
+        enriched(cx, id).is_some_and(|n| words.iter().any(|t| match_quality(&t.text, &n) >= 1.0))
     };
     let first = named
         .iter()
@@ -285,7 +290,7 @@ pub fn retrieve(
         (Basis::Named(id.clone()), Vec::new())
     } else if open {
         (Basis::Open, Vec::new())
-    } else if talked.iter().any(has_code) {
+    } else if talked.iter().any(|(id, _)| has_code(id)) {
         (Basis::Conversation, Vec::new())
     } else {
         (Basis::Overview, most_connected(cx, budget.max_seeds))
@@ -293,7 +298,7 @@ pub fn retrieve(
     // Best first, each group before the next one.
     let all = |ids: &[NodeId], score| ids.iter().map(|id| (id.clone(), score)).collect();
     let mut seeds: Vec<(NodeId, f64)> = all(&about, 1.5);
-    for (id, score) in [named, all(&talked, WEAKEST), all(&overview, WEAKEST)].concat() {
+    for (id, score) in [named, talked, all(&overview, WEAKEST)].concat() {
         if !seeds.iter().any(|(s, _)| *s == id) {
             seeds.push((id, score));
         }
@@ -323,23 +328,24 @@ pub fn retrieve(
     }
 }
 
-/// What was talked about last: what the reply of the last turn cited or, where
-/// it cited nothing, what its question names. A turn with neither ("thanks")
-/// leaves it to the one before.
-fn earlier(cx: &Context, history: &[Turn]) -> Vec<NodeId> {
-    let of = |t: &Turn| match t.about.as_slice() {
-        [] => {
-            let named = seeds(cx, &t.question, MAX_ABOUT);
-            named.into_iter().map(|(id, _)| id).collect()
-        }
-        cited => cited.to_vec(),
-    };
-    history
+/// What was talked about last, with scores: what the last reply that cites
+/// something cited, then what the last question after it that names something
+/// names.
+fn earlier(cx: &Context, history: &[Turn]) -> Vec<(NodeId, f64)> {
+    let cites = |t: &&Turn| !t.about.is_empty();
+    let cited = history.iter().rev().find(cites).map(|t| &t.about);
+    let named = history
         .iter()
         .rev()
-        .map(of)
-        .find(|ids| !ids.is_empty())
-        .unwrap_or_default()
+        .take_while(|t| !cites(t))
+        .map(|t| seeds(cx, &t.question, MAX_ABOUT))
+        .find(|s| !s.is_empty());
+    let cited = cited.into_iter().flatten().map(|id| (id.clone(), WEAKEST));
+    // Its scores are at most 1, so all of it comes after what was cited.
+    let named = named.into_iter().flatten();
+    cited
+        .chain(named.map(|(id, s)| (id, s * WEAKEST / 2.0)))
+        .collect()
 }
 
 /// The symbols with the most links, one from each file, so that a question
@@ -1013,6 +1019,11 @@ fn pack(
     budget: &Budget,
 ) -> Vec<RetrievedSlice> {
     let is_seed = |id: &NodeId| seeds.iter().any(|(s, _)| s == id);
+    // What is open and what was talked about come on top of the seeds of the
+    // question: then each is shown shorter, so that the last one is shown too.
+    let shares = u32::try_from(seeds.len().max(budget.max_seeds).max(1)).unwrap_or(u32::MAX);
+    let whole = u32::try_from(budget.max_seeds.max(1)).unwrap_or(u32::MAX);
+    let seed_lines = (budget.seed_lines.saturating_mul(whole) / shares).max(1);
     let mut left = budget.max_source_tokens.saturating_mul(BYTES_PER_TOKEN);
     let mut out: Vec<RetrievedSlice> = Vec::new();
     // Seeds first, in rank order, so a node the question named is never left
@@ -1028,7 +1039,7 @@ fn pack(
             break;
         }
         let lines = if is_seed(&node.id) {
-            budget.seed_lines
+            seed_lines
         } else {
             budget.other_lines
         };

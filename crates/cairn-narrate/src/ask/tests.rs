@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use cairn_agent::{AgentError, Provider, ScriptedProvider};
-use cairn_core::{Area, AreaId, Citation, Node, NodeId};
+use cairn_core::{Area, AreaId, Citation, Node, NodeId, Span};
 use cairn_graph::load::{Graph, SourceRoots, load_graph};
 use serde_json::{Value, json};
 
@@ -322,6 +322,9 @@ fn cairn_answers_about_the_name_in_the_question_and_not_about_what_is_open() {
         said.contains("Also worth a look: `check_title()`"),
         "{said}"
     );
+    q.question = "What does src/handler.rs do?".into();
+    let said = cairn_says(&ask_with(&q, &Budget::default()), &Outcome::NoAgent);
+    assert!(said.contains("The closest match is `handler.rs`"), "{said}");
     // A word that only resembles a name does not take the place of what is open.
     q.question = "What title does this want?".into();
     let said = cairn_says(&ask_with(&q, &Budget::default()), &Outcome::NoAgent);
@@ -375,8 +378,13 @@ fn a_follow_up_that_names_other_code_keeps_the_code_of_the_last_reply() {
     assert_eq!(ids(&r)[0], ids(&alone)[0]);
 }
 
-#[test]
-fn a_question_that_names_only_an_external_name_still_has_code_to_show() {
+/// What comes of `r` with no agent.
+async fn unanswered(r: &Retrieval) -> Outcome {
+    Asker::new(None).answer(r).await
+}
+
+#[tokio::test]
+async fn a_question_that_names_only_an_external_name_still_has_code_to_show() {
     let f = fixture();
     let external = f
         .nodes
@@ -390,6 +398,14 @@ fn a_question_that_names_only_an_external_name_still_has_code_to_show() {
     let r = ask_with(&q, &Budget::default());
     assert_eq!(r.basis, Basis::Overview);
     assert!(!r.slices.is_empty());
+    // With no agent Cairn does not say that the name is unknown.
+    assert_eq!(unanswered(&r).await.name(), "no_source");
+    assert_eq!(
+        unanswered(&ask("zzqxj wvvk", &Budget::default()))
+            .await
+            .name(),
+        "nothing_retrieved"
+    );
     q.history = vec![turn("a", "b", &["src_validate_check_title"])];
     let r = ask_with(&q, &Budget::default());
     assert_eq!(r.basis, Basis::Conversation);
@@ -479,6 +495,13 @@ fn a_follow_up_finds_the_code_of_the_reply_before_it() {
     later.history.push(turn("Thanks!", "You are welcome.", &[]));
     let r = ask_with(&later, &Budget::default());
     assert_eq!(ids(&r)[0], "src_validate_check_title");
+    // Nor does a reply of the agent's own judgement: what its question names comes after.
+    let mut later = q.clone();
+    let judged = turn("Is create_note a common way to do it?", "I think so.", &[]);
+    later.history.push(judged);
+    let r = ask_with(&later, &Budget::default());
+    assert_eq!(ids(&r)[0], "src_validate_check_title");
+    assert!(has_slice_of(&r, "src_handler_create_note"));
     // A reply that cited nothing leaves the words of its question.
     let q = Question {
         history: vec![turn("Where is check_title?", "I cannot say.", &[])],
@@ -487,6 +510,52 @@ fn a_follow_up_finds_the_code_of_the_reply_before_it() {
     let r = ask_with(&q, &Budget::default());
     assert_eq!(r.basis, Basis::Conversation);
     assert!(has_slice_of(&r, "src_validate_check_title"));
+}
+
+/// Source in which every line is there and is 45 bytes long.
+struct LongFiles;
+
+impl crate::narration::SourceText for LongFiles {
+    fn lines(&self, _: &str, span: Span) -> Option<String> {
+        let line = "x".repeat(45);
+        Some(vec![line; (span.end - span.start + 1) as usize].join("\n"))
+    }
+}
+
+#[test]
+fn many_long_functions_all_get_a_part_of_the_source() {
+    let mut f = load("rust-notes");
+    let mut long = Vec::new();
+    let mut nodes: Vec<&mut Node> = f.nodes.values_mut().collect();
+    nodes.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    for n in nodes {
+        if n.file.is_some() && n.kind != cairn_core::NodeKind::File && long.len() < 8 {
+            let start = 1 + 1000 * long.len() as u32;
+            let end = start + 300;
+            n.span = Some(Span { start, end });
+            long.push(n.id.clone());
+        }
+    }
+    let cx = Context {
+        graph: &f.graph,
+        nodes: &f.nodes,
+        areas: &[],
+        source: &LongFiles,
+    };
+    let q = Question {
+        about: long[..4].to_vec(),
+        history: vec![Turn {
+            about: long[4..].to_vec(),
+            ..turn("a", "b", &[])
+        }],
+        ..Question::new("And why?")
+    };
+    let r = retrieve(&cx, &q, None, &Budget::default());
+    assert_eq!(long.len(), 8);
+    for id in &long {
+        assert!(has_slice_of(&r, id.as_str()), "{id:?}");
+    }
+    assert!(r.source_tokens() <= Budget::default().max_source_tokens);
 }
 
 #[test]
