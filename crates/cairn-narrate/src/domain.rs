@@ -583,7 +583,8 @@ crosses from one domain to another.
 5. Write plain text: no Markdown, no HTML. A name is a few words; a summary or a step is one \
 sentence.
 6. Say only what the nodes and edges support. Prefer {domains} or fewer domains and {flows} or \
-fewer flows; leave out what you are unsure of.
+fewer flows; leave out what you are unsure of. Name the simple things that users do every day \
+first, such as sending a message; do not leave one out because it is simple.
 7. A flow goes all the way from what starts it to what comes of it, most often in four to eight \
 steps. It has fewer only when the edges show no more.
 

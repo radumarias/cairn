@@ -849,10 +849,10 @@ mod many {
     fn a_large_codebase_has_room_for_more() {
         let small = Limits::for_modules(6);
         assert_eq!(small, Limits::for_modules(0));
-        assert_eq!((small.boxes, small.parts, small.flows), (9, 10, 2));
+        assert_eq!((small.boxes, small.parts, small.flows), (9, 10, 3));
         let large = Limits::for_modules(PACKAGES);
         assert!(
-            large.boxes >= 16 && large.parts >= 18 && large.flows >= 8,
+            large.boxes >= 16 && large.parts >= 18 && large.flows >= 10,
             "{large:?}"
         );
         assert_eq!(
@@ -860,25 +860,29 @@ mod many {
             Limits::for_modules(4000),
             "it ends somewhere"
         );
+        // The simple things that people do with it are asked for by name.
+        let asked = prompt::system(Task::Outline, large, &Outline::default());
+        assert!(asked.contains("- `flows`: 3 to 10 things"), "{asked}");
+        assert!(asked.contains("such as sending a message"), "{asked}");
     }
 
     #[test]
     fn more_flows_boxes_and_parts_are_asked_for_and_kept() {
         with(PACKAGES, |material| {
             let mut writer = Writer::new(material, None);
-            assert_eq!(writer.most_requests(), 6 + 8);
+            assert_eq!(writer.most_requests(), 6 + 10);
             let (wrote, _, back) = ask(&mut writer, Task::Outline, vec![Ok(plan(16, 18, 40))]);
             wrote.unwrap();
             assert_eq!(back, Vec::<String>::new());
             assert_eq!(
                 writer.count(Task::Outline),
-                "16 boxes, 18 parts, 8 flows, 0 ideas"
+                "16 boxes, 18 parts, 10 flows, 0 ideas"
             );
             let flows = writer
                 .todo()
                 .into_iter()
                 .filter(|t| matches!(t, Task::Flow(_)));
-            assert_eq!(flows.count(), 8);
+            assert_eq!(flows.count(), 10);
 
             // No row of the drawing is too full to be read.
             let outline = writer.draft.outline.as_ref().unwrap();
@@ -895,7 +899,7 @@ mod many {
             }
         });
         with(4, |material| {
-            assert_eq!(Writer::new(material, None).most_requests(), 6 + 2);
+            assert_eq!(Writer::new(material, None).most_requests(), 6 + 3);
         });
     }
 
@@ -998,7 +1002,7 @@ mod many {
             let first = plan(16, 18, 12);
             let (wrote, ..) = ask(&mut writer, Task::Outline, vec![Ok(first), Ok(poorer)]);
             wrote.unwrap();
-            assert!(writer.count(Task::Outline).contains("8 flows"));
+            assert!(writer.count(Task::Outline).contains("10 flows"));
 
             // A few that are missing are no reason to ask again.
             let mut writer = Writer::new(material, None);

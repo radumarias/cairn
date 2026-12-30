@@ -149,7 +149,8 @@ pub(super) fn system(task: Task, limits: Limits, plan: &Outline) -> String {
              works on goes through them. Write five to {} stops, in the order things happen, so that every \
              box that is part of the program is told once; boxes that belong together can share a \
              stop. In `boxes`, name the boxes to light, the stop's own first, then those it tells \
-             beside it. The first stop says where the program begins and what it is for.",
+             beside it. The first stop says where the program begins and what it is for. When a box holds several \
+packages or folders, say which one does what.",
             most_stops(task, plan)
         ),
         Task::Flow(_) => flow(),
@@ -205,7 +206,7 @@ fn outline(limits: Limits) -> String {
         ..
     } = limits;
     // A small codebase may do one thing only.
-    let least = flows / 2;
+    let least = flows / 3;
     format!(
         "Plan the lessons. You see the files of the codebase with what is in them, and which file \
 uses which. The chapters are written later, one by one, by someone who sees the code of the places \
@@ -230,9 +231,12 @@ With many modules, give the large ones a part of their own and put the others to
 are for, so that every module of the product is in a part.
 - `purposes`: up to {purposes} jobs the program does for who uses it, not its technical \
 layers. `rule` is the one thing that always holds in it.
-- `flows`: {least} to {flows} things the program does from start to end, the most telling one \
-first. With several, each is about another job, and together they go through as many of the boxes \
-as they can. `ask` begins with \"What happens when\". `key` lists the functions it goes through, in \
+- `flows`: {least} to {flows} things the program does from start to end. The first ones are the \
+simple things that its users do with it every day, such as sending a message, opening a page or \
+running a command, told from what they do to what they see; the most ordinary one of all comes \
+first. Never leave one out because it is simple. After them come the flows that nobody sees, such \
+as a job in the background or how a failure is handled. Each is about another job, and together \
+they go through as many of the boxes as they can. `ask` begins with \"What happens when\". `key` lists the functions it goes through, in \
 order.
 - `ideas`: 3 to {ideas} types, traits or functions that the rest is built from, or \
 promises that hold everywhere, the one to know first at the top. `about` says in one or two \

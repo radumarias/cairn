@@ -118,9 +118,9 @@ every other: a person reads it, edits it and commits it.
   one chapter.
 - **How much there is to tell grows with the codebase.** A module is a package, or a
   folder of one that is large or has no packages (`cairn_narrate::modules`). Up to six
-  modules an outline holds at most 9 boxes, 10 parts and 2 flows, which makes eight
-  requests. With more modules the limits rise, up to 16 boxes, 18 parts and 8 flows, or
-  14 requests. Every module is named in the request, and the FILES block begins with
+  modules an outline holds at most 9 boxes, 10 parts and 3 flows, which makes nine
+  requests. With more modules the limits rise, up to 16 boxes, 18 parts and 10 flows, or
+  16 requests. Every module is named in the request, and the FILES block begins with
   the first files of each, since the best linked files of a large codebase are mostly
   in one place. From eight modules on, an outline whose boxes or parts leave more than
   a tenth of them out goes back once with their names. Folders of examples, tests,

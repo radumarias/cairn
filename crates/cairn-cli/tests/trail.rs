@@ -173,7 +173,7 @@ fn every_chapter_is_asked_for_checked_and_saved() {
     let (code, out) = fx.run(&["write"]);
     assert_eq!(code, Some(0), "{out}");
     assert!(
-        out.contains("one request for an outline, then at most 7 for the chapters"),
+        out.contains("one request for an outline, then at most 8 for the chapters"),
         "{out}"
     );
     assert!(out.contains("6 requests follow"), "{out}");

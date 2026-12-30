@@ -108,7 +108,7 @@ impl Limits {
             arrows: 2 * boxes - 2,
             parts: grow(10, 2, 18),
             purposes: grow(6, 5, 12),
-            flows: grow(2, 5, 8),
+            flows: grow(3, 4, 10),
             ideas: grow(6, 8, 10),
         }
     }
