@@ -29,7 +29,8 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     /// Never fails: every problem is described in the [`Detection`].
     fn detect(&self) -> BoxFuture<'_, Detection>;
 
-    /// Runs one request. Calls to one provider run one at a time.
+    /// Runs one request. Calls to one provider run one at a time unless
+    /// [`Request::parallel`] allows more.
     fn complete(&self, req: Request) -> BoxFuture<'_, Result<Response, AgentError>>;
 }
 
@@ -125,6 +126,11 @@ pub struct Request {
     /// system's own directory. The child process never runs inside any of
     /// them; code from them travels as text in the prompt.
     pub repos: Vec<PathBuf>,
+    /// How many calls to the provider may run at once, this one included, at
+    /// most [`MAX_PARALLEL`](crate::runner::MAX_PARALLEL). With 1 it runs alone.
+    /// The time a call waits for others counts against its timeout, so whoever
+    /// makes many sends no more at once than this.
+    pub parallel: u32,
 }
 
 impl Request {
@@ -139,7 +145,14 @@ impl Request {
             effort: None,
             timeout: DEFAULT_TIMEOUT,
             repos: Vec::new(),
+            parallel: 1,
         }
+    }
+
+    /// Sets how many calls may run at once.
+    pub fn parallel(mut self, parallel: u32) -> Self {
+        self.parallel = parallel;
+        self
     }
 
     /// Sets the system prompt.

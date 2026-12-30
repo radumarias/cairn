@@ -28,8 +28,9 @@
 //!   another CLI, or a background updater. Windows has no
 //!   such limit: the job object has no breakaway flag, so every process the
 //!   agent starts stays in it.
-//! - Calls to one binary run one at a time ([`call_lock`]), also across an
-//!   update of the CLI that points a symlink at a new version.
+//! - Calls to one binary run one at a time, or as many at once as each of them
+//!   allows ([`call_slot`]), also across an update of the CLI that points a
+//!   symlink at a new version.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -552,26 +553,45 @@ fn kill_group(id: u32) {
 #[cfg(not(any(unix, windows)))]
 fn kill_group(_pgid: u32) {}
 
-/// One lock per CLI binary, shared by the whole process, so calls to one
-/// agent run one at a time however many provider values exist.
+/// Every slot of one CLI binary.
+const SLOTS: u32 = 64;
+
+/// The most calls to one binary that can run at once ([`call_slot`]).
+pub const MAX_PARALLEL: u32 = 16;
+
+/// Waits until `program` may be called, and holds its place until the slot is
+/// dropped. At most `parallel` such calls run at once, so with 1, which a
+/// [`Request`](crate::Request) asks for unless told otherwise, a call runs
+/// alone. The slots are shared by the whole process, however many provider
+/// values exist, and are given out in the order in which they were asked for.
 ///
 /// The binary is named by [`lock_key`]: the path as located, unresolved. An
 /// update that points a `claude` symlink (or a directory on `PATH`) at a new
-/// version therefore leaves the key, and the lock, as they were.
-pub fn call_lock(program: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-    type Locks = std::collections::HashMap<PathBuf, std::sync::Arc<tokio::sync::Mutex<()>>>;
-    static LOCKS: std::sync::OnceLock<std::sync::Mutex<Locks>> = std::sync::OnceLock::new();
+/// version therefore leaves the key, and the slots, as they were.
+pub async fn call_slot(program: &Path, parallel: u32) -> tokio::sync::OwnedSemaphorePermit {
+    // A call takes a larger share of all slots the fewer may run beside it.
+    let share = SLOTS / parallel.clamp(1, MAX_PARALLEL);
+    let slots = call_slots(program);
+    match slots.acquire_many_owned(share).await {
+        Ok(slot) => slot,
+        // Nobody closes them.
+        Err(_) => unreachable!("the slots are never closed"),
+    }
+}
+
+fn call_slots(program: &Path) -> std::sync::Arc<tokio::sync::Semaphore> {
+    type Slots = std::collections::HashMap<PathBuf, std::sync::Arc<tokio::sync::Semaphore>>;
+    static ALL: std::sync::OnceLock<std::sync::Mutex<Slots>> = std::sync::OnceLock::new();
     let key = lock_key(program);
-    LOCKS
-        .get_or_init(Default::default)
+    ALL.get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .entry(key)
-        .or_default()
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(SLOTS as usize)))
         .clone()
 }
 
-/// The key [`call_lock`] uses for `program`: the path as the provider
+/// The key [`call_slot`] uses for `program`: the path as the provider
 /// located it, made absolute. Nothing in it is resolved.
 ///
 /// CLIs update themselves by pointing a symlink at a new version: the file
@@ -775,12 +795,35 @@ mod tests {
     }
 
     #[test]
-    fn one_lock_per_binary() {
-        let a = call_lock(Path::new("/nonexistent/a"));
-        let b = call_lock(Path::new("/nonexistent/a"));
-        let c = call_lock(Path::new("/nonexistent/c"));
+    fn each_binary_has_its_own_slots() {
+        let a = call_slots(Path::new("/nonexistent/a"));
+        let b = call_slots(Path::new("/nonexistent/a"));
+        let c = call_slots(Path::new("/nonexistent/c"));
         assert!(std::sync::Arc::ptr_eq(&a, &b));
         assert!(!std::sync::Arc::ptr_eq(&a, &c));
+    }
+
+    #[tokio::test]
+    async fn as_many_calls_run_at_once_as_each_allows() {
+        let now = async |parallel: u32, program: &str| {
+            let slot = call_slot(Path::new(program), parallel);
+            tokio::time::timeout(Duration::from_millis(20), slot)
+                .await
+                .ok()
+        };
+        let program = "/nonexistent/slots";
+        let first = now(3, program).await.unwrap();
+        let second = now(3, program).await.unwrap();
+        let third = now(3, program).await.unwrap();
+        assert!(now(3, program).await.is_none(), "three are the most");
+        assert!(now(3, "/nonexistent/other").await.is_some());
+        drop(first);
+        assert!(now(1, program).await.is_none(), "one alone waits for all");
+        drop((second, third));
+        let alone = now(1, program).await.unwrap();
+        assert!(now(16, program).await.is_none(), "nothing runs beside it");
+        drop(alone);
+        assert!(now(0, program).await.is_some());
     }
 
     // Unix only: makes symlinks.
