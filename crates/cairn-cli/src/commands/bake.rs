@@ -282,8 +282,14 @@ pub async fn bake(
         .find_map(|f| std::fs::read_to_string(repo.join(f)).ok());
     let enriched = |id: &cairn_core::NodeId| snapshot.node(id).cloned();
     let input = DomainInput::build(snapshot.graph(), &enriched, &name, readme.as_deref());
+    // An agent is asked when no view for this graph and prompt is kept.
+    let asked = provider.filter(|_| {
+        Kept::load(repo, &input.graph_hash).is_none_or(|k| {
+            k.graph_hash != input.graph_hash || k.prompt_version != domain::PROMPT_VERSION
+        })
+    });
     // A repository too large for one prompt is asked about part by part.
-    let parts = if input.candidates > domain::MAX_PROMPT_NODES {
+    let parts = if asked.is_some() && input.candidates > domain::MAX_PROMPT_NODES {
         parts_of(repo, snapshot)
     } else {
         Vec::new()
@@ -295,13 +301,8 @@ pub async fn bake(
         effort: choice.effort,
         timeout: domain_timeout,
     };
-    // The agent may take many minutes and prints nothing meanwhile: say so,
-    // when one will be asked (no view for this graph and prompt is kept).
-    if let Some(p) = provider
-        && Kept::load(repo, &input.graph_hash).is_none_or(|k| {
-            k.graph_hash != input.graph_hash || k.prompt_version != domain::PROMPT_VERSION
-        })
-    {
+    // The agent may take many minutes and prints nothing meanwhile: say so.
+    if let Some(p) = asked {
         let calls = match parts.inputs(&input).len() {
             0 => "once".to_owned(),
             n => format!("about {n} parts one by one, then once for the flows across them"),

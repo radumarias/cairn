@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use cairn_core::trail::{Anchor, Pins, longest_match};
+use cairn_core::trail::{Anchor, Pins};
 
 use super::answer::{
     ArrowText, AskText, BoxText, ExplainText, FlowText, IdeaText, Kind, Lesson, Outline, Place,
@@ -53,16 +53,12 @@ pub(super) struct Checked<A> {
 fn place_rows(boxes: &mut [BoxText]) {
     let mut order: Vec<usize> = (0..boxes.len()).collect();
     order.sort_by_key(|&i| boxes[i].row);
-    let (mut row, mut in_row, mut was) = (0, 0, None);
-    for i in order {
-        let is_new = was.is_some_and(|w| w != boxes[i].row);
-        if is_new || in_row == super::MAX_IN_ROW {
-            row += 1;
-            in_row = 0;
+    let rows = order.chunk_by(|&a, &b| boxes[a].row == boxes[b].row);
+    let rows: Vec<&[usize]> = rows.flat_map(|r| r.chunks(super::MAX_IN_ROW)).collect();
+    for (row, of) in (0..).zip(rows) {
+        for &i in of {
+            boxes[i].row = row;
         }
-        was = Some(boxes[i].row);
-        boxes[i].row = row;
-        in_row += 1;
     }
 }
 
@@ -327,8 +323,8 @@ impl<'a> Check<'a> {
 
         let worth = o.boxes.len() + o.links.len() + o.parts.len() + 3 * o.flows.len();
         let worth = worth + o.purposes.len() + 2 * o.ideas.len() + 2 * o.change.key.len().min(1);
-        let boxes: Vec<&[String]> = o.boxes.iter().map(|b| b.paths.as_slice()).collect();
-        let parts: Vec<&[String]> = o.parts.iter().map(|p| p.paths.as_slice()).collect();
+        let parts: Vec<&String> = o.parts.iter().flat_map(|p| &p.paths).collect();
+        let boxes: Vec<&String> = o.boxes.iter().flat_map(|b| &b.paths).collect();
         let worth = worth + self.covered("parts", &parts) + self.covered("boxes", &boxes);
         let enough = o.boxes.len() >= 2 || !o.flows.is_empty() || o.ideas.len() >= LEAST_STOPS;
         Checked {
@@ -338,20 +334,24 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// How many modules of the product are in one of `all`, the `paths` of the
+    /// How many modules of the product are under one of `paths`, those of the
     /// boxes or of the parts. When too many are in none that is the first fault.
     /// Nobody asks for all modules of a small codebase: there the files count,
     /// and the agent has seen each of them.
-    fn covered(&mut self, name: &str, all: &[&[String]]) -> usize {
-        let modules: Vec<_> = self.ground.modules().iter().filter(|m| m.main).collect();
-        if modules.len() < MANY_MODULES || all.is_empty() {
+    fn covered(&mut self, name: &str, paths: &[&String]) -> usize {
+        let modules = self.ground.modules().iter();
+        let modules: Vec<_> = modules.filter(|m| m.is_main()).collect();
+        if modules.len() < MANY_MODULES || paths.is_empty() {
             return 0;
         }
         let ground = self.ground;
-        let is_in = |f: &&usize| longest_match(all.iter().copied(), &ground.file(**f).path);
+        let is_in = |f: &&usize| {
+            let file = &ground.file(**f).path;
+            paths.iter().any(|p| file.starts_with(p.as_str()))
+        };
         let missing: Vec<&str> = modules
             .iter()
-            .filter(|m| m.files.iter().filter(|f| is_in(f).is_some()).count() * 2 < m.files.len())
+            .filter(|m| m.files.iter().filter(is_in).count() * 2 < m.files.len())
             .map(|m| m.path.as_str())
             .collect();
         if missing.len() * LEFT_OUT_SHARE > modules.len() {

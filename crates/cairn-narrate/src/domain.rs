@@ -79,10 +79,12 @@ pub const MAX_TEXT_CHARS: usize = 300;
 pub const MAX_KEY_CHARS: usize = 40;
 /// Most nodes listed in the prompt.
 pub const MAX_PROMPT_NODES: usize = 250;
-/// Most domains a kept view holds: a view built in parts holds several per part.
-pub const MAX_VIEW_DOMAINS: usize = 72;
-/// Most flows a kept view holds.
-pub const MAX_VIEW_FLOWS: usize = 96;
+/// Most domains, and most flows, a part of a build in parts is asked for.
+const MAX_WANTED: usize = 8;
+/// Most domains a kept view holds: all that a view built in parts asks for.
+pub const MAX_VIEW_DOMAINS: usize = MAX_PARTS * MAX_WANTED;
+/// Most flows a kept view holds, with those across parts.
+pub const MAX_VIEW_FLOWS: usize = MAX_PARTS * MAX_WANTED + MAX_CROSS_FLOWS;
 /// Most requests of a build in parts, without the merge call. More parts than
 /// that are put together.
 pub const MAX_PARTS: usize = 16;
@@ -214,7 +216,8 @@ impl DomainInput {
     /// `within`: the same repository, graph and citeable ids, with only that
     /// part's nodes and the edges between them listed. A claim may still cite
     /// any node of the graph.
-    pub fn part(
+    #[cfg(test)]
+    fn part(
         whole: &DomainInput,
         graph: &Graph,
         nodes: &dyn EnrichedNodes,
@@ -277,14 +280,14 @@ impl DomainInput {
 
 /// [`DomainInput::wanted`] for a part of this many modules.
 fn wanted(modules: usize) -> usize {
-    (3 + modules).min(8)
+    (3 + modules).min(MAX_WANTED)
 }
 
 /// Whether a prompt may list `node`: product code that a claim can cite.
 fn is_listed(node: &Node, citeable: &HashSet<NodeId>) -> bool {
     citeable.contains(&node.id)
         && PROMPT_KINDS.contains(&node.kind)
-        && PROMPT_CATEGORIES.contains(&node.category)
+        && crate::modules::is_product(node.category)
 }
 
 /// The node and edge lines of a prompt, and how many nodes could be listed.
@@ -311,12 +314,10 @@ fn listing(
         let (da, db) = (degree.get(&a.id), degree.get(&b.id));
         db.cmp(&da).then_with(|| a.id.cmp(&b.id))
     });
-    let mut turns: HashMap<usize, usize> = HashMap::new();
-    ranked.sort_by_cached_key(|n| {
-        let turn = turns.entry(module(&n.id)).or_insert(0);
-        *turn += 1;
-        *turn
-    });
+    let turns = crate::modules::turns(ranked.iter().map(|n| Some(module(&n.id))));
+    let mut in_turns: Vec<(usize, &Node)> = turns.into_iter().zip(ranked).collect();
+    in_turns.sort_by_key(|(turn, _)| *turn);
+    let mut ranked: Vec<&Node> = in_turns.into_iter().map(|(_, n)| n).collect();
     ranked.truncate(MAX_PROMPT_NODES);
     let rank: HashMap<&NodeId, usize> =
         ranked.iter().enumerate().map(|(i, n)| (&n.id, i)).collect();
@@ -406,10 +407,6 @@ fn is_citeable(node: &Node) -> bool {
         && node.category != NodeCategory::Test
         && node.file.as_deref().is_some_and(|f| !f.is_empty())
 }
-
-/// Categories listed in the prompt: what the product is made of, not its
-/// docs, build or deployment files.
-const PROMPT_CATEGORIES: [NodeCategory; 2] = [NodeCategory::Code, NodeCategory::Data];
 
 /// A hash of `graph`: its nodes (id, kind, label, file, span) and its edges
 /// (source, target, relation), in a fixed order. A kept view is `ready` only
@@ -1539,87 +1536,78 @@ impl<'a> Parts<'a> {
     /// its size, as long as a prompt has room for both, so that what works
     /// together is seen together and nothing ends up with the busiest part.
     fn together(&self, whole: &DomainInput) -> Vec<Vec<usize>> {
-        struct Group {
-            parts: Vec<usize>,
-            nodes: usize,
-            /// How many edges it has with each other group.
-            edges: HashMap<usize, usize>,
-        }
         let listed = |id: &&NodeId| {
-            let node = self.nodes.node(id).or_else(|| self.graph.node(id).cloned());
-            node.is_some_and(|n| is_listed(&n, &whole.citeable))
+            whole.citeable(id) && {
+                let node = self.nodes.node(id).or_else(|| self.graph.node(id).cloned());
+                node.is_some_and(|n| is_listed(&n, &whole.citeable))
+            }
         };
-        let mut of_node: HashMap<&NodeId, usize> = HashMap::new();
-        let mut groups: BTreeMap<usize, Group> = BTreeMap::new();
+        // How many nodes a group lists. A group goes by the place of its first
+        // part in the order of names.
+        let mut nodes: BTreeMap<usize, usize> = BTreeMap::new();
         let mut order: Vec<usize> = (0..self.parts.len()).collect();
         order.sort_by(|&a, &b| self.parts[a].name.cmp(&self.parts[b].name));
-        for (key, p) in order.into_iter().enumerate() {
-            let nodes = self.parts[p].nodes.iter().filter(listed).count();
-            if nodes > 0 {
-                of_node.extend(self.parts[p].nodes.iter().map(|id| (id, key)));
-                let (parts, edges) = (vec![p], HashMap::new());
-                groups.insert(
-                    key,
-                    Group {
-                        parts,
-                        nodes,
-                        edges,
-                    },
-                );
+        let mut of_node: HashMap<&NodeId, usize> = HashMap::new();
+        for (place, &p) in order.iter().enumerate() {
+            let n = self.parts[p].nodes.iter().filter(listed).count();
+            if n > 0 {
+                nodes.insert(place, n);
+                of_node.extend(self.parts[p].nodes.iter().map(|id| (id, place)));
             }
         }
-        for e in self.graph.edges() {
-            if e.relation.is_containment() {
-                continue;
-            }
+        // How many edges go between two parts, either way.
+        let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
+        for e in self.graph.edges().filter(|e| !e.relation.is_containment()) {
             if let (Some(&a), Some(&b)) = (of_node.get(&e.source), of_node.get(&e.target))
                 && a != b
             {
-                for (a, b) in [(a, b), (b, a)] {
-                    if let Some(g) = groups.get_mut(&a) {
-                        *g.edges.entry(b).or_insert(0) += 1;
-                    }
-                }
+                *edges.entry((a, b)).or_insert(0) += 1;
             }
         }
-        while groups.len() > 2 {
-            let smallest = groups.iter().min_by_key(|(key, g)| (g.nodes, **key));
-            let Some((&small, group)) = smallest else {
+        let mut group_of: Vec<usize> = (0..order.len()).collect();
+        while nodes.len() > 2 {
+            let smallest = nodes.iter().min_by_key(|(g, n)| (**n, **g));
+            let Some((&small, &size)) = smallest else {
                 break;
             };
-            if groups.len() <= MAX_PARTS && group.nodes >= MIN_PART_NODES {
+            if nodes.len() <= MAX_PARTS && size >= MIN_PART_NODES {
                 break;
             }
-            let others = groups.iter().filter(|(key, _)| **key != small);
+            let mut with: HashMap<usize, usize> = HashMap::new();
+            for (&(a, b), n) in &edges {
+                let (a, b) = (group_of[a], group_of[b]);
+                if a == small || b == small {
+                    *with.entry(if a == small { b } else { a }).or_insert(0) += n;
+                }
+            }
+            let rank = |g: usize, n: usize| {
+                let edges = with.get(&g).copied().unwrap_or(0);
+                (n + size <= MAX_PROMPT_NODES, edges, n)
+            };
+            let others = nodes.iter().filter(|(g, _)| **g != small);
             let joins = others.max_by(|(a, x), (b, y)| {
-                let room = |g: &Group| g.nodes + group.nodes <= MAX_PROMPT_NODES;
-                let edges = |key: &usize| group.edges.get(key).copied().unwrap_or(0);
+                let (room_a, edges_a, a_nodes) = rank(**a, **x);
+                let (room_b, edges_b, b_nodes) = rank(**b, **y);
                 // Edges for each node, without a division.
-                (room(x).cmp(&room(y)))
-                    .then_with(|| (edges(a) * y.nodes).cmp(&(edges(b) * x.nodes)))
-                    .then_with(|| y.nodes.cmp(&x.nodes))
+                (room_a.cmp(&room_b))
+                    .then_with(|| (edges_a * b_nodes).cmp(&(edges_b * a_nodes)))
+                    .then_with(|| b_nodes.cmp(&a_nodes))
                     .then_with(|| b.cmp(a))
             });
             let Some((&into, _)) = joins else { break };
-            let Some(gone) = groups.remove(&small) else {
-                break;
-            };
-            for (key, g) in &mut groups {
-                if let Some(n) = g.edges.remove(&small)
-                    && *key != into
-                {
-                    *g.edges.entry(into).or_insert(0) += n;
-                }
-            }
-            if let Some(g) = groups.get_mut(&into) {
-                g.parts.extend(gone.parts);
-                g.nodes += gone.nodes;
-                for (key, n) in gone.edges.into_iter().filter(|(key, _)| *key != into) {
-                    *g.edges.entry(key).or_insert(0) += n;
-                }
+            nodes.remove(&small);
+            *nodes.entry(into).or_insert(0) += size;
+            for g in group_of.iter_mut().filter(|g| **g == small) {
+                *g = into;
             }
         }
-        groups.into_values().map(|g| g.parts).collect()
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (place, &p) in order.iter().enumerate() {
+            if nodes.contains_key(&group_of[place]) {
+                groups.entry(group_of[place]).or_default().push(p);
+            }
+        }
+        groups.into_values().collect()
     }
 }
 
@@ -1627,14 +1615,14 @@ impl<'a> Parts<'a> {
 /// beside the product, such as its examples. `atlas` is that of `graph`.
 pub fn module_parts(atlas: &Atlas, graph: &Graph) -> Vec<Part> {
     let mut modules = crate::modules::of(atlas);
-    modules.retain(|m| !m.aside);
-    let mut module: HashMap<&str, usize> = HashMap::new();
-    for (m, of) in modules.iter().enumerate() {
-        module.extend(of.files.iter().map(|&f| (atlas.files[f].path.as_str(), m)));
-    }
+    modules.retain(|m| !m.is_aside());
+    let paths = atlas.files.iter().map(|f| f.path.as_str());
+    let of_files = crate::modules::of_files(&modules, atlas.files.len());
+    let module: HashMap<&str, Option<usize>> = paths.zip(of_files).collect();
     let mut nodes = vec![HashSet::new(); modules.len()];
     for node in graph.nodes() {
-        if let Some(&m) = node.file.as_deref().and_then(|f| module.get(f)) {
+        let file = node.file.as_deref();
+        if let Some(m) = file.and_then(|f| module.get(f).copied().flatten()) {
             nodes[m].insert(node.id.clone());
         }
     }

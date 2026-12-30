@@ -15,7 +15,8 @@
 
   let w = $state(0);
   let h = $state(0);
-  const plan = $derived(wrapStack(planStack(stack), w));
+  const planned = $derived(planStack(stack));
+  const plan = $derived(wrapStack(planned, w));
   const layout = $derived(placeStack(plan, w, h));
   const wires = $derived(w ? wireStack(plan, layout) : []);
   const uses = $derived(new Set(selected ? plan.uses.get(selected) : []));

@@ -48,6 +48,7 @@ use check::{Check, Checked};
 use ground::Ground;
 
 use crate::domain::{BuildOptions, request};
+use crate::modules::Module;
 use crate::narration::SourceText;
 
 /// The version of the requests. Work that an older one began is not gone on
@@ -91,8 +92,13 @@ impl Limits {
     /// Up to this many modules the least is enough.
     const FEW: usize = 6;
 
+    /// The limits for a codebase that divides into `modules`.
+    fn of(modules: &[Module]) -> Self {
+        Self::for_modules(modules.iter().filter(|m| m.is_main()).count())
+    }
+
     /// The limits for a codebase with this many modules of its own
-    /// ([`Module::main`](crate::modules::Module::main)).
+    /// ([`Module::is_main`]).
     fn for_modules(modules: usize) -> Self {
         let more = modules.saturating_sub(Self::FEW);
         let grow = |least: usize, each: usize, most: usize| (least + more / each).min(most);
@@ -109,7 +115,7 @@ impl Limits {
 }
 
 /// The most stops of the chapter that `task` writes. One that goes through the
-/// boxes or the parts has more when there are more of them.
+/// boxes has more when there are more of them.
 fn most_stops(task: Task, outline: &Outline) -> usize {
     match task {
         Task::Picture => outline
@@ -372,7 +378,7 @@ impl<'a> Writer<'a> {
     /// The most requests for this trail, without those that send an answer back.
     /// How many there are is known once there is an outline.
     pub fn most_requests(&self) -> usize {
-        TASKS + Ground::new(self.material.atlas).limits().flows
+        TASKS + Limits::of(&crate::modules::of(self.material.atlas)).flows
     }
 
     /// The requests that are left. Before there is an outline only that one is

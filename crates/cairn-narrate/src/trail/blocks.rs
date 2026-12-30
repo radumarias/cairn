@@ -167,7 +167,13 @@ impl<'a> Blocks<'a> {
         let uses = g.module_uses();
         let max = self.share(percent);
         let mut order: Vec<usize> = (0..g.modules().len()).collect();
-        order.sort_by_key(|&m| (!g.modules()[m].main, Reverse(g.modules()[m].files.len()), m));
+        order.sort_by_key(|&m| {
+            (
+                !g.modules()[m].is_main(),
+                Reverse(g.modules()[m].files.len()),
+                m,
+            )
+        });
         let (mut shown, mut bytes) = (Vec::new(), 0);
         for m in order {
             let module = &g.modules()[m];

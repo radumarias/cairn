@@ -28,6 +28,8 @@ pub(super) struct Ground<'a> {
     /// How many links a file has with others.
     busy: Vec<usize>,
     modules: Vec<Module>,
+    /// The module of each file.
+    module_of: Vec<Option<usize>>,
 }
 
 impl<'a> Ground<'a> {
@@ -38,6 +40,7 @@ impl<'a> Ground<'a> {
             first.push(symbols.len());
             symbols.extend(file.symbols.iter().map(|s| (f, s)));
         }
+        let modules = modules::of(atlas);
         let mut ground = Self {
             atlas,
             by_id: symbols.iter().map(|(_, s)| &s.id).zip(0..).collect(),
@@ -46,7 +49,8 @@ impl<'a> Ground<'a> {
             callers: vec![Vec::new(); symbols.len()],
             weight: vec![0; symbols.len()],
             busy: vec![0; atlas.files.len()],
-            modules: modules::of(atlas),
+            module_of: modules::of_files(&modules, atlas.files.len()),
+            modules,
             symbols,
             first,
         };
@@ -117,7 +121,7 @@ impl<'a> Ground<'a> {
     /// and of these the ones with the most links.
     pub fn ranked(&self) -> Vec<usize> {
         let rank = |f: usize| match self.file(f).category {
-            NodeCategory::Code | NodeCategory::Data => 0,
+            c if modules::is_product(c) => 0,
             NodeCategory::Test => 2,
             _ => 1,
         };
@@ -131,26 +135,12 @@ impl<'a> Ground<'a> {
     /// The files of [`Ground::ranked`], with the first of every module before all
     /// others: a list that is cut off then has something of each.
     pub fn spread(&self) -> Vec<usize> {
-        let mut module = vec![None; self.atlas.files.len()];
-        for (m, of) in self.modules.iter().enumerate().filter(|(_, m)| m.main) {
-            for &f in &of.files {
-                module[f] = Some(m);
-            }
-        }
-        let mut seen = vec![0; self.modules.len()];
-        let (mut first, mut rest) = (Vec::new(), Vec::new());
-        for f in self.ranked() {
-            let nth = module[f].map(|m: usize| {
-                seen[m] += 1;
-                seen[m]
-            });
-            match nth {
-                Some(n) if n <= FIRST_FILES => first.push((n, f)),
-                _ => rest.push(f),
-            }
-        }
-        first.sort_by_key(|(n, _)| *n);
-        first.into_iter().map(|(_, f)| f).chain(rest).collect()
+        let ranked = self.ranked();
+        let is_main = |m: &usize| self.modules[*m].is_main();
+        let turns = modules::turns(ranked.iter().map(|&f| self.module_of[f].filter(is_main)));
+        let mut files: Vec<(usize, usize)> = turns.into_iter().zip(ranked).collect();
+        files.sort_by_key(|(turn, _)| (*turn).min(FIRST_FILES));
+        files.into_iter().map(|(_, f)| f).collect()
     }
 
     // ---- modules
@@ -161,7 +151,7 @@ impl<'a> Ground<'a> {
 
     /// How much an outline of this codebase can hold.
     pub fn limits(&self) -> Limits {
-        Limits::for_modules(self.modules.iter().filter(|m| m.main).count())
+        Limits::of(&self.modules)
     }
 
     /// The names of a module that other files use most, each once.
@@ -183,15 +173,9 @@ impl<'a> Ground<'a> {
 
     /// The modules that each module uses, the most used first.
     pub fn module_uses(&self) -> Vec<Vec<usize>> {
-        let mut module = vec![None; self.atlas.files.len()];
-        for (m, of) in self.modules.iter().enumerate() {
-            for &f in &of.files {
-                module[f] = Some(m);
-            }
-        }
         let mut uses = vec![BTreeMap::new(); self.modules.len()];
         for (&(a, b), &n) in &self.uses {
-            if let (Some(a), Some(b)) = (module[a], module[b])
+            if let (Some(a), Some(b)) = (self.module_of[a], self.module_of[b])
                 && a != b
             {
                 *uses[a].entry(b).or_insert(0) += n;

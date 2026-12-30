@@ -4,12 +4,13 @@
 //! The parts of a prompt are chosen by module, so that a codebase of fifty
 //! packages does not reach the agent as the few that everything else uses.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cairn_core::NodeCategory;
-use cairn_core::atlas::{Atlas, AtlasFile};
+use cairn_core::atlas::Atlas;
 
-/// The files that make their folder a package.
+/// The files that make their folder a package. More kinds than the package level
+/// of the map has: here a wrong one costs a line of a prompt.
 const MANIFESTS: [&str; 10] = [
     "Cargo.toml",
     "package.json",
@@ -24,10 +25,13 @@ const MANIFESTS: [&str; 10] = [
 ];
 
 /// Folders beside the product. One is a single module, whatever is in it, and
-/// not one that has to be told.
-const ASIDE: [&str; 20] = [
+/// not one that has to be told. The folders that `cairn-paths` holds to be beside
+/// the program (`is_beside_the_program`) are all here.
+const ASIDE: [&str; 24] = [
+    "__fixtures__",
     "bench",
     "benches",
+    "benchmarks",
     "demo",
     "demos",
     "doc",
@@ -41,6 +45,8 @@ const ASIDE: [&str; 20] = [
     "samples",
     "scripts",
     "test",
+    "test-data",
+    "test_data",
     "testdata",
     "tests",
     "third_party",
@@ -65,17 +71,56 @@ pub(crate) struct Module {
     pub path: String,
     /// Its files, as positions in the list that was divided.
     pub files: Vec<usize>,
-    /// Whether it belongs to the product and is more than a file or two.
-    pub main: bool,
+}
+
+impl Module {
     /// Whether it is examples, tests, documents or the like: beside the product.
-    pub aside: bool,
+    pub fn is_aside(&self) -> bool {
+        is_aside(&self.path)
+    }
+
+    /// Whether it belongs to the product and is more than a file or two.
+    pub fn is_main(&self) -> bool {
+        self.files.len() >= LEAST_FILES && !self.is_aside()
+    }
+}
+
+/// Whether the product is made of files or nodes of this category, and not
+/// described, tested, built or deployed by them.
+pub(crate) fn is_product(category: NodeCategory) -> bool {
+    matches!(category, NodeCategory::Code | NodeCategory::Data)
 }
 
 /// The modules of `atlas`, with its files by their positions.
 pub(crate) fn of(atlas: &Atlas) -> Vec<Module> {
-    let is_product = |f: &AtlasFile| matches!(f.category, NodeCategory::Code | NodeCategory::Data);
     let files = atlas.files.iter();
-    modules(files.map(|f| (f.path.as_str(), is_product(f))))
+    modules(files.map(|f| (f.path.as_str(), is_product(f.category))))
+}
+
+/// How many of its group come before each of a list, by the `groups` they are in,
+/// so that sorted by it the groups take turns. One in no group comes last.
+pub(crate) fn turns(groups: impl IntoIterator<Item = Option<usize>>) -> Vec<usize> {
+    let mut seen: HashMap<usize, usize> = HashMap::new();
+    let mut turn = |group: Option<usize>| {
+        let Some(group) = group else {
+            return usize::MAX;
+        };
+        let n = seen.entry(group).or_insert(0);
+        *n += 1;
+        *n - 1
+    };
+    groups.into_iter().map(&mut turn).collect()
+}
+
+/// For each of `files` files, the position of its module in `modules`.
+pub(crate) fn of_files(modules: &[Module], files: usize) -> Vec<Option<usize>> {
+    let mut of = vec![None; files];
+    for (m, module) in modules.iter().enumerate() {
+        for &f in &module.files {
+            of[f] = Some(m);
+        }
+    }
+    of
 }
 
 /// Divides `files`, sorted by path, into modules, sorted by path. With each path
@@ -132,9 +177,6 @@ impl<'a> Cut<'a> {
     }
 
     fn folder(&mut self, dir: &'a str, files: &[(usize, &'a str)]) {
-        if is_aside(dir) {
-            return self.module(dir, files.iter().map(|f| f.0).collect());
-        }
         let mut own = Vec::new();
         let mut folders: BTreeMap<&'a str, Vec<(usize, &'a str)>> = BTreeMap::new();
         for &(i, path) in files {
@@ -147,8 +189,8 @@ impl<'a> Cut<'a> {
             }
         }
         let only_folders = own.is_empty() && !self.packages.contains(dir);
-        let opened =
-            dir.is_empty() || only_folders || files.len() > self.most || self.holds_packages(dir);
+        let is_wide = only_folders || files.len() > self.most || self.holds_packages(dir);
+        let opened = dir.is_empty() || (is_wide && !is_aside(dir));
         if !opened {
             return self.module(dir, files.iter().map(|f| f.0).collect());
         }
@@ -167,11 +209,8 @@ impl<'a> Cut<'a> {
     }
 
     fn module(&mut self, dir: &str, files: Vec<usize>) {
-        let aside = is_aside(dir);
         self.out.push(Module {
             path: dir.to_owned(),
-            main: !aside && files.len() >= LEAST_FILES,
-            aside,
             files,
         });
     }
@@ -180,6 +219,12 @@ impl<'a> Cut<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_take_turns() {
+        let groups = [Some(4), Some(4), None, Some(1), Some(4), Some(1)];
+        assert_eq!(turns(groups), [0, 1, usize::MAX, 0, 2, 1]);
+    }
 
     /// `n` files of code in `dir`.
     fn code(dir: &str, n: usize) -> Vec<(String, bool)> {
@@ -196,7 +241,10 @@ mod tests {
         assert_eq!(all, expected, "every file of the product is in one module");
         modules
             .into_iter()
-            .map(|m| (m.path, m.files.len(), m.main))
+            .map(|m| {
+                let is_main = m.is_main();
+                (m.path, m.files.len(), is_main)
+            })
             .collect()
     }
 

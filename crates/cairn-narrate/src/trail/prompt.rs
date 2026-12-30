@@ -159,7 +159,7 @@ pub(super) fn system(task: Task, limits: Limits, plan: &Outline) -> String {
              which and what a change can reach. Write three to {} stops. `part` is the part that is \
              selected at the stop. Tell the part that most others lean on, one that leans on \
              nothing, and what would notice a change. Say of an arrow only what the USES block says.",
-            (plan.parts.len() / 2).clamp(6, most_stops(task, plan))
+            (plan.parts.len() / 2).max(6)
         ),
         Task::Ideas => "Write the chapter \"Core ideas\": one stop for each entry of the IDEAS block, \
              in that order. The reader sees the first place of `at` with what is around it in the \
@@ -205,7 +205,7 @@ fn outline(limits: Limits) -> String {
         ..
     } = limits;
     // A small codebase may do one thing only.
-    let least = if flows > 2 { flows / 2 } else { 1 };
+    let least = flows / 2;
     format!(
         "Plan the lessons. You see the files of the codebase with what is in them, and which file \
 uses which. The chapters are written later, one by one, by someone who sees the code of the places \
