@@ -100,7 +100,7 @@ all of it under `problems`, and `cairn trail check` prints it and exits 1, so a
 lesson that has gone out of date is seen by whoever changed the code and never
 shows a wrong line. A file is read again as soon as it has changed.
 
-Cairn reads at most 64 trail files of at most 1 MiB each. In a system of
+Cairn reads at most 64 trail files of at most 16 MiB each. In a system of
 repositories the files are those of the system's own directory, and a path begins
 with the name of its repository.
 
@@ -110,22 +110,34 @@ with the name of its repository.
 trail file, `.cairn/trail/agent.json`, for any repository. It is a trail file like
 every other: a person reads it, edits it and commits it.
 
-- **One request for an outline, then one for each chapter**, one after the other.
-  The outline is asked for with the modules, the files, what is in them, who uses
-  whom and the README. It says what the boxes, the parts, the flows, the ideas and
-  the first change are, and names the code that tells the most about each. A chapter
-  is then asked for with that code in full, about 100 KB at most. A failure costs
-  one chapter.
-- **How much there is to tell grows with the codebase.** A module is a package, or a
-  folder of one that is large or has no packages (`cairn_narrate::modules`). Up to six
-  modules an outline holds at most 9 boxes, 10 parts and 3 flows, which makes nine
-  requests. With more modules the limits rise, up to 16 boxes, 18 parts and 10 flows, or
-  16 requests. Every module is named in the request, and the FILES block begins with
-  the first files of each, since the best linked files of a large codebase are mostly
-  in one place. From eight modules on, an outline whose boxes or parts leave more than
-  a tenth of them out goes back once with their names. Folders of examples, tests,
-  scripts and documents do not count. The chapters made with no agent, from the graph
-  alone, keep their own smaller limits.
+- **First all the code is read, in batches.** The outline is asked for with the
+  modules, the files, what is in them, who uses whom and the README. When that shows
+  every file, one request is enough. Else the modules are shared out over as many
+  requests as it takes to show each of them once, and every batch brings what its
+  modules are for, the flows that begin in them and the ideas to know. The outline is
+  then planned from these notes. There is no limit on the number of batches: a
+  larger repository takes longer.
+- **Then the outline, then one request for each chapter.** The outline says what the
+  boxes, the parts, the flows, the ideas and the first change are, and names the code
+  that tells the most about each. A chapter is asked for with that code in full, about
+  100 KB at most. A failure costs one chapter.
+- **Everyday flows come first.** The request asks for what people do with the program
+  most often, such as sending a message, before what is special about it. Flows that
+  the batches found and the outline has no room for get a chapter each after the last
+  one, so none is lost.
+- **Several requests run at once**, 4 unless `--jobs` says otherwise, and one with
+  Ollama. The command prints each one as it ends with what it brought, and on a
+  terminal a line that shows what is running and for how long.
+- **A batch that fails** is asked for again once, and one that is too large for the
+  agent is split in two. After three failures in a row the command stops and keeps what is done.
+- **Every module has a place.** A module is a package, or a folder of one that is
+  large or has no packages (`cairn_narrate::modules`). The room for boxes, parts and
+  flows grows with their number, and every module is named in the request. From eight
+  modules on, an outline whose boxes or parts leave more than a tenth of them out goes
+  back once with their names, and what is then still left out gets the box of its
+  nearest neighbours, or one for everything else. Folders of examples, tests, scripts
+  and documents do not count. The chapters made with no agent, from the graph alone,
+  keep their own smaller limits.
 - **Nothing an answer says about the code is taken on trust.** Every place is
   looked up the way Cairn looks it up when it reads the file. An arrow of the big
   picture needs a link of the graph, or a reason why the code cannot show it. The
@@ -158,6 +170,11 @@ what it got says so. What a drawing can take
 from the graph (which calls, how sure, who uses what) it takes from the graph,
 not from the file. Times, sizes and sample values are records of a real run, and
 the file says so.
+
+The boxes of the big picture name what they hold: the packages under their paths, or,
+in a box of one package, its folders or files. The page works that out from the files,
+so it needs nothing in the trail file and cannot go out of date. A box shows a few
+lines of names and says how many more there are; the box of the open stop shows all.
 
 A chapter can have a drawing too. Its stops then hold only what differs, and the
 stage lays one over the other: the eight forms of one function are one drawing,

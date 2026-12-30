@@ -9,7 +9,7 @@
   import { nodeHash, type CanvasProps } from "../../lib/workspace";
   import { domains } from "./domains.svelte";
   import GraphOnly from "./GraphOnly.svelte";
-  import { BADGE, DOMAIN_CARD, badges, domainsOf, fitScale, hops, place, stepCounts, type DomainFlow, type Node } from "./model";
+  import { BADGE, DOMAIN_CARD, badges, domainsOf, LEAST_SCALE, fitScale, flowCounts, hops, place, stepCounts, type DomainFlow, type Node } from "./model";
 
   // Optional so tests can render the view alone; the shell always passes it.
   let { workspace }: Partial<CanvasProps> = $props();
@@ -30,10 +30,22 @@
   const stage = $derived(roundW > 0 ? { width: roundW, height: roundH } : undefined);
   const placed = $derived(ready ? place(ready, stage) : null);
   /** Shrink to fit the stage, but never below what stays readable; past that the stage scrolls. */
-  const scale = $derived(placed && stage ? Math.max(0.75, fitScale(placed, stageW, stageH)) : 1);
+  const scale = $derived(placed && stage ? Math.max(LEAST_SCALE, fitScale(placed, stageW, stageH)) : 1);
   const counts = $derived(ready ? stepCounts(ready) : new Map<string, number>());
+  const passing = $derived(ready ? flowCounts(ready) : new Map<string, number>());
   const nodeById = $derived(new Map<string, Node>((ready?.nodes ?? []).map((n) => [n.id, n])));
   const nameOf = $derived(new Map((ready?.domains ?? []).map((d) => [d.id, d.name])));
+
+  /** Of many flows, those with all of these words in their name or in the domains they pass through. */
+  const MANY_FLOWS = 12;
+  let wanted = $state("");
+  const listed = $derived.by(() => {
+    const words = wanted.toLowerCase().split(/\s+/).filter(Boolean);
+    return (ready?.flows ?? []).filter((f) => {
+      const text = `${f.name} ${routeOf(f)}`.toLowerCase();
+      return words.every((w) => text.includes(w));
+    });
+  });
 
   /** The flow under the pointer in the list. */
   let hovered = $state<string | null>(null);
@@ -57,7 +69,6 @@
     new Map((opened ? domainsOf(opened) : []).map((d) => [d, opened!.steps.flatMap((s, i) => (s.within === d ? [i] : []))])),
   );
   const throughFocus = (f: DomainFlow) => focusDomain !== null && f.steps.some((s) => s.within === focusDomain);
-  const flowsOf = (domain: string) => (ready?.flows ?? []).filter((f) => f.steps.some((s) => s.within === domain)).length;
   const routeOf = (f: DomainFlow) => domainsOf(f).map((id) => nameOf.get(id) ?? id).join(" → ");
 
   let panel = $state<HTMLElement>();
@@ -213,8 +224,8 @@
               {@const on = flow ? e.flows.includes(flow.id) : focusDomain ? e.from === focusDomain || e.to === focusDomain : false}
               {@const off = (flow || focusDomain) && !on}
               {@const cur = landing !== null && landing.from === e.from && landing.to === e.to}
-              <path class="edge" class:on class:off class:cur d={e.path} marker-end={on ? "url(#domain-arrow-on)" : "url(#domain-arrow)"} />
-              {#if !(opened && on) && e.flows.length > 1}
+              {#if on || !placed.many}<path class="edge" class:on class:off class:cur d={e.path} marker-end={on ? "url(#domain-arrow-on)" : "url(#domain-arrow)"} />{/if}
+              {#if !(opened && on) && !placed.many && e.flows.length > 1}
                 <text class="count" class:off x={e.mid.x} y={e.mid.y - 6}>{e.flows.length} flows</text>
               {/if}
             {/each}
@@ -257,7 +268,7 @@
                 {#if d.entities.length > 4}<li class="more">+{d.entities.length - 4}</li>{/if}
               </ul>
               <footer>
-                {counts.get(d.id) ?? 0} {counts.get(d.id) === 1 ? "step" : "steps"} · {flowsOf(d.id)} {flowsOf(d.id) === 1 ? "flow" : "flows"}
+                {counts.get(d.id) ?? 0} {counts.get(d.id) === 1 ? "step" : "steps"} · {passing.get(d.id) ?? 0} {passing.get(d.id) === 1 ? "flow" : "flows"}
               </footer>
             </article>
             {#if opened && stepsAt.has(d.id)}
@@ -320,8 +331,12 @@
           {#if ready.flows.length === 0}
             <p class="muted">The agent named no flow that cites code.</p>
           {/if}
+          {#if ready.flows.length > MANY_FLOWS}
+            <input class="find" type="search" bind:value={wanted} placeholder="Find a flow" aria-label="Find a flow" />
+            {#if !listed.length}<p class="muted">No flow matches.</p>{/if}
+          {/if}
           <ul class="list">
-            {#each ready.flows as f (f.id)}
+            {#each listed as f (f.id)}
               <li>
                 <button
                   type="button"
@@ -504,6 +519,7 @@
 
   .flows { overflow: auto; min-height: 0; padding: var(--space-4); background: var(--surface); border-left: 1px solid var(--border); }
   .flows > h3 { margin: 0 0 var(--space-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .find { width: 100%; margin-bottom: var(--space-2); }
   .list { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: grid; gap: var(--space-1); }
   .flow {
     width: 100%;

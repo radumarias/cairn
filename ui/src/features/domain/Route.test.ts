@@ -38,6 +38,26 @@ describe("Domain view", () => {
     expect(document.querySelector("text.count")?.textContent).toBe("2 flows");
   });
 
+  it("holds up with many domains and flows: arrows when they are asked for, and flows found by their words", async () => {
+    const view = JSON.parse(ready) as DomainView;
+    const [d] = view.domains;
+    const [f] = view.flows;
+    for (let i = 0; i < 60; i++) {
+      view.domains.push({ ...d!, id: `d${i}`, name: `Area ${i}` });
+      view.flows.push({ ...f!, id: `f${i}`, name: `Send message ${i}`, steps: [f!.steps[0]!, { ...f!.steps[0]!, within: `d${i}` }] });
+    }
+    body = JSON.stringify(view);
+    render(Route);
+    const list = () => document.querySelectorAll("[data-flow]");
+    await screen.findByText("Area 59");
+    expect(list()).toHaveLength(view.flows.length);
+    expect(document.querySelectorAll("path.edge")).toHaveLength(0);
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Find a flow" }), { target: { value: "message AREA 7" } });
+    expect([...list()].map((b) => b.getAttribute("data-flow"))).toEqual(["f7", "f17", "f27", "f37", "f47", "f57"]);
+    await fireEvent.click(list()[0]!);
+    expect(document.querySelectorAll("path.edge.on")).toHaveLength(1);
+  });
+
   it("opens a flow in the panel, and Back to flows returns to it in the list", async () => {
     render(Route);
     const flow = await screen.findByRole("button", { name: /Answer a read/ });
