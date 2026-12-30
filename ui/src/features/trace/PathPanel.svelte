@@ -45,7 +45,9 @@
 </script>
 
 <aside class="path" aria-label="Path tool" data-testid="path-panel" bind:clientWidth={width} style:width="min({sizes.pathTool.value}px, calc(100% - 2rem))">
+  <!-- Beside what scrolls, so that the handle stays at the panel's edge. -->
   <Splitter size={sizes.pathTool} label="Resize the path tool" floating />
+  <div class="scroll">
   <header>
     <h2>Path</h2>
     <div class="switch" role="group" aria-label="Direction">
@@ -105,6 +107,7 @@
       <button type="button" class="ghost" onclick={() => path.clear()}>Clear</button>
     </footer>
   {/if}
+  </div>
 </aside>
 
 <style>
@@ -114,16 +117,22 @@
     top: 3.6rem;
     right: var(--space-4);
     max-height: calc(100% - 13.5rem);
-    overflow: auto;
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3);
     background: color-mix(in srgb, var(--surface) 94%, transparent);
     backdrop-filter: blur(8px);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow);
+  }
+  .scroll {
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-radius: inherit;
   }
   header { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1); }
   h2 { margin: 0; font-size: var(--text-lg); flex: 1; }
