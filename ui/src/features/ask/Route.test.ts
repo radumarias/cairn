@@ -55,6 +55,18 @@ it("prints names as code, and says which part was not read from the code", async
   expect(screen.getByText(/Sentences without a link are your agent's own words/)).toBeInTheDocument();
 });
 
+it("has one citation of a reply open at a time, over its paragraphs", async () => {
+  const two = JSON.parse(answered);
+  two.reply.paragraphs = [18, 19].map((line) => ({ sentences: [{ text: `Line ${line}.`, citations: [{ file: "src/router.rs", line }] }] }));
+  ask = JSON.stringify(two);
+  render(Route);
+  await submit();
+  await fireEvent.click(await screen.findByRole("button", { name: "src/router.rs:18" }));
+  await fireEvent.click(screen.getByRole("button", { name: "src/router.rs:19" }));
+  expect(screen.getAllByRole("region", { name: /^Code at/ })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "src/router.rs:18" })).toHaveAttribute("aria-expanded", "false");
+});
+
 it("is a conversation: turns stay, and a follow-up is sent with them", async () => {
   render(Route);
   await submit();

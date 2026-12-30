@@ -13,9 +13,7 @@ use axum::{Json, Router};
 use cairn_agent::Task;
 use cairn_core::{Error, Node, NodeKind};
 use cairn_graph::query::search;
-use cairn_narrate::ask::{
-    AnswerBody, AskOptions, Asker, Author, Budget, Question, Reply, retrieve,
-};
+use cairn_narrate::ask::{AnswerBody, AskOptions, Asker, Budget, Question, Reply, retrieve};
 use cairn_narrate::narration::{Context, RepoFiles};
 use cairn_narrate::rerank::{candidates, rerank};
 use serde::{Deserialize, Serialize};
@@ -65,7 +63,8 @@ async fn ask_question(
                 areas: &snap.areas().areas,
                 source: &source,
             };
-            retrieve(&cx, &asked, &Budget::default())
+            let readme = snap.summary().readme.as_deref();
+            retrieve(&cx, &asked, readme, &Budget::default())
         })
         .await
         .map_err(internal)?
@@ -166,7 +165,7 @@ async fn search_semantic(
                 .iter()
                 .filter_map(|id| by_id.get(id).map(|n| (*n).clone()))
                 .collect::<Vec<_>>();
-            let reply = r.reply.map(|text| Reply::plain(Author::Agent, text));
+            let reply = r.reply.map(Reply::plain);
             (reply, nodes, r.ranked)
         }
         None => (None, found.clone(), 0),

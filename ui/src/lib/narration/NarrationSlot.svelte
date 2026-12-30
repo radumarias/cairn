@@ -127,7 +127,7 @@
       </p>
     {/if}
     {@render heading?.()}
-    <CitedSentences {narration} {oncite} {onclose} />
+    <CitedSentences paragraphs={[narration]} {oncite} {onclose} />
   {:else}
     <!-- The code's own words show at once, also while the agent writes. -->
     {#if vs.status === "loading"}

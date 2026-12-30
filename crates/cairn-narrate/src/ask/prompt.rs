@@ -5,7 +5,7 @@
 //! number and `|` for source, `> ` for the question and the conversation), so
 //! no line of it can look like the line that ends a block.
 
-use cairn_core::Node;
+use cairn_core::{Node, NodeId};
 use serde_json::{Value, json};
 
 use super::retrieve::Retrieval;
@@ -146,17 +146,8 @@ pub fn user_prompt(r: &Retrieval) -> String {
             ]
         }),
     ));
-    out.push_str("BEGIN QUESTION\n> ");
-    out.push_str(&one_line(&r.question));
-    out.push_str("\nEND QUESTION\n\nBEGIN FACTS\n");
-    for fact in &r.background {
-        out.push_str(&format!("- {}\n", one_line(fact)));
-    }
-    let label = |id: &cairn_core::NodeId| {
-        r.node(id)
-            .map_or_else(|| id.as_str().to_owned(), |n| n.label.clone())
-    };
-    for n in r.subgraph.nodes.iter().take(MAX_FACT_NODES) {
+    out.push_str(&block("QUESTION", '>', [r.question.clone()]));
+    let nodes = r.subgraph.nodes.iter().take(MAX_FACT_NODES).map(|n| {
         let mut line = format!("node: {}", describe(n));
         if let Some(sig) = &n.signature {
             line.push_str(&format!("; signature: {}", short(sig)));
@@ -168,26 +159,26 @@ pub fn user_prompt(r: &Retrieval) -> String {
         {
             line.push_str(&format!("; doc comment: {}", short(doc)));
         }
-        out.push_str("- ");
-        out.push_str(&one_line(&line));
-        out.push('\n');
-    }
-    for e in r.subgraph.edges.iter().take(MAX_FACT_EDGES) {
-        let line = format!(
+        line
+    });
+    let label = |id: &NodeId| {
+        r.node(id)
+            .map_or_else(|| id.as_str().to_owned(), |n| n.label.clone())
+    };
+    let edges = r.subgraph.edges.iter().take(MAX_FACT_EDGES).map(|e| {
+        format!(
             "edge: {} {} {}",
             label(&e.source),
             e.relation.as_str().replace('_', " "),
             label(&e.target)
-        );
-        out.push_str("- ");
-        out.push_str(&one_line(&line));
-        out.push('\n');
-    }
-    out.push_str("END FACTS\n");
+        )
+    });
+    let facts = r.background.iter().cloned().chain(nodes).chain(edges);
+    out.push_str(&block("FACTS", '-', facts));
     for s in &r.slices {
         let s = &s.slice;
         out.push_str(&format!(
-            "\nBEGIN SOURCE {} lines {}-{}\n",
+            "BEGIN SOURCE {} lines {}-{}\n",
             one_line(&s.file),
             s.span.start,
             s.span.end
@@ -195,7 +186,7 @@ pub fn user_prompt(r: &Retrieval) -> String {
         for (n, line) in (s.span.start..).zip(s.text.split('\n')) {
             out.push_str(&format!("{n:>5} | {}\n", one_line(line)));
         }
-        out.push_str("END SOURCE\n");
+        out.push_str("END SOURCE\n\n");
     }
     out
 }

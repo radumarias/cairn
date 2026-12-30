@@ -5,13 +5,13 @@
   import { PEEK_CONTEXT } from "./citations";
 
   let {
-    narration,
+    paragraphs,
     oncite,
     onclose,
     label = (c) => `${c.file}:${c.line}`,
   }: {
-    /** Sentences of a narration, or a paragraph of a reply, where one may cite nothing. */
-    narration: Schemas["Narration"] | Schemas["ReplyParagraph"];
+    /** The text: one narration, or the paragraphs of a reply, where a sentence may cite nothing. One citation is open at a time. */
+    paragraphs: (Schemas["Narration"] | Schemas["ReplyParagraph"])[];
     /**
      * Called when the reader opens a citation. Return true when the host shows
      * the cited code itself (its own code view), so no second peek opens here.
@@ -22,6 +22,9 @@
     /** How a citation reads. */
     label?: (c: Schemas["Citation"]) => string;
   } = $props();
+
+  // A blank at the end of a line would be dropped.
+  const SPACE = " ";
 
   let open = $state<Schemas["Citation"] | null>(null);
   let peek = $state<{ text: string; first: number } | { error: string } | null>(null);
@@ -42,9 +45,9 @@
     if (hosted) onclose?.();
   });
 
-  // A new narration starts with no citation open.
+  // A new text starts with no citation open.
   $effect(() => {
-    void narration;
+    void paragraphs;
     untrack(close);
   });
 
@@ -73,8 +76,8 @@
 <!-- Every second piece lies between backticks: a name from the code. It is printed as text, never as HTML. -->
 {#snippet words(text: string)}{#each text.split(/`([^`]+)`/) as piece, i (i)}{#if i % 2}<code>{piece}</code>{:else}{piece}{/if}{/each}{/snippet}
 
-<p class="sentences">
-  {#each narration.sentences as s, i (i)}
+{#each paragraphs as p, k (k)}<p class="sentences">
+  {#each p.sentences as s, i (i)}
     <span class="sentence">{@render words(s.text)}
       {#each s.citations as c, j (j)}
         <button
@@ -85,9 +88,9 @@
           title="Open {c.file} at line {c.line}"
           onclick={() => show(c)}>{label(c)}</button>
       {/each}
-    </span>{" "}
+    </span>{SPACE}
   {/each}
-</p>
+</p>{/each}
 {#if open && !hosted}
   <div class="peek" role="region" aria-label="Code at {open.file}:{open.line}">
     <p class="where"><code>{open.file}</code>, line {open.line}</p>

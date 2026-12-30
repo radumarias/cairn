@@ -49,12 +49,10 @@ export class Chat {
       .flatMap((t) => (t.answer ? [{ question: t.question, reply: replyText(t.answer.reply), about: citedNodes(t.answer) }] : []))
       .slice(-HISTORY_TURNS);
     const mine = (this.#sending = new AbortController());
-    let turn: Turn = { question, answer: null, error: null, stopped: false };
+    const turn: Turn = { question, answer: null, error: null, stopped: false };
     this.turns = [...this.turns, turn];
     const settle = (over: Partial<Turn>) => {
-      const was = turn;
-      turn = { ...turn, ...over };
-      this.turns = this.turns.map((t) => (t === was ? turn : t));
+      this.turns = this.turns.map((t) => (t === turn ? { ...turn, ...over } : t));
     };
     try {
       const body = { question, about: open.about ?? [], reading: open.reading ?? null, history };

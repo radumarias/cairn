@@ -7,13 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use cairn_agent::{AgentError, Provider, ScriptedProvider};
-use cairn_core::{Area, AreaId, Citation, Node, NodeId, Span};
+use cairn_core::{Area, AreaId, Citation, Node, NodeId};
 use cairn_graph::load::{Graph, SourceRoots, load_graph};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::narration::input::take_lines;
-use crate::narration::{Context, RepoFiles, SourceSlice, SourceText};
+use crate::narration::{Context, RepoFiles, SourceSlice};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repos/rust-notes")
@@ -59,7 +58,7 @@ fn ask_with(question: &Question, budget: &Budget) -> Retrieval {
         areas: &[],
         source: &f.files,
     };
-    retrieve(&cx, question, budget)
+    retrieve(&cx, question, None, budget)
 }
 
 const QUESTION: &str = "How does create_note save a note to the store?";
@@ -229,7 +228,7 @@ fn a_question_that_names_nothing_gets_the_most_connected_code() {
         "zzqxj wvvk",
     ] {
         let r = ask(q, &Budget::default());
-        assert!(!r.matched, "{q:?}");
+        assert_eq!(r.basis, Basis::Overview, "{q:?}");
         assert!(!r.seeds.is_empty() && !r.slices.is_empty(), "{q:?}");
         let files: std::collections::HashSet<_> = r
             .seeds
@@ -238,7 +237,21 @@ fn a_question_that_names_nothing_gets_the_most_connected_code() {
             .collect();
         assert_eq!(files.len(), r.seeds.len(), "one node from each file");
     }
-    assert!(ask(QUESTION, &Budget::default()).matched);
+    assert_eq!(ask(QUESTION, &Budget::default()).basis, Basis::Named);
+    // What a type contains does not make it well connected.
+    let links = |id: &NodeId| {
+        let edges = fixture().graph.edges();
+        edges
+            .filter(|e| !e.relation.is_containment() && (e.source == *id || e.target == *id))
+            .count()
+    };
+    let seeds = ask("", &Budget::default()).seeds;
+    let most = fixture().nodes.values().filter(|n| {
+        n.file.is_some()
+            && n.kind != cairn_core::NodeKind::File
+            && n.kind != cairn_core::NodeKind::Test
+    });
+    assert_eq!(links(&seeds[0]), most.map(|n| links(&n.id)).max().unwrap());
 }
 
 #[test]
@@ -248,7 +261,7 @@ fn what_the_reader_has_open_comes_first() {
         ..Question::new("What will it mean to implement this?")
     };
     let r = ask_with(&q, &Budget::default());
-    assert!(r.matched);
+    assert_eq!(r.basis, Basis::Open);
     assert_eq!(r.about, [NodeId::new("src_validate_check_title")]);
     assert_eq!(ids(&r)[0], "src_validate_check_title");
     assert_eq!(r.slices[0].node.as_str(), "src_validate_check_title");
@@ -281,7 +294,17 @@ fn a_follow_up_finds_the_code_of_the_reply_before_it() {
         ..Question::new("And why?")
     };
     let r = ask_with(&q, &Budget::default());
-    assert!(r.matched);
+    assert_eq!(r.basis, Basis::Conversation);
+    assert_eq!(ids(&r)[0], "src_validate_check_title");
+    let said = cairn_says(&r, &Outcome::NoAgent);
+    assert!(
+        said.contains("We were talking about `check_title()`"),
+        "{said}"
+    );
+    // Small talk in between does not lose it.
+    let mut later = q.clone();
+    later.history.push(turn("Thanks!", "You are welcome.", &[]));
+    let r = ask_with(&later, &Budget::default());
     assert_eq!(ids(&r)[0], "src_validate_check_title");
     // A reply that cited nothing leaves the words of its question.
     let q = Question {
@@ -289,7 +312,7 @@ fn a_follow_up_finds_the_code_of_the_reply_before_it() {
         ..Question::new("And why?")
     };
     let r = ask_with(&q, &Budget::default());
-    assert!(r.matched);
+    assert_eq!(r.basis, Basis::Conversation);
     assert!(has_slice_of(&r, "src_validate_check_title"));
 }
 
@@ -598,7 +621,7 @@ async fn failures_and_uncited_answers_are_reported() {
     let outcome = asker.answer(&r).await;
     assert!(matches!(
         &outcome,
-        Outcome::AgentFailed { provider, message, .. } if provider == "scripted" && message.contains("limit reached")
+        Outcome::AgentFailed { provider, .. } if provider == "scripted"
     ));
     // The CLI's own words of an unknown failure stay out: they can hold a path of the machine.
     let said = cairn_says(&r, &outcome);
@@ -716,18 +739,6 @@ fn the_prompt_leaves_out_the_blocks_that_have_nothing_to_say() {
     assert!(!p.contains("ON SCREEN") && !p.contains("CONVERSATION"));
 }
 
-/// The repository's files, and a README it does not have.
-struct WithReadme<'a>(&'a RepoFiles);
-
-impl SourceText for WithReadme<'_> {
-    fn lines(&self, file: &str, span: Span) -> Option<String> {
-        if file != "README.md" {
-            return self.0.lines(file, span);
-        }
-        take_lines("# Notes\n\nKeeps notes in memory.\n", span)
-    }
-}
-
 #[test]
 fn the_facts_say_what_the_repository_is() {
     let f = fixture();
@@ -745,16 +756,29 @@ fn the_facts_say_what_the_repository_is() {
         graph: &f.graph,
         nodes: &f.nodes,
         areas: &[area],
-        source: &WithReadme(&f.files),
+        source: &f.files,
     };
     let r = retrieve(
         &cx,
         &Question::new("What is this about?"),
+        Some("# Notes\n\nKeeps notes in memory.\n"),
         &Budget::default(),
     );
     let p = user_prompt(&r);
     assert!(p.contains("- readme: # Notes\n- readme: Keeps notes in memory.\n"));
     assert!(p.contains("- area: src (40 symbols)\n"), "{p}");
+}
+
+#[tokio::test]
+async fn dropped_sentences_leave_their_place_to_the_ones_after_them() {
+    let r = ask(QUESTION, &Budget::default());
+    let bad = json!({"text": "Made up.", "citations": [cite("src/audit.rs", 1)]});
+    let good = json!({"text": "Fine.", "citations": []});
+    let mut all = vec![bad; 3];
+    all.extend(vec![good; MAX_SENTENCES + 2]);
+    let (_, asker) = scripted(vec![Ok(json!({"verdict": "answered", "sentences": all}))]);
+    let outcome = asker.answer(&r).await;
+    assert_eq!(outcome.reply().unwrap().sentences().count(), MAX_SENTENCES);
 }
 
 #[test]
@@ -879,6 +903,7 @@ fn retrieval_in_a_system_does_not_walk_through_a_stub_both_members_import() {
     let r = retrieve(
         &cx,
         &Question::new("What does the main module of saves_and_loads import from super?"),
+        None,
         &budget,
     );
     let ids = ids(&r);

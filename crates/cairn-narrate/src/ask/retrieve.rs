@@ -4,8 +4,9 @@
 //! 1. Seeds: what the reader has open, then what the question names: its
 //!    identifier-like terms go through [`cairn_graph::query::search`], and a
 //!    node scores the matches it collects. A question that names nothing
-//!    ("and why?") falls back on what the last reply cited, then on the words
-//!    of the last question, then on the most connected code of the graph.
+//!    ("and why?") falls back on what the replies before it cited, then on the
+//!    words of the last question, then on the most connected code of the graph.
+//!    [`Basis`] says which it was.
 //! 2. Walk: a bounded breadth-first walk from the seeds over every edge,
 //!    in both directions, scoring each node reached by its parent's score,
 //!    the hop and the relation.
@@ -22,7 +23,8 @@ use cairn_core::{Citation, Confidence, Edge, Node, NodeId, NodeKind, Relation, S
 use cairn_graph::query::{neighbours, search};
 use serde::Deserialize;
 
-use crate::narration::cite::clean_text;
+use crate::domain::degree;
+use crate::narration::cite::clean_cut as cut;
 use crate::narration::{Context, SourceSlice};
 
 /// Longest question kept, in characters. The rest is cut.
@@ -143,6 +145,19 @@ pub struct Turn {
     pub about: Vec<NodeId>,
 }
 
+/// Where a retrieval starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Basis {
+    /// At what the reader has open.
+    Open,
+    /// At code the question names.
+    Named,
+    /// At what was talked about before.
+    Conversation,
+    /// At the most connected code: nothing else gave a place to start.
+    Overview,
+}
+
 /// What was retrieved for one question.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Retrieval {
@@ -155,10 +170,8 @@ pub struct Retrieval {
     pub reading: Option<String>,
     /// The last [`MAX_TURNS`] turns of the conversation, each text on one line.
     pub history: Vec<Turn>,
-    /// Whether anything in the graph matches the question, what the reader
-    /// has open or the conversation. Without a match the seeds are the most
-    /// connected code.
-    pub matched: bool,
+    /// Where the best seeds come from.
+    pub basis: Basis,
     /// What the repository is, one fact per line: the top of its README and
     /// its largest areas. Text of the repository: data, never instructions.
     pub background: Vec<String>,
@@ -205,7 +218,7 @@ impl Retrieval {
             .filter(|(_, s)| s.start <= c.line && c.line <= s.end)
             .min_by_key(|(n, s)| (s.end - s.start, n.id.as_str()))
             .map(|(n, _)| n);
-        narrowest.or_else(|| self.subgraph.nodes.iter().find(|n| n.id == owner.node))
+        narrowest.or_else(|| self.node(&owner.node))
     }
 
     /// Estimated tokens of the source shown, as the budget counts them.
@@ -216,13 +229,6 @@ impl Retrieval {
             .sum::<usize>()
             .div_ceil(BYTES_PER_TOKEN)
     }
-}
-
-/// `text` on one line, cleaned and cut to `max` characters.
-fn cut(text: &str, max: usize) -> String {
-    // Cut before cleaning too, so a pasted essay costs no more than a question.
-    let raw: String = text.chars().take(max * 4).collect();
-    clean_text(&raw).chars().take(max).collect()
 }
 
 /// The first [`MAX_ABOUT`] of `ids` that the graph has, each once.
@@ -237,9 +243,14 @@ fn known(cx: &Context, ids: &[NodeId]) -> Vec<NodeId> {
 }
 
 /// Retrieves the part of the graph that bears on `asked`, within `budget`.
-/// Never calls an agent. Only a graph with no code gives an empty retrieval;
-/// [`Retrieval::matched`] says whether anything was matched.
-pub fn retrieve(cx: &Context, asked: &Question, budget: &Budget) -> Retrieval {
+/// `readme` is the text of the repository's README, if it has one. Never calls
+/// an agent. Only a graph with no code gives an empty retrieval.
+pub fn retrieve(
+    cx: &Context,
+    asked: &Question,
+    readme: Option<&str>,
+    budget: &Budget,
+) -> Retrieval {
     let question = cut(&asked.question, MAX_QUESTION_CHARS);
     let skipped = asked.history.len().saturating_sub(MAX_TURNS);
     let history: Vec<Turn> = asked.history[skipped..]
@@ -252,17 +263,23 @@ pub fn retrieve(cx: &Context, asked: &Question, budget: &Budget) -> Retrieval {
         .collect();
     let about = known(cx, &asked.about);
     let mut seeds = seeds(cx, &question, budget.max_seeds);
-    if seeds.is_empty() && about.is_empty() {
+    let basis = if !about.is_empty() {
+        Basis::Open
+    } else if !seeds.is_empty() {
+        Basis::Named
+    } else {
         seeds = earlier(cx, &history, budget.max_seeds);
-    }
+        if seeds.is_empty() {
+            seeds = most_connected(cx, budget.max_seeds);
+            Basis::Overview
+        } else {
+            Basis::Conversation
+        }
+    };
     // What is open leads, whatever the words of the question match.
     let lead = seeds.first().map_or(1.0, |(_, s)| s.max(1.0)) * 1.5;
     seeds.retain(|(id, _)| !about.contains(id));
     seeds.splice(0..0, about.iter().map(|id| (id.clone(), lead)));
-    let matched = !seeds.is_empty();
-    if !matched {
-        seeds = most_connected(cx, budget.max_seeds);
-    }
     let nodes: Vec<Node> = walk(cx, &seeds, budget)
         .iter()
         .filter_map(|id| enriched(cx, id))
@@ -280,37 +297,29 @@ pub fn retrieve(cx: &Context, asked: &Question, budget: &Budget) -> Retrieval {
             .map(|r| cut(r, MAX_READING_CHARS))
             .filter(|r| !r.is_empty()),
         history,
-        matched,
-        background: background(cx),
+        basis,
+        background: background(cx, readme),
         seeds: seeds.into_iter().map(|(id, _)| id).filter(kept).collect(),
         subgraph: Subgraph { nodes, edges },
         slices,
     }
 }
 
-/// The seeds of a question that names nothing: what the last reply cited, or
-/// else what the last question that names something names.
+/// The seeds of a question that names nothing: what the last reply that cites
+/// something cited, or else what the last question names.
 fn earlier(cx: &Context, history: &[Turn], max: usize) -> Vec<(NodeId, f64)> {
-    let cited = history.last().map_or(&[][..], |t| &t.about);
-    if !cited.is_empty() {
-        return cited.iter().map(|id| (id.clone(), 1.0)).collect();
+    if let Some(t) = history.iter().rev().find(|t| !t.about.is_empty()) {
+        return t.about.iter().map(|id| (id.clone(), 1.0)).collect();
     }
     history
-        .iter()
-        .rev()
-        .map(|t| seeds(cx, &t.question, max))
-        .find(|s| !s.is_empty())
-        .unwrap_or_default()
+        .last()
+        .map_or_else(Vec::new, |t| seeds(cx, &t.question, max))
 }
 
 /// The symbols with the most links, one from each file, so that a question
 /// about the whole repository sees more than one corner of it.
 fn most_connected(cx: &Context, max: usize) -> Vec<(NodeId, f64)> {
-    let mut links: HashMap<&NodeId, usize> = HashMap::new();
-    for e in cx.graph.edges() {
-        *links.entry(&e.source).or_default() += 1;
-        *links.entry(&e.target).or_default() += 1;
-    }
+    let links = degree(cx.graph);
     let mut nodes: Vec<(&Node, usize)> = cx
         .graph
         .nodes()
@@ -327,21 +336,18 @@ fn most_connected(cx: &Context, max: usize) -> Vec<(NodeId, f64)> {
         .collect()
 }
 
-/// Most lines of the README read for the background.
-const README_LINES: u32 = 40;
+/// Most lines of the README in the background.
+const README_LINES: usize = 40;
 
 /// Most areas named in the background.
 const MAX_AREAS: usize = 12;
 
 /// What the repository is: see [`Retrieval::background`].
-fn background(cx: &Context) -> Vec<String> {
-    let top = Span {
-        start: 1,
-        end: README_LINES,
-    };
-    let readme = cx.source.lines("README.md", top).unwrap_or_default();
+fn background(cx: &Context, readme: Option<&str>) -> Vec<String> {
     let mut out: Vec<String> = readme
+        .unwrap_or_default()
         .lines()
+        .take(README_LINES)
         .map(|l| cut(l, MAX_READING_CHARS))
         .filter(|l| !l.is_empty())
         .map(|l| format!("readme: {l}"))

@@ -6,6 +6,7 @@
   import { nodeAt } from "../../lib/narration";
   import { useWorkspace, nodeHash } from "../../lib/workspace";
   import Settings from "../settings/Settings.svelte";
+  import { where } from "../trace/where";
   import { conversation as chat } from "./conversation";
 
   // The shell provides the workspace; the view still works on its own without it.
@@ -78,7 +79,7 @@
           <button type="button" class="link" onclick={() => focusCanvas(nodes.map((n) => n.id))}>Show on the map</button>
           <ul>
             {#each nodes as n (n.id)}
-              <li><a href={nodeHash(n.id)}>{n.label}</a> <span class="muted">{n.file ?? ""}{n.span ? `:${n.span.start}` : ""}</span></li>
+              <li><a href={nodeHash(n.id)}>{n.label}</a> <span class="muted">{n.file ? where(n) : ""}</span></li>
             {/each}
           </ul>
         </details>
@@ -118,6 +119,5 @@
   .send { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2, 8px); font-size: var(--text-sm, 0.9em); }
   details { margin-top: var(--space-2, 8px); }
   summary { cursor: pointer; color: var(--muted, inherit); }
-  .muted { color: var(--muted, inherit); }
   .link { background: none; border: 0; padding: 4px 0; color: var(--accent, inherit); cursor: pointer; font: inherit; text-decoration: underline; }
 </style>

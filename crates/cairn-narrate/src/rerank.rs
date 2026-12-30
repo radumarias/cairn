@@ -16,7 +16,7 @@ use cairn_graph::load::Graph;
 use cairn_graph::query::{callees, callers, search};
 use serde_json::json;
 
-use crate::narration::cite::clean_text;
+use crate::narration::cite::clean_cut;
 use crate::narration::prompt::MAX_SENTENCE_CHARS;
 
 /// Most candidates sent to the agent.
@@ -229,7 +229,7 @@ fn validate(
         }
     }
     let reply = output.get("reply").and_then(|v| v.as_str());
-    let reply: String = clean_text(&clip(reply.unwrap_or_default(), MAX_SENTENCE_CHARS));
+    let reply = clean_cut(reply.unwrap_or_default(), MAX_SENTENCE_CHARS);
     let reply = Some(reply).filter(|r| !r.is_empty());
     // "None of these" is an answer; ids that were never offered are not.
     if chosen.is_empty() && (reply.is_none() || !raw.is_empty()) {

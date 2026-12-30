@@ -100,7 +100,11 @@
   </div>
   <form onsubmit={send}>
     <input type="text" bind:value={text} maxlength="200" placeholder={chat.turns.length ? "Ask a follow-up" : "Ask in your own words"} aria-label="Your question about this stop" />
-    <button type="submit" class="ghost sq" aria-label="Ask" disabled={text.trim().length < 3 || chat.busy}><Icon n="send" /></button>
+    {#if chat.busy}
+      <button type="button" class="ghost" onclick={() => chat.stop()}>Stop</button>
+    {:else}
+      <button type="submit" class="ghost sq" aria-label="Ask" disabled={text.trim().length < 3}><Icon n="send" /></button>
+    {/if}
   </form>
   <div bind:this={box} aria-live="polite">
     {#if open !== null}

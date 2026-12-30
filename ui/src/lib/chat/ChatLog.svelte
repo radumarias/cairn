@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import type { Schemas } from "../../api/client";
-  import { CitedSentences } from "../narration";
   import type { Answer, Chat } from "./chat.svelte";
+  import ReplyText from "./ReplyText.svelte";
 
   /** The turns of a conversation: what the reader asked, and the reply in sentences with links to the code. */
   interface Props {
@@ -15,8 +15,6 @@
     more?: Snippet<[Answer]>;
   }
   let { chat, oncite, label, more }: Props = $props();
-
-  const unread = (r: Schemas["Reply"]) => r.author === "agent" && r.paragraphs.some((p) => p.sentences.some((s) => !s.citations.length));
 </script>
 
 <div class="talk" role="log" aria-label="Conversation">
@@ -25,12 +23,7 @@
     {#if t.answer}
       {@const answer = t.answer}
       <div class="answer" data-author={answer.reply.author}>
-        {#each answer.reply.paragraphs as p, k (k)}
-          <CitedSentences narration={p} oncite={(c) => oncite?.(c, answer)} {label} />
-        {/each}
-        {#if unread(answer.reply)}
-          <p class="note">Sentences without a link are your agent's own words, not read from the code.</p>
-        {/if}
+        <ReplyText reply={answer.reply} oncite={(c) => oncite?.(c, answer)} {label} />
         {@render more?.(answer)}
       </div>
     {:else if t.error}
@@ -57,7 +50,4 @@
     overflow-wrap: anywhere;
   }
   .answer { width: 100%; overflow-wrap: anywhere; }
-  .note { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
-  .muted { color: var(--muted); }
-  .error { color: var(--danger); }
 </style>

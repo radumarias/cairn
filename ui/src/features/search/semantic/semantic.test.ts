@@ -74,6 +74,7 @@ it("shows the agent's order and says it was ranked", async () => {
   await fireEvent.keyDown(box, { key: "Enter" });
   await waitFor(() => expect(screen.getByText(/Ranked by meaning: the top 2/)).toBeInTheDocument());
   expect(screen.getByText(/Start with/)).toHaveTextContent("Start with save.");
+  expect(screen.getByText(/your agent's own words/)).toBeInTheDocument();
   const first = (await within(screen.getByRole("listbox")).findAllByRole("option"))[0];
   expect(first).toHaveTextContent(reversed[0].label);
   await fireEvent.keyDown(box, { key: "Enter" });

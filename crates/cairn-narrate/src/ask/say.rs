@@ -1,9 +1,10 @@
 //! What Cairn itself says when there are no words of an agent to show: why,
 //! and what the graph knows about the question. No model writes any of it.
 
+use cairn_core::api::Direction;
 use cairn_core::{Citation, Node, NodeId, Relation, Sentence, SummarySource};
 
-use super::retrieve::Retrieval;
+use super::retrieve::{Basis, Retrieval};
 use super::{Author, CannotTell, Outcome, Paragraph, Reply};
 use crate::narration::cite::clean_text;
 use crate::narration::input::kind_word;
@@ -82,12 +83,13 @@ fn graph(r: &Retrieval) -> Vec<Sentence> {
         citations: at.clone(),
     };
     let what = format!("{}, {} in {}", name(first), kind(first), file(first));
-    let mut out = vec![sentence(if r.about.contains(&first.id) {
-        format!("You have {what} open.")
-    } else if r.matched {
-        format!("The closest match is {what}.")
-    } else {
-        format!("A good place to start is {what}: much of the code is linked to it.")
+    let mut out = vec![sentence(match r.basis {
+        Basis::Open if r.about.contains(&first.id) => format!("You have {what} open."),
+        Basis::Open | Basis::Named => format!("The closest match is {what}."),
+        Basis::Conversation => format!("We were talking about {what}."),
+        Basis::Overview => {
+            format!("A good place to start is {what}: much of the code is linked to it.")
+        }
     })];
     if let Some(s) = &first.summary {
         let text = clean_text(&s.text);
@@ -99,11 +101,11 @@ fn graph(r: &Retrieval) -> Vec<Sentence> {
             }));
         }
     }
-    let calls = linked(r, |source, target| (source == &first.id).then_some(target));
+    let calls = linked(r, &first.id, Direction::Out);
     if let Some(list) = named(&calls) {
         out.push(sentence(format!("It calls {list}.")));
     }
-    let callers = linked(r, |source, target| (target == &first.id).then_some(source));
+    let callers = linked(r, &first.id, Direction::In);
     if let Some(list) = named(&callers) {
         out.push(sentence(format!("It is called by {list}.")));
     }
@@ -120,17 +122,20 @@ fn graph(r: &Retrieval) -> Vec<Sentence> {
     out
 }
 
-/// The nodes at the other end of the calls of the subgraph that `end` picks.
-fn linked<'r>(
-    r: &'r Retrieval,
-    end: impl Fn(&'r NodeId, &'r NodeId) -> Option<&'r NodeId>,
-) -> Vec<&'r Node> {
+/// The nodes of the subgraph that `id` calls, or with [`Direction::In`] the
+/// ones that call it.
+fn linked<'r>(r: &'r Retrieval, id: &NodeId, way: Direction) -> Vec<&'r Node> {
     let mut out: Vec<&Node> = Vec::new();
     for e in &r.subgraph.edges {
         if e.relation.as_str() != Relation::CALLS || e.source == e.target {
             continue;
         }
-        if let Some(n) = end(&e.source, &e.target).and_then(|id| r.node(id))
+        let (near, far) = match way {
+            Direction::In => (&e.target, &e.source),
+            _ => (&e.source, &e.target),
+        };
+        if near == id
+            && let Some(n) = r.node(far)
             && !out.iter().any(|o| o.id == n.id)
         {
             out.push(n);

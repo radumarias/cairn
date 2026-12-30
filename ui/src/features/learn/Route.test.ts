@@ -348,6 +348,16 @@ describe("asking", () => {
     expect(asks[1]!.history.map((t) => t.question)).toEqual(["Why one line at a time?"]);
   });
 
+  it("stops waiting for a reply when the reader says so", async () => {
+    await open("#/learn/start-line");
+    vi.stubGlobal("fetch", vi.fn((_: URL, init?: RequestInit) => new Promise((_ok, no) => init?.signal?.addEventListener("abort", () => no(new DOMException("stopped", "AbortError"))))));
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Why so?" } });
+    await fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+    await fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("You stopped this one.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask" })).toBeInTheDocument();
+  });
+
   it("a citation of a reply shows its line on the stage", async () => {
     const good = answer;
     answer = (p, u) => (p.endsWith("/ask") ? replied : good(p, u));

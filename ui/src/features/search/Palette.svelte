@@ -2,7 +2,7 @@
   import { where } from "../trace/where";
   import { tick } from "svelte";
   import { get, type Schemas } from "../../api/client";
-  import { CitedSentences } from "../../lib/narration";
+  import { ReplyText } from "../../lib/chat";
   import { openNode } from "./nav";
   import ModeSwitch from "./semantic/ModeSwitch.svelte";
   import { loadAvailability, type Availability } from "./semantic/agent";
@@ -38,6 +38,14 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let aborter: AbortController | undefined;
 
+  /** What was said about the results no longer holds. */
+  function forget() {
+    searched = false;
+    notice = "";
+    ranked = 0;
+    reply = null;
+  }
+
   async function run() {
     clearTimeout(timer);
     const term = q.trim();
@@ -47,10 +55,7 @@
     const signal = aborter.signal;
     busy = false;
     fetchedFor = `${kind}\u0000${term}`;
-    searched = false;
-    notice = "";
-    ranked = 0;
-    reply = null;
+    forget();
     if (!term) {
       results = [];
       error = "";
@@ -99,14 +104,9 @@
 
   function schedule() {
     clearTimeout(timer);
-    searched = false;
     // An agent call is slow and may count against a plan: semantic search runs on Enter.
-    if (mode === "semantic") {
-      notice = "";
-      ranked = 0;
-      reply = null;
-      return;
-    }
+    if (mode === "semantic") return forget();
+    searched = false;
     timer = setTimeout(run, 120);
   }
 
@@ -200,13 +200,13 @@
           placeholder="Search by name or path"
           autocomplete="off"
         />
-        <select bind:value={kind} onchange={() => { if (mode === "fuzzy") void run(); else { searched = false; notice = ""; ranked = 0; reply = null; } input?.focus(); }} aria-label="Filter by kind">
+        <select bind:value={kind} onchange={() => { if (mode === "fuzzy") void run(); else forget(); input?.focus(); }} aria-label="Filter by kind">
           <option value="">All kinds</option>
           {#each Object.keys(kinds) as k (k)}<option value={k}>{k}</option>{/each}
         </select>
       </div>
       <div class="modes">
-        <ModeSwitch bind:mode {availability} onchange={() => { clearTimeout(timer); if (mode === "fuzzy") { if (q.trim()) void run(); } else { searched = false; notice = ""; ranked = 0; reply = null; } input?.focus(); }} />
+        <ModeSwitch bind:mode {availability} onchange={() => { clearTimeout(timer); if (mode === "fuzzy") { if (q.trim()) void run(); } else forget(); input?.focus(); }} />
         {#if mode === "semantic"}
           <span class="muted hint">Press Enter to rank by meaning</span>
         {/if}
@@ -220,12 +220,12 @@
       {#if error}
         <p class="error" role="alert">{error}</p>
       {/if}
-      {#if reply && !notice}
+      {#if reply}
         <div class="said" role="status">
-          {#each reply.paragraphs as p, i (i)}<CitedSentences narration={p} />{/each}
+          <ReplyText {reply} />
         </div>
       {/if}
-      {#if ranked > 0 && !notice}
+      {#if ranked > 0}
         <p class="muted hint ranked" role="status">Ranked by meaning: the top {ranked} came from your agent.</p>
       {/if}
       <ul id="palette-results" role="listbox">

@@ -169,6 +169,13 @@ pub fn clean_text(text: &str) -> String {
     out
 }
 
+/// [`clean_text`] of `text`, cut to `max` characters.
+pub(crate) fn clean_cut(text: &str, max: usize) -> String {
+    // Cut before cleaning too, so a pasted essay costs no more than a question.
+    let raw: String = text.chars().take(max * 4).collect();
+    clean_text(&raw).chars().take(max).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

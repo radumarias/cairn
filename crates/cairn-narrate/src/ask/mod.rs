@@ -36,14 +36,14 @@ use cairn_core::api::Subgraph;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::narration::cite::{clean_text, sentence};
+use crate::narration::cite::{clean_cut, sentence};
 
 pub use prompt::{
     ANSWERED, CANNOT_TELL, MAX_SENTENCES, PROMPT_VERSION, schema, system_prompt, user_prompt,
 };
 pub use retrieve::{
-    BYTES_PER_TOKEN, Budget, MAX_QUESTION_CHARS, MAX_REPLY_CHARS, MAX_TURNS, Question, Retrieval,
-    RetrievedSlice, Turn, retrieve,
+    BYTES_PER_TOKEN, Basis, Budget, MAX_QUESTION_CHARS, MAX_REPLY_CHARS, MAX_TURNS, Question,
+    Retrieval, RetrievedSlice, Turn, retrieve,
 };
 
 /// How an [`Asker`] asks.
@@ -101,11 +101,11 @@ pub struct Paragraph {
 }
 
 impl Reply {
-    /// A reply of one sentence, `text`, that cites nothing.
-    pub fn plain(author: Author, text: String) -> Self {
+    /// An agent's reply of one sentence, `text`, that cites nothing.
+    pub fn plain(text: String) -> Self {
         let citations = Vec::new();
         Reply {
-            author,
+            author: Author::Agent,
             paragraphs: vec![Paragraph {
                 sentences: vec![Sentence { text, citations }],
             }],
@@ -156,9 +156,6 @@ pub enum Outcome {
     AgentFailed {
         /// Provider id.
         provider: String,
-        /// What went wrong, in the provider's own words. They can name a
-        /// directory of this machine: for a log, not for a client.
-        message: String,
         /// What went wrong, for the reader: the end of a sentence that starts
         /// with "Your agent could not answer".
         reason: String,
@@ -267,10 +264,10 @@ impl Asker {
             return Outcome::CannotTell(CannotTell::NoSource);
         }
         let Some(provider) = self.provider.clone() else {
-            return if retrieval.matched {
-                Outcome::NoAgent
-            } else {
+            return if retrieval.basis == Basis::Overview {
                 Outcome::CannotTell(CannotTell::NothingRetrieved)
+            } else {
+                Outcome::NoAgent
             };
         };
         let o = &self.options;
@@ -289,7 +286,6 @@ impl Asker {
             Err(e) => {
                 return Outcome::AgentFailed {
                     provider: e.provider().to_owned(),
-                    message: e.to_string(),
                     reason: reason(&e),
                 };
             }
@@ -312,8 +308,10 @@ fn reason(e: &AgentError) -> String {
         }
         AgentError::NotSignedIn { .. } => "it is not signed in".to_owned(),
         AgentError::LimitReached { message, .. } => {
-            let message: String = clean_text(message).chars().take(200).collect();
-            format!("your plan reached a usage limit ({message})")
+            format!(
+                "your plan reached a usage limit ({})",
+                clean_cut(message, 200)
+            )
         }
         AgentError::Timeout { after, .. } => {
             format!("it took longer than {} seconds", after.as_secs())
@@ -345,12 +343,11 @@ fn read(output: &Value, retrieval: &Retrieval) -> Option<Reply> {
     let mut paragraphs: Vec<Paragraph> = Vec::new();
     // A dropped sentence that opened a paragraph leaves that to the next one.
     let mut opens = true;
-    for entry in output
-        .get("sentences")?
-        .as_array()?
-        .iter()
-        .take(MAX_SENTENCES)
-    {
+    let mut left = MAX_SENTENCES;
+    for entry in output.get("sentences")?.as_array()? {
+        if left == 0 {
+            break;
+        }
         opens |= entry.get("new_paragraph").and_then(Value::as_bool) == Some(true);
         let Ok(s) = sentence(entry, &sources, true) else {
             continue;
@@ -360,6 +357,7 @@ fn read(output: &Value, retrieval: &Retrieval) -> Option<Reply> {
             _ => paragraphs.push(Paragraph { sentences: vec![s] }),
         }
         opens = false;
+        left -= 1;
     }
     (!paragraphs.is_empty()).then_some(Reply {
         author: Author::Agent,
