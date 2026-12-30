@@ -17,8 +17,7 @@ use cairn_graph::engine::Engine;
 use cairn_narrate::domain::BuildOptions;
 use cairn_narrate::narration::RepoFiles;
 use cairn_narrate::trail::{
-    Code, Desk, DeskError, MAX_TASKS, Material, Place, Standing, TRAIL_FILE, Task, TrailError,
-    Writer,
+    Code, Desk, DeskError, Material, Place, Standing, TRAIL_FILE, Task, TrailError, Writer,
 };
 use cairn_paths::trail::files::{self, Places, TRAIL_DIR};
 use cairn_server::Snapshot;
@@ -28,6 +27,9 @@ use super::plan::escape;
 
 /// The most things listed of what was left out of one answer.
 const MAX_LISTED: usize = 5;
+
+/// The most characters printed of each.
+const MAX_WIDTH: usize = 240;
 
 /// The most characters of the README that are read.
 const README_CHARS: usize = 8 * 1024;
@@ -190,7 +192,7 @@ async fn ask_all(
     let how_many = if left == [Task::Outline] {
         format!(
             "one request for an outline, then at most {} for the chapters",
-            MAX_TASKS - 1
+            writer.most_requests() - 1
         )
     } else {
         format!(
@@ -290,7 +292,12 @@ fn say(text: &str) {
 
 fn list(left_out: &[String]) {
     for what in left_out.iter().take(MAX_LISTED) {
-        println!("    left out: {}", escape(what));
+        let mut what = escape(what);
+        if let Some((end, _)) = what.char_indices().nth(MAX_WIDTH) {
+            what.truncate(end);
+            what.push('…');
+        }
+        println!("    left out: {what}");
     }
     if left_out.len() > MAX_LISTED {
         println!("    and {} more", left_out.len() - MAX_LISTED);

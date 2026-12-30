@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Schemas } from "../../../api/client";
   import { paintLamp } from "../lamp.svelte";
-  import { placeStack, planStack, wireStack } from "./stack";
+  import { placeStack, planStack, wireStack, wrapStack } from "./stack";
 
   /** The parts of the program, users above what they use. One part is selected, or one of them is the answer to a question. */
   interface Props {
@@ -15,7 +15,7 @@
 
   let w = $state(0);
   let h = $state(0);
-  const plan = $derived(planStack(stack));
+  const plan = $derived(wrapStack(planStack(stack), w));
   const layout = $derived(placeStack(plan, w, h));
   const wires = $derived(w ? wireStack(plan, layout) : []);
   const uses = $derived(new Set(selected ? plan.uses.get(selected) : []));
@@ -43,7 +43,8 @@
     <div class="canvas" style:height="{layout.height}px">
       <svg class="wires" width={w} height={layout.height} aria-hidden="true">
         {#each wires as l (`${l.from} ${l.to}`)}
-          <g class={lineClass(l.from, l.to)}><path d={l.d} /><path class="tipp" d="M{l.x - 5} {l.y - 6}L{l.x} {l.y}L{l.x + 5} {l.y - 6}" /></g>
+          {@const back = l.up ? 6 : -6}
+          <g class={lineClass(l.from, l.to)}><path d={l.d} /><path class="tipp" d="M{l.x - 5} {l.y + back}L{l.x} {l.y}L{l.x + 5} {l.y + back}" /></g>
         {/each}
       </svg>
       {#each stack.parts as p (p.id)}

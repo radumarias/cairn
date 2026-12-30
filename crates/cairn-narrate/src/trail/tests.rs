@@ -352,7 +352,8 @@ fn an_agent_that_takes_less_is_shown_less() {
     wrote.unwrap();
     assert_eq!(prompts.len(), 2);
     assert!(prompts[1].len() < prompts[0].len());
-    let all = prompts[1].len() + prompt::system(Task::Outline).len();
+    let limits = Limits::for_modules(0);
+    let all = prompts[1].len() + prompt::system(Task::Outline, limits, &Outline::default()).len();
     assert!(all <= limit, "{all} bytes");
 }
 
@@ -625,7 +626,7 @@ fn every_schema_is_strict_and_short() {
         Task::Find,
         Task::Change,
     ] {
-        let schema = prompt::schema(task);
+        let schema = prompt::schema(task, Limits::for_modules(999), &Outline::default());
         check(&schema);
         // Some agents take it in an argument, and Windows' `cmd` takes 8191
         // characters with all of them.
@@ -657,6 +658,299 @@ fn an_id_is_plain() {
     let long = slug(&"x".repeat(90));
     assert_eq!(long.len(), 39);
     assert!(file::flow_stop_id(&long, &long).len() <= 80);
+}
+
+/// A codebase of many packages, with two files in each that others use.
+mod many {
+    use cairn_core::atlas::{AtlasFile, AtlasLayer, AtlasLinks, AtlasSymbol};
+    use cairn_core::{NodeCategory, NodeKind};
+
+    use super::*;
+
+    /// How many packages under `modules/`.
+    const PACKAGES: usize = 40;
+
+    struct Empty;
+
+    impl SourceText for Empty {
+        fn lines(&self, _: &str, _: Span) -> Option<String> {
+            Some("fn one() {}\n".repeat(9))
+        }
+    }
+
+    /// Finds what the atlas has.
+    struct Listed(Atlas);
+
+    impl Code for Listed {
+        fn find(&self, p: &Place) -> Result<Anchor, String> {
+            let file = self.0.files.iter().find(|f| f.path == p.f);
+            let file = file.ok_or_else(|| "there is no such file".to_owned())?;
+            let symbol = file.symbols.iter().find(|s| s.name == p.s);
+            Ok(Anchor {
+                file: file.path.clone(),
+                span: symbol.map(|s| s.span),
+                node: symbol.map(|s| s.id.clone()),
+                note: None,
+                confidence: None,
+                score: None,
+            })
+        }
+
+        fn find_line(&self, _: &Place, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn trail(&self, _: &str) -> Trail {
+            Lookup.trail("{}")
+        }
+    }
+
+    fn package(i: usize) -> String {
+        format!("modules/m{i:02}")
+    }
+
+    /// `packages` packages of four files each. Every one uses `modules/m00`,
+    /// whose hundred other files use each other more than anything else.
+    fn atlas(packages: usize) -> Atlas {
+        let file = |path: String, category: NodeCategory| AtlasFile {
+            symbols: if category == NodeCategory::Code {
+                vec![AtlasSymbol {
+                    id: NodeId::from(path.as_str()),
+                    name: "one".to_owned(),
+                    kind: NodeKind::Function,
+                    span: Span { start: 1, end: 9 },
+                    complexity: None,
+                    summary: Some("What it does. ".repeat(12)),
+                    signature: None,
+                    owner: None,
+                }]
+            } else {
+                Vec::new()
+            },
+            path,
+            category,
+            layer: 0,
+            group: 0,
+            lines: 9,
+            complexity: None,
+            summary: Some("What is in it, at some length. ".repeat(6)),
+            node: None,
+            in_graph: true,
+            changed_days: None,
+        };
+        let mut files = Vec::new();
+        for i in 0..packages {
+            files.push(file(
+                format!("{}/package.json", package(i)),
+                NodeCategory::Config,
+            ));
+            for name in ["a", "b", "c", "d"] {
+                files.push(file(
+                    format!("{}/src/{name}.ts", package(i)),
+                    NodeCategory::Code,
+                ));
+            }
+        }
+        for i in 0..200 {
+            files.push(file(
+                format!("modules/m00/src/x{i:03}.ts"),
+                NodeCategory::Code,
+            ));
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        let symbols: Vec<&str> = files
+            .iter()
+            .filter(|f| !f.symbols.is_empty())
+            .map(|f| f.path.as_str())
+            .collect();
+        let number = |path: &str| i32::try_from(symbols.iter().position(|p| *p == path).unwrap());
+        let mut ends: Vec<(i32, i32)> = Vec::new();
+        for i in 0..200 {
+            for j in 1..4 {
+                let to = format!("modules/m00/src/x{:03}.ts", (i + j) % 200);
+                let from = format!("modules/m00/src/x{i:03}.ts");
+                ends.push((number(&from).unwrap(), number(&to).unwrap()));
+            }
+        }
+        for i in 1..packages {
+            let from = format!("{}/src/a.ts", package(i));
+            ends.push((
+                number(&from).unwrap(),
+                number("modules/m00/src/a.ts").unwrap(),
+            ));
+        }
+        let n = ends.len();
+        Atlas {
+            name: "many".to_owned(),
+            commit: None,
+            layers: vec![AtlasLayer {
+                id: "all".to_owned(),
+                title: "All".to_owned(),
+                summary: String::new(),
+                row: 0,
+                area: None,
+            }],
+            groups: Vec::new(),
+            links: AtlasLinks {
+                relations: vec![cairn_core::Relation::new("calls")],
+                confidences: vec![cairn_core::Confidence::Extracted],
+                source: ends.iter().map(|e| e.0).collect(),
+                target: ends.iter().map(|e| e.1).collect(),
+                relation: vec![0; n],
+                confidence: vec![0; n],
+                score: vec![100; n],
+                line: vec![1; n],
+            },
+            files,
+            entry_points: Vec::new(),
+        }
+    }
+
+    fn with<T>(packages: usize, run: impl FnOnce(Material<'_>) -> T) -> T {
+        let code = Listed(atlas(packages));
+        run(Material {
+            readme: None,
+            atlas: &code.0,
+            source: &Empty,
+            code: &code,
+        })
+    }
+
+    /// An outline whose boxes and parts hold the packages up to `covered`, a few
+    /// in each.
+    fn plan(boxes: usize, parts: usize, covered: usize) -> Value {
+        let share = |i: usize, n: usize| -> Vec<String> {
+            let mine = (0..covered).filter(|p| p % n == i);
+            mine.map(|p| format!("{}/", package(p))).collect()
+        };
+        let place = |i: usize| at(&format!("{}/src/a.ts", package(i)), "one");
+        let boxed = |i: usize| {
+            json!({"id": format!("b{i}"), "title": format!("Box {i}"), "row": 0,
+                "paths": share(i, boxes), "key": [place(i)]})
+        };
+        let part = |i: usize| {
+            json!({"id": format!("p{i}"), "title": format!("Part {i}"),
+                "paths": share(i, parts), "key": [place(i)]})
+        };
+        let flow = |i: usize| {
+            json!({"id": format!("f{i}"), "title": format!("Flow {i}"),
+                "ask": "What happens when it runs?", "key": [place(i)]})
+        };
+        json!({
+            "blurb": "Many packages.",
+            "boxes": (0..boxes).map(boxed).collect::<Vec<_>>(),
+            "parts": (0..parts).map(part).collect::<Vec<_>>(),
+            "flows": (0..12).map(flow).collect::<Vec<_>>(),
+            "change": {"title": "One more", "about": "Add one more.", "key": [place(1)]},
+        })
+    }
+
+    #[test]
+    fn a_large_codebase_has_room_for_more() {
+        let small = Limits::for_modules(6);
+        assert_eq!(small, Limits::for_modules(0));
+        assert_eq!((small.boxes, small.parts, small.flows), (9, 10, 2));
+        let large = Limits::for_modules(PACKAGES);
+        assert!(
+            large.boxes >= 16 && large.parts >= 18 && large.flows >= 8,
+            "{large:?}"
+        );
+        assert_eq!(
+            Limits::for_modules(400),
+            Limits::for_modules(4000),
+            "it ends somewhere"
+        );
+    }
+
+    #[test]
+    fn more_flows_boxes_and_parts_are_asked_for_and_kept() {
+        with(PACKAGES, |material| {
+            let mut writer = Writer::new(material, None);
+            assert_eq!(writer.most_requests(), 6 + 8);
+            let (wrote, _, back) = ask(&mut writer, Task::Outline, vec![Ok(plan(16, 18, 40))]);
+            wrote.unwrap();
+            assert_eq!(back, Vec::<String>::new());
+            assert_eq!(
+                writer.count(Task::Outline),
+                "16 boxes, 18 parts, 8 flows, 0 ideas"
+            );
+            let flows = writer
+                .todo()
+                .into_iter()
+                .filter(|t| matches!(t, Task::Flow(_)));
+            assert_eq!(flows.count(), 8);
+
+            // No row of the drawing is too full to be read.
+            let outline = writer.draft.outline.as_ref().unwrap();
+            for row in 0..16 {
+                let in_row = outline.boxes.iter().filter(|b| b.row == row).count();
+                assert!(in_row <= 4, "{in_row} in row {row}");
+            }
+            // Every box has code to be told from.
+            let ground = Ground::new(material.atlas);
+            let prompt = prompt::user(Task::Picture, &material, &ground, outline, &[], ROOM);
+            for i in 0..16 {
+                let code = format!("BEGIN CODE {}/src/a.ts", package(i));
+                assert!(prompt.contains(&code), "{code}");
+            }
+        });
+        with(4, |material| {
+            assert_eq!(Writer::new(material, None).most_requests(), 6 + 2);
+        });
+    }
+
+    #[test]
+    fn every_module_is_shown_although_one_has_nearly_all_the_links() {
+        with(PACKAGES, |material| {
+            let mut writer = Writer::new(material, None);
+            let (_, prompts, _) = ask(&mut writer, Task::Outline, vec![Ok(plan(16, 18, 40))]);
+            let modules = prompts[0].split("BEGIN MODULES\n").nth(1).unwrap();
+            let modules = modules.split("END MODULES").next().unwrap();
+            assert_eq!(modules.lines().count(), PACKAGES);
+            assert!(modules.contains("- modules/m07/ | 4 files | one | uses modules/m00/"));
+            let files = prompts[0].split("BEGIN FILES\n").nth(1).unwrap();
+            let files = files.split("END FILES").next().unwrap();
+            assert!(files.contains(" more that little else uses"), "not all fit");
+            for i in 0..PACKAGES {
+                let file = format!("- {}/src/a.ts | ", package(i));
+                assert!(files.contains(&file), "{file}");
+            }
+        });
+    }
+
+    #[test]
+    fn an_outline_that_leaves_modules_out_goes_back() {
+        with(PACKAGES, |material| {
+            let mut writer = Writer::new(material, None);
+            let thin = plan(9, 10, 12);
+            let replies = vec![Ok(thin.clone()), Ok(plan(16, 18, 40))];
+            let (wrote, _, back) = ask(&mut writer, Task::Outline, replies);
+            assert!(
+                back[0].starts_with("boxes: 28 modules are in none"),
+                "{back:?}"
+            );
+            assert!(back[0].contains("modules/m39/"), "{back:?}");
+            assert!(
+                back[1].starts_with("parts: 28 modules are in none"),
+                "{back:?}"
+            );
+            assert_eq!(wrote.unwrap().left_out, Vec::<String>::new());
+            assert!(writer.count(Task::Outline).starts_with("16 boxes"));
+
+            // One that covers more wins, also when something else in it is wrong.
+            let mut better = plan(9, 10, 40);
+            better["links"] = json!([{"from": "b1", "to": "nowhere", "why": ""}]);
+            better["flows"].as_array_mut().unwrap().truncate(7);
+            let mut writer = Writer::new(material, None);
+            let (wrote, ..) = ask(&mut writer, Task::Outline, vec![Ok(thin), Ok(better)]);
+            assert_eq!(wrote.unwrap().left_out.len(), 1);
+
+            // A few that are missing are no reason to ask again.
+            let mut writer = Writer::new(material, None);
+            let (_, _, back) = ask(&mut writer, Task::Outline, vec![Ok(plan(16, 18, 37))]);
+            assert_eq!(back, Vec::<String>::new());
+        });
+    }
 }
 
 mod desk {

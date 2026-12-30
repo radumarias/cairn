@@ -9,6 +9,7 @@
 //! The names are chosen so that a thing comes before what points at it: `at`
 //! before the `body` that says `{1}`, `ways` before `ways_compared`.
 
+use super::Limits;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -357,13 +358,13 @@ pub(super) enum Lights {
     Part,
 }
 
-pub(super) fn outline_schema() -> Value {
+pub(super) fn outline_schema(limits: Limits) -> Value {
     object([
         ("blurb", text()),
         (
             "boxes",
             list(
-                super::MAX_BOXES,
+                limits.boxes,
                 object([
                     ("id", text()),
                     ("title", text()),
@@ -379,7 +380,7 @@ pub(super) fn outline_schema() -> Value {
         (
             "links",
             list(
-                super::MAX_ARROWS,
+                limits.arrows,
                 object([("from", text()), ("to", text()), ("why", text())]),
             ),
         ),
@@ -387,7 +388,7 @@ pub(super) fn outline_schema() -> Value {
         (
             "parts",
             list(
-                super::MAX_PARTS,
+                limits.parts,
                 object([
                     ("id", text()),
                     ("title", text()),
@@ -401,7 +402,7 @@ pub(super) fn outline_schema() -> Value {
         (
             "purposes",
             list(
-                super::MAX_PURPOSES,
+                limits.purposes,
                 object([
                     ("id", text()),
                     ("title", text()),
@@ -414,7 +415,7 @@ pub(super) fn outline_schema() -> Value {
         (
             "flows",
             list(
-                super::MAX_FLOWS,
+                limits.flows,
                 object([
                     ("id", text()),
                     ("title", text()),
@@ -423,7 +424,7 @@ pub(super) fn outline_schema() -> Value {
                 ]),
             ),
         ),
-        ("ideas", list(super::MAX_IDEAS, subject())),
+        ("ideas", list(limits.ideas, subject())),
         ("change", subject()),
     ])
 }
@@ -432,7 +433,7 @@ fn subject() -> Value {
     object([("title", text()), ("about", text()), ("key", keys())])
 }
 
-pub(super) fn lesson_schema(shape: &StopShape) -> Value {
+pub(super) fn lesson_schema(shape: &StopShape, stops: usize) -> Value {
     let mut stop = vec![
         ("title", text()),
         ("body", texts()),
@@ -481,7 +482,7 @@ pub(super) fn lesson_schema(shape: &StopShape) -> Value {
     object([
         ("goal", text()),
         ("can", texts()),
-        ("stops", list(super::MAX_STOPS, object(stop))),
+        ("stops", list(stops, object(stop))),
         ("explain", explain()),
         ("sheet", sheet()),
     ])

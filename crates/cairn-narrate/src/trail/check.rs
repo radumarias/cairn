@@ -3,10 +3,10 @@
 
 use std::collections::HashSet;
 
-use cairn_core::trail::{Anchor, Pins};
+use cairn_core::trail::{Anchor, Pins, longest_match};
 
 use super::answer::{
-    ArrowText, AskText, ExplainText, FlowText, IdeaText, Kind, Lesson, Outline, Place,
+    ArrowText, AskText, BoxText, ExplainText, FlowText, IdeaText, Kind, Lesson, Outline, Place,
     QuestionText, SheetText, StopShape, StopText, TrapText,
 };
 use super::file::chapter_id;
@@ -29,6 +29,14 @@ const OPTIONS: usize = 6;
 const LEAST_STOPS: usize = 2;
 const LEAST_STEPS: usize = 3;
 
+/// From this many modules on, the boxes and the parts have to hold nearly all of
+/// them: at most this share (as 1 / N) can be in none.
+const MANY_MODULES: usize = 8;
+const LEFT_OUT_SHARE: usize = 10;
+
+/// The most modules named in one fault.
+const NAMED_MODULES: usize = 40;
+
 /// What is left of an answer.
 #[derive(Debug)]
 pub(super) struct Checked<A> {
@@ -38,6 +46,24 @@ pub(super) struct Checked<A> {
     pub faults: Vec<String>,
     /// How much is left, to compare two answers.
     pub worth: usize,
+}
+
+/// Numbers the rows from 0 without gaps, and goes on in a new one where a row is
+/// full.
+fn place_rows(boxes: &mut [BoxText]) {
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    order.sort_by_key(|&i| boxes[i].row);
+    let (mut row, mut in_row, mut was) = (0, 0, None);
+    for i in order {
+        let is_new = was.is_some_and(|w| w != boxes[i].row);
+        if is_new || in_row == super::MAX_IN_ROW {
+            row += 1;
+            in_row = 0;
+        }
+        was = Some(boxes[i].row);
+        boxes[i].row = row;
+        in_row += 1;
+    }
 }
 
 /// Checks one answer.
@@ -205,6 +231,7 @@ impl<'a> Check<'a> {
     // ---- the outline
 
     pub fn outline(mut self, mut o: Outline) -> Checked<Outline> {
+        let limits = self.ground.limits();
         "the answer".clone_into(&mut self.at);
         o.blurb = self.text("blurb", &o.blurb, LINE);
         o.noun = self.text("noun", &o.noun, 20);
@@ -213,7 +240,7 @@ impl<'a> Check<'a> {
         }
 
         let mut ids = HashSet::new();
-        o.boxes.truncate(super::MAX_BOXES);
+        o.boxes.truncate(limits.boxes);
         o.boxes.retain_mut(|b| {
             self.at = format!("boxes, `{}`", b.id);
             b.id = slug(&b.id);
@@ -228,19 +255,12 @@ impl<'a> Check<'a> {
             }
             self.has(&[("title", !b.title.is_empty())]) && self.is_new(&mut ids, &b.id)
         });
-        // The rows without gaps.
-        let mut rows: Vec<u32> = o.boxes.iter().map(|b| b.row).collect();
-        rows.sort_unstable();
-        rows.dedup();
-        for b in &mut o.boxes {
-            let row = rows.iter().position(|r| *r == b.row).unwrap_or(0);
-            b.row = u32::try_from(row).unwrap_or(0);
-        }
+        place_rows(&mut o.boxes);
         let links = std::mem::take(&mut o.links);
         o.links = self.arrows(&o, links);
 
         let mut ids = HashSet::new();
-        o.parts.truncate(super::MAX_PARTS);
+        o.parts.truncate(limits.parts);
         o.parts.retain_mut(|p| {
             self.at = format!("parts, `{}`", p.id);
             p.id = slug(&p.id);
@@ -257,7 +277,7 @@ impl<'a> Check<'a> {
         });
 
         let mut ids = HashSet::new();
-        o.purposes.truncate(super::MAX_PURPOSES);
+        o.purposes.truncate(limits.purposes);
         o.purposes.retain_mut(|p| {
             self.at = format!("purposes, `{}`", p.id);
             p.id = slug(&p.id);
@@ -284,7 +304,7 @@ impl<'a> Check<'a> {
         ]
         .map(|t| chapter_id(t).to_owned())
         .into();
-        o.flows.truncate(super::MAX_FLOWS);
+        o.flows.truncate(limits.flows);
         o.flows.retain_mut(|f| {
             self.at = format!("flows, `{}`", f.id);
             f.id = slug(&f.id);
@@ -295,7 +315,7 @@ impl<'a> Check<'a> {
             self.has(&whole) && self.is_new(&mut ids, &f.id)
         });
 
-        o.ideas.truncate(super::MAX_IDEAS);
+        o.ideas.truncate(limits.ideas);
         o.ideas.retain_mut(|i| {
             self.at = format!("ideas, \"{}\"", clean_text(&i.title));
             self.subject(i)
@@ -307,12 +327,49 @@ impl<'a> Check<'a> {
 
         let worth = o.boxes.len() + o.links.len() + o.parts.len() + 3 * o.flows.len();
         let worth = worth + o.purposes.len() + 2 * o.ideas.len() + 2 * o.change.key.len().min(1);
+        let boxes: Vec<&[String]> = o.boxes.iter().map(|b| b.paths.as_slice()).collect();
+        let parts: Vec<&[String]> = o.parts.iter().map(|p| p.paths.as_slice()).collect();
+        let worth = worth + self.covered("parts", &parts) + self.covered("boxes", &boxes);
         let enough = o.boxes.len() >= 2 || !o.flows.is_empty() || o.ideas.len() >= LEAST_STOPS;
         Checked {
             kept: enough.then_some(o),
             faults: self.faults,
             worth,
         }
+    }
+
+    /// How many modules of the product are in one of `all`, the `paths` of the
+    /// boxes or of the parts. When too many are in none that is the first fault.
+    /// Nobody asks for all modules of a small codebase: there the files count,
+    /// and the agent has seen each of them.
+    fn covered(&mut self, name: &str, all: &[&[String]]) -> usize {
+        let modules: Vec<_> = self.ground.modules().iter().filter(|m| m.main).collect();
+        if modules.len() < MANY_MODULES || all.is_empty() {
+            return 0;
+        }
+        let ground = self.ground;
+        let is_in = |f: &&usize| longest_match(all.iter().copied(), &ground.file(**f).path);
+        let missing: Vec<&str> = modules
+            .iter()
+            .filter(|m| m.files.iter().filter(|f| is_in(f).is_some()).count() * 2 < m.files.len())
+            .map(|m| m.path.as_str())
+            .collect();
+        if missing.len() * LEFT_OUT_SHARE > modules.len() {
+            let named = missing.iter().take(NAMED_MODULES).copied();
+            let named = named.collect::<Vec<_>>().join("`, `");
+            let more = if missing.len() > NAMED_MODULES {
+                " and more"
+            } else {
+                ""
+            };
+            let fault = format!(
+                "{name}: {} modules are in none: `{named}`{more}. Add each that belongs to the \
+                 product to the `paths` of the one it goes with, or add one for it",
+                missing.len()
+            );
+            self.faults.insert(0, fault);
+        }
+        modules.len() - missing.len()
     }
 
     fn subject(&mut self, s: &mut Subject) -> bool {
@@ -340,7 +397,7 @@ impl<'a> Check<'a> {
         let paths: Vec<&[String]> = o.boxes.iter().map(|b| b.paths.as_slice()).collect();
         let linked = self.ground.linked(&paths);
         let mut out: Vec<ArrowText> = Vec::new();
-        for arrow in arrows.into_iter().take(super::MAX_ARROWS) {
+        for arrow in arrows.into_iter().take(self.ground.limits().arrows) {
             let (from, to) = (slug(&arrow.from), slug(&arrow.to));
             self.at = format!("links, from `{from}` to `{to}`");
             let find = |id: &str| o.boxes.iter().position(|b| b.id == id);
@@ -373,14 +430,15 @@ impl<'a> Check<'a> {
 
     // ---- a chapter
 
-    pub fn lesson(mut self, mut l: Lesson, shape: &StopShape) -> Checked<Lesson> {
+    /// `most` is how many stops it can have.
+    pub fn lesson(mut self, mut l: Lesson, shape: &StopShape, most: usize) -> Checked<Lesson> {
         "the chapter".clone_into(&mut self.at);
         l.goal = self.text("goal", &l.goal, LINE);
         l.can = self.texts("can", &l.can, PARAGRAPHS, 120);
         l.explain = self.explain(&l.explain);
         l.sheet = self.sheet(&l.sheet);
         let stops = std::mem::take(&mut l.stops);
-        for (i, stop) in stops.into_iter().take(super::MAX_STOPS).enumerate() {
+        for (i, stop) in stops.into_iter().take(most).enumerate() {
             self.at = format!("stop {}, \"{}\"", i + 1, clean_text(&stop.title));
             l.stops.extend(self.stop(stop, shape));
         }

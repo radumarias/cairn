@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { sample } from "../testing";
 import { HEAD, layoutFlow, phaseOf, stepsOf } from "./flow";
 import { besides } from "./near";
-import { placeStack, planStack, wireStack } from "./stack";
+import { stopOfBox } from "./picture";
+import { placeStack, planStack, wireStack, wrapStack } from "./stack";
 
 const stack = (parts: string, uses: string) => ({
   parts: parts.split(" ").map((id) => ({ id, title: id, summary: "", paths: [], words: [] })),
@@ -55,6 +56,55 @@ describe("a stack", () => {
   });
 });
 
+describe("a stack of many parts", () => {
+  const names = Array.from({ length: 14 }, (_, i) => `m${i}`);
+  const wide = planStack(stack(`app ${names.join(" ")} core`, names.flatMap((n) => [`app>${n}`, `${n}>core`]).join(" ")));
+
+  it("breaks a row that is too long, and keeps the parts under those that use them", () => {
+    expect(wide.rows.map((r) => r.length)).toEqual([1, 14, 1]);
+    const p = wrapStack(wide, 700);
+    expect(p.rows.length).toBeGreaterThan(3);
+    expect(p.rows.flat().sort()).toEqual(wide.rows.flat().sort());
+    expect([p.rows[0], p.rows.at(-1)]).toEqual([["app"], ["core"]]);
+    const l = placeStack(p, 700, 500);
+    // Wide enough to say what a part does.
+    expect(l.w).toBeGreaterThan(120);
+    for (const wire of wireStack(p, l)) expect(wire.d).not.toContain("NaN");
+  });
+
+  it("keeps every arrow on the drawing, between the boxes of the rows it passes", () => {
+    const l = placeStack(wrapStack(wide, 700), 700, 500);
+    for (const wire of wireStack(wrapStack(wide, 700), l)) {
+      const xs = [...wire.d.matchAll(/(-?[\d.]+) -?[\d.]+/g)].map((m) => Number(m[1]));
+      expect(Math.min(...xs)).toBeGreaterThan(0);
+      expect(Math.max(...xs)).toBeLessThan(700);
+    }
+  });
+
+  it("draws an arrow that goes up from the top of its box to the bottom of the box it uses", () => {
+    const at = new Map([
+      ["a", { x: 100, y: 0 }],
+      ["b", { x: 100, y: 100 }],
+      ["c", { x: 100, y: 200 }],
+    ]);
+    const p = { rows: [["a"], ["b"], ["c"]], edges: [["c", "a"]] as [string, string][], uses: new Map(), users: new Map() };
+    const [wire] = wireStack(p, { at, w: 124, h: 72, width: 400, height: 300 });
+    expect(wire).toMatchObject({ from: "c", to: "a", up: true, y: 75 });
+    expect(wire!.d.startsWith(`M${wire!.x} 75`)).toBe(true);
+    // It passes b beside the box, not behind it, and ends at the top of c.
+    expect(wire!.d).toMatch(/L(86|238) 176/);
+    expect(wire!.d).toMatch(/ 200$/);
+  });
+
+  it("evens out what it breaks, and leaves alone what fits", () => {
+    const lengths = wrapStack(wide, 700).rows.slice(1, -1).map((r) => r.length);
+    expect(Math.max(...lengths) - Math.min(...lengths)).toBeLessThanOrEqual(1);
+    expect(wrapStack(wide, 4000)).toBe(wide);
+    // Before the drawing has a size, and on the narrowest screen.
+    for (const w of [0, 60]) expect(wrapStack(wide, w).rows.flat()).toHaveLength(16);
+  });
+});
+
 describe("a flow", () => {
   const cb = sample();
   const flow = cb.flow("answer")!;
@@ -92,4 +142,12 @@ it("besides counts the links to each other file, the most first", () => {
   expect(store).toMatchObject({ file: { path: "src/store.rs" }, n: 2 });
   expect(store!.relations).toEqual({ Calls: 2 });
   expect(besides(cb, cb.from[route.i]!, "to", store!.file.i)).toEqual([]);
+});
+
+it("a box leads to the stop it opens, else to the first that tells it beside others", () => {
+  const stops = [{ boxes: ["*"] }, { boxes: ["web", "mail"] }, { boxes: ["store"] }, { boxes: ["mail"] }];
+  expect(stopOfBox(stops, "store")).toBe(2);
+  expect(stopOfBox(stops, "mail")).toBe(3);
+  expect(stopOfBox(stops.slice(0, 3), "mail")).toBe(1);
+  expect(stopOfBox(stops, "nobody")).toBe(-1);
 });

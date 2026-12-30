@@ -7,6 +7,12 @@ use cairn_core::atlas::{Atlas, AtlasFile, AtlasSymbol};
 use cairn_core::trail::{Anchor, longest_match};
 use cairn_core::{NodeCategory, NodeId, NodeKind, Relation};
 
+use super::Limits;
+use crate::modules::{self, Module};
+
+/// How many files of each module are named before the rest of any.
+const FIRST_FILES: usize = 2;
+
 /// An [`Atlas`] made easy to ask. Symbols and files go by their numbers.
 pub(super) struct Ground<'a> {
     pub atlas: &'a Atlas,
@@ -21,6 +27,7 @@ pub(super) struct Ground<'a> {
     weight: Vec<usize>,
     /// How many links a file has with others.
     busy: Vec<usize>,
+    modules: Vec<Module>,
 }
 
 impl<'a> Ground<'a> {
@@ -39,6 +46,7 @@ impl<'a> Ground<'a> {
             callers: vec![Vec::new(); symbols.len()],
             weight: vec![0; symbols.len()],
             busy: vec![0; atlas.files.len()],
+            modules: modules::of(atlas),
             symbols,
             first,
         };
@@ -118,6 +126,83 @@ impl<'a> Ground<'a> {
             .collect();
         files.sort_by_key(|&f| (rank(f), std::cmp::Reverse(self.busy[f]), f));
         files
+    }
+
+    /// The files of [`Ground::ranked`], with the first of every module before all
+    /// others: a list that is cut off then has something of each.
+    pub fn spread(&self) -> Vec<usize> {
+        let mut module = vec![None; self.atlas.files.len()];
+        for (m, of) in self.modules.iter().enumerate().filter(|(_, m)| m.main) {
+            for &f in &of.files {
+                module[f] = Some(m);
+            }
+        }
+        let mut seen = vec![0; self.modules.len()];
+        let (mut first, mut rest) = (Vec::new(), Vec::new());
+        for f in self.ranked() {
+            let nth = module[f].map(|m: usize| {
+                seen[m] += 1;
+                seen[m]
+            });
+            match nth {
+                Some(n) if n <= FIRST_FILES => first.push((n, f)),
+                _ => rest.push(f),
+            }
+        }
+        first.sort_by_key(|(n, _)| *n);
+        first.into_iter().map(|(_, f)| f).chain(rest).collect()
+    }
+
+    // ---- modules
+
+    pub fn modules(&self) -> &[Module] {
+        &self.modules
+    }
+
+    /// How much an outline of this codebase can hold.
+    pub fn limits(&self) -> Limits {
+        Limits::for_modules(self.modules.iter().filter(|m| m.main).count())
+    }
+
+    /// The names of a module that other files use most, each once.
+    pub fn names_of(&self, module: &Module, most: usize) -> Vec<String> {
+        let symbols = module.files.iter().flat_map(|&f| self.symbols_of(f));
+        let mut symbols: Vec<usize> = symbols.collect();
+        symbols.sort_by_key(|&s| (std::cmp::Reverse(self.weight[s]), s));
+        let mut names = Vec::new();
+        for name in symbols.into_iter().map(|s| self.name(s)) {
+            if names.len() == most {
+                break;
+            }
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// The modules that each module uses, the most used first.
+    pub fn module_uses(&self) -> Vec<Vec<usize>> {
+        let mut module = vec![None; self.atlas.files.len()];
+        for (m, of) in self.modules.iter().enumerate() {
+            for &f in &of.files {
+                module[f] = Some(m);
+            }
+        }
+        let mut uses = vec![BTreeMap::new(); self.modules.len()];
+        for (&(a, b), &n) in &self.uses {
+            if let (Some(a), Some(b)) = (module[a], module[b])
+                && a != b
+            {
+                *uses[a].entry(b).or_insert(0) += n;
+            }
+        }
+        let sorted = |uses: BTreeMap<usize, usize>| {
+            let mut uses: Vec<(usize, usize)> = uses.into_iter().collect();
+            uses.sort_by_key(|&(m, n)| (std::cmp::Reverse(n), m));
+            uses.into_iter().map(|(m, _)| m).collect()
+        };
+        uses.into_iter().map(sorted).collect()
     }
 
     /// The links between two files, the pair with the most first.

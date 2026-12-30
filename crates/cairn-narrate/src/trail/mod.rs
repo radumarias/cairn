@@ -52,30 +52,75 @@ use crate::narration::SourceText;
 
 /// The version of the requests. Work that an older one began is not gone on
 /// with.
-pub const PROMPT_VERSION: &str = "trail-1";
+pub const PROMPT_VERSION: &str = "trail-2";
 
 /// The trail file that is written, in `.cairn/trail`.
 pub const TRAIL_FILE: &str = "agent.json";
 
-/// The most requests for one trail, without those that send an answer back.
-pub const MAX_TASKS: usize = 6 + MAX_FLOWS;
+/// How many requests a trail takes beside those for its flows, without those
+/// that send an answer back.
+const TASKS: usize = 6;
 
 /// About how many bytes of the repository one request shows.
 const ROOM: usize = 100 * 1024;
 
-const MAX_BOXES: usize = 9;
-const MAX_ARROWS: usize = 16;
-const MAX_PARTS: usize = 10;
-const MAX_PURPOSES: usize = 6;
-const MAX_FLOWS: usize = 2;
-const MAX_IDEAS: usize = 6;
 const MAX_KEYS: usize = 8;
-const MAX_STOPS: usize = 10;
 const MAX_PLACES: usize = 5;
 const MAX_PROOF: usize = 3;
 const MAX_ACTORS: usize = 6;
 const MAX_STEPS: usize = 14;
 const MAX_WAYS: usize = 3;
+
+/// The most boxes that stand side by side in the big picture.
+const MAX_IN_ROW: usize = 4;
+
+/// The most of each thing in an [`Outline`]. A codebase of many modules has room
+/// for more than one of a few.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Limits {
+    boxes: usize,
+    arrows: usize,
+    parts: usize,
+    purposes: usize,
+    /// Each is a request, and a chapter.
+    flows: usize,
+    ideas: usize,
+}
+
+impl Limits {
+    /// Up to this many modules the least is enough.
+    const FEW: usize = 6;
+
+    /// The limits for a codebase with this many modules of its own
+    /// ([`Module::main`](crate::modules::Module::main)).
+    fn for_modules(modules: usize) -> Self {
+        let more = modules.saturating_sub(Self::FEW);
+        let grow = |least: usize, each: usize, most: usize| (least + more / each).min(most);
+        let boxes = grow(9, 4, 16);
+        Self {
+            boxes,
+            arrows: 2 * boxes - 2,
+            parts: grow(10, 2, 18),
+            purposes: grow(6, 5, 12),
+            flows: grow(2, 5, 8),
+            ideas: grow(6, 8, 10),
+        }
+    }
+}
+
+/// The most stops of the chapter that `task` writes. One that goes through the
+/// boxes or the parts has more when there are more of them.
+fn most_stops(task: Task, outline: &Outline) -> usize {
+    match task {
+        Task::Picture => outline
+            .boxes
+            .iter()
+            .filter(|b| !b.outside)
+            .count()
+            .clamp(10, 14),
+        _ => 10,
+    }
+}
 
 /// How a question of a flow is answered.
 const FLOW_KINDS: &[Kind] = &[Kind::Choose, Kind::Line, Kind::Order];
@@ -324,8 +369,14 @@ impl<'a> Writer<'a> {
         &self.draft
     }
 
+    /// The most requests for this trail, without those that send an answer back.
+    /// How many there are is known once there is an outline.
+    pub fn most_requests(&self) -> usize {
+        TASKS + Ground::new(self.material.atlas).limits().flows
+    }
+
     /// The requests that are left. Before there is an outline only that one is
-    /// known, and at most [`MAX_TASKS`] follow from it in all.
+    /// known, and at most [`Writer::most_requests`] are made in all.
     pub fn todo(&self) -> Vec<Task> {
         let Some(outline) = &self.draft.outline else {
             return vec![Task::Outline];
@@ -535,7 +586,8 @@ impl Ask<'_> {
     /// Sends the request, with the earlier answer and its faults when there is
     /// one. An agent that takes less than [`ROOM`] is shown less.
     async fn send(&self, back: Option<(&Value, &[String])>) -> Result<Value, AgentError> {
-        let system = prompt::system(self.task);
+        let limits = self.ground.limits();
+        let system = prompt::system(self.task, limits, self.outline);
         let back = back.map_or_else(String::new, |(answer, faults)| {
             let faults = &faults[..faults.len().min(MAX_FAULTS)];
             let blocks = blocks::Blocks::sent_back(&answer.to_string(), faults);
@@ -550,7 +602,7 @@ impl Ask<'_> {
                 self.uses,
                 room,
             );
-            let schema = prompt::schema(self.task);
+            let schema = prompt::schema(self.task, limits, self.outline);
             request(
                 format!("{blocks}{back}"),
                 schema,
@@ -573,7 +625,10 @@ impl Ask<'_> {
         let check = Check::new(self.material, self.ground, self.outline, self.uses);
         let shape = prompt::shape(self.task);
         let checked = match (self.task, shape) {
-            (_, Some(shape)) => read(raw, |l| check.lesson(l, shape)).map(Answer::Lesson),
+            (_, Some(shape)) => read(raw, |l| {
+                check.lesson(l, shape, most_stops(self.task, self.outline))
+            })
+            .map(Answer::Lesson),
             (Task::Outline, _) => {
                 read(raw, |o| check.outline(o)).map(|o| Answer::Outline(Box::new(o)))
             }

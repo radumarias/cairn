@@ -4,6 +4,7 @@
 //! has a mark in front and no line break in it, so nothing in the repository can
 //! end a block, and the rules say that what is in a block is data.
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::ops::RangeInclusive;
@@ -29,6 +30,10 @@ const LINE_BYTES: usize = 400;
 const NAMES: usize = 12;
 const TOLD: usize = 4;
 const TOLD_BYTES: usize = 90;
+
+/// The most names shown of one module, and of the modules it uses.
+const MODULE_NAMES: usize = 5;
+const MODULE_USES: usize = 4;
 
 /// How far above a symbol its comment is looked for.
 const COMMENT_LINES: usize = 15;
@@ -152,6 +157,43 @@ impl<'a> Blocks<'a> {
         format!("{} | {}", g.file(g.file_of(s)).path, g.name(s))
     }
 
+    /// `path | files | names | the modules it uses`, for every module of the
+    /// product. When there is no room for all, the smallest are left out.
+    pub fn modules(&mut self, percent: usize) {
+        let g = self.ground;
+        if g.modules().len() < 2 {
+            return;
+        }
+        let uses = g.module_uses();
+        let max = self.share(percent);
+        let mut order: Vec<usize> = (0..g.modules().len()).collect();
+        order.sort_by_key(|&m| (!g.modules()[m].main, Reverse(g.modules()[m].files.len()), m));
+        let (mut shown, mut bytes) = (Vec::new(), 0);
+        for m in order {
+            let module = &g.modules()[m];
+            let path = |m: usize| Some(g.modules()[m].path.as_str()).filter(|p| !p.is_empty());
+            let mut line = format!(
+                "{} | {} | {}",
+                path(m).unwrap_or("(the top folder)"),
+                files_word(module.files.len()),
+                g.names_of(module, MODULE_NAMES).join(", ")
+            );
+            let used = uses[m].iter().filter_map(|&u| path(u)).take(MODULE_USES);
+            let used: Vec<&str> = used.collect();
+            if !used.is_empty() {
+                let _ = write!(line, " | uses {}", used.join(", "));
+            }
+            bytes += line.len() + 3;
+            if bytes > max {
+                break;
+            }
+            shown.push((m, line));
+        }
+        shown.sort_unstable_by_key(|(m, _)| *m);
+        let lines: Vec<String> = shown.into_iter().map(|(_, line)| line).collect();
+        self.list("MODULES", usize::MAX, lines);
+    }
+
     /// The files with what they say of themselves and what is in them. When
     /// there is no room for all, those with the fewest links are counted and
     /// not named.
@@ -159,7 +201,7 @@ impl<'a> Blocks<'a> {
         let g = self.ground;
         let max = self.share(percent);
         let (mut shown, mut left, mut bytes) = (Vec::new(), 0, 0);
-        for f in g.ranked() {
+        for f in g.spread() {
             let line = self.file_line(f);
             if bytes + line.len() > max {
                 left += 1;

@@ -1,0 +1,278 @@
+//! How a codebase divides into modules, by its folders alone: its packages, or
+//! the folders of one that is large or has none.
+//!
+//! The parts of a prompt are chosen by module, so that a codebase of fifty
+//! packages does not reach the agent as the few that everything else uses.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cairn_core::NodeCategory;
+use cairn_core::atlas::{Atlas, AtlasFile};
+
+/// The files that make their folder a package.
+const MANIFESTS: [&str; 10] = [
+    "Cargo.toml",
+    "package.json",
+    "pyproject.toml",
+    "setup.py",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "composer.json",
+    "mix.exs",
+];
+
+/// Folders beside the product. One is a single module, whatever is in it, and
+/// not one that has to be told.
+const ASIDE: [&str; 20] = [
+    "bench",
+    "benches",
+    "demo",
+    "demos",
+    "doc",
+    "docs",
+    "e2e",
+    "example",
+    "examples",
+    "fixture",
+    "fixtures",
+    "sample",
+    "samples",
+    "scripts",
+    "test",
+    "testdata",
+    "tests",
+    "third_party",
+    "vendor",
+    "__tests__",
+];
+
+/// The fewest files of a module that has to be told, and of a folder that is
+/// one when what is around it was opened for its size.
+const LEAST_FILES: usize = 3;
+
+/// A folder with more files than this, and than this share (as 1 / N) of the
+/// codebase, is opened.
+const MOST_FILES: usize = 40;
+const MOST_SHARE: usize = 8;
+
+/// A module: a folder, and its files that are in no module below it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Module {
+    /// The folder with a `/` at its end, or nothing for the top of the
+    /// codebase.
+    pub path: String,
+    /// Its files, as positions in the list that was divided.
+    pub files: Vec<usize>,
+    /// Whether it belongs to the product and is more than a file or two.
+    pub main: bool,
+    /// Whether it is examples, tests, documents or the like: beside the product.
+    pub aside: bool,
+}
+
+/// The modules of `atlas`, with its files by their positions.
+pub(crate) fn of(atlas: &Atlas) -> Vec<Module> {
+    let is_product = |f: &AtlasFile| matches!(f.category, NodeCategory::Code | NodeCategory::Data);
+    let files = atlas.files.iter();
+    modules(files.map(|f| (f.path.as_str(), is_product(f))))
+}
+
+/// Divides `files`, sorted by path, into modules, sorted by path. With each path
+/// goes whether it is code of the product; the others only say where the
+/// packages are.
+fn modules<'a>(files: impl IntoIterator<Item = (&'a str, bool)>) -> Vec<Module> {
+    let mut packages = BTreeSet::new();
+    let mut product = Vec::new();
+    for (i, (path, is_product)) in files.into_iter().enumerate() {
+        let (dir, name) = split(path);
+        if MANIFESTS.contains(&name) {
+            packages.insert(dir);
+        }
+        if is_product {
+            product.push((i, path));
+        }
+    }
+    let mut cut = Cut {
+        packages,
+        most: MOST_FILES.max(product.len() / MOST_SHARE),
+        out: Vec::new(),
+    };
+    cut.folder("", &product);
+    cut.out.sort_by(|a, b| a.path.cmp(&b.path));
+    cut.out
+}
+
+/// The folder of `path`, with its `/`, and the name in it.
+fn split(path: &str) -> (&str, &str) {
+    path.split_at(path.rfind('/').map_or(0, |i| i + 1))
+}
+
+/// Whether the last folder of `dir` is one beside the product. No folder below
+/// such a one is looked at.
+fn is_aside(dir: &str) -> bool {
+    let name = dir.trim_end_matches('/').rsplit('/').next();
+    name.is_some_and(|name| ASIDE.contains(&name))
+}
+
+struct Cut<'a> {
+    /// The folders with a manifest.
+    packages: BTreeSet<&'a str>,
+    /// The most files of a folder that stays whole.
+    most: usize,
+    out: Vec<Module>,
+}
+
+impl<'a> Cut<'a> {
+    /// Whether a folder below `dir` is a package.
+    fn holds_packages(&self, dir: &str) -> bool {
+        let below = self.packages.range(dir..);
+        let mut below = below.take_while(|p| p.starts_with(dir));
+        below.any(|p| *p != dir)
+    }
+
+    fn folder(&mut self, dir: &'a str, files: &[(usize, &'a str)]) {
+        if is_aside(dir) {
+            return self.module(dir, files.iter().map(|f| f.0).collect());
+        }
+        let mut own = Vec::new();
+        let mut folders: BTreeMap<&'a str, Vec<(usize, &'a str)>> = BTreeMap::new();
+        for &(i, path) in files {
+            match path[dir.len()..].find('/') {
+                Some(end) => {
+                    let below = &path[..=dir.len() + end];
+                    folders.entry(below).or_default().push((i, path));
+                }
+                None => own.push(i),
+            }
+        }
+        let only_folders = own.is_empty() && !self.packages.contains(dir);
+        let opened =
+            dir.is_empty() || only_folders || files.len() > self.most || self.holds_packages(dir);
+        if !opened {
+            return self.module(dir, files.iter().map(|f| f.0).collect());
+        }
+        for (below, files) in folders {
+            let is_small = files.len() < LEAST_FILES;
+            if is_small && !self.packages.contains(below) && !self.holds_packages(below) {
+                own.extend(files.iter().map(|f| f.0));
+            } else {
+                self.folder(below, &files);
+            }
+        }
+        if !own.is_empty() {
+            own.sort_unstable();
+            self.module(dir, own);
+        }
+    }
+
+    fn module(&mut self, dir: &str, files: Vec<usize>) {
+        let aside = is_aside(dir);
+        self.out.push(Module {
+            path: dir.to_owned(),
+            main: !aside && files.len() >= LEAST_FILES,
+            aside,
+            files,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `n` files of code in `dir`.
+    fn code(dir: &str, n: usize) -> Vec<(String, bool)> {
+        (0..n).map(|i| (format!("{dir}/f{i}.ts"), true)).collect()
+    }
+
+    fn found(files: &[Vec<(String, bool)>]) -> Vec<(String, usize, bool)> {
+        let mut files: Vec<(String, bool)> = files.concat();
+        files.sort();
+        let modules = modules(files.iter().map(|(p, code)| (p.as_str(), *code)));
+        let mut all: Vec<usize> = modules.iter().flat_map(|m| m.files.clone()).collect();
+        all.sort_unstable();
+        let expected: Vec<usize> = (0..files.len()).filter(|&i| files[i].1).collect();
+        assert_eq!(all, expected, "every file of the product is in one module");
+        modules
+            .into_iter()
+            .map(|m| (m.path, m.files.len(), m.main))
+            .collect()
+    }
+
+    fn m(path: &str, files: usize, main: bool) -> (String, usize, bool) {
+        (path.to_owned(), files, main)
+    }
+
+    #[test]
+    fn a_package_is_a_module_however_deep_its_folders_go() {
+        let manifest = |dir: &str| vec![(format!("{dir}/package.json"), false)];
+        let modules = found(&[
+            vec![("package.json".to_owned(), false)],
+            manifest("core/kernel"),
+            code("core/kernel/src/worker", 6),
+            code("core/kernel/src/client", 4),
+            manifest("modules/mail"),
+            code("modules/mail/src", 3),
+            manifest("modules/tiny"),
+            code("modules/tiny/src", 1),
+            manifest("examples/one"),
+            code("examples/one/src", 5),
+            manifest("examples/two"),
+            code("examples/two/src", 1),
+        ]);
+        assert_eq!(
+            modules,
+            [
+                m("core/kernel/", 10, true),
+                m("examples/", 6, false),
+                m("modules/mail/", 3, true),
+                m("modules/tiny/", 1, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_that_only_holds_folders_is_opened() {
+        let modules = found(&[code("services/pay", 4), code("services/ship/api", 5)]);
+        assert_eq!(
+            modules,
+            [
+                m("services/pay/", 4, true),
+                m("services/ship/api/", 5, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn one_large_package_is_opened_and_its_small_folders_stay_with_it() {
+        let modules = found(&[
+            vec![("Cargo.toml".to_owned(), false)],
+            code("src", 5),
+            code("src/store", 30),
+            code("src/router", 20),
+            code("src/util", 2),
+        ]);
+        assert_eq!(
+            modules,
+            [
+                m("src/", 7, true),
+                m("src/router/", 20, true),
+                m("src/store/", 30, true),
+            ]
+        );
+        // The same folders with little in them are one module.
+        let modules = found(&[code("src", 5), code("src/store", 6), code("src/router", 4)]);
+        assert_eq!(modules, [m("src/", 15, true)]);
+    }
+
+    #[test]
+    fn nothing_and_files_at_the_top_are_no_trouble() {
+        assert_eq!(found(&[]), []);
+        let top = vec![("a.py".to_owned(), true), ("b.py".to_owned(), true)];
+        assert_eq!(
+            found(&[top, code("docs", 3)]),
+            [m("", 2, false), m("docs/", 3, false)]
+        );
+    }
+}

@@ -6,10 +6,7 @@ use serde_json::Value;
 use super::answer::{self, Kind, Lights, Outline, Place, StopShape};
 use super::blocks::Blocks;
 use super::ground::Ground;
-use super::{
-    MAX_ACTORS, MAX_BOXES, MAX_FLOWS, MAX_IDEAS, MAX_PARTS, MAX_PURPOSES, MAX_STEPS, MAX_WAYS,
-    Material, Task, Use,
-};
+use super::{Limits, MAX_ACTORS, MAX_IN_ROW, MAX_STEPS, MAX_WAYS, Material, Task, Use, most_stops};
 
 /// The rules of every request.
 const RULES: &str = "\
@@ -134,31 +131,36 @@ pub(super) fn shape(task: Task) -> Option<&'static StopShape> {
 }
 
 /// The schema of the answer.
-pub(super) fn schema(task: Task) -> Value {
+pub(super) fn schema(task: Task, limits: Limits, outline: &Outline) -> Value {
     match (task, shape(task)) {
-        (_, Some(shape)) => answer::lesson_schema(shape),
-        (Task::Outline, None) => answer::outline_schema(),
+        (_, Some(shape)) => answer::lesson_schema(shape, most_stops(task, outline)),
+        (Task::Outline, None) => answer::outline_schema(limits),
         (_, None) => answer::flow_schema(),
     }
 }
 
 /// The system prompt.
-pub(super) fn system(task: Task) -> String {
+pub(super) fn system(task: Task, limits: Limits, plan: &Outline) -> String {
     let what = match task {
-        Task::Outline => outline(),
-        Task::Picture => "Write the first chapter, \"The big picture\". The reader sees the boxes of the BOXES \
+        Task::Outline => outline(limits),
+        Task::Picture => format!(
+            "Write the first chapter, \"The big picture\". The reader sees the boxes of the BOXES \
              block and learns what each one is for and how a request, a file or whatever the program \
-             works on goes through them. Write five to nine stops, in the order things happen, so that every \
-             box that is part of the program is told once. In `boxes`, name the boxes to light, the \
-             stop's own first. The first stop says where the program begins and what it is for."
-            .to_owned(),
+             works on goes through them. Write five to {} stops, in the order things happen, so that every \
+             box that is part of the program is told once; boxes that belong together can share a \
+             stop. In `boxes`, name the boxes to light, the stop's own first, then those it tells \
+             beside it. The first stop says where the program begins and what it is for.",
+            most_stops(task, plan)
+        ),
         Task::Flow(_) => flow(),
-        Task::Stack => "Write the chapter \"How it stacks\". The reader sees the parts of the PARTS \
+        Task::Stack => format!(
+            "Write the chapter \"How it stacks\". The reader sees the parts of the PARTS \
              block and an arrow from each part to those it uses, and learns which part leans on \
-             which and what a change can reach. Write three to six stops. `part` is the part that is \
+             which and what a change can reach. Write three to {} stops. `part` is the part that is \
              selected at the stop. Tell the part that most others lean on, one that leans on \
-             nothing, and what would notice a change. Say of an arrow only what the USES block says."
-            .to_owned(),
+             nothing, and what would notice a change. Say of an arrow only what the USES block says.",
+            (plan.parts.len() / 2).clamp(6, most_stops(task, plan))
+        ),
         Task::Ideas => "Write the chapter \"Core ideas\": one stop for each entry of the IDEAS block, \
              in that order. The reader sees the first place of `at` with what is around it in the \
              code. Say what the thing is, what it promises and who relies on it, so that the rest of \
@@ -193,31 +195,46 @@ pub(super) fn system(task: Task) -> String {
     out
 }
 
-fn outline() -> String {
+fn outline(limits: Limits) -> String {
+    let Limits {
+        boxes,
+        parts,
+        purposes,
+        flows,
+        ideas,
+        ..
+    } = limits;
+    // A small codebase may do one thing only.
+    let least = if flows > 2 { flows / 2 } else { 1 };
     format!(
         "Plan the lessons. You see the files of the codebase with what is in them, and which file \
 uses which. The chapters are written later, one by one, by someone who sees the code of the places \
 you name in `key`. So in each `key` name the one to six symbols whose code tells the most, or a \
 file when it has none. A `key` has only `f` and `s`.
 - `blurb`: one sentence that says what the codebase is.
-- `boxes`: the big picture, 4 to {MAX_BOXES} boxes. A box is something the program does or \
+- `boxes`: the big picture, 4 to {boxes} boxes. A box is something the program does or \
 something outside that it talks to, such as the user, a database or another program (`outside`). \
-`row` is how far down it stands, from 0: who asks stands above who is asked, and at most three \
+`row` is how far down it stands, from 0: who asks stands above who is asked, and at most {MAX_IN_ROW} \
 boxes share a row. `summary` is a few words. `paths` are the beginnings of the names of its files; \
-together the boxes cover the code that matters, and no file is in two. A box outside has no paths. \
+together the boxes cover the code that matters, and no file is in two. \
+The MODULES block, when there is one, lists all modules: put each that belongs to the product into \
+a box, the related ones together in one with several `paths`, so that none is forgotten. A box outside has no paths. \
 `words` are two or three phrases that a text would use for it.
 - `links`: the arrows of the big picture, from who asks to who is asked. Leave `why` empty when a \
 file of one box uses a file of the other. When the code cannot show it (a request over the \
 network, another program that is started), say in `why` what goes there, in a few words.
 - `noun`: what a part is called here, such as crate, package, module or part.
-- `parts`: 2 to {MAX_PARTS} parts of the program that lean on each other, by the beginnings of \
-their paths. Keep the division of the PARTS BY THE CODE block when it is a sensible one.
-- `purposes`: up to {MAX_PURPOSES} jobs the program does for who uses it, not its technical \
+- `parts`: 2 to {parts} parts of the program that lean on each other, by the beginnings of \
+their paths. Keep the division of the PARTS BY THE CODE block when it is a sensible one. \
+With many modules, give the large ones a part of their own and put the others together by what they \
+are for, so that every module of the product is in a part.
+- `purposes`: up to {purposes} jobs the program does for who uses it, not its technical \
 layers. `rule` is the one thing that always holds in it.
-- `flows`: 1 or {MAX_FLOWS} things the program does from start to end, the most telling one \
-first. `ask` begins with \"What happens when\". `key` lists the functions it goes through, in \
+- `flows`: {least} to {flows} things the program does from start to end, the most telling one \
+first. With several, each is about another job, and together they go through as many of the boxes \
+as they can. `ask` begins with \"What happens when\". `key` lists the functions it goes through, in \
 order.
-- `ideas`: 3 to {MAX_IDEAS} types, traits or functions that the rest is built from, or \
+- `ideas`: 3 to {ideas} types, traits or functions that the rest is built from, or \
 promises that hold everywhere, the one to know first at the top. `about` says in one or two \
 sentences what to teach.
 - `change`: a small and real first change that a newcomer could make, following an example that is \
@@ -262,13 +279,14 @@ pub(super) fn user(
         let made: Trail = material.code.trail("{}");
         b.readme();
         b.first_look(&made);
+        b.modules(12);
         b.files(50);
-        b.links(18);
+        b.links(12);
         return b.finish();
     }
     if task == Task::Stack {
         b.parts(outline, uses);
-        let key: Vec<Place> = outline.parts.iter().flat_map(|p| p.key.clone()).collect();
+        let key = in_turns(outline.parts.iter().map(|p| &p.key));
         b.code(&key, 40, 80, true, false);
         return b.finish();
     }
@@ -276,7 +294,7 @@ pub(super) fn user(
     match task {
         Task::Outline | Task::Stack => {}
         Task::Picture => {
-            let key: Vec<Place> = outline.boxes.iter().flat_map(|b| b.key.clone()).collect();
+            let key = in_turns(outline.boxes.iter().map(|b| &b.key));
             b.code(&key, 50, 80, true, false);
         }
         Task::Flow(i) => {
@@ -293,7 +311,7 @@ pub(super) fn user(
                 format!("{} | {} | {}", i.title, i.about, key.join(", "))
             });
             b.subjects("IDEAS", ideas);
-            let key: Vec<Place> = outline.ideas.iter().flat_map(|i| i.key.clone()).collect();
+            let key = in_turns(outline.ideas.iter().map(|i| &i.key));
             b.code(&key, 80, 82, true, false);
         }
         Task::Find => {
@@ -308,6 +326,15 @@ pub(super) fn user(
         }
     }
     b.finish()
+}
+
+/// The first of each list, then the second of each, and so on: what is shown
+/// until the room is used up is then something of every one.
+fn in_turns<'a>(lists: impl Iterator<Item = &'a Vec<Place>>) -> Vec<Place> {
+    let lists: Vec<&Vec<Place>> = lists.collect();
+    let longest = lists.iter().map(|l| l.len()).max().unwrap_or(0);
+    let nth = |n: usize| lists.iter().filter_map(move |l| l.get(n).cloned());
+    (0..longest).flat_map(nth).collect()
 }
 
 /// What is said after the blocks when an answer is sent back.

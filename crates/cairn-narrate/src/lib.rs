@@ -3,6 +3,7 @@
 pub mod ask;
 pub mod domain;
 mod kept;
+mod modules;
 pub mod narration;
 pub mod rerank;
 #[cfg(test)]

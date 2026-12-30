@@ -15,7 +15,9 @@
   const way = $derived(w && h ? new Way(w, h, cb.main.length) : null);
   const states = $derived(cb.main.map((c) => stateOf(c, progress.read)));
   const walked = $derived(way?.walked(states) ?? 0);
-  const wide = $derived(w >= 640);
+  /** With many chapters their names do not fit on the hill, and the cards below have them. */
+  const MOST_NAMES = 9;
+  const wide = $derived(w >= 640 && cb.main.length <= MOST_NAMES);
 
   /** A name goes under its pile, or over it where the name before is in the way. */
   const over = $derived.by(() => {
@@ -50,8 +52,9 @@
         class:skip={route && !c.stops.some((x) => route.includes(x.id))}
         style:left="{x}px"
         style:top="{y}px"
+        title={wide ? undefined : c.title}
         aria-label="Chapter {i + 1}: {c.title}. {s.done} of {s.total} stops read."
-        ><Stones done={s.done} total={s.total} s={w < 520 ? 34 : 46} /><span class:l={wide && x > w - 90} class:up={over[i]}>{wide ? c.title : i + 1}</span></a
+        ><Stones done={s.done} total={s.total} s={w < 520 || !wide ? 34 : 46} /><span class:l={wide && x > w - 90} class:up={over[i]}>{wide ? c.title : i + 1}</span></a
       >
     {/each}
   {/if}

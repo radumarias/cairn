@@ -179,7 +179,7 @@ pub async fn narrate_plans(
 /// everything else is still baked.
 pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
     let prepared = load(engine, path)?.into_served()?;
-    let snapshot = &prepared.snapshot;
+    let snapshot = &Arc::new(prepared.snapshot);
     let tuning = prepared.config.agent.tuning();
     let work = async {
         let provider: Option<Arc<dyn Provider>> =
@@ -241,7 +241,7 @@ pub fn run(engine: &Engine, path: &Path, narrate: bool) -> Result<()> {
 /// directory, and the bundle is the system's.
 pub async fn bake(
     repo: &Path,
-    snapshot: &Snapshot,
+    snapshot: &Arc<Snapshot>,
     provider: Option<&dyn Provider>,
     choice: Choice,
     domain_timeout: Duration,
@@ -282,8 +282,13 @@ pub async fn bake(
         .find_map(|f| std::fs::read_to_string(repo.join(f)).ok());
     let enriched = |id: &cairn_core::NodeId| snapshot.node(id).cloned();
     let input = DomainInput::build(snapshot.graph(), &enriched, &name, readme.as_deref());
-    // A repository too large for one prompt is asked about area by area.
-    let parts = Parts::new(snapshot.graph(), &enriched, area_parts(snapshot));
+    // A repository too large for one prompt is asked about part by part.
+    let parts = if input.candidates > domain::MAX_PROMPT_NODES {
+        parts_of(repo, snapshot)
+    } else {
+        Vec::new()
+    };
+    let parts = Parts::new(snapshot.graph(), &enriched, parts);
     let options = BuildOptions {
         repos: analysed.clone(),
         model: choice.model,
@@ -299,7 +304,7 @@ pub async fn bake(
     {
         let calls = match parts.inputs(&input).len() {
             0 => "once".to_owned(),
-            n => format!("about {n} areas one by one, then once for the flows across them"),
+            n => format!("about {n} parts one by one, then once for the flows across them"),
         };
         println!(
             "domain view: asking {} {calls}; each call can take up to {} s ([agent] domain_timeout_secs)",
@@ -356,6 +361,19 @@ pub async fn bake(
     })
 }
 
+/// How a domain build in parts divides `snapshot`: by its modules, or by its
+/// areas when these are more, as in one package with little in its folders.
+fn parts_of(repo: &Path, snapshot: &Arc<Snapshot>) -> Vec<Part> {
+    let areas = area_parts(snapshot);
+    let atlas = cairn_server::atlas_of(repo, snapshot);
+    let modules = domain::module_parts(&atlas, snapshot.graph());
+    if modules.len() >= areas.len() {
+        modules
+    } else {
+        areas
+    }
+}
+
 /// Each area of `snapshot` as a part of a domain build in parts.
 fn area_parts(snapshot: &Snapshot) -> Vec<Part> {
     let areas = snapshot.areas();
@@ -389,7 +407,7 @@ fn built_line(b: &Built) -> String {
         steps
     );
     if b.parts > 0 {
-        line.push_str(&format!(" from {} areas", b.parts));
+        line.push_str(&format!(" from {} parts", b.parts));
     }
     if !b.dropped.is_empty() || !b.unknown.is_empty() {
         line.push_str(&format!(
@@ -451,13 +469,13 @@ mod tests {
     }
 
     /// A checkout of the rust-notes fixture and its snapshot.
-    fn checkout() -> (tempfile::TempDir, Snapshot) {
+    fn checkout() -> (tempfile::TempDir, Arc<Snapshot>) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let dir = tempfile::tempdir().unwrap();
         copy_dir(&root.join("repos/rust-notes"), dir.path());
         let graph = load_graph(&root.join("graphs/rust-notes/0.9.128")).unwrap();
         let snap = Snapshot::build(dir.path(), graph).unwrap();
-        (dir, snap)
+        (dir, Arc::new(snap))
     }
 
     fn input(code: &str) -> SlotInput {

@@ -110,13 +110,21 @@ with the name of its repository.
 trail file, `.cairn/trail/agent.json`, for any repository. It is a trail file like
 every other: a person reads it, edits it and commits it.
 
-- **One request for an outline, then one for each chapter**, at most eight in all,
-  one after the other. The outline is asked for with the files, what is in them,
-  who uses whom and the README. It says what the boxes, the parts, the flows, the
-  ideas and the first change are, and names the code that tells the most about
-  each. A chapter is then asked for with that code in full, about 100 KB at most.
-  So a large codebase costs as many requests as a small one, and a failure costs
+- **One request for an outline, then one for each chapter**, one after the other.
+  The outline is asked for with the modules, the files, what is in them, who uses
+  whom and the README. It says what the boxes, the parts, the flows, the ideas and
+  the first change are, and names the code that tells the most about each. A chapter
+  is then asked for with that code in full, about 100 KB at most. A failure costs
   one chapter.
+- **How much there is to tell grows with the codebase.** A module is a package, or a
+  folder of one that is large or has no packages (`cairn_narrate::modules`). Up to six
+  modules an outline holds at most 9 boxes, 10 parts and 2 flows, which makes eight
+  requests. With more modules the limits rise, up to 16 boxes, 18 parts and 8 flows, or
+  14 requests. Every module is named in the request, and the FILES block begins with
+  the first files of each, since the best linked files of a large codebase are mostly
+  in one place. From eight modules on, an outline whose boxes or parts leave more than
+  a tenth of them out goes back once with their names. Folders of examples, tests,
+  scripts and documents do not count.
 - **Nothing an answer says about the code is taken on trust.** Every place is
   looked up the way Cairn looks it up when it reads the file. An arrow of the big
   picture needs a link of the graph, or a reason why the code cannot show it. The

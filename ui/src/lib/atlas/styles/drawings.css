@@ -18,6 +18,7 @@
   .box.tight { padding: 5px 28px 5px 11px; }
   .box.tight strong { font-size: 13.5px; white-space: nowrap; }
   .box.tight em { top: 6px; right: 5px; }
+  .box.brief span { -webkit-line-clamp: 1; }
   .slim .box { padding: 2px 24px 2px 9px; }
   .slim .box strong { font-size: 13.5px; line-height: 1.2; }
   .slim .box em { top: 50%; right: 4px; margin-top: -10px; }

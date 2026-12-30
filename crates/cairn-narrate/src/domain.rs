@@ -17,7 +17,7 @@
 //! 4. [`build`] asks a [`Provider`] once and validates; [`ensure`] builds
 //!    only when the [`Kept`] view is not for this graph, and saves it. A
 //!    repository with more code than one prompt lists is asked about part
-//!    by part (its areas) and then once for the flows across the domains
+//!    by part (its modules) and then once for the flows across the domains
 //!    found ([`build_in_parts`]).
 //!    `cairn bake` is to call [`ensure`] and then [`Kept::export_to`]; the
 //!    command itself is T39's (#39) and not wired yet.
@@ -30,13 +30,14 @@
 //! control and invisible characters removed, and a client must never render
 //! them as HTML.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use cairn_agent::{AgentError, DEFAULT_TIMEOUT, Effort, Provider, Request};
 use cairn_core::api::{DomainStatus, DomainView};
+use cairn_core::atlas::Atlas;
 use cairn_core::{
     Domain, DomainFlow, DomainId, FlowId, FlowStep, Node, NodeCategory, NodeId, NodeKind, Summary,
     SummarySource,
@@ -52,7 +53,7 @@ use crate::narration::input::word;
 
 /// Version of the prompt and schema. A view built with another version is
 /// built again by [`ensure`].
-pub const PROMPT_VERSION: &str = "domains-2";
+pub const PROMPT_VERSION: &str = "domains-3";
 
 /// Added to [`PROMPT_VERSION`] in a view built in parts that lacks the answer
 /// of a part or of the merge call because the agent failed (a timeout, a
@@ -79,15 +80,16 @@ pub const MAX_KEY_CHARS: usize = 40;
 /// Most nodes listed in the prompt.
 pub const MAX_PROMPT_NODES: usize = 250;
 /// Most domains a kept view holds: a view built in parts holds several per part.
-pub const MAX_VIEW_DOMAINS: usize = 48;
+pub const MAX_VIEW_DOMAINS: usize = 72;
 /// Most flows a kept view holds.
-pub const MAX_VIEW_FLOWS: usize = 48;
-/// Most parts a build in parts asks about, largest first.
-pub const MAX_PARTS: usize = 12;
-/// Fewest nodes a part must list to be asked about on its own.
+pub const MAX_VIEW_FLOWS: usize = 96;
+/// Most requests of a build in parts, without the merge call. More parts than
+/// that are put together.
+pub const MAX_PARTS: usize = 16;
+/// Fewest nodes a request about parts lists, when there are more than two.
 pub const MIN_PART_NODES: usize = 12;
 /// Most flows the merge call adds across parts.
-pub const MAX_CROSS_FLOWS: usize = 8;
+pub const MAX_CROSS_FLOWS: usize = 12;
 /// Most edges listed in the prompt.
 pub const MAX_PROMPT_EDGES: usize = 500;
 /// Most characters of the README shown to the agent.
@@ -151,8 +153,11 @@ pub struct DomainInput {
     /// How many nodes could have been listed before the cap of
     /// [`MAX_PROMPT_NODES`]: past it, the agent sees only part of the code.
     pub candidates: usize,
-    /// The part of the product this input covers, in a build in parts.
+    /// The part of the product this input covers, in a build in parts: the
+    /// names of its modules.
     pub part: Option<String>,
+    /// How many modules that part is made of.
+    pub modules: usize,
     /// The ids a claim may cite: every node of the graph that has a file and
     /// is neither external nor a test.
     citeable: Arc<HashSet<NodeId>>,
@@ -181,7 +186,7 @@ impl DomainInput {
             .map(|n| n.id.clone())
             .collect();
         let degree = Arc::new(degree(graph));
-        let listing = listing(graph, &all, &citeable, &degree);
+        let listing = listing(graph, &all, &citeable, &degree, &|_| 0);
 
         let mut repo_lines = vec![clean_text(&format!("name: {repo}"))];
         if let Some(text) = readme {
@@ -199,6 +204,7 @@ impl DomainInput {
             edges: listing.edges,
             candidates: listing.candidates,
             part: None,
+            modules: 1,
             citeable: Arc::new(citeable),
             degree,
         }
@@ -215,30 +221,70 @@ impl DomainInput {
         name: &str,
         within: &HashSet<NodeId>,
     ) -> Self {
-        let all: Vec<Node> = within
+        Self::of_modules(whole, graph, nodes, &[(name, within)])
+    }
+
+    /// The input for several modules of `whole` together, each with its name
+    /// and its nodes. Past the cap of nodes each module lists its own most
+    /// connected ones, so that none is left out for a busier one.
+    fn of_modules(
+        whole: &DomainInput,
+        graph: &Graph,
+        nodes: &dyn EnrichedNodes,
+        modules: &[(&str, &HashSet<NodeId>)],
+    ) -> Self {
+        let module: HashMap<&NodeId, usize> = modules
             .iter()
+            .enumerate()
+            .flat_map(|(m, (_, within))| within.iter().map(move |id| (id, m)))
+            .collect();
+        let all: Vec<Node> = module
+            .keys()
             .filter(|id| whole.citeable(id))
             .filter_map(|id| nodes.node(id).or_else(|| graph.node(id).cloned()))
             .collect();
-        let listing = listing(graph, &all, &whole.citeable, &whole.degree);
+        let listing = listing(graph, &all, &whole.citeable, &whole.degree, &|id| {
+            module[id]
+        });
+        let names: Vec<&str> = modules.iter().map(|(name, _)| *name).collect();
+        let name = clean_text(&names.join(", "));
         let mut repo = whole.repo.clone();
-        repo.push(clean_text(&format!("part: {name}")));
+        repo.push(format!("part: {name}"));
         DomainInput {
             graph_hash: whole.graph_hash.clone(),
             repo,
             nodes: listing.nodes,
             edges: listing.edges,
             candidates: listing.candidates,
-            part: Some(clean_text(name)),
+            part: Some(name),
+            modules: modules.len(),
             citeable: Arc::clone(&whole.citeable),
             degree: Arc::clone(&whole.degree),
         }
+    }
+
+    /// How many domains, and how many flows, a part is asked for: more when it
+    /// is made of more modules.
+    pub fn wanted(&self) -> usize {
+        wanted(self.modules)
     }
 
     /// Whether a claim may cite `id`.
     pub fn citeable(&self, id: &NodeId) -> bool {
         self.citeable.contains(id)
     }
+}
+
+/// [`DomainInput::wanted`] for a part of this many modules.
+fn wanted(modules: usize) -> usize {
+    (3 + modules).min(8)
+}
+
+/// Whether a prompt may list `node`: product code that a claim can cite.
+fn is_listed(node: &Node, citeable: &HashSet<NodeId>) -> bool {
+    citeable.contains(&node.id)
+        && PROMPT_KINDS.contains(&node.kind)
+        && PROMPT_CATEGORIES.contains(&node.category)
 }
 
 /// The node and edge lines of a prompt, and how many nodes could be listed.
@@ -250,22 +296,26 @@ struct Listing {
 
 /// Lists the most connected of `all` that may be cited and are product code,
 /// at most [`MAX_PROMPT_NODES`], in file order, and the edges of `graph`
-/// between them, at most [`MAX_PROMPT_EDGES`].
+/// between them, at most [`MAX_PROMPT_EDGES`]. The modules, which `module`
+/// numbers, take turns.
 fn listing(
     graph: &Graph,
     all: &[Node],
     citeable: &HashSet<NodeId>,
     degree: &HashMap<NodeId, usize>,
+    module: &dyn Fn(&NodeId) -> usize,
 ) -> Listing {
-    let mut ranked: Vec<&Node> = all
-        .iter()
-        .filter(|n| citeable.contains(&n.id) && PROMPT_KINDS.contains(&n.kind))
-        .filter(|n| PROMPT_CATEGORIES.contains(&n.category))
-        .collect();
+    let mut ranked: Vec<&Node> = all.iter().filter(|n| is_listed(n, citeable)).collect();
     let candidates = ranked.len();
     ranked.sort_by(|a, b| {
         let (da, db) = (degree.get(&a.id), degree.get(&b.id));
         db.cmp(&da).then_with(|| a.id.cmp(&b.id))
+    });
+    let mut turns: HashMap<usize, usize> = HashMap::new();
+    ranked.sort_by_cached_key(|n| {
+        let turn = turns.entry(module(&n.id)).or_insert(0);
+        *turn += 1;
+        *turn
     });
     ranked.truncate(MAX_PROMPT_NODES);
     let rank: HashMap<&NodeId, usize> =
@@ -483,22 +533,33 @@ main flows through them (such as Place an order), step by step.",
         )
     }
 
-    /// The system prompt for one part of a repository built in parts.
-    pub fn part_system_prompt() -> String {
+    /// The system prompt for one part of a repository built in parts, made of
+    /// this many modules.
+    pub fn part_system_prompt(modules: usize) -> String {
+        let several = if modules > 1 {
+            format!(
+                " The part holds {modules} modules, which need not have to do with each other: \
+leave none out that does something for who uses the product."
+            )
+        } else {
+            String::new()
+        };
         rules(
-            "The code graph shows one part of the product, named by the part line of the \
+            &format!(
+                "The code graph shows one part of the product, named by the part line of the \
 REPOSITORY block; other parts are asked about separately. Name the business domains of this \
 part (such as Checkout, Cart or Billing; not technical layers such as Utils or Models when a \
-domain word fits) and the main flows inside it, step by step.",
-            3,
-            3,
+domain word fits) and the main flows inside it, step by step.{several}"
+            ),
+            wanted(modules),
+            wanted(modules),
         )
     }
 
     /// The system prompt for `input`: of the whole repository or of a part.
     pub fn system_prompt_for(input: &DomainInput) -> String {
         if input.part.is_some() {
-            part_system_prompt()
+            part_system_prompt(input.modules)
         } else {
             system_prompt()
         }
@@ -526,6 +587,8 @@ crosses from one domain to another.
 sentence.
 6. Say only what the nodes and edges support. Prefer {domains} or fewer domains and {flows} or \
 fewer flows; leave out what you are unsure of.
+7. A flow goes all the way from what starts it to what comes of it, most often in four to eight \
+steps. It has fewer only when the edges show no more.
 
 Answer with JSON that matches the given schema."
         )
@@ -1405,7 +1468,7 @@ pub async fn ensure(
 // ---------------------------------------------------------------------------
 // Building in parts
 
-/// One part of a repository, such as an area: a name and its nodes.
+/// One part of a repository, such as a module: a name and its nodes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
     /// What the agent is told the part is called.
@@ -1442,57 +1505,148 @@ impl<'a> Parts<'a> {
         }
     }
 
-    /// The inputs to ask about one by one for `whole`, largest first: the
-    /// largest parts that list [`MIN_PART_NODES`] nodes each on their own,
-    /// and the parts left over (too small, or past the cap) together in one
-    /// last input, so no code is left out. At most [`MAX_PARTS`]; none when
-    /// the whole fits in one prompt, or when that gives fewer than two
-    /// inputs. Worked out once.
+    /// The inputs to ask about one by one for `whole`, largest first: each part
+    /// on its own, or put together with others when it lists fewer than
+    /// [`MIN_PART_NODES`] nodes or there are more than [`MAX_PARTS`]. Every
+    /// part with a node to list is in one of them. None when the whole fits in
+    /// one prompt, or when that gives fewer than two inputs. Worked out once.
     pub fn inputs(&self, whole: &DomainInput) -> &[DomainInput] {
         self.inputs.get_or_init(|| {
             if whole.candidates <= MAX_PROMPT_NODES {
                 return Vec::new();
             }
-            // The largest parts first, so only as many inputs are built as
-            // are kept.
-            let mut order: Vec<&Part> = self.parts.iter().collect();
-            order.sort_by(|a, b| {
-                b.nodes
-                    .len()
-                    .cmp(&a.nodes.len())
-                    .then_with(|| a.name.cmp(&b.name))
-            });
-            let mut inputs: Vec<DomainInput> = Vec::new();
-            let mut rest: Vec<&Part> = Vec::new();
-            for p in order {
-                // The last input is kept for the parts left over.
-                if inputs.len() + 1 < MAX_PARTS {
-                    let input = DomainInput::part(whole, self.graph, self.nodes, &p.name, &p.nodes);
-                    if input.candidates >= MIN_PART_NODES {
-                        inputs.push(input);
-                        continue;
-                    }
-                }
-                rest.push(p);
+            let groups = self.together(whole);
+            if groups.len() < 2 {
+                return Vec::new();
             }
-            if !rest.is_empty() {
-                let names: Vec<&str> = rest.iter().map(|p| p.name.as_str()).collect();
-                let nodes: HashSet<NodeId> =
-                    rest.iter().flat_map(|p| p.nodes.iter().cloned()).collect();
-                let input =
-                    DomainInput::part(whole, self.graph, self.nodes, &names.join(", "), &nodes);
-                if input.candidates >= MIN_PART_NODES {
-                    inputs.push(input);
-                }
-            }
+            let input = |group: &Vec<usize>| {
+                let modules = group.iter().map(|&p| &self.parts[p]);
+                let modules: Vec<_> = modules.map(|p| (p.name.as_str(), &p.nodes)).collect();
+                DomainInput::of_modules(whole, self.graph, self.nodes, &modules)
+            };
+            let mut inputs: Vec<DomainInput> = groups.iter().map(input).collect();
             inputs.sort_by(|a, b| {
                 b.candidates
                     .cmp(&a.candidates)
                     .then_with(|| a.part.cmp(&b.part))
             });
-            if inputs.len() < 2 { Vec::new() } else { inputs }
+            inputs
         })
     }
+
+    /// The positions of the parts, put together into at most [`MAX_PARTS`]
+    /// groups. The smallest group joins the one it has the most edges with for
+    /// its size, as long as a prompt has room for both, so that what works
+    /// together is seen together and nothing ends up with the busiest part.
+    fn together(&self, whole: &DomainInput) -> Vec<Vec<usize>> {
+        struct Group {
+            parts: Vec<usize>,
+            nodes: usize,
+            /// How many edges it has with each other group.
+            edges: HashMap<usize, usize>,
+        }
+        let listed = |id: &&NodeId| {
+            let node = self.nodes.node(id).or_else(|| self.graph.node(id).cloned());
+            node.is_some_and(|n| is_listed(&n, &whole.citeable))
+        };
+        let mut of_node: HashMap<&NodeId, usize> = HashMap::new();
+        let mut groups: BTreeMap<usize, Group> = BTreeMap::new();
+        let mut order: Vec<usize> = (0..self.parts.len()).collect();
+        order.sort_by(|&a, &b| self.parts[a].name.cmp(&self.parts[b].name));
+        for (key, p) in order.into_iter().enumerate() {
+            let nodes = self.parts[p].nodes.iter().filter(listed).count();
+            if nodes > 0 {
+                of_node.extend(self.parts[p].nodes.iter().map(|id| (id, key)));
+                let (parts, edges) = (vec![p], HashMap::new());
+                groups.insert(
+                    key,
+                    Group {
+                        parts,
+                        nodes,
+                        edges,
+                    },
+                );
+            }
+        }
+        for e in self.graph.edges() {
+            if e.relation.is_containment() {
+                continue;
+            }
+            if let (Some(&a), Some(&b)) = (of_node.get(&e.source), of_node.get(&e.target))
+                && a != b
+            {
+                for (a, b) in [(a, b), (b, a)] {
+                    if let Some(g) = groups.get_mut(&a) {
+                        *g.edges.entry(b).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        while groups.len() > 2 {
+            let smallest = groups.iter().min_by_key(|(key, g)| (g.nodes, **key));
+            let Some((&small, group)) = smallest else {
+                break;
+            };
+            if groups.len() <= MAX_PARTS && group.nodes >= MIN_PART_NODES {
+                break;
+            }
+            let others = groups.iter().filter(|(key, _)| **key != small);
+            let joins = others.max_by(|(a, x), (b, y)| {
+                let room = |g: &Group| g.nodes + group.nodes <= MAX_PROMPT_NODES;
+                let edges = |key: &usize| group.edges.get(key).copied().unwrap_or(0);
+                // Edges for each node, without a division.
+                (room(x).cmp(&room(y)))
+                    .then_with(|| (edges(a) * y.nodes).cmp(&(edges(b) * x.nodes)))
+                    .then_with(|| y.nodes.cmp(&x.nodes))
+                    .then_with(|| b.cmp(a))
+            });
+            let Some((&into, _)) = joins else { break };
+            let Some(gone) = groups.remove(&small) else {
+                break;
+            };
+            for (key, g) in &mut groups {
+                if let Some(n) = g.edges.remove(&small)
+                    && *key != into
+                {
+                    *g.edges.entry(into).or_insert(0) += n;
+                }
+            }
+            if let Some(g) = groups.get_mut(&into) {
+                g.parts.extend(gone.parts);
+                g.nodes += gone.nodes;
+                for (key, n) in gone.edges.into_iter().filter(|(key, _)| *key != into) {
+                    *g.edges.entry(key).or_insert(0) += n;
+                }
+            }
+        }
+        groups.into_values().map(|g| g.parts).collect()
+    }
+}
+
+/// The modules of a codebase as the parts of a build in parts, without those
+/// beside the product, such as its examples. `atlas` is that of `graph`.
+pub fn module_parts(atlas: &Atlas, graph: &Graph) -> Vec<Part> {
+    let mut modules = crate::modules::of(atlas);
+    modules.retain(|m| !m.aside);
+    let mut module: HashMap<&str, usize> = HashMap::new();
+    for (m, of) in modules.iter().enumerate() {
+        module.extend(of.files.iter().map(|&f| (atlas.files[f].path.as_str(), m)));
+    }
+    let mut nodes = vec![HashSet::new(); modules.len()];
+    for node in graph.nodes() {
+        if let Some(&m) = node.file.as_deref().and_then(|f| module.get(f)) {
+            nodes[m].insert(node.id.clone());
+        }
+    }
+    let parts = modules.into_iter().zip(nodes);
+    let parts = parts.map(|(m, nodes)| Part {
+        name: match m.path.trim_end_matches('/') {
+            "" => atlas.name.clone(),
+            path => path.to_owned(),
+        },
+        nodes,
+    });
+    parts.filter(|p| !p.nodes.is_empty()).collect()
 }
 
 /// What the merge call is shown: the domains found part by part, the nodes
@@ -1622,7 +1776,7 @@ fn may_answer_later(e: &AgentError) -> bool {
 
 /// Asks `provider` about each of `inputs` (parts of `whole`, see
 /// [`Parts::inputs`]) one at a time, keeps of each part the domains and
-/// flows that survive validation, up to an even share of the view, then asks
+/// flows that survive validation, up to its share of the view, then asks
 /// once more for the flows that cross the domains found. A part that fails
 /// is skipped and named in [`Built::failed`]; at a usage limit neither the
 /// remaining parts nor the merge call are asked. When the agent failed on a
@@ -1641,12 +1795,15 @@ pub async fn build_in_parts(
     let (mut dropped, mut unknown, mut failed) = (Vec::new(), Vec::new(), Vec::new());
     let mut first_error = None;
     let (mut partial, mut limited) = (false, false);
-    // Each part gets an even share of the view, so the first parts cannot
-    // crowd out the others, and room is left for the flows across parts.
-    let asked = inputs.len().max(1);
-    let domain_share = (MAX_VIEW_DOMAINS / asked).max(1);
-    let flow_share = ((MAX_VIEW_FLOWS - MAX_CROSS_FLOWS) / asked).max(1);
+    // Each part gets a share of the view by what it is asked for, so the first
+    // parts cannot crowd out the others, and room is left for the flows across
+    // parts. What one leaves of its share goes to those after it.
+    let mut asked: usize = inputs.iter().map(DomainInput::wanted).sum();
     for input in inputs {
+        let share = |room: usize| (room * input.wanted() / asked.max(1)).max(1);
+        let domain_share = share(MAX_VIEW_DOMAINS.saturating_sub(domains.len()));
+        let flow_share = share((MAX_VIEW_FLOWS - MAX_CROSS_FLOWS).saturating_sub(flows.len()));
+        asked -= input.wanted();
         let name = input.part.clone().unwrap_or_default();
         let built = match build(provider, input, options).await {
             Ok(b) => b,
@@ -2129,7 +2286,7 @@ mod tests {
         assert_eq!(store.graph_hash, inp.graph_hash);
         assert_eq!(
             prompt::system_prompt_for(&store),
-            prompt::part_system_prompt()
+            prompt::part_system_prompt(1)
         );
         assert_eq!(prompt::system_prompt_for(&inp), prompt::system_prompt());
     }
@@ -2201,7 +2358,7 @@ mod tests {
         assert_eq!(reqs.len(), 3);
         assert_eq!(
             reqs[0].system.as_deref(),
-            Some(prompt::part_system_prompt().as_str())
+            Some(prompt::part_system_prompt(1).as_str())
         );
         assert_eq!(reqs[2].schema, prompt::merge_schema());
         assert!(
@@ -2336,7 +2493,7 @@ mod tests {
         let mut replies: Vec<cairn_agent::Reply> = (0..MAX_PARTS).map(answer).collect();
         replies.push(Ok(json!({"flows": [{"name": "Across", "steps": [
             {"text": "One.", "domain": "part-0-domain-0", "cites": ["src_service_noteservice_s_create"]},
-            {"text": "Two.", "domain": "part-11-domain-0", "cites": ["src_store_memorystore_save"]}
+            {"text": "Two.", "domain": format!("part-{}-domain-0", MAX_PARTS - 1), "cites": ["src_store_memorystore_save"]}
         ]}]})));
         let p = ScriptedProvider::new(replies);
         let built = build_in_parts(&p, &inp, &inputs, &parts, &BuildOptions::default())
@@ -2357,7 +2514,7 @@ mod tests {
     }
 
     #[test]
-    fn the_parts_left_over_are_asked_about_together() {
+    fn parts_that_are_too_small_are_asked_about_together() {
         let g = graph();
         let nodes = enriched(&g);
         let mut inp = input(&g);
@@ -2381,21 +2538,113 @@ mod tests {
             nodes: HashSet::from([n.id.clone()]),
         }));
         let parts = Parts::new(&g, &nodes, list);
-        let main = DomainInput::part(&inp, &g, &nodes, "main", &parts.parts[0].nodes);
-        assert!(main.candidates >= MIN_PART_NODES);
         let together: HashSet<NodeId> = g.nodes().map(|n| n.id.clone()).filter(small).collect();
         let rest = DomainInput::part(&inp, &g, &nodes, "rest", &together);
-        assert!(rest.candidates >= MIN_PART_NODES, "{}", rest.candidates);
 
         let inputs = parts.inputs(&inp);
         assert_eq!(inputs.len(), 2, "{inputs:?}");
-        let left = inputs
-            .iter()
-            .find(|i| i.part.as_deref() != Some("main"))
+        let listed: HashSet<&String> = inputs.iter().flat_map(|i| &i.nodes).collect();
+        assert!(rest.nodes.iter().all(|l| listed.contains(l)));
+    }
+
+    /// `modules` modules of `size` functions each. `m0` is called by all, and
+    /// each odd one calls the even one before it many times.
+    fn many_modules(modules: usize, size: usize) -> (Graph, Vec<Part>) {
+        let id = |m: usize, i: usize| format!("m{m:02}_f{i:03}");
+        let mut nodes = Vec::new();
+        let mut links = Vec::new();
+        for m in 0..modules {
+            for i in 0..size {
+                nodes.push(
+                    json!({"id": id(m, i), "label": format!("f{i}()"), "file_type": "code",
+                    "source_file": format!("modules/m{m:02}/a.ts"), "source_location": "L1"}),
+                );
+                if m % 2 == 1 {
+                    links.push(
+                        json!({"source": id(m, i), "target": id(m - 1, i), "relation": "calls"}),
+                    );
+                }
+            }
+            links.push(json!({"source": id(m, 0), "target": id(0, 1), "relation": "calls"}));
+        }
+        // The first is the best connected by far.
+        for i in 0..size {
+            for j in 1..6 {
+                links.push(json!({"source": id(0, i), "target": id(0, (i + j) % size),
+                    "relation": "calls"}));
+            }
+        }
+        let raw = json!({"directed": true, "multigraph": false, "graph": {"schema_version": 1},
+                         "nodes": nodes, "links": links});
+        let g = parse_graph(raw.to_string().as_bytes()).unwrap();
+        let part = |m: usize| Part {
+            name: format!("modules/m{m:02}"),
+            nodes: (0..size).map(|i| NodeId::from(id(m, i))).collect(),
+        };
+        (g, (0..modules).map(part).collect())
+    }
+
+    #[test]
+    fn a_codebase_of_many_modules_leaves_none_out() {
+        let (g, list) = many_modules(50, 60);
+        let whole = DomainInput::build(&g, &g, "x", None);
+        let parts = Parts::new(&g, &g, list);
+        let inputs = parts.inputs(&whole);
+        assert_eq!(inputs.len(), MAX_PARTS);
+        for m in 0..50 {
+            let name = format!("modules/m{m:02}");
+            let of: Vec<&DomainInput> = inputs
+                .iter()
+                .filter(|i| i.part.as_ref().unwrap().split(", ").any(|n| n == name))
+                .collect();
+            assert_eq!(of.len(), 1, "{name} is asked about once");
+            let own = of[0]
+                .nodes
+                .iter()
+                .filter(|l| l.starts_with(&format!("m{m:02}_")));
+            let own = own.count();
+            assert!(own >= 40, "{own} nodes of {name}, of {}", of[0].modules);
+        }
+        // What works together is asked about together.
+        let pairs = (0..25).filter(|p| {
+            let names = [p * 2, p * 2 + 1].map(|m| format!("modules/m{m:02}"));
+            inputs.iter().any(|i| {
+                let part = i.part.as_ref().unwrap();
+                names.iter().all(|n| part.split(", ").any(|x| x == n))
+            })
+        });
+        assert!(pairs.count() >= 20);
+        // More is asked for of an input that holds more.
+        let more = inputs.iter().find(|i| i.modules > 1).unwrap();
+        let one = DomainInput::part(&whole, &g, &g, "one", &parts.parts[0].nodes);
+        assert!(more.wanted() > one.wanted());
+        assert!(prompt::system_prompt_for(more).contains(&format!("{} modules", more.modules)));
+    }
+
+    #[tokio::test]
+    async fn what_one_part_leaves_of_its_share_goes_to_the_others() {
+        let g = graph();
+        let nodes = enriched(&g);
+        let inp = input(&g);
+        let parts = two_parts(&g, &nodes);
+        let one = DomainInput::part(&inp, &g, &nodes, "src", &parts.parts[1].nodes);
+        let inputs: Vec<DomainInput> = (0..MAX_PARTS).map(|_| one.clone()).collect();
+        let answer = |part: usize, n: usize| {
+            let domain = |d: usize| {
+                json!({"key": format!("d{d}"), "name": format!("Part {part} domain {d}"),
+                    "summary": "S.", "entities": ["src_service_noteservice_s"]})
+            };
+            Ok(json!({"domains": (0..n).map(domain).collect::<Vec<_>>(), "flows": []}))
+        };
+        let last = MAX_PARTS - 1;
+        let mut replies: Vec<cairn_agent::Reply> = (0..last).map(|p| answer(p, 1)).collect();
+        replies.push(answer(last, MAX_DOMAINS));
+        replies.push(Ok(json!({"flows": []})));
+        let p = ScriptedProvider::new(replies);
+        let built = build_in_parts(&p, &inp, &inputs, &parts, &BuildOptions::default())
+            .await
             .unwrap();
-        assert!(left.nodes.iter().any(|l| l.starts_with("src_store")));
-        assert!(left.nodes.iter().any(|l| l.starts_with("src_service")));
-        assert_eq!(left.nodes, rest.nodes);
+        assert_eq!(built.kept.domains.len(), last + MAX_DOMAINS);
     }
 
     #[test]

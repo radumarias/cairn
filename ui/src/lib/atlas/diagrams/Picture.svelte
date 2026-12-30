@@ -4,6 +4,7 @@
   import type { Stop } from "../codebase";
   import { calm } from "../keys";
   import { paintLamp } from "../lamp.svelte";
+  import { stopOfBox } from "./picture";
 
   /** The big picture: boxes that rest on each other. A box leads to the stop that is about it. */
   interface Props {
@@ -35,7 +36,7 @@
   const mine = $derived(stops[at]?.boxes ?? []);
   const main = $derived(mine[0]);
   const lit = $derived(new Set(main === "*" ? byId.keys() : mine));
-  const stopOf = (id: string) => stops.findIndex((s) => s.boxes[0] === id);
+  const stopOf = (id: string) => stopOfBox(stops, id);
 
   const arrows = $derived(
     picture.arrows.flatMap(({ from, to }) => {
@@ -100,6 +101,7 @@
           class:main={main === b.id}
           class:ext={b.outside}
           class:tight={!slim && bw < 160}
+          class:brief={bw < 220}
           data-k={b.id}
           style:left="{pad + b.column * unit + 4}px"
           style:top="{y(b.row)}px"
